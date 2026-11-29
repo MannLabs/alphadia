@@ -1,6 +1,18 @@
 use super::*;
 use serial_test::serial;
 
+/// The backend that natural selection picks on this machine.
+#[cfg(not(target_arch = "aarch64"))]
+fn expected_natural_backend() -> &'static str {
+    #[cfg(target_arch = "x86_64")]
+    for backend in [&AVX512 as &dyn SimdBackend, &AVX2] {
+        if backend.is_available() {
+            return backend.name();
+        }
+    }
+    "scalar"
+}
+
 // comment
 #[test]
 #[serial]
@@ -27,36 +39,13 @@ fn test_natural_backend_selection() {
         }
     }
 
-    #[cfg(target_arch = "x86_64")]
-    {
-        if AVX512.is_available() {
-            assert_eq!(
-                selected_backend, "avx512",
-                "Should select AVX-512 on x86_64 with AVX-512 support"
-            );
-            println!("✓ AVX-512 backend correctly selected on x86_64");
-        } else if AVX2.is_available() {
-            assert_eq!(
-                selected_backend, "avx2",
-                "Should select AVX2 on x86_64 with AVX2 support but no AVX-512"
-            );
-            println!("✓ AVX2 backend correctly selected on x86_64");
-        } else {
-            assert_eq!(
-                selected_backend, "scalar",
-                "Should fall back to scalar when no x86 SIMD available"
-            );
-            println!("⚠️  No AVX support, fell back to scalar backend");
-        }
-    }
-
-    #[cfg(not(any(target_arch = "aarch64", target_arch = "x86_64")))]
+    #[cfg(not(target_arch = "aarch64"))]
     {
         assert_eq!(
-            selected_backend, "scalar",
-            "Should select scalar backend on unsupported arch"
+            selected_backend,
+            expected_natural_backend(),
+            "Should select the widest x86 instruction set the CPU supports, scalar otherwise"
         );
-        println!("⚠️  Unsupported architecture - SIMD testing limited to scalar backend");
     }
 }
 
@@ -141,41 +130,12 @@ fn test_optimal_vs_current_backend() {
         }
     }
 
-    #[cfg(target_arch = "x86_64")]
-    {
-        let optimal = if AVX512.is_available() {
-            "avx512"
-        } else if AVX2.is_available() {
-            "avx2"
-        } else {
-            "scalar"
-        };
-
-        set_backend("scalar").expect("Should be able to set scalar backend");
-
-        assert_eq!(
-            get_current_backend(),
-            "scalar",
-            "Current should respect override"
-        );
-        assert_eq!(
-            get_optimal_simd_backend(),
-            optimal,
-            "Optimal should ignore override"
-        );
-
-        println!("✓ get_optimal_simd_backend() correctly ignores user override");
-        println!("✓ get_current_backend() correctly respects user override");
-    }
-
-    #[cfg(not(any(target_arch = "aarch64", target_arch = "x86_64")))]
+    #[cfg(not(target_arch = "aarch64"))]
     {
         set_backend("scalar").expect("Should be able to set scalar backend");
 
         assert_eq!(get_current_backend(), "scalar");
-        assert_eq!(get_optimal_simd_backend(), "scalar");
-
-        println!("⚠️  Unsupported arch: both functions return scalar (expected)");
+        assert_eq!(get_optimal_simd_backend(), expected_natural_backend());
     }
 
     clear_backend();
@@ -208,25 +168,11 @@ fn test_invalid_backend_error_handling() {
         }
     }
 
-    #[cfg(target_arch = "x86_64")]
-    {
-        let expected = if AVX512.is_available() {
-            "avx512"
-        } else if AVX2.is_available() {
-            "avx2"
-        } else {
-            "scalar"
-        };
-        assert_eq!(
-            backend, expected,
-            "Should maintain natural selection after invalid backend"
-        );
-    }
-
-    #[cfg(not(any(target_arch = "aarch64", target_arch = "x86_64")))]
+    #[cfg(not(target_arch = "aarch64"))]
     {
         assert_eq!(
-            backend, "scalar",
+            backend,
+            expected_natural_backend(),
             "Should maintain natural selection after invalid backend"
         );
     }
@@ -251,9 +197,10 @@ fn test_architecture_info() {
 
     #[cfg(not(target_arch = "aarch64"))]
     {
-        println!("⚠️  Running on non-aarch64 architecture");
-        println!("⚠️  SIMD testing is limited - only scalar backend available");
-        println!("⚠️  For complete SIMD testing, run on aarch64 (Apple Silicon/ARM64)");
+        println!(
+            "Running on non-aarch64, natural backend: {}",
+            expected_natural_backend()
+        );
     }
 
     // This test always passes - it's just for information
