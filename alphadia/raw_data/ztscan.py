@@ -31,9 +31,11 @@ logger = logging.getLogger()
 ZTSCAN_ION_COUNT_DATASET = f"{ALPHARAW_HDF_GROUP}/peak_df/ion_count"
 
 # --- Q1 calibration ---
-# Q1 positions used: `_N_BLOCKS` blocks of `_BLOCK` consecutive steps, spread over the Q1 range.
+# Q1 positions used: `_N_BLOCKS` blocks of consecutive steps, spread over the Q1 range. A block has at least `_BLOCK`
+# steps and is long enough to leave `_BLOCK_MZ_RANGE_TH` of m/z between the ranges at its two ends.
 _N_BLOCKS = 24
 _BLOCK = 26
+_BLOCK_MZ_RANGE_TH = 5.6
 # Range either side of a peak's m/z that must lie inside its block of Q1 positions: at least this many Th and this many
 # Q1 steps. Methods differ in step and transmission width (0.6 Th steps with a 3 Th profile, 1.4 Th steps with a 7 Th
 # profile), so every range below is derived from the run and none is a fixed number of Th.
@@ -155,6 +157,12 @@ def _pooled_profile(
     return x, np.clip(y - np.median(y[np.abs(x) >= baseline_from]), 0, None)
 
 
+def block_length(step: float) -> int:
+    """Number of consecutive Q1 steps in a block of the calibration for a run with this Q1 step."""
+    offset_range = max(_MIN_RANGE_TH, _RANGE_STEPS * step)
+    return max(_BLOCK, int(np.ceil((2 * offset_range + _BLOCK_MZ_RANGE_TH) / step)) + 1)
+
+
 def calibrate_q1(  # noqa: PLR0915 # too many statements
     spectrum_df: pd.DataFrame,
     mz_values: np.ndarray,
@@ -208,15 +216,17 @@ def calibrate_q1(  # noqa: PLR0915 # too many statements
     step = float(np.median(np.diff(positions)))
     offset_range = max(_MIN_RANGE_TH, _RANGE_STEPS * step)
 
+    n_block = block_length(step)
+
     peak_mz, peak_cycle, peak_offsets, peak_profiles = [], [], [], []
-    for q0 in np.linspace(5, len(positions) - _BLOCK - 5, _N_BLOCKS).astype(int):
-        block_positions = positions[q0 : q0 + _BLOCK]
+    for q0 in np.linspace(5, len(positions) - n_block - 5, _N_BLOCKS).astype(int):
+        block_positions = positions[q0 : q0 + n_block]
         mz_lower, mz_upper = (
             block_positions[0] + offset_range,
             block_positions[-1] - offset_range,
         )
         cycles, steps, ions, mzs = [], [], [], []
-        for j in range(_BLOCK):
+        for j in range(n_block):
             first_row = (q0 + j) * n_cycles
             for c in range(0, n_cycles, _CYCLE_STEP):
                 a, e = start[first_row + c], stop[first_row + c]
@@ -227,7 +237,7 @@ def calibrate_q1(  # noqa: PLR0915 # too many statements
                     mzs.append(m[i0:i1])
                     ions.append(ion_counts[a + i0 : a + i1])
                     cycles.append(np.full(i1 - i0, cycle_rank[c], np.int64))
-                    steps.append(np.full(i1 - i0, j, np.int8))
+                    steps.append(np.full(i1 - i0, j, np.int16))
         if not mzs:
             continue
         m = np.concatenate(mzs)
@@ -237,7 +247,7 @@ def calibrate_q1(  # noqa: PLR0915 # too many statements
         # the spectra of a cycle share the TOF sampling grid, so a peak is one (cycle, m/z sample) across the steps
         key = k * (1 << 32) + m.astype(np.float32).view(np.uint32).astype(np.int64)
         unique_keys, inverse = np.unique(key, return_inverse=True)
-        profiles = np.zeros((len(unique_keys), _BLOCK), np.float32)
+        profiles = np.zeros((len(unique_keys), n_block), np.float32)
         np.add.at(profiles, (inverse, j), x)
         mz_of_peak = np.zeros(len(unique_keys))
         mz_of_peak[inverse] = m

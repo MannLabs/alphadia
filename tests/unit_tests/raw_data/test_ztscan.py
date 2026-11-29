@@ -37,23 +37,25 @@ def _simulate_run(
     `_transmission_centre`. Returns the spectra sorted by Q1 position then cycle, the peak arrays and the Q1 positions.
     """
     rng = np.random.default_rng(0)
-    positions = 400.0 + q1_step * np.arange(N_POSITIONS)
+    n_positions = int(N_POSITIONS * Q1_STEP / q1_step)
+    n_block = ztscan.block_length(q1_step)
+    positions = 400.0 + q1_step * np.arange(n_positions)
     sigma = transmission_fwhm / 2.3548
     offset_range = max(ztscan._MIN_RANGE_TH, ztscan._RANGE_STEPS * q1_step)
     peaks_by_spectrum: dict[tuple[int, int], list[tuple[float, float]]] = {}
     block_starts = np.linspace(
-        5, N_POSITIONS - ztscan._BLOCK - 5, ztscan._N_BLOCKS
+        5, n_positions - n_block - 5, ztscan._N_BLOCKS
     ).astype(int)
     for q0 in block_starts:
         mz_lower = positions[q0] + offset_range
-        mz_upper = positions[q0 + ztscan._BLOCK - 1] - offset_range
+        mz_upper = positions[q0 + n_block - 1] - offset_range
         for cycle in range(0, N_CYCLES, ztscan._CYCLE_STEP):
             peak_mzs = np.float32(
                 rng.uniform(mz_lower, mz_upper, n_peaks_per_block_and_cycle)
             )
             for peak_mz in peak_mzs:
                 centre_position = peak_mz + _transmission_centre(peak_mz)
-                for q in range(q0, q0 + ztscan._BLOCK):
+                for q in range(q0, q0 + n_block):
                     ions = (
                         ions_per_peak
                         * q1_step
@@ -66,7 +68,7 @@ def _simulate_run(
                         )
 
     rows, mz_values, ion_counts = [], [], []
-    for q in range(N_POSITIONS):
+    for q in range(n_positions):
         for cycle in range(N_CYCLES):
             peaks = sorted(peaks_by_spectrum.get((q, cycle), []))
             rows.append(
@@ -361,4 +363,19 @@ def test_calibrate_q1_takes_weaker_peaks_when_strong_ones_are_too_few():
     # Then: the next ion threshold is used and the transmission is still measured
     assert calibration["min_ions"] == 75
     assert calibration["fwhm"] == pytest.approx(TRANSMISSION_FWHM, abs=0.15)
+
+
+def test_calibrate_q1_on_a_method_with_fine_steps_and_a_narrow_transmission():
+    """Test that a 1 Th method with 0.25 Th steps is calibrated: its blocks of Q1 steps have to be longer in steps."""
+    # Given: a run with 0.25 Th steps whose steps transmit 1.2 Th
+    spectrum_df, mz_values, ion_counts, positions = _simulate_run(
+        q1_step=0.25, transmission_fwhm=1.2, n_peaks_per_block_and_cycle=10
+    )
+
+    # When: Q1 is calibrated
+    calibration = calibrate_q1(spectrum_df, mz_values, ion_counts, positions)
+
+    # Then
+    assert calibration["fwhm"] == pytest.approx(1.2, abs=0.1)
+    assert ztscan.block_length(0.25) > ztscan._BLOCK
 
