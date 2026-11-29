@@ -41,10 +41,9 @@ impl SimdBackend for Avx2Backend {
         wt: &[f32],
         n: usize,
         bias: &[f32],
-        activation: crate::mlp::Activation,
         out: &mut [f32],
     ) {
-        unsafe { crate::mlp::avx2::dense_forward_avx2(x, rows, k, wt, n, bias, activation, out) }
+        unsafe { crate::mlp::avx2::dense_forward_avx2(x, rows, k, wt, n, bias, out) }
     }
 
     fn mlp_dense_backward_input(

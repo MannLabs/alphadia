@@ -40,10 +40,9 @@ impl SimdBackend for NeonBackend {
         wt: &[f32],
         n: usize,
         bias: &[f32],
-        activation: crate::mlp::Activation,
         out: &mut [f32],
     ) {
-        crate::mlp::neon::dense_forward_neon(x, rows, k, wt, n, bias, activation, out)
+        crate::mlp::neon::dense_forward_neon(x, rows, k, wt, n, bias, out)
     }
 
     fn mlp_dense_backward_input(

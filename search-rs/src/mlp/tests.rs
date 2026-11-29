@@ -66,20 +66,18 @@ fn test_dense_forward_matches_reference() {
         // Given random layers of several shapes
         let mut rng = StdRng::seed_from_u64(1);
         for (rows, k, n) in SHAPES {
-            for activation in [Activation::Linear, Activation::Relu] {
-                let x = random(&mut rng, rows * k);
-                let wt = random(&mut rng, k * n);
-                let bias = random(&mut rng, n);
+            let x = random(&mut rng, rows * k);
+            let wt = random(&mut rng, k * n);
+            let bias = random(&mut rng, n);
 
-                // When computing the forward pass with the dispatched backend and the reference
-                let mut out = vec![0.0; rows * n];
-                backend().mlp_dense_forward(&x, rows, k, &wt, n, &bias, activation, &mut out);
-                let mut expected = vec![0.0; rows * n];
-                reference::dense_forward(&x, rows, k, &wt, n, &bias, activation, &mut expected);
+            // When computing the forward pass with the dispatched backend and the reference
+            let mut out = vec![0.0; rows * n];
+            backend().mlp_dense_forward(&x, rows, k, &wt, n, &bias, &mut out);
+            let mut expected = vec![0.0; rows * n];
+            reference::dense_forward(&x, rows, k, &wt, n, &bias, &mut expected);
 
-                // Then both agree
-                assert_close(&out, &expected);
-            }
+            // Then both agree
+            assert_close(&out, &expected);
         }
     });
 }
@@ -225,7 +223,7 @@ fn test_kernels_leave_memory_past_the_output_untouched() {
             grad_b[n..].fill(sentinel);
 
             // When running the kernels on the leading part of the buffers
-            backend().mlp_dense_forward(&x, rows, k, &wt, n, &bias, Activation::Relu, &mut out);
+            backend().mlp_dense_forward(&x, rows, k, &wt, n, &bias, &mut out);
             backend().mlp_dense_backward_input(&dz, rows, n, &wt, k, &x, &mut d_prev);
             backend().mlp_dense_weight_grad(&x, rows, k, &dz, n, &mut grad_wt, &mut grad_b);
             backend().mlp_output_layer_logits(&x, rows, k, &wt[..k], 0.1, &mut logits);
@@ -257,7 +255,7 @@ fn test_kernels_match_reference_at_any_buffer_offset() {
 
                 // When running the kernels on the offset operands
                 let mut out = vec![0.0; rows * n];
-                backend().mlp_dense_forward(x, rows, k, wt, n, &bias, Activation::Relu, &mut out);
+                backend().mlp_dense_forward(x, rows, k, wt, n, &bias, &mut out);
                 let mut d_prev = vec![0.0; rows * k];
                 backend().mlp_dense_backward_input(dz, rows, n, wt, k, x, &mut d_prev);
                 let (mut grad_wt, mut grad_b) = (vec![0.5; k * n], vec![0.5; n]);
@@ -265,7 +263,7 @@ fn test_kernels_match_reference_at_any_buffer_offset() {
 
                 // Then they agree with the reference
                 let mut e_out = vec![0.0; rows * n];
-                reference::dense_forward(x, rows, k, wt, n, &bias, Activation::Relu, &mut e_out);
+                reference::dense_forward(x, rows, k, wt, n, &bias, &mut e_out);
                 let mut e_d_prev = vec![0.0; rows * k];
                 reference::dense_backward_input(dz, rows, n, wt, k, x, &mut e_d_prev);
                 let (mut e_grad_wt, mut e_grad_b) = (vec![0.5; k * n], vec![0.5; n]);

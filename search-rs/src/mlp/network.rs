@@ -9,7 +9,7 @@
 //!
 //! Every pass uses the per-layer kernels of a SIMD backend from the registry.
 
-use super::{Activation, AlignedBuf};
+use super::AlignedBuf;
 use crate::simd::SimdBackend;
 use rayon::prelude::*;
 
@@ -112,16 +112,7 @@ impl Network {
                 let (prev, out) = forward_pair(&mut ws.activations, dims, l, m);
                 let input = if l == 0 { x } else { prev };
                 let (k, n) = (dims[l], dims[l + 1]);
-                kernels.mlp_dense_forward(
-                    input,
-                    m,
-                    k,
-                    self.wt(l),
-                    n,
-                    self.bias(l),
-                    Activation::Relu,
-                    out,
-                );
+                kernels.mlp_dense_forward(input, m, k, self.wt(l), n, self.bias(l), out);
             }
             {
                 let (head, tail) = grad.split_at_mut(self.bias_offset(depth));
@@ -361,16 +352,7 @@ impl Packed {
             let mut k = inputs;
             for (l, (wt, bias, n)) in self.hidden.iter().enumerate() {
                 let input = if l == 0 { x } else { &src[..m * k] };
-                kernels.mlp_dense_forward(
-                    input,
-                    m,
-                    k,
-                    wt,
-                    *n,
-                    bias,
-                    Activation::Relu,
-                    &mut dst[..m * n],
-                );
+                kernels.mlp_dense_forward(input, m, k, wt, *n, bias, &mut dst[..m * n]);
                 std::mem::swap(&mut src, &mut dst);
                 k = *n;
             }

@@ -9,8 +9,6 @@
 #[cfg(target_arch = "aarch64")]
 use super::scalar;
 #[cfg(target_arch = "aarch64")]
-use super::Activation;
-#[cfg(target_arch = "aarch64")]
 use std::arch::aarch64::*;
 
 /// Rows of a GEMM tile.
@@ -23,8 +21,6 @@ const NR: usize = 16;
 #[cfg(target_arch = "aarch64")]
 const GRAD_ROW_BLOCK: usize = 128;
 
-#[cfg(target_arch = "aarch64")]
-const EPILOGUE_LINEAR: u8 = 0;
 #[cfg(target_arch = "aarch64")]
 const EPILOGUE_RELU: u8 = 1;
 #[cfg(target_arch = "aarch64")]
@@ -126,35 +122,23 @@ pub(crate) fn dense_forward_neon(
     wt: &[f32],
     n: usize,
     bias: &[f32],
-    activation: Activation,
     out: &mut [f32],
 ) {
     crate::mlp::shapes::dense_forward(x, rows, k, wt, n, bias, out);
     if k % 4 != 0 || n % NR != 0 {
-        return scalar::dense_forward_scalar(x, rows, k, wt, n, bias, activation, out);
+        return scalar::dense_forward_scalar(x, rows, k, wt, n, bias, out);
     }
     let full = rows - rows % MR;
     unsafe {
-        match activation {
-            Activation::Relu => gemm_tiles::<EPILOGUE_RELU>(
-                x.as_ptr(),
-                full,
-                k,
-                wt.as_ptr(),
-                n,
-                bias.as_ptr(),
-                out.as_mut_ptr(),
-            ),
-            Activation::Linear => gemm_tiles::<EPILOGUE_LINEAR>(
-                x.as_ptr(),
-                full,
-                k,
-                wt.as_ptr(),
-                n,
-                bias.as_ptr(),
-                out.as_mut_ptr(),
-            ),
-        }
+        gemm_tiles::<EPILOGUE_RELU>(
+            x.as_ptr(),
+            full,
+            k,
+            wt.as_ptr(),
+            n,
+            bias.as_ptr(),
+            out.as_mut_ptr(),
+        )
     }
     if full < rows {
         scalar::dense_forward_scalar(
@@ -164,7 +148,6 @@ pub(crate) fn dense_forward_neon(
             wt,
             n,
             bias,
-            activation,
             &mut out[full * n..],
         );
     }

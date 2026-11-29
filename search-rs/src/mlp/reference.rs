@@ -2,19 +2,8 @@
 //! them, including the portable kernels in `scalar`. Keep these obviously correct rather than
 //! fast.
 
-use super::Activation;
-
-#[allow(clippy::too_many_arguments)]
-pub fn dense_forward(
-    x: &[f32],
-    rows: usize,
-    k: usize,
-    wt: &[f32],
-    n: usize,
-    bias: &[f32],
-    activation: Activation,
-    out: &mut [f32],
-) {
+/// `out[rows x n] = bias + x[rows x k] @ wt[k x n]`
+fn affine(x: &[f32], rows: usize, k: usize, wt: &[f32], n: usize, bias: &[f32], out: &mut [f32]) {
     for r in 0..rows {
         let out_row = &mut out[r * n..(r + 1) * n];
         out_row.copy_from_slice(&bias[..n]);
@@ -25,10 +14,21 @@ pub fn dense_forward(
                 *o += a * w;
             }
         }
-        if activation == Activation::Relu {
-            out_row.iter_mut().for_each(|o| *o = o.max(0.0));
-        }
     }
+}
+
+/// `out[rows x n] = max(bias + x[rows x k] @ wt[k x n], 0)`
+pub fn dense_forward(
+    x: &[f32],
+    rows: usize,
+    k: usize,
+    wt: &[f32],
+    n: usize,
+    bias: &[f32],
+    out: &mut [f32],
+) {
+    affine(x, rows, k, wt, n, bias, out);
+    out[..rows * n].iter_mut().for_each(|o| *o = o.max(0.0));
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -158,10 +158,9 @@ impl crate::simd::SimdBackend for Kernels {
         wt: &[f32],
         n: usize,
         bias: &[f32],
-        activation: Activation,
         out: &mut [f32],
     ) {
-        dense_forward(x, rows, k, wt, n, bias, activation, out)
+        dense_forward(x, rows, k, wt, n, bias, out)
     }
 
     fn mlp_dense_backward_input(
@@ -227,14 +226,13 @@ pub fn logits(net: &super::Network, x: &[f32], logits: &mut [f32]) {
         for (l, d) in dims.windows(2).enumerate() {
             let (k, n) = (d[0], d[1]);
             let mut z = vec![0.0; n];
-            dense_forward(
+            affine(
                 &a,
                 1,
                 k,
                 &params[offset..],
                 n,
                 &params[offset + k * n..],
-                Activation::Linear,
                 &mut z,
             );
             let hidden = l + 2 < dims.len();
