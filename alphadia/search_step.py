@@ -40,7 +40,6 @@ from alphadia.libtransform.harmonize import (
 )
 from alphadia.libtransform.loader import DynamicLoader
 from alphadia.libtransform.multiplex import MultiplexLibrary
-from alphadia.libtransform.prediction import PeptDeepPrediction
 from alphadia.outputtransform.search_plan_output import SearchPlanOutput
 from alphadia.reporting.reporting import init_logging, move_existing_file
 from alphadia.utils import expand_path
@@ -328,6 +327,9 @@ class SearchStep:
         thread_count = general_config["thread_count"]
 
         if prediction_config["enabled"]:
+            # imported here so that searches without prediction do not import peptdeep
+            from alphadia.libtransform.prediction import PeptDeepPrediction
+
             logger.progress("Predicting library properties.")
 
             pept_deep_prediction = PeptDeepPrediction(
