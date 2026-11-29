@@ -320,9 +320,7 @@ def test_mid_rank_ties_centres_a_feature_that_is_mostly_zero():
     assert abs(z_mid[0, 0]) < 0.2
 
 
-@pytest.mark.parametrize(
-    "options", [{"mid_rank_ties": False}, {"input_batch_norm": True}]
-)
+@pytest.mark.parametrize("options", [{"mid_rank_ties": False}])
 def test_options_survive_the_state_dict(options):
     # Given: a classifier fitted with an option other than the default, on a feature with tied
     # minima
@@ -336,3 +334,15 @@ def test_options_survive_the_state_dict(options):
 
     # Then: the restored classifier predicts the same
     assert np.allclose(restored.predict_proba(x), classifier.predict_proba(x))
+
+
+def test_restoring_a_state_dict_with_input_batch_norm_raises():
+    # Given: a state dict written by a classifier that used the input batch norm
+    x, y = _data_with_a_mostly_zero_feature()
+    classifier = _classifier()
+    classifier.fit(x, y)
+    state_dict = {**classifier.to_state_dict(), "input_batch_norm": True}
+
+    # When / Then: restoring it raises, because the model must be trained again
+    with pytest.raises(ValueError, match="input_batch_norm"):
+        _classifier().from_state_dict(state_dict)

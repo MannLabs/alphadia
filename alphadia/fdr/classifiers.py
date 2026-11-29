@@ -769,7 +769,6 @@ class RustMLPClassifier(Classifier):
         random_state: int | None = None,
         lr_schedule: str = LRSchedule.CONSTANT,
         weight_averaging: bool = True,
-        input_batch_norm: bool = False,
         mid_rank_ties: bool = True,
     ):
         """Binary classifier for FDR estimation, computed in alphadia-search-rs.
@@ -812,10 +811,6 @@ class RustMLPClassifier(Classifier):
             Predict with the mean of the parameters over the minibatches of the last epoch instead of the
             parameters after the last minibatch.
 
-        input_batch_norm : bool, default=False
-            Pass the input through a batch norm layer, as in the torch classifier. Training normalizes each
-            minibatch and learns a scale and shift per feature. Prediction uses the running statistics.
-
         mid_rank_ties : bool, default=True
             In the quantile transform, map ties at the lowest or highest quantile (e.g. a feature that is 0 in
             most rows) to the middle of their tie group, as for every other tie group. sklearn instead clamps
@@ -837,7 +832,6 @@ class RustMLPClassifier(Classifier):
         self.feature_transform = feature_transform
         self.quantile_subsample = quantile_subsample
         self.experimental_hyperparameter_tuning = experimental_hyperparameter_tuning
-        self.input_batch_norm = input_batch_norm
         self.mid_rank_ties = mid_rank_ties
         self.lr_schedule = LRSchedule.CONSTANT
         self.weight_averaging = False
@@ -913,7 +907,6 @@ class RustMLPClassifier(Classifier):
             params=params,
             cosine_schedule=self.lr_schedule == LRSchedule.COSINE,
             average_last_epoch=self.weight_averaging,
-            input_batch_norm=self.input_batch_norm,
         )
         # the transform and the network change together, so a failed fit leaves the classifier unchanged
         self._quantiles, self._params, self.input_dim = quantiles, params, x.shape[1]
@@ -972,7 +965,6 @@ class RustMLPClassifier(Classifier):
             "quantile_subsample": self.quantile_subsample,
             "lr_schedule": self.lr_schedule,
             "weight_averaging": self.weight_averaging,
-            "input_batch_norm": self.input_batch_norm,
             "mid_rank_ties": self.mid_rank_ties,
             "params": None if self._params is None else self._params.copy(),
             "quantiles": None if self._quantiles is None else self._quantiles.copy(),
@@ -996,10 +988,14 @@ class RustMLPClassifier(Classifier):
             raise ValueError(
                 "State dict was not written by RustMLPClassifier, it has no 'params'."
             )
+        if state_dict.get("input_batch_norm", False):
+            # the parameters of such a model hold a batch norm block that alphadia-search-rs no longer reads
+            raise ValueError(
+                "State dict was written with input_batch_norm=True, which is no longer supported. "
+                "Train the classifier again."
+            )
         self.input_dim = state_dict["input_dim"]
         self.layers = list(state_dict["layers"])
-        # the parameter vector holds the batch norm block, so its layout is part of the state
-        self.input_batch_norm = state_dict.get("input_batch_norm", False)
         # the network was trained on the transform with this setting
         self.mid_rank_ties = state_dict.get("mid_rank_ties", False)
         self._params = state_dict["params"]
@@ -1056,5 +1052,4 @@ class RustMLPClassifier(Classifier):
             x,
             hidden_layers=self.layers,
             params=self._params,
-            input_batch_norm=self.input_batch_norm,
         )
