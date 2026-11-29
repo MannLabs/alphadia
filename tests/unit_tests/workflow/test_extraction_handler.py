@@ -125,6 +125,42 @@ def test_select_candidates_passes_the_rt_prior_of_the_optimization_context(
     assert selection_params.rt_prior == (20.0, 5.0)
 
 
+EXTRACTION_HANDLER = "alphadia.workflow.peptidecentric.rust.extraction_handler"
+
+
+@patch(f"{EXTRACTION_HANDLER}.CandidateScoring")
+@patch(f"{EXTRACTION_HANDLER}.parse_quantification")
+@patch(f"{EXTRACTION_HANDLER}.PeakGroupQuantification")
+@patch(f"{EXTRACTION_HANDLER}.QuantificationParameters")
+@patch(f"{EXTRACTION_HANDLER}.candidates_to_rust")
+def test_quantify_candidates_passes_background_subtraction_and_intensity_window(
+    mock_candidates_to_rust,
+    mock_quant_params,
+    mock_quantification,
+    mock_parse_quantification,
+    mock_candidate_scoring,
+):
+    # Given: a handler with an MS2 tolerance of 7.5 ppm and an intensity window of 1.5 times that tolerance
+    handler = _create_handler(
+        {
+            "search": {
+                "quant_background_subtraction": True,
+                "quant_tolerance_factor": 1.5,
+            }
+        }
+    )
+    mock_parse_quantification.return_value = (MagicMock(), MagicMock())
+
+    # When: the handler quantifies candidates
+    with patch.object(handler, "add_columns_from_library"):
+        handler.quantify_candidates(MagicMock(), None)
+
+    # Then: the backend gets the background subtraction and an intensity window of 11.25 ppm
+    update = mock_quant_params.return_value.update.call_args_list[0].args[0]
+    assert update["background_subtraction"] is True
+    assert update["intensity_tolerance_ppm"] == pytest.approx(11.25)
+
+
 def _fdr_handler(fit_predict):
     config = {"fdr": {"competitive_scoring": True, "fdr": 0.01}}
     fdr_manager = MagicMock(name="fdr_manager")

@@ -140,6 +140,17 @@ class RustExtractionHandler(ExtractionHandler):
 
         # run quantification
         quant_params = QuantificationParameters()
+        # Fragment intensity = the trace around the apex minus its off-peak level, read within a window as wide as
+        # the peak (SCIEX_8600.md, 3.9). A backend without these parameters ignores them and keeps its plain sum
+        # within its built-in 7 ppm.
+        search_config = self._config["search"]
+        quant_params.update(
+            {
+                "background_subtraction": search_config["quant_background_subtraction"],
+                "intensity_tolerance_ppm": search_config["quant_tolerance_factor"]
+                * self._optimization_context.ms2_error,
+            }
+        )
         if top_k_fragments is not None:
             quant_params.update({"top_k_fragments": top_k_fragments})
 

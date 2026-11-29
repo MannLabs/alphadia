@@ -192,6 +192,13 @@ search:
   # === advanced settings ===
   # quantification window size in cycles (area calculated from scan_center ± quant_window)
   quant_window: 3
+  # rust backend with background subtraction (see SCIEX_8600.md, 3.9): the fragment intensity is the sum of the
+  # fragment trace over the apex +- 2 cycles minus the off-peak level of that trace (median of the cycles 5 to 20 from
+  # the apex). False: the plain sum over the peak group's cycles.
+  quant_background_subtraction: True
+  # m/z window of the fragment intensity trace as a multiple of the MS2 tolerance of the search. The backend's own
+  # default (7 ppm) is narrower than a TOF peak, which makes the collected share of a peak depend on its intensity.
+  quant_tolerance_factor: 1.5
   # number of peak group candidates to identify during recalibration
   target_num_candidates: 3
   # filter to apply to the channels. If set to "", all channels will be used. Comma-separated channel numbers (e.g. "0,4,8")

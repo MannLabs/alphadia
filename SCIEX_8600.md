@@ -30,7 +30,7 @@ Contents
 |---|---|---|
 | alphaDIA | this branch | all changes below |
 | alpharaw | branch `sciex-ztscan-reader` | adds `alpharaw.sciex_ztscan`: converts a ZT Scan `.wiff2` to a de-summed HDF and reads it. Needs the SCIEX data access server and its licence, neither of which is in a repository (see `docs/sciex_ztscan.md` there) |
-| Rust backend `alphadia-search-rs` | development build `q1a` (v1.13.0 + local changes) | **not in a repository yet.** The numbers in this file were made with it. The branch also runs with the released backend 1.13.0, but that was not benchmarked |
+| Rust backend `alphadia-search-rs` | development build `bg3` (v1.13.0 + local changes; `q1a` before the quantification change of 3.9) | **not in a repository yet.** The numbers in this file were made with it. The branch also runs with the released backend 1.13.0, but that was not benchmarked, and the quantification of 3.9 needs `bg3` |
 | spectral library | predicted with a PeptDeep model trained on 8600 data | external to alphaDIA, see [section 7](#7-what-is-not-in-this-branch) |
 
 The input of a ZT Scan search is the **de-summed HDF**, not the `.wiff`. Convert once with alpharaw
@@ -64,6 +64,7 @@ general:
 | 10 | Cross-fitted target-decoy classifier | all data | **off** (option) | lower entrapment at 4% fewer sequences; not needed with 6 and 7 |
 | 11 | A two-step search can be split into one job per file | all data | off (option) | 94 to 120 min down to 50 to 70 min for four ZT Scan runs |
 | 12 | Quantile transform of the classifier inputs in threads | all data | on | identical output; final FDR step of a first pass 9.6 to 4.4 min |
+| 13 | Fragment intensity = trace minus its off-peak level, read within 1.5 times the MS2 tolerance instead of 7 ppm | all data (backend `bg3`) | on | mixed species, 24 runs: ratio error of the spiked species 24.6% to 9.9% (ZT Scan), 21.7% to 14.0% (DIA); slope 0.93 to 1.04 and 0.70 to 0.94; identifications unchanged |
 
 The Q1 dimension enters the scoring through the backend build `q1a` (classifier inputs from the Q1 profile of the
 fragments), which is outside this repository: +5.9% sequences on a single ZT Scan run.
@@ -258,6 +259,52 @@ Two failures of the calibration loop, both seen in second passes, where nearly e
 Runs that did not fail are not affected by the first change. The second changes the path of the calibration rounds
 whenever the true-match interval is narrower than the residual interval.
 
+### 3.9 Fragment quantification: background and window (`search.quant_background_subtraction`, `search.quant_tolerance_factor`)
+
+Two defects of the fragment intensity, both in how the backend's quantification is called, both found on the mixed-
+species runs (H032_E378) by re-quantifying the same identifications from the raw files.
+
+**Background.** The fragment intensity was the plain sum of the fragment trace over the cycles of the peak group.
+Under most fragments there is signal that does not elute with the peptide: on conventional DIA the typical fragment
+carries about 20 units per cycle off the peak against about 74 at the apex, and a third of all MS2 signal of an
+isolation window sits on m/z points that are present in at least half of 60 consecutive cycles. That constant term
+compresses every ratio. It is not removed by centroiding (our Poisson-fit centroids, summed in the same window, are
+as compressed as the profile sum: slope 0.90 against 0.88) and it is not the wings of m/z neighbours. The intensity
+is now
+
+    sum of the trace over the apex ± 2 cycles  −  5 × median of the cycles 5 to 20 from the apex (both sides)
+
+A fragment whose result is not positive is left unquantified. Other estimators of the level (median of the nearest
+off-peak cycles, mean of the medians before and after) give the same; a 25th percentile under-subtracts. Subtracting
+in m/z instead (flanks, or a deconvolution with the TOF peak shape) also removes the compression but at twice the
+replicate CV. Subtracting from the spectra when the file is read was not tried: with a few ions per sample it would
+have to clip at zero.
+
+**Window.** alphaDIA called the quantification with the backend's built-in fragment tolerance of 7 ppm, whatever the
+tolerance of the search. A TOF peak of the 8600 is 16 to 24 ppm wide (ZT Scan) and wider in the DIA profile spectra,
+so only the centre of every peak was collected, and the share collected depended on the intensity of the peak. Same
+identifications and fragments, level subtracted, 16 ZT Scan runs / 8 DIA runs:
+
+| half window | ZT Scan: slope / ratio error of the spiked species / replicate CV | DIA: slope / ratio error / replicate CV |
+|---|---|---|
+| ±8 ppm (ZT Scan), ±10 ppm (DIA) | 1.15 / 25.6% / 5.2% | 1.03 / 22.3% / 7.6% |
+| ±16, ±20 ppm | 1.09 / 19.6% / 3.7% | 1.02 / 21.0% / 5.4% |
+| ±24, ±30 ppm | 1.04 / 18.5% / 3.5% | 1.00 / 21.1% / 5.1% |
+| ±32 ppm | 1.02 / 18.6% / 3.5% | |
+| ±40 ppm | 1.00 / 19.1% / 3.4% | 0.99 / 23.7% / 5.1% |
+
+The intensity trace is now read within `quant_tolerance_factor` (1.5) times the MS2 tolerance of the search: ±24 ppm
+on a ZT Scan run with 16 ppm wide peaks (the search tolerance there is one peak width, 3.3), ±30 ppm on DIA searched
+at ±20 ppm. The observed m/z, the mass error and the trace correlation of a fragment keep the 7 ppm window, so the
+MS2 calibration and the fragment competition are untouched, and a fragment without signal inside 7 ppm stays
+unquantified as before.
+
+Both need the backend build `bg3` (`QuantificationParameters.background_subtraction`, `.intensity_tolerance_ppm`);
+an older backend ignores the two parameters. Result on all 24 runs per acquisition mode in 5.4. Identifications do
+not change beyond the precursors that lose their last fragment (ZT Scan 171.2k to 170.6k sequences per run, DIA
+134.6k to 134.9k, four HEK ZT Scan runs 156.4k to 155.5k). The second pass of a run takes as long as before
+(ZT Scan 8 min 11 s against 8 min 39 s, DIA 3 min 10 s against 4 min 25 s).
+
 ## 4. One cluster job per file
 
 Within one run alphaDIA searches the raw files one after the other, in both steps. Four ZT Scan runs took 94 to
@@ -391,6 +438,24 @@ Human, yeast and E. coli mixed at six known ratios, four replicates each. Only p
 a compared pair are used, for both engines; no quality score is applied. Slope = measured against designed log2 ratio
 (1 = no compression); ratio error = spread between proteins of one species, non-human.
 
+With the fragment quantification of 3.9 (second passes repeated with backend `bg3`, same second-pass library, all 24
+runs per acquisition mode; protein = DirectLFQ on the precursors found in all 8 runs of a pair):
+
+| | slope | ratio error, yeast and E. coli | ratio error, human | replicate CV |
+|---|---|---|---|---|
+| ZT Scan, alphaDIA before | 0.93 | 24.6% | 5.9% | 4.7% |
+| ZT Scan, alphaDIA with 3.9 | 1.04 | 9.9% | 4.6% | 3.4% |
+| ZT Scan, PEAKS | 0.92 | 13.6% | 4.2% | 4.2% |
+| DIA, alphaDIA before | 0.70 | 21.7% | 5.1% | 5.3% |
+| DIA, alphaDIA with 3.9 | 0.94 | 14.0% | 5.0% | 4.4% |
+| DIA, PEAKS | 0.84 | 16.4% | 4.8% | 4.7% |
+
+As sum of precursors: ZT Scan 0.93 / 26.9% / 6.7% / 3.9% before, 1.03 / 11.6% / 5.1% / 2.9% after (PEAKS 0.90 /
+19.4% / 5.0% / 3.4%); DIA 0.70 / 25.9% / 5.5% / 4.9% before, 0.93 / 17.3% / 5.7% / 4.0% after (PEAKS 0.83 / 21.9% /
+5.7% / 4.5%).
+
+The rest of this section is the record of how the two defects were found, on the search before the change.
+
 | engine, protein quantity | slope | ratio error, yeast and E. coli | ratio error, human | replicate CV |
 |---|---|---|---|---|
 | alphaDIA, sum of precursors | 0.93 | 26.9% | 6.7% | 3.9% |
@@ -492,7 +557,9 @@ every level in every run.
 
 - **The backend build.** `q1a` = alphadia-search-rs v1.13.0 with local changes: intensities in ions, per-fragment
   classifier inputs, and the Q1 profile of the fragments as classifier inputs (flank and half-footprint intensities,
-  Q1 contrast and balance). `frag1` is the same without the Q1 inputs. The source is not committed anywhere yet.
+  Q1 contrast and balance). `frag1` is the same without the Q1 inputs. `bg3` = `q1a` plus the fragment quantification
+  of 3.9 (`src/peak_group_quantification`, 3 unit tests); `bg3f` the same on `frag1`. The source is not committed
+  anywhere yet.
 - **Conventional DIA of the 8600 at the numbers above.** They were made from profile spectra exported through the
   SCIEX API without the 2,000-peak limit of alpharaw's Sciex reader, with intensities converted to ions, and a fixed
   ±20 ppm fragment window. That reader is a prototype script and is not part of this branch. With alphaDIA's own
@@ -500,7 +567,8 @@ every level in every run.
 - **The library.** Predicted outside alphaDIA with a PeptDeep model trained on PEAKS identifications of 8600 runs, at
   the collision energy of the method (a line over precursor m/z). alphaDIA's own prediction takes one energy per
   library.
-- **Quantification.** Unchanged. See 5.4.
+- **Quantification beyond 3.9.** Which fragments enter a precursor is still alphaDIA's own choice per run; a fixed
+  set of the best-correlated fragments across runs did better in the re-quantification tests (5.4).
 - **MS1.** Not used for ZT Scan.
 
 ## 8. New settings
@@ -524,14 +592,19 @@ fdr:
   mbr_library_fdr: 0.05                 # new; stock alphaDIA: a constant 0.01
   classifier_cross_fit_folds: 0         # new; 2 or more = cross-fitting
   fragment_competition_rt_tolerance: "fwhm"   # new; stock alphaDIA: 3 (seconds)
+
+search:
+  quant_background_subtraction: true    # new; fragment intensity minus the off-peak level of its trace (backend bg3)
+  quant_tolerance_factor: 1.5           # new; m/z window of the intensity trace in MS2 tolerances of the search
 ```
 
 To get stock behaviour back on other data: `decoy_type: "diann"`, `predict_decoys: false`, `mbr_library_fdr: 0.01`,
-`fragment_competition_rt_tolerance: 3`.
+`fragment_competition_rt_tolerance: 3`, `quant_background_subtraction: false` (the intensity is then the plain sum
+within the backend's 7 ppm again).
 
 ## 9. Tests
 
 New unit tests: `tests/unit_tests/raw_data/test_ztscan.py` (Q1 calibration and TOF peak width on simulated runs),
 `fragcomp/test_q1_distance.py`, `fdr/test_fdr_competition_and_cross_fit.py`, `libtransform/test_decoys_before_prediction.py`,
 `test_search_plan_split.py`, and additions to `workflow/test_peptidecentric.py`. The unit test suite passes
-(463 passed, 5 skipped).
+(466 passed, 5 skipped; `workflow/test_extraction_handler.py` covers the quantification parameters of 3.9).
