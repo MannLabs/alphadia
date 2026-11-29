@@ -317,12 +317,11 @@ impl FeatureMap {
         out: &mut [f32],
         apply: impl Fn(&Self, [f32; LANES]) -> [f32; LANES],
     ) {
-        let mut x_blocks = x.chunks_exact(LANES);
-        let mut out_blocks = out.chunks_exact_mut(LANES);
-        for (x, out) in (&mut x_blocks).zip(&mut out_blocks) {
-            out.copy_from_slice(&apply(self, x.try_into().unwrap()));
+        let (x_blocks, x) = x.as_chunks::<LANES>();
+        let (out_blocks, out) = out.as_chunks_mut::<LANES>();
+        for (x, out) in x_blocks.iter().zip(out_blocks) {
+            *out = apply(self, *x);
         }
-        let (x, out) = (x_blocks.remainder(), out_blocks.into_remainder());
         if !x.is_empty() {
             let mut padded = [0.0f32; LANES];
             padded[..x.len()].copy_from_slice(x);
@@ -332,11 +331,10 @@ impl FeatureMap {
 
     fn apply(&self, x: [f32; LANES]) -> [f32; LANES] {
         let mut out = [0.0f32; LANES];
-        for (x, out) in x
-            .chunks_exact(SCALAR_LANES)
-            .zip(out.chunks_exact_mut(SCALAR_LANES))
-        {
-            let x: [f64; SCALAR_LANES] = std::array::from_fn(|i| f64::from(x[i]));
+        let (x_blocks, _) = x.as_chunks::<SCALAR_LANES>();
+        let (out_blocks, _) = out.as_chunks_mut::<SCALAR_LANES>();
+        for (x, out) in x_blocks.iter().zip(out_blocks) {
+            let x: [f64; SCALAR_LANES] = x.map(f64::from);
             let segments = self.segments(&x);
             for ((out, &x), &j) in out.iter_mut().zip(&x).zip(&segments) {
                 *out = self.score(x, j);
