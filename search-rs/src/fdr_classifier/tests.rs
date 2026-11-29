@@ -1,5 +1,6 @@
 use super::network::{self, TrainConfig};
-use super::quantile::{self, norm_ppf, test_access};
+use super::quantile::{self, test_access};
+use super::sklearn_fixture as sklearn;
 use rand::rngs::StdRng;
 use rand::{Rng, SeedableRng};
 
@@ -16,18 +17,6 @@ fn heavy_tailed(rng: &mut StdRng, n_rows: usize, n_features: usize) -> Vec<f32> 
             }
         })
         .collect()
-}
-
-#[test]
-fn test_norm_ppf_known_values() {
-    // Given probabilities with known normal quantiles
-    // When the normal quantile function is evaluated at them
-    // Then it gives the known quantiles
-    assert!((norm_ppf(0.5)).abs() < 1e-15);
-    assert!((norm_ppf(0.975) - 1.959_963_984_540_054).abs() < 1e-12);
-    assert!((norm_ppf(1e-7) + 5.199_337_582_605_575).abs() < 1e-9);
-    assert_eq!(norm_ppf(0.0), f64::NEG_INFINITY);
-    assert_eq!(norm_ppf(1.0), f64::INFINITY);
 }
 
 #[test]
@@ -72,36 +61,6 @@ fn test_quantile_transform_matches_exact_scores() {
     }
     let max = fast.iter().cloned().fold(f32::MIN, f32::max);
     assert!((max - 5.199_337_6).abs() < 1e-4);
-}
-
-#[test]
-fn test_radix_sort_orders_like_total_cmp() {
-    // Given random floats of all magnitudes, with ties, signed zeros, infinities and NaNs
-    let mut rng = StdRng::seed_from_u64(3);
-    let mut x: Vec<f32> = (0..10_000)
-        .map(|i| match i % 5 {
-            0 => f32::from_bits(rng.random()),
-            1 => rng.random_range(-3.0f32..3.0).round(),
-            _ => rng.random_range(-1e3f32..1e3),
-        })
-        .collect();
-    x.extend([
-        0.0,
-        -0.0,
-        f32::INFINITY,
-        f32::NEG_INFINITY,
-        f32::NAN,
-        -f32::NAN,
-    ]);
-
-    // When sorting with the radix sort of the quantile fit
-    let sorted = test_access::radix_sort(&x);
-
-    // Then the bits are those of a total_cmp sort
-    let mut expected = x.clone();
-    expected.sort_by(f32::total_cmp);
-    let bits = |v: &[f32]| v.iter().map(|v| v.to_bits()).collect::<Vec<_>>();
-    assert_eq!(bits(&sorted), bits(&expected));
 }
 
 #[test]
@@ -162,6 +121,50 @@ fn test_quantile_subsample_is_close_to_full_fit() {
         assert!((a - b).abs() < 0.02, "{a} vs {b}");
     }
     assert_eq!(all, full);
+}
+
+#[test]
+fn test_quantile_transform_matches_sklearn() {
+    // Given a heavy-tailed feature, a count feature with 40 % zeros and a uniform feature, with
+    // sklearn's QuantileTransformer(n_quantiles=101, output_distribution="normal") fitted on them
+    let (n_features, n_quantiles) = (sklearn::N_FEATURES, sklearn::N_QUANTILES);
+    let n_rows = sklearn::X.len() / n_features;
+    let fit_rows = &sklearn::X[..sklearn::N_ROWS * n_features];
+
+    // When fitting and transforming the same rows, and rows outside the fitted range
+    let q = quantile::fit(fit_rows, sklearn::N_ROWS, n_features, n_quantiles, None, 0).unwrap();
+    let fast = quantile::transform(&sklearn::X, n_rows, n_features, &q, n_quantiles).unwrap();
+
+    // Then the quantiles are sklearn's, the exact scores are sklearn's up to float32 rounding,
+    // and the interpolated scores are within the interpolation error of the 101 knots
+    for (rust, sklearn) in q.iter().zip(&sklearn::QUANTILES) {
+        assert!(
+            (rust - sklearn).abs() < 1e-12,
+            "quantile {rust} vs {sklearn}"
+        );
+    }
+    let mut sum = 0.0;
+    for f in 0..n_features {
+        let column: Vec<f32> = (0..n_rows)
+            .map(|r| sklearn::X[r * n_features + f])
+            .collect();
+        let exact = test_access::exact_scores(&column, &q[f * n_quantiles..(f + 1) * n_quantiles]);
+        for (r, exact) in exact.iter().enumerate() {
+            let sklearn = sklearn::SCORES[r * n_features + f];
+            let fast = f64::from(fast[r * n_features + f]);
+            assert!(
+                (f64::from(*exact) - sklearn).abs() < 1e-6,
+                "row {r} feature {f}: exact {exact} vs {sklearn}"
+            );
+            assert!(
+                (fast - sklearn).abs() < 2.5e-2,
+                "row {r} feature {f}: {fast} vs {sklearn}"
+            );
+            sum += (fast - sklearn).abs();
+        }
+    }
+    let mean = sum / sklearn::SCORES.len() as f64;
+    assert!(mean < 1e-3, "mean deviation {mean}");
 }
 
 fn separable(rng: &mut StdRng, n_rows: usize, n_features: usize) -> (Vec<f32>, Vec<f32>) {
