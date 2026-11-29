@@ -120,10 +120,8 @@ jobs:
           python-version: ${{ matrix.python-version }}
       # Install the toolchain first: otherwise the pip build lets rustup install it on
       # the fly, which intermittently fails on a clippy conflict with the runner's toolchain
-      # rust-toolchain has no tag per patch release: @master with the toolchain input pins it
-      - uses: dtolnay/rust-toolchain@master
+      - uses: dtolnay/rust-toolchain@1.100
         with:
-          toolchain: 1.100.1
           components: clippy, rustfmt
       - name: Install Python dependencies
         run: pip install -e .[dev]
