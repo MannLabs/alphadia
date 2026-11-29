@@ -381,6 +381,10 @@ between runs):
 With the first version of the Q1 calibration (cut off on this method, section 3.2) the single cells had 16.8k
 sequences in the second pass. The lower the load, the further alphaDIA falls behind PEAKS; see 5.5. Open.
 
+Paired entrapment of the same search on the paired library (22 runs; one single cell left out because its first
+pass finds too little on the doubled library and stops in the protein FDR step): at most 0.03% of precursors,
+0.04% of sequences and 0.16% of protein groups in any run.
+
 ### 5.4 Mixed species, quantification (H032_E378, 24 runs)
 
 Human, yeast and E. coli mixed at six known ratios, four replicates each. Only precursors quantified in all 8 runs of
@@ -455,6 +459,12 @@ searched the four replicates of a condition together with match between runs; it
 
 Like for like at 0.25 ng (alphaDIA on the same four replicates, both passes): 2.8 Th method 17.9k / 29.7k (60%),
 7.2 Th method 27.7k / 32.5k (85%).
+
+The second-pass library matters most at low load. The four 0.25 ng replicates of the 2.8 Th method searched
+together with one 25 ng and one 250 ng run of the same series reach 24.6k to 28.9k sequences per run (81 to 94% of
+PEAKS, which searched the four replicates only) and 5.0k to 5.4k protein groups (PEAKS about 3.5k). The paired
+entrapment estimate of the 0.25 ng runs in that search is 0.04 to 0.06% of precursors, 0.04 to 0.07% of sequences
+and 0.22 to 0.35% of protein groups.
 
 The procedure holds across Q1 windows from 1 to 7.2 Th at 250 ng without a method-specific setting. Below about
 25 ng alphaDIA falls behind PEAKS, more so with narrow windows. Not the cause, as far as measured: the Q1 window
