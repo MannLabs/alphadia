@@ -34,7 +34,8 @@ fn matrix<'a>(x: &'a PyReadonlyArray2<'_, f32>, name: &str) -> PyResult<(&'a [f3
 /// `QuantileTransformer(output_distribution="normal")`.
 ///
 /// Returns the quantiles as `[n_features, n_quantiles]` (float64). With `subsample`, the
-/// quantiles come from that many randomly chosen rows.
+/// quantiles come from that many randomly chosen rows. Raises `ValueError` if `x` has a NaN or
+/// infinite value.
 #[pyfunction]
 #[pyo3(signature = (x, n_quantiles = DEFAULT_N_QUANTILES, subsample = None, seed = 0))]
 pub fn fdr_quantile_fit<'py>(
@@ -54,6 +55,7 @@ pub fn fdr_quantile_fit<'py>(
 }
 
 /// Applies fitted quantiles (from `fdr_quantile_fit`) to `x` and returns float32 normal scores.
+/// Raises `ValueError` if `x` has a NaN or infinite value.
 ///
 /// `mid_rank_bounds` maps ties at the lowest / highest quantile to the middle of their tie group
 /// instead of clamping them to the clip value as sklearn does (see `quantile::transform`).

@@ -108,12 +108,12 @@ fn test_radix_sort_orders_like_total_cmp() {
 #[serial_test::serial]
 fn test_quantile_transform_is_identical_on_every_simd_backend() {
     // Given quantiles of heavy-tailed, discrete and uniform features fitted on a subsample, and
-    // rows with values outside the fitted range, at the knots and NaN
+    // rows with values outside the fitted range and at the knots
     let mut rng = StdRng::seed_from_u64(4);
     let (n_rows, n_features, n_quantiles) = (10_007, 3, 101);
     let mut x = heavy_tailed(&mut rng, n_rows, n_features);
     let q = quantile::fit(&x, n_rows, n_features, n_quantiles, Some(500), 0).unwrap();
-    x[..n_features].copy_from_slice(&[f32::NAN, 1e9, -1e9]);
+    x[..n_features].copy_from_slice(&[q[0] as f32 - 1.0, 1e9, -1e9]);
     x[n_features..2 * n_features].copy_from_slice(&[q[0] as f32, q[150] as f32, q[252] as f32]);
 
     for mid_rank_bounds in [false, true] {
@@ -138,26 +138,33 @@ fn test_quantile_transform_is_identical_on_every_simd_backend() {
 }
 
 #[test]
-fn test_quantile_transform_keeps_nan_and_rejects_shape_mismatch() {
+fn test_quantile_transform_rejects_non_finite_values_and_shape_mismatch() {
     // Given fitted quantiles
     let x: Vec<f32> = (0..1000).map(|v| v as f32).collect();
     let q = quantile::fit(&x, 1000, 1, 11, None, 0).unwrap();
 
-    // When transforming a NaN and a matrix of the wrong width
-    let out = quantile::transform(&[f32::NAN], 1, 1, &q, 11, false).unwrap();
-    let wrong = quantile::transform(&[0.0, 0.0], 1, 2, &q, 11, false);
+    // When transforming a NaN, an infinite value and a matrix of the wrong width
+    let cases = [
+        quantile::transform(&[f32::NAN], 1, 1, &q, 11, false),
+        quantile::transform(&[f32::INFINITY], 1, 1, &q, 11, false),
+        quantile::transform(&[f32::NEG_INFINITY], 1, 1, &q, 11, true),
+        quantile::transform(&[0.0, 0.0], 1, 2, &q, 11, false),
+    ];
 
-    // Then the NaN stays NaN and the mismatch is an error
-    assert!(out[0].is_nan());
-    assert!(wrong.is_err());
+    // Then every transform fails
+    for (i, transformed) in cases.iter().enumerate() {
+        assert!(transformed.is_err(), "case {i}");
+    }
 }
 
 #[test]
 fn test_quantile_fit_rejects_invalid_input() {
-    // Given a NaN value, an empty matrix, too few quantiles and an empty subsample
+    // Given a NaN value, infinite values, an empty matrix, too few quantiles and an empty subsample
     let x = [0.0, 1.0, f32::NAN, 3.0];
     let cases = [
         quantile::fit(&x, 4, 1, 3, None, 0),
+        quantile::fit(&[0.0, 1.0, 2.0, f32::INFINITY], 4, 1, 3, None, 0),
+        quantile::fit(&[0.0, f32::NEG_INFINITY], 2, 1, 3, None, 0),
         quantile::fit(&[], 0, 1, 3, None, 0),
         quantile::fit(&x[..2], 2, 1, 1, None, 0),
         quantile::fit(&x[..2], 2, 1, 3, Some(0), 0),
