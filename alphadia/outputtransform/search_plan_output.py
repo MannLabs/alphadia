@@ -30,7 +30,10 @@ from alphadia.outputtransform.protein_fdr import (
     apply_library_pg_qval,
     perform_protein_fdr,
 )
-from alphadia.outputtransform.quantification import QuantOutputBuilder
+from alphadia.outputtransform.quantification import (
+    QuantOutputBuilder,
+    get_requested_quant_level_names,
+)
 from alphadia.outputtransform.utils import (
     apply_output_column_names,
     apply_protein_inference,
@@ -155,10 +158,9 @@ class SearchPlanOutput:
         # LFQ is the most memory-intensive step and runs last, so an OOM kill here
         # does not discard the MBR library and transfer model already on disk
         # Assumption: no step upfront mutates psm_df in place
-        if (
-            self.config["search_output"]["normalization_method"].lower()
-            != NormalizationMethods.NONE
-        ):
+        lfq_method = self.config["search_output"]["normalization_method"].lower()
+        quant_level_names = get_requested_quant_level_names(self.config)
+        if lfq_method != NormalizationMethods.NONE and quant_level_names:
             lfq_results, psm_df_with_quant = QuantOutputBuilder(
                 psm_df, self.config
             ).build(folder_list)

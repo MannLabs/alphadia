@@ -313,6 +313,11 @@ fdr:
   feature_transform: quantile
 
 search_output:
+  # Whether to combine the per-run results of all raw files into the search output.
+  # If false, the search writes only the quant directory, e.g. to combine it later with `general.reuse_quant`.
+  # Multistep search requires true.
+  enabled: True
+
   # Output file format for search results. Can be either "tsv" or "parquet"
   file_format: "parquet"
 
@@ -320,6 +325,8 @@ search_output:
   precursor_level_lfq: True
   # Whether to perform label-free quantification at the peptide level
   peptide_level_lfq: True
+  # Whether to perform label-free quantification at the protein group level
+  protein_level_lfq: True
 
   # === advanced settings ===
   # Minimum number of fragments required for quantification
