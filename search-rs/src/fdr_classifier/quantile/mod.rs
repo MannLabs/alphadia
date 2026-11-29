@@ -12,17 +12,12 @@
 
 #[cfg(target_arch = "x86_64")]
 pub(crate) mod avx512;
-mod normal;
-mod sort;
-
-use normal::clip_bounds;
-pub(crate) use normal::norm_ppf;
-use sort::{from_order_key, order_key, radix_sort};
 
 use rand::rngs::StdRng;
 use rand::seq::index::sample;
 use rand::SeedableRng;
 use rayon::prelude::*;
+use statrs::distribution::{ContinuousCDF, Normal};
 
 /// sklearn's BOUNDS_THRESHOLD: inputs this close to the outer quantiles map to the clip value.
 const BOUNDS_THRESHOLD: f64 = 1e-7;
@@ -75,11 +70,11 @@ pub fn fit(
     let group = rayon::current_num_threads().clamp(1, n_features);
     let mut quantiles = Vec::with_capacity(n_features * n_quantiles);
     for first in (0..n_features).step_by(group) {
-        let mut columns: Vec<Vec<u32>> = (first..(first + group).min(n_features))
-            .map(|_| vec![0; n])
+        let mut columns: Vec<Vec<f32>> = (first..(first + group).min(n_features))
+            .map(|_| vec![0.0; n])
             .collect();
         // The same row block of every column.
-        let mut blocks: Vec<Vec<&mut [u32]>> = (0..n.div_ceil(TRANSFORM_CHUNK_ROWS))
+        let mut blocks: Vec<Vec<&mut [f32]>> = (0..n.div_ceil(TRANSFORM_CHUNK_ROWS))
             .map(|_| Vec::with_capacity(group))
             .collect();
         for column in &mut columns {
@@ -98,13 +93,16 @@ pub fn fit(
                     let r = b * TRANSFORM_CHUNK_ROWS + i;
                     let row = &x[rows.map_or(r, |rows| rows[r]) * n_features + first..];
                     for (column, &v) in block.iter_mut().zip(row) {
-                        column[i] = order_key(v);
+                        column[i] = v;
                     }
                 }
             });
         let per_feature: Vec<Vec<f64>> = columns
             .into_par_iter()
-            .map(|keys| percentiles_from_sorted(&radix_sort(keys), &references))
+            .map(|mut column| {
+                column.sort_unstable_by(f32::total_cmp);
+                percentiles_from_sorted(&column, &references)
+            })
             .collect();
         quantiles.extend(per_feature.into_iter().flatten());
     }
@@ -178,6 +176,13 @@ fn require_finite(x: &[f32], n_features: usize) -> Result<(), String> {
     }
 }
 
+/// sklearn clips the normal scores at ppf(BOUNDS_THRESHOLD - spacing(1)) and its mirror.
+fn clip_bounds() -> (f64, f64) {
+    let normal = Normal::standard();
+    let p = BOUNDS_THRESHOLD - f64::EPSILON;
+    (normal.inverse_cdf(p), normal.inverse_cdf(1.0 - p))
+}
+
 /// `out[cols x rows] = a[rows x cols]^T`
 fn transpose(a: &[f32], rows: usize, cols: usize, out: &mut [f32]) {
     for (r, row) in a.chunks_exact(cols).take(rows).enumerate() {
@@ -193,10 +198,10 @@ fn references(n_quantiles: usize) -> Vec<f64> {
         .collect()
 }
 
-/// numpy "linear" percentiles of sorted values (as `order_key`s), made monotone as in sklearn.
-fn percentiles_from_sorted(sorted: &[u32], references: &[f64]) -> Vec<f64> {
+/// numpy "linear" percentiles of sorted values, made monotone as in sklearn.
+fn percentiles_from_sorted(sorted: &[f32], references: &[f64]) -> Vec<f64> {
     let last = sorted.len() - 1;
-    let value = |i: usize| f64::from(from_order_key(sorted[i]));
+    let value = |i: usize| f64::from(sorted[i]);
     let mut out: Vec<f64> = references
         .iter()
         .map(|&r| {
@@ -258,7 +263,9 @@ impl FeatureMap {
         } else {
             0.5 * (self.forward_rank(x) + self.backward_rank(x)) / n as f64
         };
-        norm_ppf(p).clamp(self.clip.0, self.clip.1)
+        Normal::standard()
+            .inverse_cdf(p)
+            .clamp(self.clip.0, self.clip.1)
     }
 
     /// np.interp(x, quantiles, 0..n): rank through the rightmost knot at or below x.
@@ -285,7 +292,7 @@ impl FeatureMap {
         j as f64 - segment_fraction(self.quantiles[j - 1], self.quantiles[j], x).mul_add(-1.0, 1.0)
     }
 
-    /// Index of the last knot at or below each value (0 below all knots or for NaN). All binary
+    /// Index of the last knot at or below each value (0 below all knots). All binary
     /// searches have the same fixed length. Their steps compile to conditional moves, because the
     /// values come in random order.
     fn segments<const N: usize>(&self, x: &[f64; N]) -> [usize; N] {
@@ -346,9 +353,6 @@ impl FeatureMap {
         if self.interpolates(x, j) {
             return (self.knot_scores[j] + (x - self.quantiles[j]) * self.slopes[j]) as f32;
         }
-        if x.is_nan() {
-            return f32::NAN;
-        }
         self.exact(x) as f32
     }
 
@@ -377,13 +381,5 @@ pub(crate) mod test_access {
     pub fn exact_scores(x: &[f32], quantiles: &[f64]) -> Vec<f32> {
         let map = super::FeatureMap::new(quantiles.to_vec(), super::clip_bounds());
         x.iter().map(|&v| map.exact(v as f64) as f32).collect()
-    }
-
-    pub fn radix_sort(x: &[f32]) -> Vec<f32> {
-        let keys = x.iter().map(|&v| super::order_key(v)).collect();
-        super::radix_sort(keys)
-            .into_iter()
-            .map(super::from_order_key)
-            .collect()
     }
 }

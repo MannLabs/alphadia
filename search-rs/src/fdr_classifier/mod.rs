@@ -8,6 +8,9 @@
 mod network;
 pub(crate) mod quantile;
 #[cfg(test)]
+#[rustfmt::skip]
+mod sklearn_fixture;
+#[cfg(test)]
 mod tests;
 
 use crate::utils::require_c_contiguous;
@@ -18,6 +21,10 @@ use numpy::{
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 
+/// The default of alphaDIA's torch classifier (`_N_QUANTILES` in `alphadia/fdr/classifiers.py`),
+/// so that both classifiers get the same transform. 1001 knots give 1000 equal steps, so the
+/// knots are at every 0.1th percentile: the median and 0.1 %, 1 %, ... are knots. sklearn's
+/// default of 1000 gives steps of 1/999 instead.
 const DEFAULT_N_QUANTILES: usize = 1001;
 const DEFAULT_EPOCHS: usize = 10;
 const DEFAULT_BATCH_SIZE: usize = 4096;
