@@ -236,7 +236,6 @@ fn config() -> TrainConfig {
         seed: 7,
         cosine_schedule: false,
         average_last_epoch: false,
-        input_batch_norm: false,
     }
 }
 
@@ -253,30 +252,27 @@ fn for_each_backend(mut check: impl FnMut(&str)) {
 #[test]
 #[serial_test::serial]
 fn test_training_gives_the_same_parameters_with_any_thread_count() {
-    // Given a batch of several row units, with and without the input batch norm
+    // Given a batch of several row units
     let mut rng = StdRng::seed_from_u64(5);
     let (n_rows, n_features) = (2048, 12);
     let (x, y) = separable(&mut rng, n_rows, n_features);
-    for input_batch_norm in [false, true] {
-        let config = TrainConfig {
-            batch_size: 1000,
-            input_batch_norm,
-            ..config()
-        };
+    let config = TrainConfig {
+        batch_size: 1000,
+        ..config()
+    };
 
-        // When training on one thread and on five threads
-        let train_on = |threads: usize| {
-            let pool = rayon::ThreadPoolBuilder::new()
-                .num_threads(threads)
-                .build()
-                .unwrap();
-            pool.install(|| network::train(&x, n_rows, n_features, &y, &config, None))
-                .unwrap()
-        };
+    // When training on one thread and on five threads
+    let train_on = |threads: usize| {
+        let pool = rayon::ThreadPoolBuilder::new()
+            .num_threads(threads)
+            .build()
+            .unwrap();
+        pool.install(|| network::train(&x, n_rows, n_features, &y, &config, None))
+            .unwrap()
+    };
 
-        // Then the parameters are bit-identical
-        assert_eq!(train_on(1), train_on(5), "batch norm {input_batch_norm}");
-    }
+    // Then the parameters are bit-identical
+    assert_eq!(train_on(1), train_on(5));
 }
 
 #[test]
@@ -290,7 +286,7 @@ fn test_network_learns_a_separable_problem_on_every_backend() {
     for_each_backend(|backend| {
         // When training and predicting
         let params = network::train(&x, n_rows, n_features, &y, &config(), None).unwrap();
-        let logits = network::predict(&x, n_rows, n_features, &[32, 16], &params, false).unwrap();
+        let logits = network::predict(&x, n_rows, n_features, &[32, 16], &params).unwrap();
 
         // Then nearly every row is classified correctly
         let accuracy = accuracy(&logits, &y);
@@ -391,7 +387,7 @@ fn test_cosine_schedule_and_averaging_change_the_fit_and_still_learn() {
             ..config()
         };
         let params = network::train(&x, n_rows, n_features, &y, &smoothed_config, None).unwrap();
-        let logits = network::predict(&x, n_rows, n_features, &[32, 16], &params, false).unwrap();
+        let logits = network::predict(&x, n_rows, n_features, &[32, 16], &params).unwrap();
 
         // Then the parameters differ from the plain fit and the classes still separate
         assert_ne!(params, plain);
@@ -431,58 +427,6 @@ fn test_average_over_the_last_epoch_of_one_minibatch_is_the_last_parameters() {
     // Then the mean over the last epoch is its single step, because the average does not include
     // the first epoch
     assert_eq!(plain, averaged);
-}
-
-fn batch_norm_config() -> TrainConfig {
-    TrainConfig {
-        input_batch_norm: true,
-        ..config()
-    }
-}
-
-#[test]
-fn test_input_batch_norm_running_statistics_follow_the_data() {
-    // Given features with mean -5 and variance 3 (uniform(-1, 1) has variance 1/3)
-    let mut rng = StdRng::seed_from_u64(11);
-    let (n_rows, n_features) = (4096, 3);
-    let x: Vec<f32> = (0..n_rows * n_features)
-        .map(|_| rng.random_range(-1.0f32..1.0) * 3.0 - 5.0)
-        .collect();
-    let y: Vec<f32> = (0..n_rows).map(|r| (r % 2) as f32).collect();
-
-    // When training
-    let params = network::train(&x, n_rows, n_features, &y, &batch_norm_config(), None).unwrap();
-
-    // Then the last 4 * n_features parameters are scale, shift, running mean and running variance,
-    // and the running statistics are close to the data's
-    let size_without = network::Layout::new(n_features, &[32, 16], false)
-        .unwrap()
-        .size;
-    assert_eq!(params.len(), size_without + 4 * n_features);
-    let running_mean = &params[size_without + 2 * n_features..size_without + 3 * n_features];
-    let running_var = &params[size_without + 3 * n_features..];
-    for p in 0..n_features {
-        assert!(
-            (running_mean[p] + 5.0).abs() < 0.3,
-            "mean {}",
-            running_mean[p]
-        );
-        assert!((running_var[p] - 3.0).abs() < 0.5, "var {}", running_var[p]);
-    }
-}
-
-#[test]
-fn test_predict_rejects_parameters_without_the_batch_norm_block() {
-    // Given parameters of a network without the input batch norm
-    let x = vec![0.0; 2 * 12];
-    let size = network::Layout::new(12, &[32, 16], false).unwrap().size;
-    let params = vec![0.0; size];
-
-    // When predicting with the batch norm
-    let result = network::predict(&x, 2, 12, &[32, 16], &params, true);
-
-    // Then the parameter count does not match
-    assert!(result.is_err());
 }
 
 #[test]
@@ -549,55 +493,4 @@ fn test_mid_rank_bounds_maps_ties_at_the_highest_quantile_to_their_middle() {
         "{}",
         mid[0]
     );
-}
-
-#[test]
-fn test_input_batch_norm_learns_badly_scaled_features_and_folds_into_the_first_layer() {
-    // Given separable features that are far from zero relative to their spread, as tied quantile
-    // scores can be
-    let mut rng = StdRng::seed_from_u64(13);
-    let (n_rows, n_features) = (2000, 12);
-    let (mut x, y) = separable(&mut rng, n_rows, n_features);
-    for (i, v) in x.iter_mut().enumerate() {
-        if i % n_features < 6 {
-            *v = *v * 0.1 + 100.0;
-        }
-    }
-
-    // When training with the input batch norm, predicting with its running statistics folded
-    // into the first layer, and predicting without it on input normalized by hand. Small batches
-    // give enough steps for the running statistics to reach those of the data.
-    let bn_config = TrainConfig {
-        batch_size: 64,
-        ..batch_norm_config()
-    };
-    let params = network::train(&x, n_rows, n_features, &y, &bn_config, None).unwrap();
-    let logits = network::predict(&x, n_rows, n_features, &[32, 16], &params, true).unwrap();
-    let plain = network::Layout::new(n_features, &[32, 16], false)
-        .unwrap()
-        .size;
-    let bn = |i: usize| &params[plain + i * n_features..plain + (i + 1) * n_features];
-    let normalized: Vec<f32> = x
-        .iter()
-        .enumerate()
-        .map(|(i, &v)| {
-            let p = i % n_features;
-            bn(0)[p] * (v - bn(2)[p]) / (bn(3)[p] + 1e-5).sqrt() + bn(1)[p]
-        })
-        .collect();
-    let expected = network::predict(
-        &normalized,
-        n_rows,
-        n_features,
-        &[32, 16],
-        &params[..plain],
-        false,
-    )
-    .unwrap();
-
-    // Then the classes separate, and both predictions agree
-    assert!(accuracy(&logits, &y) > 0.95, "{}", accuracy(&logits, &y));
-    for (a, e) in logits.iter().zip(&expected) {
-        assert!((a - e).abs() < 1e-3 * (1.0 + e.abs()), "{a} vs {e}");
-    }
 }

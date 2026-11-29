@@ -119,7 +119,6 @@ pub fn fdr_quantile_transform<'py>(
     params = None,
     cosine_schedule = false,
     average_last_epoch = false,
-    input_batch_norm = false,
 ))]
 #[allow(clippy::too_many_arguments)]
 pub fn fdr_mlp_fit<'py>(
@@ -135,7 +134,6 @@ pub fn fdr_mlp_fit<'py>(
     params: Option<PyReadonlyArray1<'py, f32>>,
     cosine_schedule: bool,
     average_last_epoch: bool,
-    input_batch_norm: bool,
 ) -> PyResult<Bound<'py, PyArray1<f32>>> {
     let (values, n_rows, n_features) = matrix(&x, "x")?;
     let labels = y.as_slice()?;
@@ -151,7 +149,6 @@ pub fn fdr_mlp_fit<'py>(
         seed,
         cosine_schedule,
         average_last_epoch,
-        input_batch_norm,
     };
     let trained = py
         .detach(|| network::train(values, n_rows, n_features, labels, &config, init))
@@ -161,27 +158,17 @@ pub fn fdr_mlp_fit<'py>(
 
 /// The output logits (float32) of the network with `params` for every row of `x`.
 #[pyfunction]
-#[pyo3(signature = (x, hidden_layers, params, input_batch_norm = false))]
+#[pyo3(signature = (x, hidden_layers, params))]
 pub fn fdr_mlp_predict<'py>(
     py: Python<'py>,
     x: PyReadonlyArray2<'py, f32>,
     hidden_layers: Vec<usize>,
     params: PyReadonlyArray1<'py, f32>,
-    input_batch_norm: bool,
 ) -> PyResult<Bound<'py, PyArray1<f32>>> {
     let (values, n_rows, n_features) = matrix(&x, "x")?;
     let params = params.as_slice()?;
     let logits = py
-        .detach(|| {
-            network::predict(
-                values,
-                n_rows,
-                n_features,
-                &hidden_layers,
-                params,
-                input_batch_norm,
-            )
-        })
+        .detach(|| network::predict(values, n_rows, n_features, &hidden_layers, params))
         .map_err(PyValueError::new_err)?;
     Ok(logits.into_pyarray(py))
 }

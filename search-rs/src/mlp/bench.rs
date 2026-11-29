@@ -143,7 +143,7 @@ fn network(kn: &dyn SimdBackend) {
     let per_row = 4 * products.iter().sum::<usize>() + 2 * products[1..].iter().sum::<usize>();
     let flops = (per_row * TRAIN_ROWS) as f64;
     let s = time(flops, || {
-        net.train_chunk(kn, black_box(&x), &y, 1e-3, &mut ws, &mut grad, None)
+        net.train_chunk(kn, black_box(&x), &y, 1e-3, &mut ws, &mut grad)
     });
     println!(
         "{:<28} {:>8.1} GFLOP/s  {:>8.1} ns/row",
