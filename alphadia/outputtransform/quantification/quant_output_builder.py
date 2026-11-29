@@ -11,6 +11,9 @@ from alphadia.constants.keys import (
 from alphadia.outputtransform.quantification.fragment_accumulator import (
     FragmentQuantLoader,
 )
+from alphadia.outputtransform.quantification.intensity_drift_correction import (
+    correct_precursor_intensity_drift,
+)
 from alphadia.outputtransform.quantification.quant_builder import (
     DEFAULT_FEATURE_COLUMNS,
     INTENSITY_LIBRARY_COLUMN,
@@ -173,6 +176,9 @@ class QuantOutputBuilder:
 
         return lfq_results, merge_quant_levels_to_psm(self.psm_df, level_dfs)
 
+    def _is_drift_corrected(self) -> bool:
+        return self.config["search_output"]["intensity_drift_correction"]
+
     def _requested_quant_level_configs(self) -> list[LFQOutputConfig]:
         """Quantification levels switched on in the config."""
         return [
@@ -252,9 +258,10 @@ class QuantOutputBuilder:
         quantlevel_configs: list[LFQOutputConfig],
         feature_dfs_dict: dict[str, pd.DataFrame],
     ) -> dict[str, pd.DataFrame]:
-        """Estimate the precursor intensities with the variance-model fit and roll them up with directLFQ.
+        """Estimate the precursor intensities with the variance-model fit, remove their intensity drift if enabled and roll them up with directLFQ.
 
-        All levels are rolled up from the same precursor
+        The drift is corrected on the precursor table, along the retention time and the neutral
+        precursor mass, not on the fragments. All levels are rolled up from the same precursor
         table so that they share the precursor intensities; directLFQ's sample normalization does
         not depend on the grouping, so every level also gets the same shifts.
 
@@ -281,6 +288,10 @@ class QuantOutputBuilder:
                 "fragment_censoring_correction"
             ],
         )
+        if self._is_drift_corrected():
+            precursor_df = correct_precursor_intensity_drift(
+                precursor_df, self._psm_no_decoys_df
+            )
 
         level_dfs = {}
         for quantlevel_config in quantlevel_configs:

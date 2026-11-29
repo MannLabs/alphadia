@@ -595,6 +595,13 @@
                     "default": true,
                     "description": "Apply directLFQ normalization. Only applies when 'varmodel_directlfq' or 'directlfq' is selected as the LFQ method.",
                     "type": "boolean"
+                },
+                {
+                    "id": "intensity_drift_correction",
+                    "name": "Intensity drift correction",
+                    "default": true,
+                    "description": "Correct intensity drifts along the gradient that differ between runs (e.g. a spray that weakens late in one run), so that they do not show up as fold changes. The drift is corrected on the precursor intensities along the retention time and the peptide mass. Only applies when 'varmodel_directlfq' is selected as the LFQ method. The overall intensity of a run stays unchanged; that is the job of the LFQ normalization. Runs that share too few peptides with the others are skipped, with a warning.",
+                    "type": "boolean"
                 }
             ]
         },
