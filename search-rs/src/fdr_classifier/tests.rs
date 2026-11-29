@@ -3,6 +3,7 @@ use super::quantile::{self, test_access};
 use super::sklearn_fixture as sklearn;
 use rand::rngs::StdRng;
 use rand::{Rng, SeedableRng};
+use statrs::distribution::{ContinuousCDF, Normal};
 
 fn heavy_tailed(rng: &mut StdRng, n_rows: usize, n_features: usize) -> Vec<f32> {
     (0..n_rows * n_features)
@@ -166,7 +167,8 @@ fn test_quantile_transform_matches_sklearn() {
 
     // When fitting and transforming the same rows, and rows outside the fitted range
     let q = quantile::fit(fit_rows, sklearn::N_ROWS, n_features, n_quantiles, None, 0).unwrap();
-    let fast = quantile::transform(&sklearn::X, n_rows, n_features, &q, n_quantiles).unwrap();
+    let fast =
+        quantile::transform(&sklearn::X, n_rows, n_features, &q, n_quantiles, false).unwrap();
 
     // Then the quantiles are sklearn's, the exact scores are sklearn's up to float32 rounding,
     // and the interpolated scores are within the interpolation error of the 101 knots
@@ -499,7 +501,11 @@ fn test_mid_rank_bounds_maps_ties_at_the_lowest_quantile_to_their_middle() {
     // Then sklearn's rule clamps the zeros to the clip value, and the mid rank puts them at the
     // middle of their group (quantile 0.45, normal score about -0.13)
     assert!(clamped[0] < -5.0, "{}", clamped[0]);
-    assert!((mid[0] - norm_ppf(0.45) as f32).abs() < 0.02, "{}", mid[0]);
+    assert!(
+        (mid[0] - Normal::standard().inverse_cdf(0.45) as f32).abs() < 0.02,
+        "{}",
+        mid[0]
+    );
     // and values above the tie group are unchanged
     for r in 905..995 {
         assert!(
@@ -538,7 +544,11 @@ fn test_mid_rank_bounds_maps_ties_at_the_highest_quantile_to_their_middle() {
 
     // Then the maximum maps to the middle of its group as np.interp ranks it. The group starts
     // between knots 80 and 81, and the mean of the ranks 0.81 and 1.0 is 0.905.
-    assert!((mid[0] - norm_ppf(0.905) as f32).abs() < 1e-4, "{}", mid[0]);
+    assert!(
+        (mid[0] - Normal::standard().inverse_cdf(0.905) as f32).abs() < 1e-4,
+        "{}",
+        mid[0]
+    );
 }
 
 #[test]
