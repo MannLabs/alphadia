@@ -9,8 +9,6 @@
 #[cfg(target_arch = "aarch64")]
 use super::scalar;
 #[cfg(target_arch = "aarch64")]
-use super::Activation;
-#[cfg(target_arch = "aarch64")]
 use std::arch::aarch64::*;
 
 /// Rows of a GEMM tile.
@@ -23,8 +21,6 @@ const NR: usize = 16;
 #[cfg(target_arch = "aarch64")]
 const GRAD_ROW_BLOCK: usize = 128;
 
-#[cfg(target_arch = "aarch64")]
-const EPILOGUE_LINEAR: u8 = 0;
 #[cfg(target_arch = "aarch64")]
 const EPILOGUE_RELU: u8 = 1;
 #[cfg(target_arch = "aarch64")]
@@ -126,35 +122,23 @@ pub(crate) fn dense_forward_neon(
     wt: &[f32],
     n: usize,
     bias: &[f32],
-    activation: Activation,
     out: &mut [f32],
 ) {
     crate::mlp::shapes::dense_forward(x, rows, k, wt, n, bias, out);
-    if k % 4 != 0 || n % NR != 0 {
-        return scalar::dense_forward_scalar(x, rows, k, wt, n, bias, activation, out);
+    if !k.is_multiple_of(4) || !n.is_multiple_of(NR) {
+        return scalar::dense_forward_scalar(x, rows, k, wt, n, bias, out);
     }
     let full = rows - rows % MR;
     unsafe {
-        match activation {
-            Activation::Relu => gemm_tiles::<EPILOGUE_RELU>(
-                x.as_ptr(),
-                full,
-                k,
-                wt.as_ptr(),
-                n,
-                bias.as_ptr(),
-                out.as_mut_ptr(),
-            ),
-            Activation::Linear => gemm_tiles::<EPILOGUE_LINEAR>(
-                x.as_ptr(),
-                full,
-                k,
-                wt.as_ptr(),
-                n,
-                bias.as_ptr(),
-                out.as_mut_ptr(),
-            ),
-        }
+        gemm_tiles::<EPILOGUE_RELU>(
+            x.as_ptr(),
+            full,
+            k,
+            wt.as_ptr(),
+            n,
+            bias.as_ptr(),
+            out.as_mut_ptr(),
+        )
     }
     if full < rows {
         scalar::dense_forward_scalar(
@@ -164,7 +148,6 @@ pub(crate) fn dense_forward_neon(
             wt,
             n,
             bias,
-            activation,
             &mut out[full * n..],
         );
     }
@@ -183,7 +166,7 @@ pub(crate) fn dense_backward_input_neon(
 ) {
     crate::mlp::shapes::dense_backward_input(dz, rows, n, w, k, a_prev, d_prev);
     // The reduction runs over the n outputs. The result columns are the k inputs.
-    if n % 4 != 0 || k % NR != 0 {
+    if !n.is_multiple_of(4) || !k.is_multiple_of(NR) {
         return scalar::dense_backward_input_scalar(dz, rows, n, w, k, a_prev, d_prev);
     }
     let full = rows - rows % MR;
@@ -223,7 +206,7 @@ pub(crate) fn dense_weight_grad_neon(
     grad_b: &mut [f32],
 ) {
     crate::mlp::shapes::dense_weight_grad(a_prev, rows, k, dz, n, grad_wt, grad_b);
-    if k % 4 != 0 || n % NR != 0 {
+    if !k.is_multiple_of(4) || !n.is_multiple_of(NR) {
         return scalar::dense_weight_grad_scalar(a_prev, rows, k, dz, n, grad_wt, grad_b);
     }
     unsafe {
@@ -300,7 +283,7 @@ pub(crate) fn output_layer_train_neon(
     grad_b: &mut f32,
 ) {
     crate::mlp::shapes::output_layer(a, rows, k, w, y, Some(dz_prev), Some(grad_w));
-    if k % 4 != 0 {
+    if !k.is_multiple_of(4) {
         return scalar::output_layer_train_scalar(
             a, rows, k, w, b, y, loss_scale, dz_prev, grad_w, grad_b,
         );
@@ -343,7 +326,7 @@ pub(crate) fn output_layer_logits_neon(
     logits: &mut [f32],
 ) {
     crate::mlp::shapes::output_layer(a, rows, k, w, logits, None, None);
-    if k % 4 != 0 {
+    if !k.is_multiple_of(4) {
         return scalar::output_layer_logits_scalar(a, rows, k, w, b, logits);
     }
     for (r, logit) in logits[..rows].iter_mut().enumerate() {

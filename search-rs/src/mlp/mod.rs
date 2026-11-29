@@ -25,15 +25,6 @@ pub(crate) mod avx512;
 pub(crate) use aligned::AlignedBuf;
 pub(crate) use network::{Network, TrainWorkspace, TRAIN_ROW_BLOCK};
 
-/// What a forward kernel applies to `x @ wt` before storing it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Activation {
-    /// `bias + x @ wt`
-    Linear,
-    /// `max(bias + x @ wt, 0)`
-    Relu,
-}
-
 /// The minimum slice lengths of the layer kernels. The SIMD kernels index through raw pointers,
 /// so each public SIMD kernel checks its arguments with these functions first.
 pub(crate) mod shapes {

@@ -3,6 +3,7 @@ use super::quantile::{self, test_access};
 use super::sklearn_fixture as sklearn;
 use rand::rngs::StdRng;
 use rand::{Rng, SeedableRng};
+use statrs::distribution::{ContinuousCDF, Normal};
 
 fn heavy_tailed(rng: &mut StdRng, n_rows: usize, n_features: usize) -> Vec<f32> {
     (0..n_rows * n_features)
@@ -40,7 +41,7 @@ fn test_quantile_transform_matches_exact_scores() {
 
     // When transforming with the lookup and with sklearn's exact formula
     let q = quantile::fit(&x, n_rows, n_features, n_quantiles, None, 0).unwrap();
-    let fast = quantile::transform(&x, n_rows, n_features, &q, n_quantiles).unwrap();
+    let fast = quantile::transform(&x, n_rows, n_features, &q, n_quantiles, false).unwrap();
 
     // Then the scores agree closely, and the extremes hit sklearn's clip values
     for f in 0..n_features {
@@ -75,20 +76,22 @@ fn test_quantile_transform_is_identical_on_every_simd_backend() {
     x[..n_features].copy_from_slice(&[q[0] as f32 - 1.0, 1e9, -1e9]);
     x[n_features..2 * n_features].copy_from_slice(&[q[0] as f32, q[150] as f32, q[252] as f32]);
 
-    // When transforming with every SIMD backend
-    let transform = |backend: &str| {
-        crate::simd::set_backend(backend).ok()?;
-        quantile::transform(&x, n_rows, n_features, &q, n_quantiles).ok()
-    };
-    let reference = transform("scalar").unwrap();
-    for backend in ["avx2", "avx512", "neon"] {
-        // Then the scores are bit for bit those of the scalar code
-        if let Some(scores) = transform(backend) {
-            let same = scores
-                .iter()
-                .zip(&reference)
-                .all(|(a, b)| a.to_bits() == b.to_bits());
-            assert!(same, "{backend}");
+    for mid_rank_bounds in [false, true] {
+        // When transforming with every SIMD backend
+        let transform = |backend: &str| {
+            crate::simd::set_backend(backend).ok()?;
+            quantile::transform(&x, n_rows, n_features, &q, n_quantiles, mid_rank_bounds).ok()
+        };
+        let reference = transform("scalar").unwrap();
+        for backend in ["avx2", "avx512", "neon"] {
+            // Then the scores are bit for bit those of the scalar code
+            if let Some(scores) = transform(backend) {
+                let same = scores
+                    .iter()
+                    .zip(&reference)
+                    .all(|(a, b)| a.to_bits() == b.to_bits());
+                assert!(same, "{backend}, mid_rank_bounds {mid_rank_bounds}");
+            }
         }
     }
     crate::simd::clear_backend();
@@ -102,10 +105,10 @@ fn test_quantile_transform_rejects_non_finite_values_and_shape_mismatch() {
 
     // When transforming a NaN, an infinite value and a matrix of the wrong width
     let cases = [
-        quantile::transform(&[f32::NAN], 1, 1, &q, 11),
-        quantile::transform(&[f32::INFINITY], 1, 1, &q, 11),
-        quantile::transform(&[f32::NEG_INFINITY], 1, 1, &q, 11),
-        quantile::transform(&[0.0, 0.0], 1, 2, &q, 11),
+        quantile::transform(&[f32::NAN], 1, 1, &q, 11, false),
+        quantile::transform(&[f32::INFINITY], 1, 1, &q, 11, false),
+        quantile::transform(&[f32::NEG_INFINITY], 1, 1, &q, 11, true),
+        quantile::transform(&[0.0, 0.0], 1, 2, &q, 11, false),
     ];
 
     // Then every transform fails
@@ -164,7 +167,8 @@ fn test_quantile_transform_matches_sklearn() {
 
     // When fitting and transforming the same rows, and rows outside the fitted range
     let q = quantile::fit(fit_rows, sklearn::N_ROWS, n_features, n_quantiles, None, 0).unwrap();
-    let fast = quantile::transform(&sklearn::X, n_rows, n_features, &q, n_quantiles).unwrap();
+    let fast =
+        quantile::transform(&sklearn::X, n_rows, n_features, &q, n_quantiles, false).unwrap();
 
     // Then the quantiles are sklearn's, the exact scores are sklearn's up to float32 rounding,
     // and the interpolated scores are within the interpolation error of the 101 knots
@@ -230,6 +234,8 @@ fn config() -> TrainConfig {
         learning_rate: 0.005,
         weight_decay: 1e-5,
         seed: 7,
+        cosine_schedule: false,
+        average_last_epoch: false,
     }
 }
 
@@ -363,4 +369,128 @@ fn test_training_with_fewer_rows_than_a_batch() {
 
     // Then it trains on one batch of all rows
     assert!(params.is_ok(), "{params:?}");
+}
+
+#[test]
+fn test_cosine_schedule_and_averaging_change_the_fit_and_still_learn() {
+    // Given a separable problem and the default (constant, last parameters) fit
+    let mut rng = StdRng::seed_from_u64(8);
+    let (n_rows, n_features) = (4096, 12);
+    let (x, y) = separable(&mut rng, n_rows, n_features);
+    let plain = network::train(&x, n_rows, n_features, &y, &config(), None).unwrap();
+
+    for (cosine_schedule, average_last_epoch) in [(true, false), (false, true), (true, true)] {
+        // When training with the cosine schedule and/or the last-epoch average
+        let smoothed_config = TrainConfig {
+            cosine_schedule,
+            average_last_epoch,
+            ..config()
+        };
+        let params = network::train(&x, n_rows, n_features, &y, &smoothed_config, None).unwrap();
+        let logits = network::predict(&x, n_rows, n_features, &[32, 16], &params).unwrap();
+
+        // Then the parameters differ from the plain fit and the classes still separate
+        assert_ne!(params, plain);
+        assert!(accuracy(&logits, &y) > 0.95, "{}", accuracy(&logits, &y));
+    }
+}
+
+#[test]
+// Serial: the test compares two trainings bit for bit, so no other test may change the SIMD
+// backend between them.
+#[serial_test::serial]
+fn test_average_over_the_last_epoch_of_one_minibatch_is_the_last_parameters() {
+    // Given two epochs of one minibatch each
+    let mut rng = StdRng::seed_from_u64(9);
+    let (x, y) = separable(&mut rng, 128, 12);
+    let one_step_per_epoch = TrainConfig {
+        epochs: 2,
+        batch_size: 128,
+        ..config()
+    };
+
+    // When averaging the last epoch
+    let plain = network::train(&x, 128, 12, &y, &one_step_per_epoch, None).unwrap();
+    let averaged = network::train(
+        &x,
+        128,
+        12,
+        &y,
+        &TrainConfig {
+            average_last_epoch: true,
+            ..one_step_per_epoch
+        },
+        None,
+    )
+    .unwrap();
+
+    // Then the mean over the last epoch is its single step, because the average does not include
+    // the first epoch
+    assert_eq!(plain, averaged);
+}
+
+#[test]
+fn test_mid_rank_bounds_maps_ties_at_the_lowest_quantile_to_their_middle() {
+    // Given a feature that is 0 in 90 % of rows, then rising values
+    let n_rows = 1000;
+    let x: Vec<f32> = (0..n_rows)
+        .map(|r| if r < 900 { 0.0 } else { (r - 899) as f32 })
+        .collect();
+    let q = quantile::fit(&x, n_rows, 1, 101, None, 0).unwrap();
+
+    // When transforming with and without mid-ranked bounds
+    let clamped = quantile::transform(&x, n_rows, 1, &q, 101, false).unwrap();
+    let mid = quantile::transform(&x, n_rows, 1, &q, 101, true).unwrap();
+
+    // Then sklearn's rule clamps the zeros to the clip value, and the mid rank puts them at the
+    // middle of their group (quantile 0.45, normal score about -0.13)
+    assert!(clamped[0] < -5.0, "{}", clamped[0]);
+    assert!(
+        (mid[0] - Normal::standard().inverse_cdf(0.45) as f32).abs() < 0.02,
+        "{}",
+        mid[0]
+    );
+    // and values above the tie group are unchanged
+    for r in 905..995 {
+        assert!(
+            (clamped[r] - mid[r]).abs() < 1e-6,
+            "row {r}: {} vs {}",
+            clamped[r],
+            mid[r]
+        );
+    }
+}
+
+#[test]
+fn test_mid_rank_bounds_clips_values_beyond_the_fitted_range() {
+    // Given quantiles of distinct values 1..=100
+    let x: Vec<f32> = (1..=100).map(|v| v as f32).collect();
+    let q = quantile::fit(&x, 100, 1, 101, None, 0).unwrap();
+
+    // When transforming values below and above the training range
+    let out = quantile::transform(&[-50.0, 500.0], 2, 1, &q, 101, true).unwrap();
+
+    // Then they map to the clip values
+    assert!(out[0] < -5.0 && out[1] > 5.0, "{out:?}");
+}
+
+#[test]
+fn test_mid_rank_bounds_maps_ties_at_the_highest_quantile_to_their_middle() {
+    // Given a feature at its maximum 6 in the top 20 % of rows
+    let n_rows = 1000;
+    let x: Vec<f32> = (0..n_rows)
+        .map(|r| if r >= 800 { 6.0 } else { r as f32 / 200.0 })
+        .collect();
+    let q = quantile::fit(&x, n_rows, 1, 101, None, 0).unwrap();
+
+    // When transforming with mid-ranked bounds
+    let mid = quantile::transform(&[6.0], 1, 1, &q, 101, true).unwrap();
+
+    // Then the maximum maps to the middle of its group as np.interp ranks it. The group starts
+    // between knots 80 and 81, and the mean of the ranks 0.81 and 1.0 is 0.905.
+    assert!(
+        (mid[0] - Normal::standard().inverse_cdf(0.905) as f32).abs() < 1e-4,
+        "{}",
+        mid[0]
+    );
 }

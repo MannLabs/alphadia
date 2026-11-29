@@ -15,8 +15,6 @@
 //! contiguous panel, it vectorises the tile reliably. Packing also makes the transposed A of the
 //! weight gradient (`a_prev^T`) just another way to fill the panel.
 
-use super::Activation;
-
 /// Rows of a full tile.
 const MR: usize = 4;
 /// Columns of a full tile. With 16 vector registers, the tile has 8 lanes (two 128-bit vectors).
@@ -96,11 +94,10 @@ trait Epilogue {
     fn finish<const N: usize>(&self, i: usize, j0: usize, acc: [f32; N]) -> [f32; N];
 }
 
-/// `C = bias + A @ B`, then ReLU if `RELU`. `RELU` is a const generic because with a runtime
-/// flag, LLVM unswitches the tile loops and does not vectorise them.
-struct Bias<'a, const RELU: bool>(&'a [f32]);
+/// `C = max(bias + A @ B, 0)`.
+struct BiasRelu<'a>(&'a [f32]);
 
-impl<const RELU: bool> Epilogue for Bias<'_, RELU> {
+impl Epilogue for BiasRelu<'_> {
     #[inline(always)]
     fn init<const N: usize>(&self, _: usize, _: usize, _: &[f32; N]) -> [f32; N] {
         [0.0; N]
@@ -110,14 +107,7 @@ impl<const RELU: bool> Epilogue for Bias<'_, RELU> {
         let bias: [f32; N] = part(self.0, j0);
         // With the bias added after the reduction, and not as its start value, the SLP
         // vectoriser vectorises the tile reliably.
-        std::array::from_fn(|j| {
-            let v = acc[j] + bias[j];
-            if RELU {
-                v.max(0.0)
-            } else {
-                v
-            }
-        })
+        std::array::from_fn(|j| (acc[j] + bias[j]).max(0.0))
     }
 }
 
@@ -261,7 +251,7 @@ impl<L: Lhs> Gemm<'_, L> {
     }
 }
 
-/// `out[rows x n] = activation(bias + x[rows x k] @ wt[k x n])`.
+/// `out[rows x n] = max(bias + x[rows x k] @ wt[k x n], 0)`.
 #[allow(clippy::too_many_arguments)]
 pub fn dense_forward_scalar(
     x: &[f32],
@@ -270,7 +260,6 @@ pub fn dense_forward_scalar(
     wt: &[f32],
     n: usize,
     bias: &[f32],
-    activation: Activation,
     out: &mut [f32],
 ) {
     let gemm = Gemm {
@@ -282,10 +271,7 @@ pub fn dense_forward_scalar(
         c: &mut out[..rows * n],
     };
     let bias = &bias[..n];
-    match activation {
-        Activation::Relu => gemm.run(Bias::<true>(bias)),
-        Activation::Linear => gemm.run(Bias::<false>(bias)),
-    }
+    gemm.run(BiasRelu(bias))
 }
 
 /// `d_prev[rows x k] = (dz[rows x n] @ w[n x k]) * (a_prev > 0)`.

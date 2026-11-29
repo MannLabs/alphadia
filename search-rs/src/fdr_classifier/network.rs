@@ -31,6 +31,13 @@ pub struct TrainConfig {
     pub learning_rate: f32,
     pub weight_decay: f32,
     pub seed: u64,
+    /// Decay the learning rate along a half cosine from `learning_rate` to zero over all
+    /// minibatches of the fit (as torch `CosineAnnealingLR(T_max = steps, eta_min = 0)`, stepped
+    /// once per minibatch).
+    pub cosine_schedule: bool,
+    /// Return the mean of the parameters over the minibatches of the last epoch, not the last
+    /// parameters.
+    pub average_last_epoch: bool,
 }
 
 /// The flat parameter vector of the network ([`Network`]).
@@ -90,23 +97,17 @@ impl Adam {
         }
     }
 
-    /// One step with `learning_rate` on parameter groups that lie one after the other in the
-    /// moment buffers, each with its gradient.
-    fn step(&mut self, learning_rate: f32, groups: &mut [(&mut [f32], &[f32])]) {
+    /// One step with `learning_rate` on `params` with their gradient `grad`.
+    fn step(&mut self, learning_rate: f32, params: &mut [f32], grad: &[f32]) {
         self.steps += 1;
         let step_size = learning_rate / (1.0 - ADAM_BETA_1.powi(self.steps));
         let inv_bias_c2_sqrt = 1.0 / (1.0 - ADAM_BETA_2.powi(self.steps)).sqrt();
-        let mut offset = 0;
-        for (params, grad) in groups.iter_mut() {
-            let moments = offset..offset + params.len();
-            let (m, v) = (&mut self.m[moments.clone()], &mut self.v[moments]);
-            for (((p, m), v), &g) in params.iter_mut().zip(m).zip(v).zip(*grad) {
-                let g = g + self.weight_decay * *p;
-                *m = ADAM_BETA_1 * *m + (1.0 - ADAM_BETA_1) * g;
-                *v = ADAM_BETA_2 * *v + (1.0 - ADAM_BETA_2) * g * g;
-                *p -= step_size * *m / (v.sqrt() * inv_bias_c2_sqrt + ADAM_EPS);
-            }
-            offset += params.len();
+        let moments = self.m.iter_mut().zip(self.v.iter_mut());
+        for ((p, (m, v)), &g) in params.iter_mut().zip(moments).zip(grad) {
+            let g = g + self.weight_decay * *p;
+            *m = ADAM_BETA_1 * *m + (1.0 - ADAM_BETA_1) * g;
+            *v = ADAM_BETA_2 * *v + (1.0 - ADAM_BETA_2) * g * g;
+            *p -= step_size * *m / (v.sqrt() * inv_bias_c2_sqrt + ADAM_EPS);
         }
     }
 }
@@ -175,7 +176,6 @@ impl Chunks {
                     loss_scale,
                     &mut ws,
                     unit_grad,
-                    None,
                 );
             });
         let grads = &*grads;
@@ -190,6 +190,39 @@ impl Chunks {
                     }
                 }
             });
+    }
+}
+
+/// The learning rate of minibatch `step` (counting from 0) of `steps`. It is constant, or with
+/// `cosine_schedule` it follows a half cosine from `learning_rate` to zero (torch
+/// `CosineAnnealingLR(T_max = steps, eta_min = 0)`, stepped once per minibatch).
+fn learning_rate(config: &TrainConfig, step: usize, steps: usize) -> f32 {
+    if !config.cosine_schedule {
+        return config.learning_rate;
+    }
+    let progress = step as f64 / steps as f64;
+    (f64::from(config.learning_rate) * 0.5 * (1.0 + (std::f64::consts::PI * progress).cos())) as f32
+}
+
+/// The running mean of parameter vectors.
+#[derive(Default)]
+struct ParameterAverage {
+    mean: Option<Vec<f32>>,
+    count: usize,
+}
+
+impl ParameterAverage {
+    fn add(&mut self, params: &[f32]) {
+        self.count += 1;
+        match self.mean.as_mut() {
+            None => self.mean = Some(params.to_vec()),
+            Some(mean) => {
+                let weight = 1.0 / self.count as f32;
+                for (a, &p) in mean.iter_mut().zip(params) {
+                    *a += (p - *a) * weight;
+                }
+            }
+        }
     }
 }
 
@@ -240,16 +273,24 @@ pub fn train(
     let mut chunks = Chunks::new(&net, layout.size, batch_size);
     let mut adam = Adam::new(layout.size, config.weight_decay);
     let mut grad = vec![0.0f32; layout.size];
-    for _ in 0..config.epochs {
+    let mut average = ParameterAverage::default();
+    let steps = batch_starts.len() * config.epochs;
+    let mut step = 0;
+    for epoch in 0..config.epochs {
         batch_starts.shuffle(&mut rng);
         for &start in &batch_starts {
             let rows = start..start + batch_size;
             let x_batch = &x[rows.start * n_features..rows.end * n_features];
             chunks.gradient(&net, x_batch, &y[rows], &mut grad);
-            net.update(|params| adam.step(config.learning_rate, &mut [(params, &grad)]));
+            let learning_rate = learning_rate(config, step, steps);
+            step += 1;
+            net.update(|params| adam.step(learning_rate, params, &grad));
+            if config.average_last_epoch && epoch + 1 == config.epochs {
+                average.add(net.params());
+            }
         }
     }
-    Ok(net.params().to_vec())
+    Ok(average.mean.unwrap_or_else(|| net.params().to_vec()))
 }
 
 /// The output logit of every row of `x`.

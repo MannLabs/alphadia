@@ -66,10 +66,9 @@ pub trait SimdBackend: Send + Sync {
         wt: &[f32],
         n: usize,
         bias: &[f32],
-        activation: crate::mlp::Activation,
         out: &mut [f32],
     ) {
-        crate::mlp::scalar::dense_forward_scalar(x, rows, k, wt, n, bias, activation, out)
+        crate::mlp::scalar::dense_forward_scalar(x, rows, k, wt, n, bias, out)
     }
     /// `d_prev[rows x k] = (dz[rows x n] @ w[n x k]) * (a_prev > 0)`
     #[allow(clippy::too_many_arguments)]

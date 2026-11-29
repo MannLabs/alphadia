@@ -9,7 +9,7 @@
 //!
 //! Every pass uses the per-layer kernels of a SIMD backend from the registry.
 
-use super::{Activation, AlignedBuf};
+use super::AlignedBuf;
 use crate::simd::SimdBackend;
 use rayon::prelude::*;
 
@@ -85,8 +85,7 @@ impl Network {
 
     /// The gradients of one training pass over the rows of `x [rows x inputs]` with binary labels
     /// `y [rows]`: forward, BCE-with-logits loss scaled by `loss_scale`, backward. Adds the
-    /// parameter gradients to `grad`, which has the layout of the parameters. If `input_grad` is
-    /// given, writes the gradient with respect to the input to `input_grad [rows x inputs]`.
+    /// parameter gradients to `grad`, which has the layout of the parameters.
     #[allow(clippy::too_many_arguments)]
     pub fn train_chunk(
         &self,
@@ -96,7 +95,6 @@ impl Network {
         loss_scale: f32,
         ws: &mut TrainWorkspace,
         grad: &mut [f32],
-        mut input_grad: Option<&mut [f32]>,
     ) {
         let dims = &self.dims[..];
         let (rows, inputs, depth) = (y.len(), dims[0], self.depth());
@@ -106,9 +104,6 @@ impl Network {
             self.params.len(),
             "gradient of the wrong length"
         );
-        if let Some(g) = input_grad.as_deref() {
-            assert_eq!(g.len(), x.len(), "input gradient of the wrong length");
-        }
         assert_eq!(ws.dims, dims, "workspace of another network");
         for r0 in (0..rows).step_by(TRAIN_ROW_BLOCK) {
             let m = TRAIN_ROW_BLOCK.min(rows - r0);
@@ -117,16 +112,7 @@ impl Network {
                 let (prev, out) = forward_pair(&mut ws.activations, dims, l, m);
                 let input = if l == 0 { x } else { prev };
                 let (k, n) = (dims[l], dims[l + 1]);
-                kernels.mlp_dense_forward(
-                    input,
-                    m,
-                    k,
-                    self.wt(l),
-                    n,
-                    self.bias(l),
-                    Activation::Relu,
-                    out,
-                );
+                kernels.mlp_dense_forward(input, m, k, self.wt(l), n, self.bias(l), out);
             }
             {
                 let (head, tail) = grad.split_at_mut(self.bias_offset(depth));
@@ -165,21 +151,6 @@ impl Network {
                     let (d_prev, dz) = backward_pair(&mut ws.deltas, dims, l, m);
                     let a_prev = layer(&ws.activations, dims, l - 1, m);
                     kernels.mlp_dense_backward_input(dz, m, n, self.w(l), k, a_prev, d_prev);
-                } else if let Some(input_grad) = input_grad.as_deref_mut() {
-                    // The input has no activation, so d_x = dz @ W is a linear layer with
-                    // weights w.
-                    let out = &mut input_grad[r0 * k..(r0 + m) * k];
-                    let dz = layer(&ws.deltas, dims, 0, m);
-                    kernels.mlp_dense_forward(
-                        dz,
-                        m,
-                        n,
-                        self.w(0),
-                        k,
-                        &ws.zeros,
-                        Activation::Linear,
-                        out,
-                    );
                 }
             }
         }
@@ -252,8 +223,6 @@ pub struct TrainWorkspace {
     /// The gradients at the hidden pre-activations of one row block, with the layout of
     /// `activations`.
     deltas: AlignedBuf,
-    /// The zero bias of the input-gradient product.
-    zeros: Vec<f32>,
 }
 
 impl TrainWorkspace {
@@ -264,7 +233,6 @@ impl TrainWorkspace {
             dims: dims.to_vec(),
             activations: AlignedBuf::zeros(TRAIN_ROW_BLOCK * hidden),
             deltas: AlignedBuf::zeros(TRAIN_ROW_BLOCK * hidden),
-            zeros: vec![0.0; dims[0]],
         }
     }
 }
@@ -384,16 +352,7 @@ impl Packed {
             let mut k = inputs;
             for (l, (wt, bias, n)) in self.hidden.iter().enumerate() {
                 let input = if l == 0 { x } else { &src[..m * k] };
-                kernels.mlp_dense_forward(
-                    input,
-                    m,
-                    k,
-                    wt,
-                    *n,
-                    bias,
-                    Activation::Relu,
-                    &mut dst[..m * n],
-                );
+                kernels.mlp_dense_forward(input, m, k, wt, *n, bias, &mut dst[..m * n]);
                 std::mem::swap(&mut src, &mut dst);
                 k = *n;
             }

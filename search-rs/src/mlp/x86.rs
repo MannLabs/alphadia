@@ -57,7 +57,6 @@ macro_rules! dense_kernels {
         $output_layer_train:ident,
         $output_layer_logits:ident,
     ) => {
-        use crate::mlp::Activation;
 
         // The caps of `unroll!`.
         const _: () = assert!(NV <= 4 && WIDE_NV <= 4 && MR <= 16 && WIDE_MR <= 16 && LANES <= 16);
@@ -73,7 +72,6 @@ macro_rules! dense_kernels {
         #[repr(C, align(64))]
         struct Stage([f32; STAGE_FLOATS]);
 
-        const EPILOGUE_LINEAR: u8 = 0;
         const EPILOGUE_RELU: u8 = 1;
         const EPILOGUE_RELU_MASK: u8 = 2;
         const EPILOGUE_ACCUMULATE: u8 = 3;
@@ -134,7 +132,7 @@ macro_rules! dense_kernels {
             masks: [Mask; W],
         ) {
             let mut acc = [[zero(); W]; M];
-            if EPILOGUE == EPILOGUE_LINEAR || EPILOGUE == EPILOGUE_RELU {
+            if EPILOGUE == EPILOGUE_RELU {
                 let mut bias = [zero(); W];
                 unroll!(Q < 4 => { if Q < W {
                     bias[Q] = load_cols::<MASKED>(aux.add(Q * LANES), masks[Q]);
@@ -580,23 +578,13 @@ macro_rules! dense_kernels {
             wt: &[f32],
             n: usize,
             bias: &[f32],
-            activation: Activation,
             out: &mut [f32],
         ) {
             crate::mlp::shapes::dense_forward(x, rows, k, wt, n, bias, out);
             let (x, wt, bias, out) = (x.as_ptr(), wt.as_ptr(), bias.as_ptr(), out.as_mut_ptr());
             // SAFETY: the caller guarantees the instruction set, and `shapes` checked the slice
             // lengths above.
-            unsafe {
-                match activation {
-                    Activation::Relu => {
-                        gemm_shaped::<false, EPILOGUE_RELU>(x, k, rows, k, wt, n, bias, 0, out)
-                    }
-                    Activation::Linear => {
-                        gemm_shaped::<false, EPILOGUE_LINEAR>(x, k, rows, k, wt, n, bias, 0, out)
-                    }
-                }
-            }
+            unsafe { gemm_shaped::<false, EPILOGUE_RELU>(x, k, rows, k, wt, n, bias, 0, out) }
         }
 
         /// # Safety

@@ -66,20 +66,18 @@ fn test_dense_forward_matches_reference() {
         // Given random layers of several shapes
         let mut rng = StdRng::seed_from_u64(1);
         for (rows, k, n) in SHAPES {
-            for activation in [Activation::Linear, Activation::Relu] {
-                let x = random(&mut rng, rows * k);
-                let wt = random(&mut rng, k * n);
-                let bias = random(&mut rng, n);
+            let x = random(&mut rng, rows * k);
+            let wt = random(&mut rng, k * n);
+            let bias = random(&mut rng, n);
 
-                // When computing the forward pass with the dispatched backend and the reference
-                let mut out = vec![0.0; rows * n];
-                backend().mlp_dense_forward(&x, rows, k, &wt, n, &bias, activation, &mut out);
-                let mut expected = vec![0.0; rows * n];
-                reference::dense_forward(&x, rows, k, &wt, n, &bias, activation, &mut expected);
+            // When computing the forward pass with the dispatched backend and the reference
+            let mut out = vec![0.0; rows * n];
+            backend().mlp_dense_forward(&x, rows, k, &wt, n, &bias, &mut out);
+            let mut expected = vec![0.0; rows * n];
+            reference::dense_forward(&x, rows, k, &wt, n, &bias, &mut expected);
 
-                // Then both agree
-                assert_close(&out, &expected);
-            }
+            // Then both agree
+            assert_close(&out, &expected);
         }
     });
 }
@@ -225,7 +223,7 @@ fn test_kernels_leave_memory_past_the_output_untouched() {
             grad_b[n..].fill(sentinel);
 
             // When running the kernels on the leading part of the buffers
-            backend().mlp_dense_forward(&x, rows, k, &wt, n, &bias, Activation::Relu, &mut out);
+            backend().mlp_dense_forward(&x, rows, k, &wt, n, &bias, &mut out);
             backend().mlp_dense_backward_input(&dz, rows, n, &wt, k, &x, &mut d_prev);
             backend().mlp_dense_weight_grad(&x, rows, k, &dz, n, &mut grad_wt, &mut grad_b);
             backend().mlp_output_layer_logits(&x, rows, k, &wt[..k], 0.1, &mut logits);
@@ -257,7 +255,7 @@ fn test_kernels_match_reference_at_any_buffer_offset() {
 
                 // When running the kernels on the offset operands
                 let mut out = vec![0.0; rows * n];
-                backend().mlp_dense_forward(x, rows, k, wt, n, &bias, Activation::Relu, &mut out);
+                backend().mlp_dense_forward(x, rows, k, wt, n, &bias, &mut out);
                 let mut d_prev = vec![0.0; rows * k];
                 backend().mlp_dense_backward_input(dz, rows, n, wt, k, x, &mut d_prev);
                 let (mut grad_wt, mut grad_b) = (vec![0.5; k * n], vec![0.5; n]);
@@ -265,7 +263,7 @@ fn test_kernels_match_reference_at_any_buffer_offset() {
 
                 // Then they agree with the reference
                 let mut e_out = vec![0.0; rows * n];
-                reference::dense_forward(x, rows, k, wt, n, &bias, Activation::Relu, &mut e_out);
+                reference::dense_forward(x, rows, k, wt, n, &bias, &mut e_out);
                 let mut e_d_prev = vec![0.0; rows * k];
                 reference::dense_backward_input(dz, rows, n, wt, k, x, &mut e_d_prev);
                 let (mut e_grad_wt, mut e_grad_b) = (vec![0.5; k * n], vec![0.5; n]);
@@ -288,27 +286,17 @@ fn random_network(rng: &mut StdRng, dims: &[usize]) -> Network {
     Network::new(dims, &params)
 }
 
-/// The gradients of one `train_chunk` call: the parameter gradients (added to 0.25 each) and the
-/// input gradient.
+/// The parameter gradients of one `train_chunk` call (added to 0.25 each).
 fn chunk_gradients(
     kernels: &dyn crate::simd::SimdBackend,
     net: &Network,
     x: &[f32],
     y: &[f32],
-) -> (Vec<f32>, Vec<f32>) {
+) -> Vec<f32> {
     let mut ws = TrainWorkspace::new(net);
     let mut grad = vec![0.25; net.params().len()];
-    let mut input_grad = vec![0.0; x.len()];
-    net.train_chunk(
-        kernels,
-        x,
-        y,
-        0.5,
-        &mut ws,
-        &mut grad,
-        Some(&mut input_grad),
-    );
-    (grad, input_grad)
+    net.train_chunk(kernels, x, y, 0.5, &mut ws, &mut grad);
+    grad
 }
 
 // Network shapes: the FDR network, odd widths (masked tails), one hidden layer
@@ -324,15 +312,14 @@ fn test_train_chunk_matches_reference_on_every_backend() {
         let net = random_network(&mut rng, dims);
         let x = random(&mut rng, rows * dims[0]);
         let y: Vec<f32> = (0..rows).map(|r| (r % 3 == 0) as u8 as f32).collect();
-        let (expected, expected_input) = chunk_gradients(&reference::Kernels, &net, &x, &y);
+        let expected = chunk_gradients(&reference::Kernels, &net, &x, &y);
 
         for_each_backend(|| {
             // When training one chunk with each backend
-            let (grad, input_grad) = chunk_gradients(crate::simd::get_backend(), &net, &x, &y);
+            let grad = chunk_gradients(crate::simd::get_backend(), &net, &x, &y);
 
             // Then the gradients agree with the reference kernels
             assert_close(&grad, &expected);
-            assert_close(&input_grad, &expected_input);
         });
     }
 }
@@ -347,10 +334,10 @@ fn test_train_chunk_gradient_matches_finite_difference() {
     let rows = 6;
     let x = random(&mut rng, rows * dims[0]);
     let y: Vec<f32> = (0..rows).map(|r| (r % 2) as f32).collect();
-    let (grad, input_grad) = chunk_gradients(&reference::Kernels, &net, &x, &y);
+    let grad = chunk_gradients(&reference::Kernels, &net, &x, &y);
 
     // When comparing with central differences of the summed loss (scaled by 0.5)
-    let loss = |params: &[f32], x: &[f32]| -> f64 {
+    let loss = |params: &[f32]| -> f64 {
         let mut total = 0.0;
         for r in 0..rows {
             let mut a: Vec<f32> = x[r * dims[0]..(r + 1) * dims[0]].to_vec();
@@ -377,29 +364,17 @@ fn test_train_chunk_gradient_matches_finite_difference() {
     let eps = 1e-2;
     let central = |f: &dyn Fn(f32) -> f64| ((f(eps) - f(-eps)) / (2.0 * f64::from(eps))) as f32;
 
-    // Then the parameter gradients (on top of the initial 0.25) and the input gradient agree
+    // Then the parameter gradients (on top of the initial 0.25) agree
     for i in 0..params.len() {
         let numeric = central(&|d| {
             let mut p = params.clone();
             p[i] += d;
-            loss(&p, &x)
+            loss(&p)
         });
         assert!(
             (grad[i] - 0.25 - numeric).abs() < 2e-3,
             "param {i}: {} vs {numeric}",
             grad[i] - 0.25
-        );
-    }
-    for i in 0..x.len() {
-        let numeric = central(&|d| {
-            let mut xd = x.clone();
-            xd[i] += d;
-            loss(&params, &xd)
-        });
-        assert!(
-            (input_grad[i] - numeric).abs() < 2e-3,
-            "input {i}: {} vs {numeric}",
-            input_grad[i]
         );
     }
 }
@@ -419,10 +394,9 @@ fn test_network_update_keeps_the_backward_weights_in_step() {
 
     // Then it trains like a network built from the new parameters
     let fresh = Network::new(&dims, &shifted);
-    let (grad, input_grad) = chunk_gradients(&reference::Kernels, &net, &x, &y);
-    let (e_grad, e_input_grad) = chunk_gradients(&reference::Kernels, &fresh, &x, &y);
-    assert_eq!(grad, e_grad);
-    assert_eq!(input_grad, e_input_grad);
+    let grad = chunk_gradients(&reference::Kernels, &net, &x, &y);
+    let expected = chunk_gradients(&reference::Kernels, &fresh, &x, &y);
+    assert_eq!(grad, expected);
 }
 
 #[test]
