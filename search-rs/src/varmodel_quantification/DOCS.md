@@ -76,7 +76,7 @@ a library intensity (0 or not finite) are ignored.
 | `precursor` | `(n_ions,)`        | precursor (group) index of every fragment, `< n_precursors` |
 | `correlation` | `(n_runs, n_ions)` | XIC correlation of every fragment measurement, in [0, 1] |
 
-The arrays are run-major and C-contiguous. The
+The arrays are run-major and C-contiguous like those of the intensity drift correction. The
 fragments of a precursor need not be adjacent.
 
 # Output
