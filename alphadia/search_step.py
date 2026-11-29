@@ -11,7 +11,6 @@ import torch
 from alphabase.constants import modification
 from alphabase.spectral_library.base import SpecLibBase
 from alphabase.spectral_library.flat import SpecLibFlat
-from alphadia_search_rs import SpecLibFlat as SpecLibFlatRust
 
 from alphadia import __version__ as alphadia_version
 from alphadia.constants.keys import (
@@ -58,7 +57,7 @@ from alphadia.workflow.peptidecentric.peptidecentric import PeptideCentricWorkfl
 from alphadia.workflow.peptidecentric.python.workflow import (
     PythonPeptideCentricWorkflow,
 )
-from alphadia.workflow.peptidecentric.rust.mapper import library_speclib_to_rust
+from alphadia.workflow.peptidecentric.rust.library import RustSpectralLibrary
 from alphadia.workflow.peptidecentric.rust.workflow import RustPeptideCentricWorkflow
 
 SPECLIB_FILE_NAME = "speclib.hdf"
@@ -131,9 +130,7 @@ class SearchStep:
         self.library_path = self._config[ConfigKeys.LIBRARY_PATH]
         self.fasta_path_list = self._config[ConfigKeys.FASTA_PATHS]
 
-        self.spectral_library: SpecLibFlat | None = None
-        # The spectral library in the alphadia-search-rs format, only for the Rust extraction backend
-        self._spectral_library_rust: SpecLibFlatRust | None = None
+        self.spectral_library: SpecLibFlat | RustSpectralLibrary | None = None
 
         self._init_alphabase()
 
@@ -255,12 +252,14 @@ class SearchStep:
         return self._config
 
     @property
-    def spectral_library(self) -> SpecLibFlat:
-        """Flattened Spectral Library."""
+    def spectral_library(self) -> SpecLibFlat | RustSpectralLibrary | None:
+        """Flattened spectral library: an alphabase library for the Python backend, a `RustSpectralLibrary` for Rust."""
         return self._spectral_library
 
     @spectral_library.setter
-    def spectral_library(self, spectral_library: SpecLibFlat) -> None:
+    def spectral_library(
+        self, spectral_library: SpecLibFlat | RustSpectralLibrary | None
+    ) -> None:
         self._spectral_library = spectral_library
 
     def _init_alphabase(self):
@@ -320,16 +319,15 @@ class SearchStep:
                 )
 
             logger.progress("Loading library (type: flat) from disk..")
+            if self._uses_rust_backend():
+                self.spectral_library = RustSpectralLibrary.from_hdf(self.library_path)
+                self.spectral_library.log_stats()
+                return
+
             speclib_flat = SpecLibFlat()
             speclib_flat.load_hdf(self.library_path)
             LogFlatLibraryStats()(speclib_flat)
             self.spectral_library = speclib_flat
-
-            if self._uses_rust_backend():
-                logger.progress("Loading library (type: flat) for alphadia-search-rs..")
-                self._spectral_library_rust = SpecLibFlatRust.from_hdf(
-                    self.library_path
-                )
             return
 
         else:
@@ -418,6 +416,12 @@ class SearchStep:
             logger.info(f"Saving flat library to {library_path}")
             self.spectral_library.save_hdf(library_path)
 
+        if self._uses_rust_backend():
+            logger.progress("Converting spectral library for alphadia-search-rs")
+            self.spectral_library = RustSpectralLibrary.from_speclib(
+                self.spectral_library
+            )
+
     def _validate_multiplexing(self):
         """Validate that the spectral library contains the required channels for multiplexing."""
         library_channels = set(self.spectral_library.precursor_df["channel"].unique())
@@ -439,7 +443,9 @@ class SearchStep:
                 f"to library_multiplexing.multiplex_mapping and recreate the library. "
             )
 
-    def _get_run_data(self) -> Generator[tuple[str, str, SpecLibFlat]]:
+    def _get_run_data(
+        self,
+    ) -> Generator[tuple[str, str, SpecLibFlat | RustSpectralLibrary]]:
         """Generator for raw data and spectral library."""
         # iterate over raw files and yield raw data and spectral library
         for raw_location in self.raw_path_list:
@@ -561,10 +567,6 @@ class SearchStep:
             logger.progress("Loading spectral library")
             self.load_library()
 
-        if self._uses_rust_backend() and self._spectral_library_rust is None:
-            logger.progress("Converting spectral library for alphadia-search-rs")
-            self._spectral_library_rust = library_speclib_to_rust(self.spectral_library)
-
         if not self.raw_path_list:
             logger.warning("No raw files provided, nothing to search.")
             return []
@@ -656,17 +658,15 @@ class SearchStep:
         return raw_files_with_errors
 
     def _process_raw_file(
-        self, workflow: PeptideCentricWorkflow, dia_path: str, speclib: SpecLibFlat
+        self,
+        workflow: PeptideCentricWorkflow,
+        dia_path: str,
+        speclib: SpecLibFlat | RustSpectralLibrary,
     ) -> None:
         """Process a single raw file, storing the results on disk."""
         workflow.timing_manager.set_start_time("total")
 
-        if isinstance(workflow, RustPeptideCentricWorkflow):
-            workflow.load(
-                dia_path, speclib, spectral_library_rust=self._spectral_library_rust
-            )
-        else:
-            workflow.load(dia_path, speclib)
+        workflow.load(dia_path, speclib)
 
         workflow.search_parameter_optimization()
 

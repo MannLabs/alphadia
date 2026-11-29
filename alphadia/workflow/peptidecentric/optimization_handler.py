@@ -124,6 +124,8 @@ class OptimizationHandler(ABC, Generic[ExtractionHandlerT]):
     Each extraction backend has its own subclass, which extracts the batches of the optimization lock and performs FDR on them.
     """
 
+    OPTIMIZATION_LOCK_CLASS: type[OptimizationLock] = OptimizationLock
+
     def __init__(
         self,
         config: Config,
@@ -147,7 +149,7 @@ class OptimizationHandler(ABC, Generic[ExtractionHandlerT]):
         self._figure_path = figure_path
         self._create_extraction_handler = create_extraction_handler
 
-        self._optlock: OptimizationLock = OptimizationLock(
+        self._optlock: OptimizationLock = self.OPTIMIZATION_LOCK_CLASS(
             self._spectral_library, self._config
         )
 

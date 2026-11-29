@@ -1,7 +1,6 @@
 """Extraction handler of the Rust (alphadia-search-rs) backend."""
 
 import pandas as pd
-from alphabase.spectral_library.flat import SpecLibFlat
 from alphadia_search_rs import DIAData as DiaDataRust
 from alphadia_search_rs import (
     FeatureSet,
@@ -13,7 +12,6 @@ from alphadia_search_rs import (
     ScoringParameters,
     SelectionParameters,
 )
-from alphadia_search_rs import SpecLibFlat as SpecLibFlatRust
 
 from alphadia.constants.keys import CalibCols
 from alphadia.fragcomp.utils import candidate_hash
@@ -24,12 +22,12 @@ from alphadia.workflow.config import Config
 from alphadia.workflow.managers.fdr_manager import FDRManager
 from alphadia.workflow.peptidecentric.column_name_handler import ColumnNameHandler
 from alphadia.workflow.peptidecentric.extraction_handler import ExtractionHandler
+from alphadia.workflow.peptidecentric.rust.library import RustSpectralLibrary
 from alphadia.workflow.peptidecentric.rust.mapper import (
     FINAL_ROUND_EXCLUDED_FEATURES,
     candidates_to_rust,
     parse_candidates,
     parse_quantification,
-    speclib_to_rust,
     to_features_df,
 )
 
@@ -45,14 +43,12 @@ class RustExtractionHandler(ExtractionHandler):
         reporter: Pipeline,
         column_name_handler: ColumnNameHandler,
         dia_data: DiaDataRust,
-        spectral_library: SpecLibFlat,
-        spectral_library_rust: SpecLibFlatRust | None = None,
+        spectral_library: RustSpectralLibrary,
     ):
         """Initialize the handler.
 
-        `spectral_library_rust` is `spectral_library` in the alphadia-search-rs format, with the search values of the
-        current calibration. If it is None, the handler converts `spectral_library` with the columns of
-        `column_name_handler`.
+        `spectral_library` holds the search values of the current calibration, see `RustSpectralLibrary.calibrated`.
+        Its search RT and m/z are reported in the columns that `column_name_handler` selects.
         """
         super().__init__(
             config,
@@ -63,15 +59,10 @@ class RustExtractionHandler(ExtractionHandler):
             dia_data,
             spectral_library,
         )
+        self._spectral_library: RustSpectralLibrary = spectral_library
 
-        if spectral_library_rust is None:
-            spectral_library_rust = speclib_to_rust(
-                spectral_library,
-                rt_column=column_name_handler.get_rt_column(),
-                precursor_mz_column=column_name_handler.get_precursor_mz_column(),
-                fragment_mz_column=column_name_handler.get_fragment_mz_column(),
-            )
-        self._speclib_rust: SpecLibFlatRust = spectral_library_rust
+    def _num_library_precursors(self) -> int:
+        return self._spectral_library.num_precursors
 
     def _select_candidates(self) -> pd.DataFrame:
         """Select candidates using the Rust backend.
@@ -95,7 +86,7 @@ class RustExtractionHandler(ExtractionHandler):
         )
 
         candidates = PeakGroupSelection(selection_params).search(
-            self._dia_data, self._speclib_rust
+            self._dia_data, self._spectral_library.speclib
         )
 
         return parse_candidates(candidates, self._spectral_library, self._dia_data)
@@ -130,7 +121,7 @@ class RustExtractionHandler(ExtractionHandler):
         )
 
         candidate_features = PeakGroupScoring(scoring_params).score(
-            self._dia_data, self._speclib_rust, candidates
+            self._dia_data, self._spectral_library.speclib, candidates
         )
 
         return to_features_df(candidate_features, self._spectral_library)
@@ -154,7 +145,7 @@ class RustExtractionHandler(ExtractionHandler):
 
         peak_group_quantification = PeakGroupQuantification(quant_params)
         quantified_lib = peak_group_quantification.quantify(
-            self._dia_data, self._speclib_rust, candidates_collection
+            self._dia_data, self._spectral_library.speclib, candidates_collection
         )
         precursor_df, fragments_df = parse_quantification(quantified_lib)
 
@@ -191,12 +182,18 @@ class RustExtractionHandler(ExtractionHandler):
         pd.DataFrame
             DataFrame with added columns
         """
+        rt_column = self._column_name_handler.get_rt_column()
+        precursor_mz_column = self._column_name_handler.get_precursor_mz_column()
         features_or_precursor_df = CandidateScoring.merge_precursor_data(
             features_or_precursor_df,
-            self._spectral_library.precursor_df,
-            rt_column=self._column_name_handler.get_rt_column(),
+            self._spectral_library.get_precursor_df(
+                features_or_precursor_df["precursor_idx"].to_numpy(),
+                rt_column=rt_column,
+                precursor_mz_column=precursor_mz_column,
+            ),
+            rt_column=rt_column,
             mobility_column=self._column_name_handler.get_mobility_column(),
-            precursor_mz_column=self._column_name_handler.get_precursor_mz_column(),
+            precursor_mz_column=precursor_mz_column,
         )
 
         features_or_precursor_df[CalibCols.MZ_OBSERVED] = features_or_precursor_df[

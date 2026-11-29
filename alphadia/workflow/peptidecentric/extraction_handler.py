@@ -68,7 +68,7 @@ class ExtractionHandler(ABC):
             Candidates dataframe
         """
         self._reporter.log_string(
-            f"Extracting batch of {len(self._spectral_library.precursor_df)} precursors",
+            f"Extracting batch of {self._num_library_precursors()} precursors",
             verbosity="progress",
         )
         candidates_df = self._select_candidates()
@@ -79,6 +79,10 @@ class ExtractionHandler(ABC):
             candidates_df = self._apply_score_cutoff(candidates_df)
 
         return candidates_df
+
+    def _num_library_precursors(self) -> int:
+        """Return the number of precursors of the spectral library."""
+        return len(self._spectral_library.precursor_df)
 
     @abstractmethod
     def _select_candidates(self) -> pd.DataFrame:

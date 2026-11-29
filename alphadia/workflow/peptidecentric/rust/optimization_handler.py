@@ -10,10 +10,15 @@ from alphadia.workflow.peptidecentric.optimization_handler import (
 from alphadia.workflow.peptidecentric.rust.extraction_handler import (
     RustExtractionHandler,
 )
+from alphadia.workflow.peptidecentric.rust.optimization_lock import (
+    RustOptimizationLock,
+)
 
 
 class RustOptimizationHandler(OptimizationHandler[RustExtractionHandler]):
     """Optimization on the Rust backend: each batch is scored and quantified separately, then FDR-filtered."""
+
+    OPTIMIZATION_LOCK_CLASS = RustOptimizationLock
 
     def _extract_batch(
         self, extraction_handler: RustExtractionHandler

@@ -41,12 +41,37 @@ def add_library_fragment_intensity(
 
     intensity_library_df = spectral_library.fragment_df.iloc[flat_idx][
         ION_HASH_COLUMNS[1:] + ["intensity"]
-    ].rename(columns={"intensity": INTENSITY_LIBRARY_COLUMN})
+    ]
     intensity_library_df.insert(
         0,
         "precursor_idx",
         np.repeat(precursor_df["precursor_idx"].to_numpy(), n_fragments),
     )
+    return merge_library_fragment_intensity(fragments_df, intensity_library_df)
+
+
+def merge_library_fragment_intensity(
+    fragments_df: pd.DataFrame, library_fragment_df: pd.DataFrame
+) -> pd.DataFrame:
+    """Add the library intensity of every quantified fragment as `INTENSITY_LIBRARY_COLUMN`.
+
+    Fragments not found in the library get 0.
+
+    Parameters
+    ----------
+    fragments_df : pd.DataFrame
+        Quantified fragments with the `ION_HASH_COLUMNS`, which identify a fragment ion
+    library_fragment_df : pd.DataFrame
+        Library fragments with the `ION_HASH_COLUMNS` and the library `intensity`
+
+    Returns
+    -------
+    pd.DataFrame
+        The fragments in the same order with the library intensity column added
+    """
+    intensity_library_df = library_fragment_df[
+        ION_HASH_COLUMNS + ["intensity"]
+    ].rename(columns={"intensity": INTENSITY_LIBRARY_COLUMN})
     intensity_library_df = intensity_library_df.astype(
         {c: fragments_df[c].dtype for c in ION_HASH_COLUMNS}
     ).drop_duplicates(subset=ION_HASH_COLUMNS)

@@ -129,6 +129,10 @@ class PeptideCentricWorkflow(base.WorkflowBase, ABC):
             random_state=self._random_state_fdr_manager,
         )
 
+        self._init_spectral_library()
+
+    def _init_spectral_library(self) -> None:
+        """Prepare the spectral library for the search of this raw file, see `init_spectral_library`."""
         init_spectral_library(
             self.dia_data.cycle,
             self.dia_data.rt_values,
@@ -198,6 +202,10 @@ class PeptideCentricWorkflow(base.WorkflowBase, ABC):
 
         self._save_managers()
 
+        self._calibrate_spectral_library()
+
+    def _calibrate_spectral_library(self) -> None:
+        """Add the calibrated columns of the final calibration to the spectral library."""
         self.calibration_manager.predict(
             self.spectral_library.precursor_df, CalibrationGroups.PRECURSOR
         )
