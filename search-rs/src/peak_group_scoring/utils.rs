@@ -1,6 +1,5 @@
 use crate::constants::FragmentType;
 use numpy::ndarray::{Array1, Array2};
-use std::f32;
 
 /// Filter out rows that contain only zeros
 /// Returns a new Array2 with only non-zero rows
