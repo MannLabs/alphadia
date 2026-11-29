@@ -17,25 +17,27 @@ SPECLIB_TO_RUST = (
     "alphadia.workflow.peptidecentric.rust.extraction_handler.speclib_to_rust"
 )
 
-OPTIMIZATION_CONTEXT = OptimizationContext(
-    rt_error=120.0,
-    ms1_error=30.0,
-    ms2_error=7.5,
-    mobility_error=0.1,
-    fwhm_rt=5.0,
-    fwhm_mobility=-1.0,
-    num_candidates=3,
-    score_cutoff=0.0,
-)
-CLASSIFIER_VERSION = 4
+OPTIMIZATION_CONTEXT_PARAMS = {
+    "rt_error": 120.0,
+    "ms1_error": 30.0,
+    "ms2_error": 7.5,
+    "mobility_error": 0.1,
+    "fwhm_rt": 5.0,
+    "fwhm_mobility": -1.0,
+    "num_candidates": 3,
+    "score_cutoff": 0.0,
+}
+OPTIMIZATION_CONTEXT = OptimizationContext(**OPTIMIZATION_CONTEXT_PARAMS)
 
 
-def _create_handler(config, fdr_manager=None):
+def _create_handler(
+    config, fdr_manager=None, optimization_context=OPTIMIZATION_CONTEXT
+):
     """Create a handler on mock DIA data and a mock spectral library, with the library conversion patched."""
     with patch(SPECLIB_TO_RUST, return_value=MagicMock(name="speclib_rust")):
         return RustExtractionHandler(
             config,
-            OPTIMIZATION_CONTEXT,
+            optimization_context,
             fdr_manager or MagicMock(),
             MagicMock(),
             MagicMock(),
@@ -102,6 +104,27 @@ def test_score_candidates_returns_the_scored_features(
     assert features_df is mock_to_features_df.return_value
 
 
+@patch("alphadia.workflow.peptidecentric.rust.extraction_handler.parse_candidates")
+@patch("alphadia.workflow.peptidecentric.rust.extraction_handler.PeakGroupSelection")
+def test_select_candidates_passes_the_rt_prior_of_the_optimization_context(
+    mock_selection, mock_parse_candidates
+):
+    # Given: a handler whose optimization context has an RT prior with scale 20 s and 5 degrees of freedom
+    handler = _create_handler(
+        {"search": {"top_k_fragments_selection": 12, "quant_window": 3}},
+        optimization_context=OptimizationContext(
+            **OPTIMIZATION_CONTEXT_PARAMS, rt_prior=(20.0, 5.0)
+        ),
+    )
+
+    # When: the handler selects the candidates
+    handler._select_candidates()
+
+    # Then: the selection uses the RT prior
+    selection_params = mock_selection.call_args.args[0]
+    assert selection_params.rt_prior == (20.0, 5.0)
+
+
 def _fdr_handler(fit_predict):
     config = {"fdr": {"competitive_scoring": True, "fdr": 0.01}}
     fdr_manager = MagicMock(name="fdr_manager")
@@ -137,9 +160,7 @@ def test_perform_fdr_and_filter_candidates_quantifies_only_the_competing_candida
         handler, "quantify_candidates", return_value=(None, fragments_df)
     ) as mock_quantify:
         candidates_filtered, precursor_fdr_df = (
-            handler.perform_fdr_and_filter_candidates(
-                features_df, candidates_df, CLASSIFIER_VERSION
-            )
+            handler.perform_fdr_and_filter_candidates(features_df, candidates_df)
         )
 
     # Then: the handler quantifies only the competing candidates, the FDR step gets their fragments and the FDR result filters the candidates
@@ -165,15 +186,13 @@ def test_perform_fdr_and_filter_candidates_uses_given_fragments():
     handler.perform_fdr_and_filter_candidates(
         features_df,
         candidates_df,
-        CLASSIFIER_VERSION,
         df_fragments=fragments_df,
     )
 
-    # Then: the FDR step gets them directly and no provider, with the given classifier version
+    # Then: the FDR step gets them directly and no provider
     kwargs = fdr_manager.fit_predict.call_args.kwargs
     assert kwargs["df_fragments"] is fragments_df
     assert kwargs["fragment_provider"] is None
-    assert kwargs["version"] == CLASSIFIER_VERSION
 
 
 @pytest.mark.parametrize(
@@ -194,7 +213,6 @@ def test_perform_fdr_and_filter_candidates_leaves_fwhm_rt_out_of_the_final_round
     handler.perform_fdr_and_filter_candidates(
         features_df,
         candidates_df,
-        CLASSIFIER_VERSION,
         df_fragments=pd.DataFrame(),
         final_round=final_round,
     )
@@ -219,7 +237,6 @@ def test_perform_fdr_and_filter_candidates_passes_train_on_best_candidate(
     handler.perform_fdr_and_filter_candidates(
         features_df,
         candidates_df,
-        CLASSIFIER_VERSION,
         df_fragments=pd.DataFrame(),
         train_on_best_candidate=train_on_best_candidate,
     )
