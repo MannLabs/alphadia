@@ -224,7 +224,7 @@ search:
 ztscan:
   # the isolation window of a Q1 step: "auto" = calibrated on the run (transmission centre against m/z by LOESS from the
   # unfragmented precursor peaks in MS2, window = the half-maximum range of the transmission profile, i.e. 1 FWHM), or
-  # [lower, upper] offsets in Th added to the step's Q1 position. The file itself labels a step with its 0.6 Th
+  # "lower,upper" (a string, e.g. "0.1,3.2"): offsets in Th added to the step's Q1 position. The file itself labels a step with its 0.6 Th
   # spacing, while a step transmits about 2.8 Th.
   q1_window: "auto"
   # a de-summed HDF of the same method and batch whose Q1 calibration is taken for runs with too little signal to be

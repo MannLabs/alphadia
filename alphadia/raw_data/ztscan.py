@@ -518,7 +518,8 @@ class SciexZTScan(AlphaRaw):
             The de-summed HDF, as written by `alpharaw.sciex_ztscan.convert_wiff_to_desummed_hdf`.
         q1_window
             "auto" calibrates the isolation window of the Q1 steps on the run, see `calibrate_q1`.
-            [lower, upper] sets it to the Q1 position of a step plus these offsets in Th.
+            "lower,upper" (the form a config can hold) or [lower, upper] sets it to the Q1 position of a step plus
+            these offsets in Th.
             "file" keeps the windows as the file labels them (the step width).
         q1_calibration_from
             De-summed HDF of another run of the same method. Its Q1 calibration is taken when this run has too few
@@ -609,6 +610,8 @@ class SciexZTScan(AlphaRaw):
                 f"position {np.median(window_lower):+.2f} to {np.median(window_upper):+.2f} Th (median)"
             )
         else:
+            if isinstance(q1_window, str):
+                q1_window = q1_window.split(",")
             lower, upper = (float(v) for v in q1_window)
             window_lower = np.full(len(positions), lower)
             window_upper = np.full(len(positions), upper)

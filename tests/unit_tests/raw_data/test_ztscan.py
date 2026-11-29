@@ -244,6 +244,7 @@ def test_is_ztscan_hdf_detects_the_ion_count_dataset(tmp_path):
     ("q1_window", "expected_lower", "expected_upper"),
     [
         ([-0.5, 2.5], -0.5, 2.5),
+        ("-0.5,2.5", -0.5, 2.5),
         ("file", -Q1_STEP / 2, Q1_STEP / 2),
     ],
 )

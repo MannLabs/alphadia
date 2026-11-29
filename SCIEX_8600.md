@@ -87,7 +87,9 @@ centred on the labelled position. Both are measured on every run when it is read
 
 - An MS2 peak whose own m/z lies in the Q1 range being scanned is an unfragmented precursor. It appears in exactly
   the Q1 steps that transmit it. Peaks with at least 150 ions and at most 150 ions in any step are used, from
-  24 blocks of 26 steps and every fourth cycle (15,000 to 56,000 peaks per run).
+  24 blocks of Q1 steps and every fourth cycle (15,000 to 56,000 peaks per run on 0.6 Th methods). With too few
+  such peaks the threshold is lowered to 75 and then 40 ions (low loads). A block has at least 26 steps and is long
+  enough for the method's step: with 0.25 Th steps (1 Th method) 26 steps left no room and no peak was found.
 - The centre of each peak's profile (Q1 position minus m/z) is fitted against m/z by LOESS. Peaks further than
   3 robust standard deviations from the curve are left out and the curve is fitted again: a peak that shares its
   m/z with another ion has its centre pulled away (2% of the peaks on our runs).
@@ -115,6 +117,27 @@ not applied, because a window per Q1 step cannot follow it.
 
 Why 1 FWHM (single run A2, human library, sequences at 1% FDR): half-maximum range 137.1k, range holding 90% of the
 ions 134.5k, whole profile (4.5 Th) 130.4k, the fixed off-centre window used before 133.3k.
+
+The same measurement on other methods and loads, one run each (HEK, 32.8 min, section 5.5):
+
+| method (Q1 window) | Q1 step | load | transmission FWHM | in steps |
+|---|---|---|---|---|
+| 1.0 Th | 0.25 Th | 250 ng | 1.33 Th | 5.3 |
+| 2.8 Th | 0.56 Th | 250 ng | 2.91 Th | 5.2 |
+| 4.3 Th | 0.86 Th | 250 ng | 4.37 Th | 5.1 |
+| 5.7 Th | 1.14 Th | 250 ng | 5.79 Th | 5.1 |
+| 7.2 Th | 1.44 Th | 250 ng | 7.33 Th | 5.1 |
+| 5.7 / 7.2 / 10.1 Th | 1.14 / 1.44 / 2.02 Th | 0.25 ng | 5.14 / 6.68 / 9.42 Th | 4.5 / 4.6 / 4.7 |
+| 2.8 Th, dilution series | 0.56 Th | 0.25 / 2.5 / 25 / 250 / 1,000 ng | 2.36 / 2.52 / 2.52 / 2.80 / 3.00 Th | 4.2 to 5.3 |
+
+The measured width grows with the load on one method. It is not the count ceiling: limiting the measurement to
+weaker peaks makes the width larger, not smaller (E384 A2: 3.07 Th from peaks of at least 150 ions, 3.28 to 4.07 Th
+from weaker ones). At high load the measured width is the right window: fixed windows of 3.07 / 2.57 / 2.27 Th on
+E384 A2 gave 135.3k / 133.0k / 130.2k sequences in the first pass (calibrated window 134.2k). At 0.25 ng fixed
+windows of 2.4 to 4.5 Th gave 12.1k to 13.6k without a trend. The cause of the load dependence is open.
+
+The 14.5 Th method of H032_E382 is not covered: the converter does not de-sum its files (its check for the length
+of the vendor's moving sum fails on them).
 
 A run with fewer than 2,000 usable peaks stops with a message, unless `ztscan.q1_calibration_from` names the
 de-summed HDF of a run of the same method and batch: its calibration is then taken. A run that can be calibrated on
@@ -284,12 +307,28 @@ DIA 115.9 to 116.4k, 157.9 to 158.6k, 8,140 to 8,144.
 |---|---|---|---|---|---|
 | ZT Scan, prototype, 5% library, fragment window 20 ppm | human | 154.4 to 157.2k (108 to 110% of PEAKS) | 208.9 to 212.9k | 10,701 to 10,714 | |
 | ZT Scan, prototype, final settings | paired | 152.2 to 152.9k targets | 205.1 to 206.4k | 10,193 to 10,197 | 0.16 to 0.18 / 0.21 to 0.23 / 0.88 to 0.91% |
-| ZT Scan, this branch | paired | 152.2 to 153.1k targets | 205.5 to 206.7k | 10,192 to 10,197 | 0.17 to 0.18 / 0.21 to 0.23 / 0.88 to 0.92% |
+| ZT Scan, this branch, first validation run | paired | 152.2 to 153.1k targets | 205.5 to 206.7k | 10,192 to 10,197 | 0.17 to 0.18 / 0.21 to 0.23 / 0.88 to 0.92% |
+| ZT Scan, this branch as committed (70f43b13) | human | 155.2 to 157.0k (109 to 110% of PEAKS) | 209.4 to 212.2k | 10,761 to 10,771 | |
+| ZT Scan, this branch as committed (70f43b13) | paired | 142.4 to 151.1k targets | 188.5 to 203.5k | 10,335 to 10,378 | 0.16 to 0.25 / 0.21 to 0.31 / 0.92 to 1.03% |
+| ZT Scan, alphaDIA 2.6.1 as released | human | 130.3 to 131.4k (92% of PEAKS) | 169.6 to 171.4k | 10,381 to 10,387 | |
+| ZT Scan, alphaDIA 2.6.1 as released | paired | 122.3 to 124.0k targets | 159.2 to 162.5k | 9,814 to 9,821 | 0.16 to 0.18 / 0.21 to 0.22 / 1.34 to 1.42% |
+| DIA, alphaDIA 2.6.1 as released | human | 99.6 to 99.9k (86% of PEAKS) | 124.7 to 125.2k | 8,792 to 8,797 | |
+| DIA, alphaDIA 2.6.1 as released | paired | 93.2 to 93.3k targets | 116.6 to 116.7k | 8,421 to 8,425 | 0.18 / 0.21 to 0.22 / 1.31 to 1.36% |
 | DIA, prototype reader, 5% library, 20 ppm | human | 109.5 to 110.7k (95%) | 140.7 to 142.0k | 8,785 to 8,792 | |
 | DIA, prototype reader, 5% library, 20 ppm | paired | 104.1 to 105.5k targets | 133.0 to 135.1k | 8,407 to 8,413 | 0.16 to 0.18 / 0.20 to 0.22 / 0.86 to 0.91% |
 | DIA, fragment window = 1 TOF FWHM of the file (31 ppm) | paired | 100.7 to 101.2k targets | 127.8 to 128.8k | 8,182 to 8,187 | 0.20 to 0.22 / 0.25 to 0.28 / 0.90 to 0.92% |
 
 Target counts on the paired library are lower than on the human library because the library is twice as large.
+
+In the paired search of the committed branch two of the four second passes (A1, A3) ended 6% lower than the other
+two (188.5 and 189.6k precursors against 202.6 and 203.5k). Cause: the classifier of one calibration round fitted
+badly on about 4,700 candidates (held-out AUC 0.77 against 0.95 on the neighbouring run), only the strongest
+precursors were identified in that round, and the peak group score cutoff that alphaDIA takes from a round's
+identifications is applied to all later rounds, so it stays high (1.7 to 1.9 instead of 0.1 to 0.9; 930,000
+candidates removed from the final search instead of 8,000 to 38,000). This is behaviour of alphaDIA itself. It is
+rare: the same two second passes repeated with three other random states gave 207.0 to 210.7k precursors in all six.
+Among 285 jobs of the benchmark one more clear case was found (a first pass of 200 SPD DIA). A run whose final
+score cutoff stands apart from its replicates should be repeated with another `general.random_state`.
 The per-file fragment window is a ZT Scan setting: on the DIA profile spectra a TOF peak is 31 ppm wide (16 ppm in
 the ZT Scan export of the same instrument) and a window of 1 FWHM finds 4% fewer sequences than 20 ppm.
 
@@ -327,18 +366,20 @@ alphaDIA is stronger in sequences than in precursors in every arm.
 19 single HeLa cells, two 20-cell pools and two 5 ng HeLa runs, searched together. The Q1 calibration of every run is
 taken from the first 5 ng run.
 
-Prototype, with the first version of the Q1 calibration, which was cut off on this method (section 3.2). Mean per run,
-alphaDIA / PEAKS:
+This branch as committed (70f43b13). Mean per run, alphaDIA / PEAKS (PEAKS: one search of all runs with match
+between runs):
 
 | | runs | sequences | precursors | protein groups |
 |---|---|---|---|---|
-| single cell, each run searched alone | 19 | 9.5k / 24.4k (39%) | 11.3k / 30.4k (37%) | 1.8k / 4.3k (40%) |
-| single cell, second pass over all 23 runs | 19 | 16.8k / 24.4k (69%) | 20.5k / 30.4k (67%) | 3.7k / 4.3k (86%) |
-| 20-cell pool, second pass | 2 | 41.3k / 46.0k (90%) | 53.2k / 61.5k (86%) | 5.7k / 5.5k (103%) |
-| 5 ng HeLa, second pass | 2 | 61.0k / 47.8k (128%) | 83.0k / 66.8k (124%) | 6.1k / 5.8k (106%) |
+| single cell, each run searched alone | 19 | 10.3k / 24.4k (42%) | 12.2k / 30.4k (40%) | 1.9k / 4.3k (44%) |
+| single cell, second pass over all 23 runs | 19 | 17.6k / 24.4k (72%) | 21.5k / 30.4k (71%) | 3.8k / 4.3k (88%) |
+| 20-cell pool, each run alone | 2 | 30.1k / 46.0k (66%) | 37.9k / 61.5k (62%) | 4.4k / 5.6k (78%) |
+| 20-cell pool, second pass | 2 | 43.8k / 46.0k (95%) | 56.6k / 61.5k (92%) | 5.9k / 5.6k (106%) |
+| 5 ng HeLa, each run alone | 2 | 47.8k / 47.8k (100%) | 64.1k / 66.8k (96%) | 6.1k / 5.8k (105%) |
+| 5 ng HeLa, second pass | 2 | 60.2k / 47.8k (126%) | 81.9k / 66.8k (123%) | 6.3k / 5.8k (108%) |
 
-The lower the load, the further alphaDIA falls behind PEAKS. With the corrected calibration the first pass of the
-single cells finds 2 to 13% more sequences (median 7%), which does not close the gap. Open.
+With the first version of the Q1 calibration (cut off on this method, section 3.2) the single cells had 16.8k
+sequences in the second pass. The lower the load, the further alphaDIA falls behind PEAKS; see 5.5. Open.
 
 ### 5.4 Mixed species, quantification (H032_E378, 24 runs)
 
@@ -368,6 +409,60 @@ Quantification settings, final job repeated on the same search (alphaDIA sum of 
 Which fragments enter a precursor matters most: the fewer and better correlated, the smaller the ratio error and the
 larger the replicate CV. The designed ratios are not exact in this experiment (an earlier measurement found the low
 loads more dilute than designed), so a slope above 1 is not by itself an error. No default was changed.
+
+Quantifying the same identifications again from the raw file with a fixed box closes most of the gap. For every
+precursor alphaDIA identified: the signal at the apex cycle and one cycle either side, in the Q1 steps inside the
+half maximum of the run's transmission profile, within ±24 ppm, summed over the 3 fragments that correlate best
+across the 24 runs (the same fragments in every run):
+
+| quantity (sum of precursors / DirectLFQ) | slope | ratio error, yeast and E. coli | ratio error, human | replicate CV |
+|---|---|---|---|---|
+| alphaDIA as above | 0.93 / 0.93 | 26.9 / 24.6% | 6.7 / 5.9% | 3.9 / 4.7% |
+| fixed box, 3 fragments, apex ±1 cycle | 0.99 / 0.97 | 14.7 / 14.2% | 6.1 / 5.9% | 3.9 / 4.7% |
+| fixed box, 3 fragments, apex ±2 cycles | | 16.6 / 16.4% | | 3.5 / 4.4% |
+| fixed box, 6 fragments | | 18.4 / 17.6% | | |
+| alphaDIA's fragment intensities, the same 3 fragments | | 22.6 / 24.7% | | 5.6 / 7.1% |
+| PEAKS | 0.90 / 0.92 | 19.4 / 13.6% | 5.0 / 4.2% | 3.4 / 4.2% |
+
+So both the choice of fragments and the integration matter. Fits of the peak shape along RT and Q1 (least squares,
+with a background term, Poisson) did not beat the box. This is a script outside alphaDIA
+(`quant_requant_extract.py`, `quant_requant_build.py` in the work folder), not part of the branch.
+
+### 5.5 Other Q1 windows and loads (H032_E376, E382, E377; HEK, 32.8 min, ZT Scan)
+
+One run per condition, searched alone with the defaults of the branch (both passes on the single run). PEAKS
+searched the four replicates of a condition together with match between runs; its count for the same run is given.
+
+| condition | sequences alphaDIA / PEAKS | protein groups alphaDIA / PEAKS |
+|---|---|---|
+| 250 ng, 1.0 Th method | 159.8k / 165.0k (97%) | 10,757 / 9,554 |
+| 250 ng, 2.8 Th | 157.8k / 150.1k (105%) | 10,729 / 9,287 |
+| 250 ng, 4.3 Th | 143.8k / 133.8k (107%) | 10,380 / 8,974 |
+| 250 ng, 5.7 Th | 125.6k / 119.0k (106%) | 9,803 / 8,633 |
+| 250 ng, 7.2 Th | 117.2k / 105.0k (112%) | 9,467 / 8,216 |
+| 0.25 ng, 5.7 Th | 18.4k / 30.4k (61%) | 2,774 / 3,691 |
+| 0.25 ng, 7.2 Th | 22.2k / 32.5k (68%) | 3,241 / 3,789 |
+| 0.25 ng, 10.1 Th | 23.4k / 31.1k (75%) | 3,108 / 3,469 |
+| 2.8 Th method, 1,000 ng | 152.7k / 146.2k (104%) | 10,556 / 9,398 |
+| 2.8 Th method, 500 ng | 158.4k / 150.5k (105%) | 10,600 / 9,387 |
+| 2.8 Th method, 250 ng | 154.8k / 148.4k (104%) | 10,525 / 9,211 |
+| 2.8 Th method, 83 ng | 143.3k / 142.9k (100%) | 10,017 / 8,940 |
+| 2.8 Th method, 25 ng | 120.8k / 129.6k (93%) | 9,179 / 8,436 |
+| 2.8 Th method, 8.3 ng | 92.0k / 107.5k (86%) | 7,714 / 7,602 |
+| 2.8 Th method, 2.5 ng | 53.7k / 75.3k (71%) | 5,852 / 6,367 |
+| 2.8 Th method, 0.83 ng | 34.8k / 55.6k (63%) | 4,286 / 5,204 |
+| 2.8 Th method, 0.25 ng | 10.8k / 29.7k (36%) | 2,076 / 3,487 |
+
+Like for like at 0.25 ng (alphaDIA on the same four replicates, both passes): 2.8 Th method 17.9k / 29.7k (60%),
+7.2 Th method 27.7k / 32.5k (85%).
+
+The procedure holds across Q1 windows from 1 to 7.2 Th at 250 ng without a method-specific setting. Below about
+25 ng alphaDIA falls behind PEAKS, more so with narrow windows. Not the cause, as far as measured: the Q1 window
+(section 3.2), and the agreement of the library with the measured fragment intensities, which is the same at all
+loads (median cosine 0.87 to 0.90 over the precursors identified at 1%). The slope of measured over predicted
+intensity against fragment m/z does change with the ion load (+0.29 log2 per 1,000 Th at 0.25 ng, -0.25 at
+1,000 ng, -0.89 with the 7.2 Th window at 250 ng). Of the PEAKS sequences of the 0.25 ng run alphaDIA has 29% at
+1% FDR and 35% at 5%, so they are not waiting just above the threshold. Open.
 
 ## 6. How the FDR was checked
 
@@ -408,7 +503,7 @@ general:
   mbr_step_reuse_quant_from: []         # the same for the MBR step
 
 ztscan:
-  q1_window: "auto"                     # "auto" | [lower, upper] offsets in Th | "file"
+  q1_window: "auto"                     # "auto" | "lower,upper" offsets in Th | "file"
   q1_calibration_from: null             # de-summed HDF to take the Q1 calibration from
   ms2_tolerance_fwhm_factor: 1.0        # fragment window in TOF peak FWHM of the run; 0 = search.target_ms2_tolerance
   fragment_competition_q1_steps: 2      # 0 = competition within an isolation window
