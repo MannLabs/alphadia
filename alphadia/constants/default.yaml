@@ -309,6 +309,7 @@ fdr:
   # optimizes the batch size and learning rate of the neural network
   enable_nn_hyperparameter_tuning: true
   # feature transform before the neural network, either "none" or "quantile".
+  # only used with extraction_backend "python". The "rust" backend always uses the quantile transform.
   # "quantile" keeps extreme values inside the range the network was trained on.
   feature_transform: quantile
 

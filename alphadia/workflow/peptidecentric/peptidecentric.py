@@ -6,7 +6,7 @@ import pandas as pd
 from alphabase.spectral_library.flat import SpecLibFlat
 
 from alphadia.constants.keys import FeatureTransform
-from alphadia.fdr.classifiers import BinaryClassifierLegacyNewBatching
+from alphadia.fdr.classifiers import BinaryClassifierLegacyNewBatching, Classifier
 from alphadia.workflow import base
 from alphadia.workflow.config import Config
 from alphadia.workflow.managers.calibration_manager import CalibrationGroups
@@ -113,16 +113,9 @@ class PeptideCentricWorkflow(base.WorkflowBase, ABC):
             f"Initializing {type(self).__name__} {self.instance_name}",
             verbosity="progress",
         )
-        config_fdr = self.config["fdr"]
         self._fdr_manager = FDRManager(
             feature_columns=self._classifier_feature_columns(),
-            classifier_base=_get_classifier_base(
-                enable_nn_hyperparameter_tuning=config_fdr[
-                    "enable_nn_hyperparameter_tuning"
-                ],
-                feature_transform=config_fdr["feature_transform"],
-                random_state=self._random_state_fdr_classifier,
-            ),
+            classifier_base=self._create_classifier_base(),
             dia_cycle=self.dia_data.cycle,
             config=self.config,
             figure_path=self._figure_path,
@@ -140,6 +133,10 @@ class PeptideCentricWorkflow(base.WorkflowBase, ABC):
     @abstractmethod
     def _classifier_feature_columns(self) -> list[str]:
         """Feature columns the FDR classifier is trained on."""
+
+    @abstractmethod
+    def _create_classifier_base(self) -> Classifier:
+        """Create the FDR classifier of this backend. Each set of feature columns trains a copy of it."""
 
     @abstractmethod
     def _create_extraction_handler(
