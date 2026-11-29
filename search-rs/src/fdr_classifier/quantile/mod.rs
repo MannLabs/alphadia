@@ -56,10 +56,7 @@ pub fn fit(
             x.len()
         ));
     }
-    if x.iter().any(|v| v.is_nan()) {
-        // sklearn ignores NaN in the fit. Sorted with the values, NaN would shift every quantile.
-        return Err("cannot fit a quantile transform on NaN values".to_string());
-    }
+    require_finite(x, n_features)?;
     if subsample == Some(0) {
         return Err("the quantile subsample needs at least one row".to_string());
     }
@@ -134,6 +131,7 @@ pub fn transform(
             x.len()
         ));
     }
+    require_finite(x, n_features)?;
     let clip = clip_bounds();
     let backend = crate::simd::get_backend();
     let maps: Vec<FeatureMap> = quantiles
@@ -163,6 +161,21 @@ pub fn transform(
             },
         );
     Ok(out)
+}
+
+/// Fails on the first NaN or infinite value of `x`. An infinite value in the fit gives infinite
+/// quantiles, and the interpolation between them gives NaN scores for finite values. A NaN value
+/// would give a NaN score. Both would reach the classifier without an error.
+fn require_finite(x: &[f32], n_features: usize) -> Result<(), String> {
+    match x.par_iter().position_first(|v| !v.is_finite()) {
+        Some(i) => Err(format!(
+            "the quantile transform needs finite values, x has {} at row {}, feature {}",
+            x[i],
+            i / n_features,
+            i % n_features
+        )),
+        None => Ok(()),
+    }
 }
 
 /// `out[cols x rows] = a[rows x cols]^T`
