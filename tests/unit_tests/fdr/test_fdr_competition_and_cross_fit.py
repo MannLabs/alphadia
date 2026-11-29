@@ -1,0 +1,304 @@
+from unittest.mock import patch
+
+import numpy as np
+import pandas as pd
+import pytest
+from sklearn.linear_model import LogisticRegression
+
+from alphadia.fdr import fdr
+from alphadia.fdr.classifiers import Classifier
+from alphadia.fdr.fdr import FragmentCompetitionSettings
+
+_DIA_CYCLE = np.array([[[[400.0, 600.0]]]])
+
+
+def _gen_competing_dfs(
+    n_psms: int = 400, fwhm_rt: float = 4.0, mass_error_sd: float = 2.0
+) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """Make PSMs as fragment competition gets them, targets at 1% FDR with a peak width, and their fragments."""
+    rng = np.random.default_rng(0)
+    psm_df = pd.DataFrame(
+        {
+            "precursor_idx": np.arange(n_psms),
+            "rank": 0,
+            "proba": np.linspace(0.0, 0.5, n_psms),
+            "qval": 0.001,
+            "_decoy": 0.0,
+            "mz_observed": np.linspace(400.0, 600.0, n_psms),
+            "rt_observed": np.linspace(0.0, 1000.0, n_psms),
+            "fwhm_rt": fwhm_rt,
+        }
+    )
+    frag_df = pd.DataFrame(
+        {
+            "precursor_idx": np.repeat(np.arange(n_psms), 3),
+            "rank": 0,
+            "mz_observed": 500.0,
+            "mass_error": rng.normal(0.0, mass_error_sd, 3 * n_psms),
+        }
+    )
+    return psm_df, frag_df
+
+
+def test_measured_competition_tolerances_are_the_peak_width_and_the_mass_error_spread():
+    """Test that the tolerances are one elution FWHM and 2.5 robust standard deviations of the fragment mass errors."""
+    # Given: PSMs with 4 s wide peaks and fragment mass errors with a standard deviation of 2 ppm
+    psm_df, frag_df = _gen_competing_dfs(fwhm_rt=4.0, mass_error_sd=2.0)
+
+    # When: the tolerances are measured
+    rt_tolerance, mass_tolerance = fdr._measured_competition_tolerances(psm_df, frag_df)
+
+    # Then
+    assert rt_tolerance == 4.0
+    assert mass_tolerance == pytest.approx(2.5 * 2.0, rel=0.15)
+
+
+def test_measured_competition_tolerances_use_only_confident_targets_for_the_mass_error():
+    """Test that fragments of decoys and of PSMs above 1% FDR do not enter the fragment m/z tolerance."""
+    # Given: PSMs of which the second half are decoys or above 1% FDR, with 10x wider fragment mass errors
+    psm_df, frag_df = _gen_competing_dfs(n_psms=800, mass_error_sd=2.0)
+    psm_df.loc[400:599, "_decoy"] = 1.0
+    psm_df.loc[600:, "qval"] = 0.05
+    frag_df.loc[frag_df["precursor_idx"] >= 400, "mass_error"] *= 10
+
+    # When: the tolerances are measured
+    _, mass_tolerance = fdr._measured_competition_tolerances(psm_df, frag_df)
+
+    # Then: the wide errors do not count
+    assert mass_tolerance == pytest.approx(2.5 * 2.0, rel=0.15)
+
+
+def test_measured_competition_tolerances_are_none_with_too_few_values():
+    """Test that a tolerance is not measured on fewer values than the minimum."""
+    # Given: fewer PSMs than the minimum number of peak widths, with enough fragments for the mass error
+    n_psms = fdr._MIN_VALUES_FOR_COMPETITION_TOLERANCE - 1
+    psm_df, frag_df = _gen_competing_dfs(n_psms=n_psms)
+
+    # When: the tolerances are measured
+    rt_tolerance, mass_tolerance = fdr._measured_competition_tolerances(psm_df, frag_df)
+
+    # Then: only the fragment m/z tolerance is measured
+    assert rt_tolerance is None
+    assert mass_tolerance is not None
+
+
+@pytest.mark.parametrize(
+    ("rt_tolerance", "fwhm_rt", "expected_rt_tolerance"),
+    [
+        ("fwhm", 4.0, 4.0),
+        (7.0, 4.0, 7.0),
+    ],
+)
+def test_competition_within_a_window_uses_the_configured_rt_tolerance(
+    rt_tolerance, fwhm_rt, expected_rt_tolerance
+):
+    """Test that the window competition gets one elution FWHM for "fwhm", and a number of seconds as it is."""
+    # Given: PSMs with 4 s wide peaks
+    psm_df, frag_df = _gen_competing_dfs(fwhm_rt=fwhm_rt)
+
+    # When: fragment competition runs without a Q1 distance
+    with patch.object(
+        fdr, "compete_for_fragments", side_effect=lambda psm_df, *_, **__: psm_df
+    ) as mock_compete:
+        fdr._compete_for_fragments(
+            psm_df,
+            frag_df,
+            _DIA_CYCLE,
+            FragmentCompetitionSettings(rt_tolerance=rt_tolerance),
+        )
+
+    # Then: the PSMs of an isolation window compete within that tolerance
+    assert mock_compete.call_args.kwargs == {"rt_tol_seconds": expected_rt_tolerance}
+
+
+def test_competition_within_a_window_falls_back_to_the_fixed_rt_tolerance():
+    """Test that "fwhm" uses the fixed tolerance while there are too few peak widths to measure it."""
+    # Given: fewer PSMs than the minimum number of peak widths
+    psm_df, frag_df = _gen_competing_dfs(n_psms=50)
+
+    # When: fragment competition runs
+    with patch.object(
+        fdr, "compete_for_fragments", side_effect=lambda psm_df, *_, **__: psm_df
+    ) as mock_compete:
+        fdr._compete_for_fragments(
+            psm_df, frag_df, _DIA_CYCLE, FragmentCompetitionSettings(rt_tolerance="fwhm")
+        )
+
+    # Then
+    assert mock_compete.call_args.kwargs == {
+        "rt_tol_seconds": fdr.DEFAULT_RT_TOLERANCE_SECONDS
+    }
+
+
+def test_competition_by_q1_distance_uses_the_measured_tolerances():
+    """Test that a Q1 distance lets PSMs compete by precursor m/z, with tolerances measured on the PSMs."""
+    # Given: PSMs with 4 s wide peaks and fragment mass errors with a standard deviation of 2 ppm
+    psm_df, frag_df = _gen_competing_dfs(fwhm_rt=4.0, mass_error_sd=2.0)
+
+    # When: fragment competition runs with a Q1 distance
+    with (
+        patch.object(
+            fdr,
+            "compete_for_fragments_by_q1_distance",
+            side_effect=lambda psm_df, *_: psm_df,
+        ) as mock_compete_q1,
+        patch.object(fdr, "compete_for_fragments") as mock_compete,
+    ):
+        fdr._compete_for_fragments(
+            psm_df,
+            frag_df,
+            _DIA_CYCLE,
+            FragmentCompetitionSettings(rt_tolerance="fwhm", q1_distance=1.2),
+        )
+
+    # Then: the competition by Q1 distance gets 1.2 Th, one elution FWHM and the measured fragment m/z tolerance
+    mock_compete.assert_not_called()
+    q1_distance, rt_tol_seconds, mass_tol_ppm = mock_compete_q1.call_args.args[2:]
+    assert q1_distance == 1.2
+    assert rt_tol_seconds == 4.0
+    assert mass_tol_ppm == pytest.approx(5.0, rel=0.15)
+
+
+def test_competition_by_q1_distance_falls_back_to_the_window_with_too_few_psms():
+    """Test that the PSMs of a window compete with the fixed tolerances until the tolerances can be measured."""
+    # Given: too few PSMs to measure the tolerances on
+    psm_df, frag_df = _gen_competing_dfs(n_psms=20)
+
+    # When: fragment competition runs with a Q1 distance
+    with (
+        patch.object(fdr, "compete_for_fragments_by_q1_distance") as mock_compete_q1,
+        patch.object(
+            fdr, "compete_for_fragments", side_effect=lambda psm_df, *_: psm_df
+        ) as mock_compete,
+    ):
+        fdr._compete_for_fragments(
+            psm_df,
+            frag_df,
+            _DIA_CYCLE,
+            FragmentCompetitionSettings(rt_tolerance="fwhm", q1_distance=1.2),
+        )
+
+    # Then
+    mock_compete_q1.assert_not_called()
+    mock_compete.assert_called_once()
+    assert mock_compete.call_args.kwargs == {}
+
+
+def test_cross_fit_folds_keep_groups_together_and_use_every_fold():
+    """Test that all rows of a group are in the same fold and that the folds have similar sizes."""
+    # Given: 5000 groups of two rows each
+    groups = np.repeat(np.arange(5000), 2)
+
+    # When: the rows are assigned to 2 folds
+    folds = fdr._cross_fit_folds(groups, 2, random_state=42)
+
+    # Then
+    assert np.array_equal(folds[0::2], folds[1::2])
+    assert set(folds) == {0, 1}
+    assert 0.45 < np.mean(folds == 0) < 0.55
+
+
+class _RecordingClassifier(Classifier):
+    """Logistic regression that records the features of every row it was fitted on and asked to score."""
+
+    fitted_on: list[np.ndarray] = []
+    scored: list[np.ndarray] = []
+
+    def __init__(self):
+        self._model = None
+
+    @property
+    def fitted(self) -> bool:
+        return self._model is not None
+
+    def fit(self, x, y):
+        type(self).fitted_on.append(x[:, 0].copy())
+        self._model = LogisticRegression().fit(x, y)
+
+    def reset(self):
+        self._model = None
+
+    def predict(self, x):
+        return self.predict_proba(x)[:, 1]
+
+    def predict_proba(self, x):
+        type(self).scored.append(x[:, 0].copy())
+        return self._model.predict_proba(x)
+
+    def to_state_dict(self):
+        return {}
+
+    def from_state_dict(self, state_dict):
+        pass
+
+
+def _gen_psm_df(n_samples: int = 500) -> pd.DataFrame:
+    """Make targets and decoys with one feature that separates them, every row with its own feature value."""
+    rng = np.random.default_rng(0)
+    target_df = pd.DataFrame(
+        {
+            "precursor_idx": np.arange(n_samples),
+            "elution_group_idx": np.arange(n_samples),
+            "decoy": 0,
+            "feature": rng.normal(-1.0, 1.0, n_samples),
+        }
+    )
+    decoy_df = target_df.assign(
+        precursor_idx=np.arange(n_samples, 2 * n_samples),
+        decoy=1,
+        feature=rng.normal(1.0, 1.0, n_samples),
+    )
+    return pd.concat([target_df, decoy_df], ignore_index=True)
+
+
+def test_perform_fdr_cross_fit_scores_every_psm_with_a_classifier_not_trained_on_it():
+    """Test that with cross-fitting no row is scored by a classifier that was fitted on it or on its group."""
+    # Given: targets and decoys in pairs of one elution group, and a classifier that records its rows
+    psm_df = _gen_psm_df()
+    _RecordingClassifier.fitted_on, _RecordingClassifier.scored = [], []
+    classifier = _RecordingClassifier()
+    group_of_feature = dict(
+        zip(psm_df["feature"], psm_df["elution_group_idx"], strict=True)
+    )
+
+    # When: perform_fdr runs with 2 folds
+    result_df = fdr.perform_fdr(
+        classifier,
+        ["feature"],
+        psm_df,
+        psm_df["decoy"].to_numpy() == 1,
+        cross_fit_folds=2,
+        random_state=42,
+    )
+
+    # Then: two classifiers were fitted, each scored the rows the other one was fitted on, and no group is in both
+    assert len(_RecordingClassifier.fitted_on) == len(_RecordingClassifier.scored) == 2
+    for fitted_on, scored in zip(
+        _RecordingClassifier.fitted_on, _RecordingClassifier.scored, strict=True
+    ):
+        fitted_groups = {group_of_feature[feature] for feature in fitted_on}
+        scored_groups = {group_of_feature[feature] for feature in scored}
+        assert fitted_groups.isdisjoint(scored_groups)
+        assert len(fitted_on) + len(scored) == len(psm_df)
+    # the classifier that was passed in is left untrained
+    assert not classifier.fitted
+    # and targets and decoys are still separated
+    assert (result_df["qval"] <= 0.05).sum() > 100
+
+
+def test_perform_fdr_without_cross_fit_trains_the_given_classifier():
+    """Test that without cross-fitting the classifier that was passed in is trained and scores all rows."""
+    # Given
+    psm_df = _gen_psm_df()
+    _RecordingClassifier.fitted_on, _RecordingClassifier.scored = [], []
+    classifier = _RecordingClassifier()
+
+    # When: perform_fdr runs without cross-fitting
+    fdr.perform_fdr(
+        classifier, ["feature"], psm_df, psm_df["decoy"].to_numpy() == 1, random_state=42
+    )
+
+    # Then
+    assert classifier.fitted
+    assert len(_RecordingClassifier.scored) == 1
+    assert len(_RecordingClassifier.scored[0]) == len(psm_df)

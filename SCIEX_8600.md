@@ -1,0 +1,432 @@
+# alphaDIA for the SCIEX ZenoTOF 8600: branch `sciex-8600-ztscan`
+
+This branch makes alphaDIA search **ZT Scan** data (scanning quadrupole DIA) of the ZenoTOF 8600 and changes a number
+of defaults that were found to matter on 8600 data, ZT Scan and conventional DIA alike. This file lists every change
+against stock alphaDIA (2.6.1-dev0, commit `f81826d2`), why it was made, and what it did on our benchmark data.
+The comparison throughout is PEAKS on the same runs.
+
+**State of validation (2026-11-29).** The changes were developed as runtime patches around alphaDIA and then ported
+into this branch. The branch with its defaults and no patch gives, on four ZT Scan runs (H032_E384, paired entrapment
+library), a first pass that is identical to the patched prototype row by row (205,086 to 209,845 candidates per run,
+equal probabilities), and a final result of 152.2 to 153.1k target sequences per run at 0.88 to 0.92% protein-group
+false discoveries (prototype: 152.2 to 152.9k, 0.88 to 0.91%). The Q1 calibration was made independent of the Q1 step
+after that port (section 3.2); the numbers in section 5 say which code they were made with.
+
+Contents
+
+1. [What you need](#1-what-you-need)
+2. [Changes at a glance](#2-changes-at-a-glance)
+3. [The changes in detail](#3-the-changes-in-detail)
+4. [One cluster job per file](#4-one-cluster-job-per-file)
+5. [Benchmarks](#5-benchmarks)
+6. [How the FDR was checked](#6-how-the-fdr-was-checked)
+7. [What is not in this branch](#7-what-is-not-in-this-branch)
+8. [New settings](#8-new-settings)
+9. [Tests](#9-tests)
+
+## 1. What you need
+
+| part | where | state |
+|---|---|---|
+| alphaDIA | this branch | all changes below |
+| alpharaw | branch `sciex-ztscan-reader` | adds `alpharaw.sciex_ztscan`: converts a ZT Scan `.wiff2` to a de-summed HDF and reads it. Needs the SCIEX data access server and its licence, neither of which is in a repository (see `docs/sciex_ztscan.md` there) |
+| Rust backend `alphadia-search-rs` | development build `q1a` (v1.13.0 + local changes) | **not in a repository yet.** The numbers in this file were made with it. The branch also runs with the released backend 1.13.0, but that was not benchmarked |
+| spectral library | predicted with a PeptDeep model trained on 8600 data | external to alphaDIA, see [section 7](#7-what-is-not-in-this-branch) |
+
+The input of a ZT Scan search is the **de-summed HDF**, not the `.wiff`. Convert once with alpharaw
+(`alpharaw.sciex_ztscan.convert_wiff_to_desummed_hdf`, about 4.5 minutes for a 38 GB run on 32 CPUs), then give the
+HDF as raw path. alphaDIA recognises the file by its `ms_data/peak_df/ion_count` dataset.
+
+A ZT Scan search with all defaults of this branch needs nothing but the usual settings:
+
+```yaml
+raw_paths: [run1.hdf, run2.hdf]
+library_path: predicted_library.hdf
+general:
+  mbr_step_enabled: true
+```
+
+## 2. Changes at a glance
+
+"Default" says whether a search behaves differently from stock alphaDIA without any setting being changed.
+
+| # | change | applies to | default | effect on our data |
+|---|---|---|---|---|
+| 1 | Reader for de-summed ZT Scan runs | ZT Scan | new input format | makes the search possible; no window binning |
+| 2 | Q1 calibration per run, isolation window of a step = 1 FWHM of the measured transmission | ZT Scan | on | +2.9% sequences over a fixed, off-centre window |
+| 3 | Fragment window = 1 FWHM of a TOF peak, measured per run | ZT Scan | on | 15.7 to 23.9 ppm depending on the run; about +1% over ±20 ppm, +5% over ±31 ppm |
+| 4 | Fragment competition by precursor m/z distance (2 Q1 steps), tolerances measured per run | ZT Scan | on | no loss of sequences; replaces an arbitrary window assignment |
+| 5 | Fragment competition within 1 elution FWHM of the run instead of 3 s | all data | on | DIA protein-group entrapment 1.08% to 0.87% |
+| 6 | Decoys go through the prediction like targets | predicted libraries | on | precursor entrapment 4.2% to 1.4% (with 7) |
+| 7 | Decoy type `diann_inner` instead of `diann` | all data | on | precursor entrapment 4.2% to 1.6% on its own |
+| 8 | Second-pass library from the first pass at 5% FDR instead of 1% | two-step searches | on | +6% sequences (ZT Scan), +8% (DIA), result still at 1% |
+| 9 | RT tolerance of a calibration round from the true matches | all data | on | fixes second passes that collapsed (1 run in 4) |
+| 10 | Cross-fitted target-decoy classifier | all data | **off** (option) | lower entrapment at 4% fewer sequences; not needed with 6 and 7 |
+| 11 | A two-step search can be split into one job per file | all data | off (option) | 94 to 120 min down to 50 to 70 min for four ZT Scan runs |
+| 12 | Quantile transform of the classifier inputs in threads | all data | on | identical output; final FDR step of a first pass 9.6 to 4.4 min |
+
+The Q1 dimension enters the scoring through the backend build `q1a` (classifier inputs from the Q1 profile of the
+fragments), which is outside this repository: +5.9% sequences on a single ZT Scan run.
+
+## 3. The changes in detail
+
+### 3.1 Reading ZT Scan (`alphadia/raw_data/ztscan.py`)
+
+In a ZT Scan run the quadrupole moves continuously and SCIEX stores a moving sum along Q1. alpharaw's converter
+inverts that sum and stores, per cycle and Q1 step (0.6 to 0.7 Th), the ions of that step alone, as profile spectra in
+ion counts. `SciexZTScan` loads this file and presents it to the search as a DIA run with one isolation window per
+Q1 step: 861 to 1,005 windows per cycle on our methods, cycle 0.6 to 1.6 s. Nothing is binned or summed.
+The intensities are ions. The MS1 survey scans are not used.
+
+Dispatch is in `RawFileManager`: an `.hdf` with `ms_data/peak_df/ion_count` is a ZT Scan run.
+
+### 3.2 Q1 calibration (`calibrate_q1`, `ztscan.q1_window: "auto"`)
+
+The file labels a Q1 step with its step width. What a step transmits is about 2.8 Th, and the transmission is not
+centred on the labelled position. Both are measured on every run when it is read, without identifications:
+
+- An MS2 peak whose own m/z lies in the Q1 range being scanned is an unfragmented precursor. It appears in exactly
+  the Q1 steps that transmit it. Peaks with at least 150 ions and at most 150 ions in any step are used, from
+  24 blocks of 26 steps and every fourth cycle (15,000 to 56,000 peaks per run).
+- The centre of each peak's profile (Q1 position minus m/z) is fitted against m/z by LOESS. Peaks further than
+  3 robust standard deviations from the curve are left out and the curve is fitted again: a peak that shares its
+  m/z with another ion has its centre pulled away (2% of the peaks on our runs).
+- All profiles, shifted by their calibrated centre, are pooled. The half-maximum crossings of the pooled profile give
+  the window: a step is read for a precursor when the precursor lies within the half-maximum range of the step's
+  transmission (1 FWHM).
+- No range of the measurement is a fixed number of Th. They are set from the Q1 step of the run and from a rough
+  first measurement of the profile width.
+
+That last point was a defect of the first version, whose ranges were tuned on 0.6 Th methods. On the single-cell
+method of H032_E388 (1.44 Th steps) it cut the profile off and read 5.5 Th, 0.4 Th off-centre.
+
+| run | Q1 step | precursor read from steps at (position - m/z) | FWHM | the same from fragments of identified precursors |
+|---|---|---|---|---|
+| H032_E384 A2 | 0.60 Th | -3.19 to -0.12 Th | 3.07 Th | -2.82 to -0.07 Th (2.74 Th) |
+| H032_E386 E10 | 0.70 Th | -2.46 to +0.39 Th | 2.85 Th | -2.20 to +0.32 Th (2.51 Th) |
+| H032_E388 5 ng HeLa | 1.44 Th | -6.95 to -0.39 Th | 6.56 Th | -7.24 to -0.18 Th (7.06 Th) |
+| H032_E388 single cell A4 | 1.44 Th | -6.95 to -0.29 Th | 6.66 Th | -7.16 to -0.18 Th (6.98 Th) |
+
+The last column is an independent measurement on the same runs (the Q1 profile of the fragment signal of precursors
+identified at 1%, charge 2) and is not used by the search.
+
+Drift over the run: -0.18 to +0.08 Th on E384 A2, -0.09 to +0.24 Th on the E388 run. It is reported in the log but
+not applied, because a window per Q1 step cannot follow it.
+
+Why 1 FWHM (single run A2, human library, sequences at 1% FDR): half-maximum range 137.1k, range holding 90% of the
+ions 134.5k, whole profile (4.5 Th) 130.4k, the fixed off-centre window used before 133.3k.
+
+A run with fewer than 2,000 usable peaks stops with a message, unless `ztscan.q1_calibration_from` names the
+de-summed HDF of a run of the same method and batch: its calibration is then taken. A run that can be calibrated on
+itself always is (the single cell above had 7,800 peaks).
+A figure of the calibration is written to the run's `figures/q1_calibration.pdf`.
+
+### 3.3 Fragment extraction window per run (`ztscan.ms2_tolerance_fwhm_factor`)
+
+The fragment window is `factor` (default 1) times the FWHM of a TOF peak of the run, on each side of the fragment
+m/z. The FWHM is the median over isolated peaks of at least 50 ions, between interpolated half-maximum crossings.
+It replaces `search.target_ms2_tolerance` for ZT Scan runs, in both passes; set the factor to 0 to use the
+configured tolerance.
+
+The measured width differs between experiments, which is the reason for measuring it:
+
+| experiment | runs | FWHM of a TOF peak, median (range) |
+|---|---|---|
+| H032_E384, 32.8 min | 4 | 15.7 ppm (15.7 to 15.8) |
+| H032_E378, 32.8 min | 24 | 16.3 ppm (16.2 to 16.4) |
+| H032_E388, 32.8 min, single cells | 23 | 18.4 ppm (17.9 to 19.6) |
+| H032_E386, 2.3 to 6.4 min | 36 | 22.3 ppm (20.8 to 23.9) |
+
+Single run A2 (two seeds each), sequences: ±16 ppm (1 FWHM) 118.0k, ±20 ppm 117.0k, ±26 ppm 115.1k, ±31 ppm 112.2k.
+On four runs with the paired entrapment library the measured window gave 152.2 to 152.9k target sequences at
+0.88 to 0.91% protein-group entrapment.
+
+### 3.4 Fragment competition (`alphadia/fragcomp/q1_distance.py`, `fdr.fragment_competition_rt_tolerance`)
+
+Stock alphaDIA lets the candidates of one isolation window compete for fragments when they elute within 3 s and have
+3 or more fragment m/z within 15 ppm in common.
+
+- **All data:** the retention-time neighbourhood is one elution peak FWHM of the run, the median over the measured
+  widths of the competing candidates, instead of a fixed 3 s (`fragment_competition_rt_tolerance: "fwhm"`, or a
+  number of seconds). Two precursors closer than one peak width are not resolved in time. On DIA (H032_E384 A5,
+  3.32 s) protein-group entrapment went from 1.08% to 0.87%.
+- **ZT Scan:** the windows of neighbouring Q1 steps overlap, so "the same window" is the arbitrary first step that
+  contains a precursor. Candidates compete when their precursor m/z differ by at most
+  `ztscan.fragment_competition_q1_steps` steps (default 2, about 1.2 Th). The fragment m/z tolerance is 2.5 robust
+  standard deviations (IQR / 1.349) of the fragment mass errors of the targets at 1% FDR. A2: 1.20 Th, 3.30 s,
+  5.7 ppm. A screen of the Q1 distance from 0.3 to 2.8 Th was flat in sequences; no competition was worse on
+  sequences and on entrapment.
+
+Until a round has 200 peak widths and 200 fragment mass errors (the first calibration rounds), the stock rule applies.
+
+### 3.5 Decoys (`fdr.predict_decoys`, `fdr.decoy_type`)
+
+Two causes of an undercounting decoy model were found with entrapment (single run A2; precursors after precursor FDR
+only, lower bound / combined / paired estimate, see [section 6](#6-how-the-fdr-was-checked)):
+
+| configuration | precursors | protein groups, final list | human sequences |
+|---|---|---|---|
+| stock alphaDIA | 2.18 / 4.36 / 4.17% | 2.59 / 5.18 / 3.58% | 125,708 |
+| `diann_inner` decoys | 0.85 / 1.71 / 1.60% | 1.08 / 2.17 / 1.49% | 126,750 |
+| cross-fitted classifier | 0.86 / 1.71 / 1.60% | 1.26 / 2.52% | 123,729 |
+| `diann_inner` + cross-fitted | 0.65 / 1.31 / 1.22% | 0.75 / 1.50 / 1.01% | 121,989 |
+| decoys predicted like targets | 0.73 / 1.46 / 1.39% | 0.71 / 1.41 / 1.02% | 121,293 |
+| predicted decoys + cross-fitted | 0.60 / 1.20 / 1.15% | 0.61 / 1.23 / 0.86% | 116,060 |
+
+- **Decoys inherit their target's prediction.** `DecoyGenerator` runs after the prediction, so a decoy keeps the
+  fragment intensities, the retention time and the isotope pattern predicted for its target and only gets new masses.
+  A false target carries a prediction for its own sequence. `DecoysBeforePrediction`
+  (`alphadia/libtransform/decoy.py`) adds the decoy sequences before the prediction, in the elution group of their
+  target, so that both go through the prediction. The targets are annotated with the FASTA first, and the decoys take
+  the proteins of their targets. It only acts when alphaDIA predicts the library
+  (`library_prediction.enabled`); a library that already holds decoys is used as it is.
+- **Decoy type.** `diann_inner` (the mutation on the third and third-to-last residue) is the default instead of
+  `diann`. `pseudo_reverse` undercounts 12-fold on this data and should not be used.
+
+The final lists of precursors and sequences held 1% in every arm but the first (paired estimate 0.09 to 0.23%).
+
+### 3.6 Cross-fitted classifier (`fdr.classifier_cross_fit_folds`, off)
+
+Stock alphaDIA trains the target-decoy classifier on 80% of the candidates and scores all of them, so most candidates
+are scored by a network that has seen their label. With `classifier_cross_fit_folds: 2` the elution groups are split
+into folds and each fold is scored by a classifier trained on the others (as in Percolator). A target, its decoy and
+all their candidates share a fold.
+
+It lowers the entrapment estimate further (table above) at about 4% fewer sequences. With decoys predicted like
+targets the result holds 1% without it, so it is off by default:
+
+| four runs, 5% second-pass library | cross-fit | sequences per run | protein groups | paired entrapment prec / seq / PG |
+|---|---|---|---|---|
+| ZT Scan | no | 154.4 to 157.2k | 10,701 to 10,714 | 0.19 to 0.22 / 0.24 to 0.28 / 0.86 to 0.88% |
+| ZT Scan | yes | 148.5 to 150.3k | 10,439 to 10,449 | 0.09 to 0.11 / 0.11 to 0.14 / 0.58 to 0.60% |
+| DIA | no | 109.5 to 110.7k | 8,785 to 8,792 | 0.18 to 0.20 / 0.22 to 0.24 / 0.88 to 0.91% |
+| DIA | yes | 103.4 to 105.1k | 8,569 to 8,584 | 0.09 to 0.11 / 0.11 to 0.13 / 0.48 to 0.54% |
+
+### 3.7 Second-pass library at 5% (`fdr.mbr_library_fdr`)
+
+Stock alphaDIA builds the library of the second (MBR) pass from the first-pass identifications at 1%, a constant.
+Here the first pass keeps its identifications up to `fdr.mbr_library_fdr` (5%) and the library is built from them,
+decoys included. The second pass and the reported result stay at `fdr.fdr`. A precursor that is weak in every run
+gets its second chance.
+
+| four runs, no cross-fit | second-pass library | sequences per run | paired entrapment prec / seq / PG |
+|---|---|---|---|
+| ZT Scan | 1% | 146.1 to 147.9k | 0.10 to 0.11 / 0.13 to 0.14 / 0.79 to 0.84% |
+| ZT Scan | 5% | 154.4 to 157.2k | 0.19 to 0.22 / 0.24 to 0.28 / 0.86 to 0.88% |
+| DIA | 1% | 101.1 to 101.5k | 0.07 to 0.08 / 0.08 to 0.09 / 0.58 to 0.61% |
+| DIA | 5% | 109.5 to 110.7k | 0.18 to 0.20 / 0.22 to 0.24 / 0.88 to 0.91% |
+
+A 10% library was worse than 5% on DIA in both seeds tried (110.0 to 111.5k against 117.6 to 118.6k, with the FDR
+handling of that day).
+
+### 3.8 RT tolerance from the true matches (`optimization_handler.py`)
+
+Two failures of the calibration loop, both seen in second passes, where nearly every target is real:
+
+- The main search fell back to the RT tolerance of the best checkpoint, which can be the first calibrated round, still
+  searching half the gradient (494 s instead of 17 s; a run lost 20% of its identifications). The main search now
+  takes the true-match interval of the latest calibration that gave one.
+- A round proposes its next RT tolerance from the residuals of all identifications. A round searched over ±492 s
+  places part of the precursors on a wrong peak, their residuals keep the interval wide, two rounds agree and the loop
+  converges there (one ZT Scan run of four ended at 36 to 44k sequences instead of 145k). The proposal now takes the
+  interval of the round's true matches when it is the narrower one. The rounds then step down
+  492, 20, 4, 3 s.
+
+Runs that did not fail are not affected by the first change. The second changes the path of the calibration rounds
+whenever the true-match interval is narrower than the residual interval.
+
+## 4. One cluster job per file
+
+Within one run alphaDIA searches the raw files one after the other, in both steps. Four ZT Scan runs took 94 to
+120 minutes that way, 70 of them four first passes in a row. Four settings in `general` split a two-step search:
+
+| job | settings | does |
+|---|---|---|
+| per file | `multistep_steps: [library]`, that file as only raw path | first pass of the file |
+| once | `multistep_steps: [library]`, all raw paths, `library_step_reuse_quant_from: [<first pass>/library/quant, ...]` | protein FDR and second-pass library. Nothing is searched |
+| per file | `multistep_steps: [mbr]`, that file, `library_step_directory: <library job>/library` | second pass of the file |
+| once | `multistep_steps: [mbr]`, all raw paths, the same `library_step_directory`, `mbr_step_reuse_quant_from: [<second pass>/quant, ...]` | result and quantification. Nothing is searched |
+
+All jobs set `mbr_step_enabled: true`. The split search gives the identifications of the unsplit one within the seed
+spread (146.6 to 147.2k sequences, four ZT Scan runs at a 1% library).
+
+Run times with 16 CPUs per job, human library (3.8 M target precursors):
+
+| data | first pass | library job | second pass | final job | memory, first pass |
+|---|---|---|---|---|---|
+| ZT Scan 32.8 min (E384) | 30 min | 28 min | 12 min | 2 min | 114 GB |
+| ZT Scan 6.4 min (E386, 200 SPD) | 19 min | 5 min | 3 min | 4 min | 86 GB |
+| ZT Scan 2.3 min (E386, 500 SPD) | 16 min | 5 min | 1.5 min | 2 min | 65 GB |
+| DIA 6.4 min (E386, 200 SPD) | 15 min | 4 min | 1.5 min | 2 min | 71 GB |
+
+A first pass is not yet faster than the gradient on short gradients. Of the 19 minutes of a 6.4 min ZT Scan run,
+2.0 were loading the library, 1.6 reading the file, 1.1 the calibration rounds, 2.0 extraction and scoring of
+7.5 M candidates and 9.6 the final FDR step, of which the network trains for 1.75. Most of the rest was the quantile
+transform of the classifier inputs (9 M candidates x 175 inputs) on one thread; more torch threads did not help
+(9.8 min with 16).
+
+**Quantile transform in threads (`alphadia/fdr/classifiers.py`).** The transform treats every input on its own, so
+the inputs are split into blocks that are fitted and transformed in up to 16 threads. The output is identical to the
+single call (unit test). On the same 6.4 min run the final FDR step went from 9.6 to 4.4 minutes and the job from 19.3 to 16.2 minutes, with a first-pass result identical row by row (103,978 candidates, equal probabilities and q-values).
+
+## 5. Benchmarks
+
+All counts per run at 1% precursor FDR, targets only; protein groups at 1% protein-group FDR with alphaDIA's own
+grouping. PEAKS: a precursor or protein group counts for a run when its area there is above zero. Libraries are
+predicted, 355 to 960 Th, charge 2 to 4, one missed cleavage. Backend `q1a` for ZT Scan, `frag1` for DIA.
+
+### 5.1 HEK digest, 32.8 min, four runs each (H032_E384)
+
+PEAKS per run: ZT Scan 142.2 to 142.8k sequences, 201.9 to 203.0k precursors, 9,105 to 9,113 protein groups;
+DIA 115.9 to 116.4k, 157.9 to 158.6k, 8,140 to 8,144.
+
+| data | library | sequences per run | precursors | protein groups | paired entrapment prec / seq / PG |
+|---|---|---|---|---|---|
+| ZT Scan, prototype, 5% library, fragment window 20 ppm | human | 154.4 to 157.2k (108 to 110% of PEAKS) | 208.9 to 212.9k | 10,701 to 10,714 | |
+| ZT Scan, prototype, final settings | paired | 152.2 to 152.9k targets | 205.1 to 206.4k | 10,193 to 10,197 | 0.16 to 0.18 / 0.21 to 0.23 / 0.88 to 0.91% |
+| ZT Scan, this branch | paired | 152.2 to 153.1k targets | 205.5 to 206.7k | 10,192 to 10,197 | 0.17 to 0.18 / 0.21 to 0.23 / 0.88 to 0.92% |
+| DIA, prototype reader, 5% library, 20 ppm | human | 109.5 to 110.7k (95%) | 140.7 to 142.0k | 8,785 to 8,792 | |
+| DIA, prototype reader, 5% library, 20 ppm | paired | 104.1 to 105.5k targets | 133.0 to 135.1k | 8,407 to 8,413 | 0.16 to 0.18 / 0.20 to 0.22 / 0.86 to 0.91% |
+| DIA, fragment window = 1 TOF FWHM of the file (31 ppm) | paired | 100.7 to 101.2k targets | 127.8 to 128.8k | 8,182 to 8,187 | 0.20 to 0.22 / 0.25 to 0.28 / 0.90 to 0.92% |
+
+Target counts on the paired library are lower than on the human library because the library is twice as large.
+The per-file fragment window is a ZT Scan setting: on the DIA profile spectra a TOF peak is 31 ppm wide (16 ppm in
+the ZT Scan export of the same instrument) and a window of 1 FWHM finds 4% fewer sequences than 20 ppm.
+
+### 5.2 Throughput methods, three species, four runs each (H032_E386)
+
+Median over the four runs of an arm. Gradients: 200 SPD 6.4 min, 300 SPD 4.0 min, 500 SPD 2.3 min; cycle 0.6 s.
+
+Prototype, final settings. alphaDIA / PEAKS:
+
+| arm | sequences | precursors | protein groups |
+|---|---|---|---|
+| 200 SPD ZT Scan, human | 81,914 / 77,765 (105%) | 104,256 / 101,992 (102%) | 7,503 / 6,899 (109%) |
+| 300 SPD ZT Scan, human | 70,218 / 65,884 (107%) | 87,962 / 85,202 (103%) | 6,837 / 6,384 (107%) |
+| 500 SPD ZT Scan, human | 53,978 / 50,352 (107%) | 66,443 / 63,754 (104%) | 6,030 / 5,646 (107%) |
+| 200 SPD ZT Scan, yeast | 43,840 / 44,522 (98%) | 56,232 / 60,635 (93%) | 4,451 / 4,312 (103%) |
+| 300 SPD ZT Scan, yeast | 40,259 / 40,080 (100%) | 51,310 / 54,004 (95%) | 4,252 / 4,146 (103%) |
+| 500 SPD ZT Scan, yeast | 31,440 / 32,721 (96%) | 39,260 / 43,148 (91%) | 3,895 / 3,898 (100%) |
+| 200 SPD ZT Scan, E. coli | 27,834 / 27,759 (100%) | 40,814 / 44,040 (93%) | 2,418 / 2,424 (100%) |
+| 300 SPD ZT Scan, E. coli | 25,551 / 25,528 (100%) | 36,661 / 39,674 (92%) | 2,281 / 2,342 (97%) |
+| 500 SPD ZT Scan, E. coli | 22,670 / 22,652 (100%) | 32,065 / 34,260 (94%) | 2,160 / 2,236 (97%) |
+| 200 SPD DIA, human | 54,140 / 56,756 (95%) | 66,256 / 72,764 (91%) | 5,902 / 5,718 (103%) |
+| 300 SPD DIA, human | 44,569 / 46,746 (95%) | 54,099 / 58,802 (92%) | 5,245 / 5,205 (101%) |
+| 500 SPD DIA, human | 35,036 / 35,572 (98%) | 42,144 / 44,078 (96%) | 4,414 / 4,284 (103%) |
+| 200 SPD DIA, yeast | 33,114 / 33,904 (98%) | 41,568 / 45,190 (92%) | 3,948 / 3,960 (100%) |
+| 300 SPD DIA, yeast | 29,423 / 30,188 (97%) | 36,612 / 39,916 (92%) | 3,640 / 3,692 (99%) |
+| 500 SPD DIA, yeast | 21,962 / 23,494 (93%) | 27,065 / 30,301 (89%) | 3,222 / 3,218 (100%) |
+| 200 SPD DIA, E. coli | 23,356 / 23,556 (99%) | 33,148 / 36,278 (91%) | 2,178 / 2,244 (97%) |
+| 500 SPD DIA, E. coli | 17,508 / 18,205 (96%) | 23,578 / 26,498 (89%) | 1,924 / 1,966 (98%) |
+
+The 300 SPD DIA E. coli arm could not be searched: its raw files are not in the experiment folder. Relative to PEAKS,
+alphaDIA is stronger in sequences than in precursors in every arm.
+
+### 5.3 Single cells (H032_E388, ZT Scan, 32.8 min)
+
+19 single HeLa cells, two 20-cell pools and two 5 ng HeLa runs, searched together. The Q1 calibration of every run is
+taken from the first 5 ng run.
+
+Prototype, with the first version of the Q1 calibration, which was cut off on this method (section 3.2). Mean per run,
+alphaDIA / PEAKS:
+
+| | runs | sequences | precursors | protein groups |
+|---|---|---|---|---|
+| single cell, each run searched alone | 19 | 9.5k / 24.4k (39%) | 11.3k / 30.4k (37%) | 1.8k / 4.3k (40%) |
+| single cell, second pass over all 23 runs | 19 | 16.8k / 24.4k (69%) | 20.5k / 30.4k (67%) | 3.7k / 4.3k (86%) |
+| 20-cell pool, second pass | 2 | 41.3k / 46.0k (90%) | 53.2k / 61.5k (86%) | 5.7k / 5.5k (103%) |
+| 5 ng HeLa, second pass | 2 | 61.0k / 47.8k (128%) | 83.0k / 66.8k (124%) | 6.1k / 5.8k (106%) |
+
+The lower the load, the further alphaDIA falls behind PEAKS. With the corrected calibration the first pass of the
+single cells finds 2 to 13% more sequences (median 7%), which does not close the gap. Open.
+
+### 5.4 Mixed species, quantification (H032_E378, 24 runs)
+
+Human, yeast and E. coli mixed at six known ratios, four replicates each. Only precursors quantified in all 8 runs of
+a compared pair are used, for both engines; no quality score is applied. Slope = measured against designed log2 ratio
+(1 = no compression); ratio error = spread between proteins of one species, non-human.
+
+| engine, protein quantity | slope | ratio error, yeast and E. coli | ratio error, human | replicate CV |
+|---|---|---|---|---|
+| alphaDIA, sum of precursors | 0.93 | 26.9% | 6.7% | 3.9% |
+| alphaDIA, DirectLFQ | 0.93 | 24.6% | 5.9% | 4.7% |
+| PEAKS, sum of precursors | 0.90 | 19.4% | 5.0% | 3.4% |
+| PEAKS, DirectLFQ | 0.92 | 13.6% | 4.2% | 4.2% |
+
+Quantification settings, final job repeated on the same search (alphaDIA sum of precursors / DirectLFQ):
+
+| `search_output` setting | slope | ratio error, yeast and E. coli | replicate CV |
+|---|---|---|---|
+| default (12 fragments per precursor) | 0.93 / 0.93 | 26.9 / 24.6% | 3.9 / 4.7% |
+| `min_k_fragments: 6` | 1.03 / 1.03 | 22.5 / 20.7% | 4.4 / 5.2% |
+| `min_k_fragments: 3` | 1.09 / 1.09 | 20.3 / 17.6% | 5.0 / 5.9% |
+| `min_k_fragments: 3`, `min_correlation: 0.5` | 0.99 / 0.98 | 22.3 / 20.3% | 4.2 / 4.9% |
+| `normalization_method: directlfq` | 0.87 / 0.86 | 32.2 / 29.4% | 4.9 / 5.3% |
+| `fragment_censoring_correction: false` | 0.89 / 0.89 | 29.9 / 27.2% | 4.0 / 4.7% |
+| `intensity_drift_correction: false` | 0.94 / 0.93 | 26.9 / 24.3% | 3.9 / 4.6% |
+
+Which fragments enter a precursor matters most: the fewer and better correlated, the smaller the ratio error and the
+larger the replicate CV. The designed ratios are not exact in this experiment (an earlier measurement found the low
+loads more dilute than designed), so a slope above 1 is not by itself an error. No default was changed.
+
+## 6. How the FDR was checked
+
+Entrapment, read out as in Wen et al., Nat Methods 2025. The entrapment library pairs every target peptide with one
+shuffled twin of the same composition (no sequence shared with the target proteome, ratio of entrapment to target
+r = 1). Reported are
+
+- the lower bound N_E / (N_T + N_E),
+- the combined estimate N_E (1 + 1/r) / (N_T + N_E), an upper bound,
+- the paired estimate (N_E + N_{E>=s>T} + 2 N_{E>T>=s}) / (N_T + N_E), which uses which member of a pair was found.
+
+alphaDIA's own decoys are never counted as entrapment. Protein groups are paired by accession, which is our extension
+of the paired estimate. The criterion for this branch was a paired estimate of at most 1.0% (to the first decimal) at
+every level in every run.
+
+## 7. What is not in this branch
+
+- **The backend build.** `q1a` = alphadia-search-rs v1.13.0 with local changes: intensities in ions, per-fragment
+  classifier inputs, and the Q1 profile of the fragments as classifier inputs (flank and half-footprint intensities,
+  Q1 contrast and balance). `frag1` is the same without the Q1 inputs. The source is not committed anywhere yet.
+- **Conventional DIA of the 8600 at the numbers above.** They were made from profile spectra exported through the
+  SCIEX API without the 2,000-peak limit of alpharaw's Sciex reader, with intensities converted to ions, and a fixed
+  ±20 ppm fragment window. That reader is a prototype script and is not part of this branch. With alphaDIA's own
+  `.wiff` reader the changes 5 to 11 apply, but 96% of the MS2 spectra of such a run are at the 2,000-peak limit and lose samples.
+- **The library.** Predicted outside alphaDIA with a PeptDeep model trained on PEAKS identifications of 8600 runs, at
+  the collision energy of the method (a line over precursor m/z). alphaDIA's own prediction takes one energy per
+  library.
+- **Quantification.** Unchanged. See 5.4.
+- **MS1.** Not used for ZT Scan.
+
+## 8. New settings
+
+```yaml
+general:
+  multistep_steps: null                 # null = all, or a list of "transfer", "library", "mbr"
+  library_step_directory: null          # library step of another run, for runs that only do the MBR step
+  library_step_reuse_quant_from: []     # quant directories of other runs, for the library step
+  mbr_step_reuse_quant_from: []         # the same for the MBR step
+
+ztscan:
+  q1_window: "auto"                     # "auto" | [lower, upper] offsets in Th | "file"
+  q1_calibration_from: null             # de-summed HDF to take the Q1 calibration from
+  ms2_tolerance_fwhm_factor: 1.0        # fragment window in TOF peak FWHM of the run; 0 = search.target_ms2_tolerance
+  fragment_competition_q1_steps: 2      # 0 = competition within an isolation window
+
+fdr:
+  decoy_type: "diann_inner"             # was "diann"
+  predict_decoys: true                  # new
+  mbr_library_fdr: 0.05                 # new; stock alphaDIA: a constant 0.01
+  classifier_cross_fit_folds: 0         # new; 2 or more = cross-fitting
+  fragment_competition_rt_tolerance: "fwhm"   # new; stock alphaDIA: 3 (seconds)
+```
+
+To get stock behaviour back on other data: `decoy_type: "diann"`, `predict_decoys: false`, `mbr_library_fdr: 0.01`,
+`fragment_competition_rt_tolerance: 3`.
+
+## 9. Tests
+
+New unit tests: `tests/unit_tests/raw_data/test_ztscan.py` (Q1 calibration and TOF peak width on simulated runs),
+`fragcomp/test_q1_distance.py`, `fdr/test_fdr_competition_and_cross_fit.py`, `libtransform/test_decoys_before_prediction.py`,
+`test_search_plan_split.py`, and additions to `workflow/test_peptidecentric.py`. The unit test suite passes
+(463 passed, 5 skipped).

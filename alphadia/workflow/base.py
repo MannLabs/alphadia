@@ -6,9 +6,10 @@ from abc import ABC, abstractmethod
 from alphabase.spectral_library.flat import SpecLibFlat
 from alphadia_search_rs import DIAData as DiaDataRust
 
-from alphadia.constants.keys import ConfigKeys
+from alphadia.constants.keys import ConfigKeys, SearchTolerance
 from alphadia.constants.settings import FIGURES_FOLDER_NAME
 from alphadia.raw_data import DiaData
+from alphadia.raw_data.ztscan import SciexZTScan
 from alphadia.reporting import reporting
 from alphadia.workflow.config import Config
 from alphadia.workflow.managers.calibration_manager import CalibrationManager
@@ -75,6 +76,11 @@ class WorkflowBase(ABC):
         self._config: Config = config
         self.reporter: reporting.Pipeline | None = None
         self._dia_data: DiaData | DiaDataRust | None = None
+        # Targets of search tolerances that were measured on the raw file. They replace the targets of the config.
+        self._target_tolerance_overrides: dict[str, float] = {}
+        # Largest precursor m/z distance, in Th, at which two candidates compete for fragments. None = the candidates
+        # of one isolation window compete. Set for raw data whose isolation windows overlap.
+        self._fragment_competition_q1_distance: float | None = None
         self._spectral_library: SpecLibFlat | None = None
         self._calibration_manager: CalibrationManager | None = None
         self._optimization_manager: OptimizationManager | None = None
@@ -116,6 +122,9 @@ class WorkflowBase(ABC):
             f"Creating DIA data object took: {time.time() - time_start}"
         )
 
+        if isinstance(self._dia_data, SciexZTScan):
+            self._apply_ztscan_measurements(self._dia_data)
+
         self._dia_data = self._convert_dia_data(self._dia_data)
 
         raw_file_manager.save()
@@ -138,7 +147,39 @@ class WorkflowBase(ABC):
             figure_path=self._figure_path,
             reporter=self.reporter,
         )
+        if (
+            ms2_target := self._target_tolerance_overrides.get(
+                SearchTolerance.MS2_ERROR
+            )
+        ) is not None and ms2_target > self._optimization_manager.ms2_error:
+            # the calibration loop must not start narrower than its target
+            self._optimization_manager.update(ms2_error=ms2_target)
         self.reporter.log_event("section_stop", {})
+
+    def _apply_ztscan_measurements(self, dia_data: SciexZTScan) -> None:
+        """Take the fragment tolerance and the Q1 distance of fragment competition from a ZT Scan run.
+
+        Both are measured when the run is read, see `alphadia.raw_data.ztscan`.
+        """
+        config_ztscan = self.config["ztscan"]
+        if (factor := config_ztscan["ms2_tolerance_fwhm_factor"]) > 0:
+            ms2_target = factor * dia_data.tof_peak_fwhm_ppm
+            self._target_tolerance_overrides[SearchTolerance.MS2_ERROR] = ms2_target
+            self.reporter.log_string(
+                f"ZT Scan: target MS2 tolerance {ms2_target:.2f} ppm = {factor:g} x the FWHM of a TOF peak of this file",
+                verbosity="progress",
+            )
+        if (q1_steps := config_ztscan["fragment_competition_q1_steps"]) > 0:
+            self._fragment_competition_q1_distance = q1_steps * dia_data.q1_step
+            self.reporter.log_string(
+                f"ZT Scan: fragment competition between precursors within {self._fragment_competition_q1_distance:.2f} Th "
+                f"({q1_steps:g} Q1 steps)",
+                verbosity="progress",
+            )
+        if self._figure_path is not None:
+            dia_data.plot_q1_calibration(
+                os.path.join(self._figure_path, "q1_calibration.pdf")
+            )
 
     @abstractmethod
     def _convert_dia_data(self, dia_data: DiaData) -> DiaData | DiaDataRust:

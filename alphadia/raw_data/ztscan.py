@@ -1,0 +1,646 @@
+"""Sciex ZT Scan (scanning quadrupole DIA) raw data, read from the de-summed HDF of `alpharaw.sciex_ztscan`.
+
+In a ZT Scan run the quadrupole moves continuously. The de-summed file holds, per cycle and per Q1 step (about 0.6 Th),
+the ions of that step alone as a profile spectrum; one spectrum is one Q1 step of one cycle. To the search this is a
+DIA run with one isolation window per Q1 step. Three things are measured on every run when it is read, none of them
+with identifications:
+
+- **Q1 calibration** (`calibrate_q1`): the file labels a step with its step width, but a step transmits about 2.8 Th,
+  and the transmission is not centred on the labelled position. Where and how wide a step transmits is measured from
+  the unfragmented precursor peaks in the MS2 spectra, and the isolation window of every step is set to the
+  half-maximum range of the transmission profile (1 FWHM). A precursor is then read from every step that transmits it.
+- **TOF peak width** (`measure_tof_peak_fwhm_ppm`): the FWHM of a fragment peak in ppm, used as fragment extraction
+  window (`ztscan.ms2_tolerance_fwhm_factor`).
+- **Q1 step**: the distance between neighbouring Q1 positions, the unit of the Q1 distance in fragment competition
+  (`ztscan.fragment_competition_q1_steps`).
+"""
+
+import logging
+import time
+
+import h5py
+import numpy as np
+import pandas as pd
+
+from alphadia.exceptions import NotValidDiaDataError
+from alphadia.raw_data.alpharaw_wrapper import ALPHARAW_HDF_GROUP, AlphaRaw
+
+logger = logging.getLogger()
+
+# Dataset that only a de-summed ZT Scan file holds: the ions per Q1 step.
+ZTSCAN_ION_COUNT_DATASET = f"{ALPHARAW_HDF_GROUP}/peak_df/ion_count"
+
+# --- Q1 calibration ---
+# Q1 positions used: `_N_BLOCKS` blocks of `_BLOCK` consecutive steps, spread over the Q1 range.
+_N_BLOCKS = 24
+_BLOCK = 26
+# Range either side of a peak's m/z that must lie inside its block of Q1 positions: at least this many Th and this many
+# Q1 steps. Methods differ in step and transmission width (0.6 Th steps with a 3 Th profile, 1.4 Th steps with a 7 Th
+# profile), so every range below is derived from the run and none is a fixed number of Th.
+_MIN_RANGE_TH = 5.0
+_RANGE_STEPS = 8
+# The profile of a peak is taken within this many rough FWHM of the centre (the base of a profile is about 1.5 FWHM wide).
+_HALF_RANGE_FWHM = 0.85
+# The pooled profile beyond this many FWHM from the centre is baseline: chance signal at the m/z of the peak.
+_BASELINE_FROM_FWHM = 1.13
+# For the rough profile, before the FWHM is known, the outer part of the range from this share on is baseline.
+_ROUGH_BASELINE_FROM = 0.78
+# Peaks whose centre is further than this many robust standard deviations from the calibration curve are left out
+# and the curve is fitted again: a peak that overlaps with another ion at its m/z has its centre pulled away.
+_OUTLIER_SD = 3.0
+# A peak needs this many ions in total: the first value that gives enough peaks is taken. No step may hold more than
+# `_MAX_IONS_PER_STEP`, because above that the vendor's count ceiling distorts the de-summed profile.
+_MIN_IONS_LADDER = (150, 75, 40)
+_MAX_IONS_PER_STEP = 150
+# Every n-th cycle is used.
+_CYCLE_STEP = 4
+# LOESS: share of the points in each local fit.
+_LOESS_SPAN = 0.3
+# Th, bin width of the pooled transmission profile.
+_PROFILE_BIN = 0.1
+# Peaks needed for a calibration: a LOESS over the Q1 range and a pooled profile.
+MIN_PEAKS_FOR_Q1_CALIBRATION = 2000
+
+# --- TOF peak width ---
+# Spectra the width is measured on, as `_FWHM_N_RUNS` runs of consecutive cycles of one Q1 position.
+_FWHM_N_SPECTRA = 6000
+_FWHM_N_RUNS = 60
+_FWHM_MIN_SAMPLES_PER_SPECTRUM = 50
+_FWHM_MIN_IONS = 50.0
+_FWHM_MIN_SAMPLES_PER_PEAK = 4
+# Neighbouring samples belong to one peak when they are at most this many TOF sampling steps apart.
+_FWHM_MAX_GAP_STEPS = 1.6
+
+
+def is_ztscan_hdf(hdf_path: str) -> bool:
+    """Return whether an HDF file is a de-summed ZT Scan run."""
+    with h5py.File(hdf_path, "r") as hdf:
+        return ZTSCAN_ION_COUNT_DATASET in hdf
+
+
+def _loess(
+    x: np.ndarray, y: np.ndarray, x_eval: np.ndarray, span: float = _LOESS_SPAN
+) -> np.ndarray:
+    """Local linear regression with tricube weights on the `span` share of the points nearest to each `x_eval`."""
+    order = np.argsort(x)
+    x, y = x[order], y[order]
+    k = max(int(span * len(x)), 10)
+    out = np.empty(len(x_eval))
+    for i, x0 in enumerate(x_eval):
+        j = np.searchsorted(x, x0)
+        a = max(0, min(j - k // 2, len(x) - k))
+        xs, ys = x[a : a + k], y[a : a + k]
+        d = np.abs(xs - x0)
+        w = (1 - (d / max(d.max(), 1e-9)) ** 3) ** 3
+        sw = w.sum()
+        mx = (w * xs).sum() / sw
+        my = (w * ys).sum() / sw
+        var = (w * (xs - mx) ** 2).sum()
+        slope = (w * (xs - mx) * (ys - my)).sum() / var if var > 0 else 0.0
+        out[i] = my + slope * (x0 - mx)
+    return out
+
+
+def _half_max_edges(x: np.ndarray, y: np.ndarray) -> tuple[float, float]:
+    """Interpolated positions where the profile `y(x)` crosses half its maximum, left and right of the maximum."""
+    half = y.max() / 2
+    i = int(np.argmax(y))
+    left_idx = i
+    while left_idx > 0 and y[left_idx - 1] >= half:
+        left_idx -= 1
+    right_idx = i
+    while right_idx < len(y) - 1 and y[right_idx + 1] >= half:
+        right_idx += 1
+    if left_idx == 0 or right_idx == len(y) - 1:
+        raise NotValidDiaDataError(
+            "The Q1 transmission profile does not fall to half its maximum inside the measured range."
+        )
+    left = x[left_idx - 1] + (half - y[left_idx - 1]) / (
+        y[left_idx] - y[left_idx - 1]
+    ) * (x[left_idx] - x[left_idx - 1])
+    right = x[right_idx] + (y[right_idx] - half) / (
+        y[right_idx] - y[right_idx + 1]
+    ) * (x[right_idx + 1] - x[right_idx])
+    return float(left), float(right)
+
+
+def _robust_sd(values: np.ndarray) -> float:
+    """Standard deviation estimated from the median absolute deviation."""
+    return float(1.4826 * np.median(np.abs(values - np.median(values))))
+
+
+def _pooled_profile(
+    relative_offsets: np.ndarray,
+    shares: np.ndarray,
+    max_offset: float,
+    baseline_from: float,
+) -> tuple[np.ndarray, np.ndarray]:
+    """Mean share of a peak's ions against its offset from the centre, in bins of `_PROFILE_BIN`, baseline removed.
+
+    The baseline is the median of the profile from `baseline_from` outwards. Returns the bin centres and the profile.
+    """
+    inside = np.abs(relative_offsets) <= max_offset
+    profile = (
+        pd.DataFrame(
+            {
+                "bin": np.round(relative_offsets[inside] / _PROFILE_BIN).astype(int),
+                "share": shares[inside],
+            }
+        )
+        .groupby("bin")["share"]
+        .mean()
+    )
+    x = profile.index.to_numpy() * _PROFILE_BIN
+    y = profile.to_numpy()
+    return x, np.clip(y - np.median(y[np.abs(x) >= baseline_from]), 0, None)
+
+
+def calibrate_q1(  # noqa: PLR0915 # too many statements
+    spectrum_df: pd.DataFrame,
+    mz_values: np.ndarray,
+    ion_counts: np.ndarray,
+    positions: np.ndarray,
+) -> dict:
+    """Measure where and how wide a Q1 step transmits, from the unfragmented precursor peaks of the run.
+
+    An MS2 peak whose own m/z lies in the Q1 range being scanned is an unfragmented precursor isotope peak. It appears
+    in exactly the Q1 steps that transmit its m/z. For each such peak (one cycle, one TOF sample):
+
+    1. The centre is the ion-weighted mean of (Q1 position of a step - m/z of the peak) over its steps. The centre
+       against m/z is fitted by LOESS, which gives where the instrument transmits an m/z as a function of m/z.
+    2. All profiles are shifted by their calibrated centre and pooled. The peaks sit anywhere between two steps, so the
+       pooled profile is sampled far finer than the step. Its half-maximum crossings give the FWHM.
+    3. A step at position p is read for a precursor of m/z m when p lies within the half-maximum range of the
+       transmission profile of m.
+
+    Parameters
+    ----------
+    spectrum_df
+        MS2 spectra sorted by Q1 position, then cycle, holding every cycle for every position. Needs the columns
+        `cycle`, `rt`, `peak_start_idx` and `peak_stop_idx`.
+    mz_values, ion_counts
+        Peak arrays the spectra point into.
+    positions
+        The Q1 positions, ascending.
+
+    Returns
+    -------
+    dict
+        `window_lower` and `window_upper` (per Q1 position, the offsets of its isolation window from the position),
+        `centre` (per position), `fwhm`, `step`, `n_peaks`, `residual_sd` and the drift of the centre over the run
+        (`drift_rt` in minutes, `drift` in Th).
+
+    Raises
+    ------
+    NotValidDiaDataError
+        If the run holds fewer than `MIN_PEAKS_FOR_Q1_CALIBRATION` usable peaks.
+    """
+    n_cycles = spectrum_df["cycle"].nunique()
+    if len(spectrum_df) != len(positions) * n_cycles:
+        raise NotValidDiaDataError(
+            "The ZT Scan run does not hold every Q1 position in every cycle."
+        )
+    start = spectrum_df["peak_start_idx"].to_numpy()
+    stop = spectrum_df["peak_stop_idx"].to_numpy()
+    cycle_rt = spectrum_df["rt"].to_numpy()[:n_cycles]
+    cycle_rank = pd.factorize(spectrum_df["cycle"].to_numpy()[:n_cycles], sort=True)[0]
+
+    step = float(np.median(np.diff(positions)))
+    offset_range = max(_MIN_RANGE_TH, _RANGE_STEPS * step)
+
+    peak_mz, peak_cycle, peak_offsets, peak_profiles = [], [], [], []
+    for q0 in np.linspace(5, len(positions) - _BLOCK - 5, _N_BLOCKS).astype(int):
+        block_positions = positions[q0 : q0 + _BLOCK]
+        mz_lower, mz_upper = (
+            block_positions[0] + offset_range,
+            block_positions[-1] - offset_range,
+        )
+        cycles, steps, ions, mzs = [], [], [], []
+        for j in range(_BLOCK):
+            first_row = (q0 + j) * n_cycles
+            for c in range(0, n_cycles, _CYCLE_STEP):
+                a, e = start[first_row + c], stop[first_row + c]
+                m = mz_values[a:e]
+                i0 = np.searchsorted(m, mz_lower)
+                i1 = np.searchsorted(m, mz_upper, side="right")
+                if i1 > i0:
+                    mzs.append(m[i0:i1])
+                    ions.append(ion_counts[a + i0 : a + i1])
+                    cycles.append(np.full(i1 - i0, cycle_rank[c], np.int64))
+                    steps.append(np.full(i1 - i0, j, np.int8))
+        if not mzs:
+            continue
+        m = np.concatenate(mzs)
+        x = np.concatenate(ions).astype(np.float32)
+        k = np.concatenate(cycles)
+        j = np.concatenate(steps)
+        # the spectra of a cycle share the TOF sampling grid, so a peak is one (cycle, m/z sample) across the steps
+        key = k * (1 << 32) + m.astype(np.float32).view(np.uint32).astype(np.int64)
+        unique_keys, inverse = np.unique(key, return_inverse=True)
+        profiles = np.zeros((len(unique_keys), _BLOCK), np.float32)
+        np.add.at(profiles, (inverse, j), x)
+        mz_of_peak = np.zeros(len(unique_keys))
+        mz_of_peak[inverse] = m
+        cycle_of_peak = np.zeros(len(unique_keys), np.int64)
+        cycle_of_peak[inverse] = k
+        keep = (profiles.sum(1) >= _MIN_IONS_LADDER[-1]) & (
+            profiles.max(1) <= _MAX_IONS_PER_STEP
+        )
+        peak_mz.append(mz_of_peak[keep])
+        peak_cycle.append(cycle_of_peak[keep])
+        peak_profiles.append(profiles[keep])
+        peak_offsets.append(block_positions[None, :] - mz_of_peak[keep, None])
+
+    if not peak_mz:
+        raise NotValidDiaDataError(
+            "No unfragmented precursor peaks found to calibrate Q1 on."
+        )
+    mz_of_peak = np.concatenate(peak_mz)
+    rt_of_peak = cycle_rt[np.concatenate(peak_cycle)]
+    profiles = np.concatenate(peak_profiles)
+    offsets = np.concatenate(peak_offsets)
+    ions_of_peak = profiles.sum(1)
+
+    # Strong peaks first. A run with little signal (a single cell, a 0.25 ng injection) has too few of them, and
+    # weaker peaks are taken: their profiles are noisier one by one, but the calibration pools thousands of them.
+    error: NotValidDiaDataError | None = None
+    for min_ions in _MIN_IONS_LADDER:
+        is_strong = ions_of_peak >= min_ions
+        try:
+            return _calibrate_on_peaks(
+                mz_of_peak[is_strong],
+                rt_of_peak[is_strong],
+                profiles[is_strong],
+                offsets[is_strong],
+                positions,
+                step,
+                offset_range,
+                min_ions,
+            )
+        except NotValidDiaDataError as e:
+            error = e
+    raise error
+
+
+def _calibrate_on_peaks(  # noqa: PLR0913 # too many arguments
+    mz_of_peak: np.ndarray,
+    rt_of_peak: np.ndarray,
+    profiles: np.ndarray,
+    offsets: np.ndarray,
+    positions: np.ndarray,
+    step: float,
+    offset_range: float,
+    min_ions: float,
+) -> dict:
+    """Calibrate Q1 on the given peaks, see `calibrate_q1`.
+
+    `profiles` holds the ions of every peak in the Q1 steps of its block and `offsets` the Q1 position of these steps
+    minus the m/z of the peak.
+    """
+    if len(mz_of_peak) < MIN_PEAKS_FOR_Q1_CALIBRATION:
+        raise NotValidDiaDataError(
+            f"Only {len(mz_of_peak):,} unfragmented precursor peaks with at least {min_ions:g} ions: too few to "
+            f"calibrate Q1 on this run (minimum {MIN_PEAKS_FOR_Q1_CALIBRATION:,}). Calibrate on a run of the same "
+            "method with more signal by setting `ztscan.q1_calibration_from`."
+        )
+    profile_range = offset_range - 0.5
+
+    # Rough pass: how wide is the transmission in this run? All peaks around their median centre, pooled.
+    weights = profiles * (np.abs(offsets) <= offset_range)
+    totals = np.maximum(weights.sum(1), 1)
+    rough_centre = float(np.median((weights * offsets).sum(1) / totals))
+    rough_x, rough_y = _pooled_profile(
+        offsets - rough_centre,
+        profiles / totals[:, None],
+        profile_range,
+        _ROUGH_BASELINE_FROM * profile_range,
+    )
+    # smoothed over one Q1 step: with few peaks a single bin of the rough profile can be the highest point
+    n_smooth = max(1, int(round(step / _PROFILE_BIN)))
+    rough_y = np.convolve(rough_y, np.ones(n_smooth) / n_smooth, mode="same")
+    rough_left, rough_right = _half_max_edges(rough_x, rough_y)
+    rough_fwhm = rough_right - rough_left
+    rough_centre += 0.5 * (rough_left + rough_right)
+
+    weights = profiles * (
+        np.abs(offsets - rough_centre) <= _HALF_RANGE_FWHM * rough_fwhm
+    )
+    has_profile = weights.sum(1) >= 0.5 * min_ions
+    mz_of_peak, rt_of_peak = mz_of_peak[has_profile], rt_of_peak[has_profile]
+    profiles, offsets, weights = (
+        profiles[has_profile],
+        offsets[has_profile],
+        weights[has_profile],
+    )
+    centre_of_peak = (weights * offsets).sum(1) / weights.sum(1)
+
+    centre = _loess(mz_of_peak, centre_of_peak, positions)
+    residual = centre_of_peak - np.interp(mz_of_peak, positions, centre)
+    residual_sd = _robust_sd(residual)
+    # A peak that shares its m/z with another ion has its centre pulled away from the curve. Such peaks are left out
+    # and the curve is fitted again.
+    is_consistent = np.abs(residual - np.median(residual)) <= _OUTLIER_SD * residual_sd
+    n_outliers = int((~is_consistent).sum())
+    mz_of_peak, rt_of_peak = mz_of_peak[is_consistent], rt_of_peak[is_consistent]
+    profiles, offsets, weights = (
+        profiles[is_consistent],
+        offsets[is_consistent],
+        weights[is_consistent],
+    )
+    centre_of_peak = centre_of_peak[is_consistent]
+    if len(mz_of_peak) < MIN_PEAKS_FOR_Q1_CALIBRATION:
+        raise NotValidDiaDataError(
+            f"Only {len(mz_of_peak):,} unfragmented precursor peaks have a profile around the transmission centre: too "
+            f"few to calibrate Q1 on this run (minimum {MIN_PEAKS_FOR_Q1_CALIBRATION:,}). Calibrate on a run of the "
+            "same method with more signal by setting `ztscan.q1_calibration_from`."
+        )
+    centre = _loess(mz_of_peak, centre_of_peak, positions)
+    calibrated_centre_of_peak = np.interp(mz_of_peak, positions, centre)
+    residual = centre_of_peak - calibrated_centre_of_peak
+    # The centre also drifts over the run. A window per Q1 position cannot follow that, so it is only reported.
+    drift_rt = np.linspace(
+        np.quantile(rt_of_peak, 0.01), np.quantile(rt_of_peak, 0.99), 25
+    )
+    drift = _loess(rt_of_peak, residual, drift_rt)
+
+    profile_x, profile_y = _pooled_profile(
+        offsets - calibrated_centre_of_peak[:, None],
+        profiles / weights.sum(1)[:, None],
+        profile_range,
+        min(_BASELINE_FROM_FWHM * rough_fwhm, _ROUGH_BASELINE_FROM * profile_range),
+    )
+    left, right = _half_max_edges(profile_x, profile_y)
+
+    return {
+        "positions": np.asarray(positions, dtype=np.float64),
+        "centre": centre,
+        "window_lower": -centre - right,
+        "window_upper": -centre - left,
+        "left": left,
+        "right": right,
+        "fwhm": right - left,
+        "step": step,
+        "n_peaks": int(len(mz_of_peak)),
+        "n_outliers": n_outliers,
+        "min_ions": min_ions,
+        "residual_sd": _robust_sd(residual),
+        "drift_rt": drift_rt,
+        "drift": drift,
+        "profile_x": profile_x,
+        "profile_y": profile_y,
+    }
+
+
+def measure_tof_peak_fwhm_ppm(  # noqa: C901, PLR0912 # too complex, too many branches
+    spectrum_df: pd.DataFrame, mz_values: np.ndarray, ion_counts: np.ndarray
+) -> tuple[float, int]:
+    """Measure the FWHM of a TOF peak of the run in ppm, as the median over its isolated strong peaks.
+
+    A peak is a run of neighbouring profile samples with at least `_FWHM_MIN_IONS` ions and a single local maximum. Its
+    width is taken between the interpolated half-maximum crossings on both sides of the apex sample.
+
+    Parameters
+    ----------
+    spectrum_df
+        MS2 spectra sorted by Q1 position, then cycle, with the columns `peak_start_idx` and `peak_stop_idx`.
+    mz_values, ion_counts
+        Peak arrays the spectra point into.
+
+    Returns
+    -------
+    tuple[float, int]
+        The median FWHM in ppm and the number of peaks it was measured on.
+    """
+    start = spectrum_df["peak_start_idx"].to_numpy()
+    stop = spectrum_df["peak_stop_idx"].to_numpy()
+    run_length = _FWHM_N_SPECTRA // _FWHM_N_RUNS
+    spectra = []
+    for s0 in np.linspace(0, len(start) - run_length - 1, _FWHM_N_RUNS).astype(int):
+        for i in range(s0, s0 + run_length):
+            if stop[i] - start[i] >= _FWHM_MIN_SAMPLES_PER_SPECTRUM:
+                spectra.append(
+                    (
+                        mz_values[start[i] : stop[i]].astype(np.float64),
+                        ion_counts[start[i] : stop[i]].astype(np.float64),
+                    )
+                )
+    if not spectra:
+        raise NotValidDiaDataError(
+            "No MS2 spectrum with enough samples to measure the TOF peak width."
+        )
+    # The TOF sampling step grows with sqrt(m/z). Profile data hold samples only where there is signal, so the step is
+    # a low percentile of the sample distances: most larger distances are the empty stretches between peaks.
+    relative_steps = np.concatenate(
+        [(np.diff(m) / np.sqrt(m[1:]))[np.diff(m) > 0] for m, _ in spectra]
+    )
+    sampling_step = float(np.percentile(relative_steps, 10))
+
+    widths = []
+    for m, y in spectra:
+        order = np.argsort(m)
+        m, y = m[order], y[order]  # noqa: PLW2901
+        cuts = np.flatnonzero(
+            np.r_[
+                True,
+                np.diff(m) > _FWHM_MAX_GAP_STEPS * sampling_step * np.sqrt(m[1:]),
+                True,
+            ]
+        )
+        for s, e in zip(cuts[:-1], cuts[1:], strict=True):
+            if e - s < _FWHM_MIN_SAMPLES_PER_PEAK or y[s:e].sum() < _FWHM_MIN_IONS:
+                continue
+            yy, mm = y[s:e], m[s:e]
+            if ((yy[1:-1] > yy[:-2]) & (yy[1:-1] >= yy[2:])).sum() != 1:
+                continue
+            k = int(np.argmax(yy))
+            if k in (0, len(yy) - 1):
+                continue
+            half = yy[k] / 2
+            i = k
+            while i > 0 and yy[i - 1] > half:
+                i -= 1
+            j = k
+            while j < len(yy) - 1 and yy[j + 1] > half:
+                j += 1
+            # A peak can run out of samples before it falls to half maximum. The baseline is then one step further.
+            x_left, y_left = (
+                (mm[i - 1], yy[i - 1])
+                if i > 0
+                else (mm[i] - sampling_step * np.sqrt(mm[i]), 0.0)
+            )
+            x_right, y_right = (
+                (mm[j + 1], yy[j + 1])
+                if j < len(yy) - 1
+                else (mm[j] + sampling_step * np.sqrt(mm[j]), 0.0)
+            )
+            left = x_left + (half - y_left) / (yy[i] - y_left) * (mm[i] - x_left)
+            right = mm[j] + (yy[j] - half) / (yy[j] - y_right) * (x_right - mm[j])
+            widths.append((right - left) / (0.5 * (left + right)) * 1e6)
+    if not widths:
+        raise NotValidDiaDataError(
+            "No isolated TOF peak found to measure the peak width on."
+        )
+    return float(np.median(widths)), len(widths)
+
+
+def _ms2_by_position(spectrum_df: pd.DataFrame) -> tuple[pd.DataFrame, np.ndarray]:
+    """Return the MS2 spectra sorted by Q1 position, then cycle, and the Q1 positions."""
+    ms2_df = spectrum_df[spectrum_df["ms_level"] == 2].sort_values(  # noqa: PLR2004
+        ["precursor_mz", "cycle"], kind="stable"
+    )
+    return ms2_df, np.sort(ms2_df["precursor_mz"].unique())
+
+
+class SciexZTScan(AlphaRaw):
+    """De-summed Sciex ZT Scan run with its Q1 calibration applied to the isolation windows."""
+
+    def __init__(
+        self,
+        raw_file_path: str,
+        q1_window: str | list[float] = "auto",
+        q1_calibration_from: str | None = None,
+    ):
+        """Load and calibrate a de-summed ZT Scan run.
+
+        Parameters
+        ----------
+        raw_file_path
+            The de-summed HDF, as written by `alpharaw.sciex_ztscan.convert_wiff_to_desummed_hdf`.
+        q1_window
+            "auto" calibrates the isolation window of the Q1 steps on the run, see `calibrate_q1`.
+            [lower, upper] sets it to the Q1 position of a step plus these offsets in Th.
+            "file" keeps the windows as the file labels them (the step width).
+        q1_calibration_from
+            De-summed HDF of another run of the same method. Its Q1 calibration is taken when this run has too few
+            peaks to be calibrated on itself, e.g. a weak single cell. Only used with `q1_window="auto"`.
+        """
+        super().__init__(centroided=False)
+        self.q1_calibration: dict | None = None
+        self.q1_step: float | None = None
+        self.tof_peak_fwhm_ppm: float | None = None
+
+        self.spectrum_df, self.peak_df = self._read(raw_file_path)
+        self._set_isolation_windows(q1_window, q1_calibration_from)
+        self._preprocess_raw_data()
+
+    @staticmethod
+    def _read(raw_file_path: str) -> tuple[pd.DataFrame, pd.DataFrame]:
+        try:
+            from alpharaw.sciex_ztscan import ZTScanData
+        except ImportError as e:
+            raise NotValidDiaDataError(
+                f"{raw_file_path} is a de-summed Sciex ZT Scan file. Reading it needs an alpharaw version with the "
+                "`alpharaw.sciex_ztscan` module."
+            ) from e
+        ztscan_data = ZTScanData()
+        ztscan_data.import_raw(raw_file_path)
+        return ztscan_data.spectrum_df, ztscan_data.peak_df
+
+    def _set_isolation_windows(
+        self, q1_window: str | list[float], q1_calibration_from: str | None
+    ) -> None:
+        time_start = time.time()
+        ms2_df, positions = _ms2_by_position(self.spectrum_df)
+        mz_values = self.peak_df["mz"].to_numpy()
+        ion_counts = self.peak_df["intensity"].to_numpy()
+        self.q1_step = float(np.median(np.diff(positions)))
+
+        self.tof_peak_fwhm_ppm, n_tof_peaks = measure_tof_peak_fwhm_ppm(
+            ms2_df, mz_values, ion_counts
+        )
+        logger.info(
+            f"ZT Scan: FWHM of a TOF peak {self.tof_peak_fwhm_ppm:.2f} ppm (median of {n_tof_peaks:,} peaks)"
+        )
+
+        if isinstance(q1_window, str) and q1_window == "file":
+            logger.info("ZT Scan: isolation windows as labelled in the file")
+            return
+
+        if isinstance(q1_window, str) and q1_window == "auto":
+            try:
+                calibration = calibrate_q1(ms2_df, mz_values, ion_counts, positions)
+            except NotValidDiaDataError as e:
+                if not q1_calibration_from:
+                    raise
+                logger.info(
+                    f"ZT Scan: the run cannot be calibrated on itself ({e}) - taking the Q1 calibration of "
+                    f"{q1_calibration_from}"
+                )
+                reference_spectrum_df, reference_peak_df = self._read(
+                    q1_calibration_from
+                )
+                reference_ms2_df, reference_positions = _ms2_by_position(
+                    reference_spectrum_df
+                )
+                calibration = calibrate_q1(
+                    reference_ms2_df,
+                    reference_peak_df["mz"].to_numpy(),
+                    reference_peak_df["intensity"].to_numpy(),
+                    reference_positions,
+                )
+                del reference_spectrum_df, reference_peak_df, reference_ms2_df
+            self.q1_calibration = calibration
+            window_lower = np.interp(
+                positions, calibration["positions"], calibration["window_lower"]
+            )
+            window_upper = np.interp(
+                positions, calibration["positions"], calibration["window_upper"]
+            )
+            logger.info(
+                f"ZT Scan: Q1 calibration on {calibration['n_peaks']:,} unfragmented precursor peaks of at least "
+                f"{calibration['min_ions']:g} ions: transmission "
+                f"centre (Q1 position - m/z) {calibration['centre'].min():+.2f} to {calibration['centre'].max():+.2f} Th "
+                f"over the Q1 range, per-peak residual {calibration['residual_sd']:.2f} Th, drift over the run "
+                f"{calibration['drift'].min():+.2f} to {calibration['drift'].max():+.2f} Th"
+            )
+            logger.info(
+                f"ZT Scan: transmission profile FWHM {calibration['fwhm']:.2f} Th "
+                f"({calibration['fwhm'] / self.q1_step:.1f} steps of {self.q1_step:.4f} Th); isolation window of a step: "
+                f"position {np.median(window_lower):+.2f} to {np.median(window_upper):+.2f} Th (median)"
+            )
+        else:
+            lower, upper = (float(v) for v in q1_window)
+            window_lower = np.full(len(positions), lower)
+            window_upper = np.full(len(positions), upper)
+            logger.info(
+                f"ZT Scan: isolation window of a step set to its position {lower:+.2f} to {upper:+.2f} Th"
+            )
+
+        is_ms2 = (self.spectrum_df["ms_level"] == 2).to_numpy()  # noqa: PLR2004
+        position_idx = np.searchsorted(
+            positions, self.spectrum_df["precursor_mz"].to_numpy()[is_ms2]
+        )
+        precursor_mz = self.spectrum_df["precursor_mz"].to_numpy()[is_ms2]
+        isolation_lower = self.spectrum_df["isolation_lower_mz"].to_numpy().copy()
+        isolation_upper = self.spectrum_df["isolation_upper_mz"].to_numpy().copy()
+        isolation_lower[is_ms2] = precursor_mz + window_lower[position_idx]
+        isolation_upper[is_ms2] = precursor_mz + window_upper[position_idx]
+        self.spectrum_df["isolation_lower_mz"] = isolation_lower
+        self.spectrum_df["isolation_upper_mz"] = isolation_upper
+        logger.info(
+            f"ZT Scan: Q1 windows set in {time.time() - time_start:.0f} s"
+        )
+
+    def plot_q1_calibration(self, figure_path: str) -> None:
+        """Save the Q1 calibration curve and the transmission profile as a figure, if the run was calibrated."""
+        if self.q1_calibration is None:
+            return
+        import matplotlib.pyplot as plt
+
+        calibration = self.q1_calibration
+        fig, axes = plt.subplots(1, 2, figsize=(8, 4))
+        axes[0].plot(calibration["positions"], calibration["centre"], color="black")
+        axes[0].set(xlabel="Q1 position [Th]", ylabel="Q1 position - m/z [Th]")
+        axes[0].set_title("Q1 calibration")
+        axes[1].plot(calibration["profile_x"], calibration["profile_y"], color="black")
+        for edge in (calibration["left"], calibration["right"]):
+            axes[1].axvline(edge, color="0.3", linestyle="--", linewidth=0.8)
+        axes[1].set(
+            xlabel="Q1 position - calibrated centre [Th]",
+            ylabel="share of ions per bin",
+            xlim=(-4, 4),
+        )
+        axes[1].set_title(f"transmission profile (FWHM {calibration['fwhm']:.2f} Th)")
+        fig.tight_layout()
+        fig.savefig(figure_path, dpi=300)
+        plt.close(fig)

@@ -381,7 +381,8 @@ def test_searches_after_a_calibration_use_the_rt_prior_of_the_true_matches():
         identifications_per_round=[20, 40, 41],
         rt_residual_intervals=[100.0, 70.0, 68.0],
     )
-    handler._true_match_rt_distribution.side_effect = [_rt_distribution(55.0)] + [
+    # (their interval is wider than the residual intervals, so the residuals set the tolerance of every round)
+    handler._true_match_rt_distribution.side_effect = [_rt_distribution(150.0)] + [
         None
     ] * 10
     priors = []
@@ -421,7 +422,7 @@ def test_main_search_takes_the_true_match_interval_of_an_automatic_rt_tolerance(
         result = handler.search_parameter_optimization()
 
     # Then: the main search uses the true match interval for RT and the target for the targeted ms2 tolerance
-    distribution.interval.assert_called_once_with(CalibrationLoop.TOLERANCE_QUANTILE)
+    distribution.interval.assert_called_with(CalibrationLoop.TOLERANCE_QUANTILE)
     assert result.tolerances[SearchTolerance.RT_ERROR] == 55.0
     assert result.tolerances[SearchTolerance.MS2_ERROR] == 10.0
 
@@ -465,6 +466,51 @@ def test_main_search_keeps_the_rt_tolerance_without_a_true_match_interval():
     assert result.tolerances[SearchTolerance.RT_ERROR] == pytest.approx(
         RT_TOLERANCE_FACTOR * 70.0
     )
+
+
+def test_main_search_takes_the_rt_interval_of_the_latest_calibration_when_the_last_search_gives_none():
+    """Test that the RT tolerance comes from the latest calibration with a true match interval, not from the
+    checkpoint, when the true matches of the last search cannot be fitted."""
+    # Given: true matches with 99% RT intervals of 55 s and 30 s in the two calibrations, and none in the last search
+    handler, optimization_manager = _create_calibration_loop_handler(
+        identifications_per_round=[20, 40, 41],
+        rt_residual_intervals=[100.0, 70.0, 68.0],
+    )
+    handler._true_match_rt_distribution.side_effect = [
+        _rt_distribution(55.0),
+        _rt_distribution(30.0),
+    ] + [None] * 10
+
+    # When: the handler runs the calibration loop
+    with patch(
+        "alphadia.workflow.peptidecentric.optimization_handler.RecalibrationHandler"
+    ):
+        result = handler.search_parameter_optimization()
+
+    # Then: the main search uses the 30 s of the second calibration instead of the checkpoint tolerance
+    assert result.tolerances[SearchTolerance.RT_ERROR] == 30.0
+
+
+def test_main_search_skips_a_calibration_whose_true_matches_exceed_its_window():
+    """Test that a calibration whose true match interval is wider than its search window is passed over."""
+    # Given: a first calibration with an interval of 55 s and a second whose interval exceeds its window
+    handler, optimization_manager = _create_calibration_loop_handler(
+        identifications_per_round=[20, 40, 41],
+        rt_residual_intervals=[100.0, 70.0, 68.0],
+    )
+    handler._true_match_rt_distribution.side_effect = [
+        _rt_distribution(55.0),
+        _rt_distribution(None),
+    ] + [None] * 10
+
+    # When: the handler runs the calibration loop
+    with patch(
+        "alphadia.workflow.peptidecentric.optimization_handler.RecalibrationHandler"
+    ):
+        result = handler.search_parameter_optimization()
+
+    # Then: the main search uses the 55 s of the first calibration
+    assert result.tolerances[SearchTolerance.RT_ERROR] == 55.0
 
 
 def test_main_search_keeps_a_targeted_rt_tolerance():
@@ -791,3 +837,48 @@ def test_true_match_rt_distribution_fits_the_targets_of_the_search():
     np.testing.assert_allclose(residuals, [4.0, -7.0])
     np.testing.assert_allclose(target_pep, [0.01, 0.2])
     assert window == 120.0
+
+
+def test_rt_tolerance_of_a_round_follows_the_true_matches_when_they_are_narrower():
+    """Test that a round proposes its RT tolerance from the true matches when the residuals of all
+    identifications are wider, as in an MBR step, where identifications on a wrong peak widen them."""
+    # Given: residuals of all identifications that stay near 480 s, and true matches with an interval of 20 s
+    handler, optimization_manager = _create_calibration_loop_handler(
+        identifications_per_round=[20, 40, 41, 41],
+        rt_residual_intervals=[480.0, 480.0, 480.0, 480.0],
+    )
+    handler._true_match_rt_distribution.return_value = _rt_distribution(20.0)
+    searched_rt_tolerances = []
+    process_batch = handler._process_batch.side_effect
+
+    def search():
+        searched_rt_tolerances.append(optimization_manager.rt_error)
+        return process_batch()
+
+    handler._process_batch.side_effect = search
+
+    # When: the handler runs the calibration loop
+    with patch(
+        "alphadia.workflow.peptidecentric.optimization_handler.RecalibrationHandler"
+    ):
+        handler.search_parameter_optimization()
+
+    # Then: the round after the first calibration searches at the factor times the 20 s of the true matches
+    assert searched_rt_tolerances[0] == 800.0
+    assert searched_rt_tolerances[1] == RT_TOLERANCE_FACTOR * 20.0
+
+
+def test_target_tolerance_override_replaces_the_target_of_the_config():
+    """Test that a target measured on the raw file takes precedence over the configured target."""
+    # Given: a configured MS2 target of 10 ppm and a target of 16 ppm measured on the raw file
+    handler, _ = _create_calibration_loop_handler(
+        identifications_per_round=[20], rt_residual_intervals=[100.0]
+    )
+    assert handler._target_tolerance(SearchTolerance.MS2_ERROR) == 10.0
+
+    # When
+    handler._target_tolerance_overrides = {SearchTolerance.MS2_ERROR: 16.0}
+
+    # Then: the override is the target, and the tolerances without an override keep theirs
+    assert handler._target_tolerance(SearchTolerance.MS2_ERROR) == 16.0
+    assert handler._target_tolerance(SearchTolerance.RT_ERROR) is None

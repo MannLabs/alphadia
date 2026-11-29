@@ -135,8 +135,11 @@ class OptimizationHandler(ABC, Generic[ExtractionHandlerT]):
         dia_data: "DiaData | DiaDataRust",  # noqa: F821
         create_extraction_handler: Callable[[SpecLibFlat], ExtractionHandlerT],
         figure_path: str | None = None,
+        target_tolerance_overrides: dict[str, float] | None = None,
     ):
         self._config = config
+        # Targets measured on the raw file, by tolerance name. They replace the targets of the config.
+        self._target_tolerance_overrides = target_tolerance_overrides or {}
         self._optimization_manager = optimization_manager
         self._calibration_manager = calibration_manager
         self._fdr_manager = fdr_manager
@@ -150,6 +153,8 @@ class OptimizationHandler(ABC, Generic[ExtractionHandlerT]):
         self._optlock: OptimizationLock = OptimizationLock(
             self._spectral_library, self._config
         )
+        # The RT distributions of the true matches that the calibrations fitted, latest last, see `_calibrate`.
+        self._calibrated_rt_distributions: list[TrueMatchDistribution] = []
 
     def _active_tolerances(self) -> list[str]:
         """Return the names of the tolerances that the raw file has data for."""
@@ -162,6 +167,8 @@ class OptimizationHandler(ABC, Generic[ExtractionHandlerT]):
 
     def _target_tolerance(self, name: str) -> float | None:
         """Return the target of a targeted parameter, or None for an automatic parameter."""
+        if name in self._target_tolerance_overrides:
+            return self._target_tolerance_overrides[name]
         target = self._config["search"][_TOLERANCES[name][2]]
         if target <= 0:
             return None
@@ -188,6 +195,15 @@ class OptimizationHandler(ABC, Generic[ExtractionHandlerT]):
         interval = estimator.ci(df, CalibrationLoop.TOLERANCE_QUANTILE)
         if interval is None:
             return None
+        if name == SearchTolerance.RT_ERROR:
+            # The residuals of all identifications include those placed on a wrong peak. A round searched over a large
+            # part of the gradient has many of them, most of all in an MBR step, where every target is real and a wrong
+            # peak of a target still beats its decoy. Their interval then stays as wide as the search, two rounds agree
+            # on it, the loop converges there and calibrates on that round. The true matches of the same round are
+            # measured separately, see `_calibrate`, and their interval is the narrower one in that case.
+            true_match_interval = self._calibrated_rt_interval()
+            if true_match_interval is not None:
+                interval = min(interval, true_match_interval)
         return CalibrationLoop.TOLERANCE_FACTOR[name] * interval
 
     def _get_phase(self, n_identified: int) -> str:
@@ -467,6 +483,15 @@ class OptimizationHandler(ABC, Generic[ExtractionHandlerT]):
             self._optimization_manager.update(
                 rt_prior=(rt_distribution.scale, rt_distribution.df)
             )
+            self._calibrated_rt_distributions.append(rt_distribution)
+
+    def _calibrated_rt_interval(self) -> float | None:
+        """Return the RT interval of the true matches of the latest calibration that gives one, None without one."""
+        for rt_distribution in reversed(self._calibrated_rt_distributions):
+            interval = rt_distribution.interval(CalibrationLoop.TOLERANCE_QUANTILE)
+            if interval is not None:
+                return interval
+        return None
 
     def _main_search_tolerances(
         self, checkpoint: CalibrationCheckpoint, search: LockSearch[ExtractionHandlerT]
@@ -475,6 +500,13 @@ class OptimizationHandler(ABC, Generic[ExtractionHandlerT]):
 
         They are the tolerances of `checkpoint`, except that a targeted tolerance takes its target and an automatic RT
         tolerance comes from the true matches of `search`, the last search, see `main_search_rt_tolerance`.
+
+        The last search may give no interval: the loop stops on a search that lost identifications, and a search as
+        narrow as its true matches does not show their tail. The RT tolerance then takes the interval of the latest
+        calibration that gave one, like the RT prior, see `_calibrate`. The tolerance of `checkpoint` is the one its
+        round searched with. In an MBR step the best round can be the first calibrated one, which still searches a
+        large part of the gradient, so the checkpoint is the fallback only when no calibration measured the true
+        matches.
         """
         # A targeted tolerance is not searched for, so it keeps its target even when warm-up left the checkpoint short
         # of it.
@@ -493,6 +525,13 @@ class OptimizationHandler(ABC, Generic[ExtractionHandlerT]):
             if interval is not None:
                 self._reporter.log_string(
                     f"RT interval of the true matches: {interval:.2f} (searched {rt_distribution.window:.2f}).",
+                    verbosity="progress",
+                )
+            elif (interval := self._calibrated_rt_interval()) is not None:
+                self._reporter.log_string(
+                    f"The last search gives no RT interval of the true matches, taking {interval:.2f} of the latest "
+                    f"calibration that gave one instead of the checkpoint tolerance "
+                    f"{tolerances[SearchTolerance.RT_ERROR]:.2f}.",
                     verbosity="progress",
                 )
             tolerances[SearchTolerance.RT_ERROR] = main_search_rt_tolerance(

@@ -45,8 +45,8 @@ from alphadia.workflow.config import Config
 
 logger = logging.getLogger()
 
-# precursor and protein group FDR of the identifications the MBR library is built from, independent of fdr.fdr
-MBR_LIBRARY_FDR = 0.01
+# The precursor and protein group FDR of the identifications the MBR library is built from is `fdr.mbr_library_fdr`,
+# independent of fdr.fdr. `SearchPlan` runs the library step at that FDR so that these identifications are kept.
 
 
 class SearchPlanOutput:
@@ -470,7 +470,7 @@ class SearchPlanOutput:
             return None
 
         libbuilder = MbrLibraryBuilder(
-            fdr=MBR_LIBRARY_FDR,
+            fdr=self.config["fdr"]["mbr_library_fdr"],
             keep_decoys=self.config["fdr"]["keep_decoys_in_mbr_library"],
             decoy_type=self.config["fdr"]["decoy_type"],
         )

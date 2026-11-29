@@ -76,7 +76,9 @@ class SearchPlan:
         # again from the default.yaml later
         user_config_general = self._user_config.get("general", {})
         with (CONSTANTS_FOLDER_PATH / "default.yaml").open() as f:
-            default_config_general = yaml.safe_load(f)["general"]
+            default_config = yaml.safe_load(f)
+        default_config_general = default_config["general"]
+        self._default_config_fdr: dict = default_config.get("fdr", {})
         self._transfer_step_enabled = user_config_general.get(
             "transfer_step_enabled", default_config_general["transfer_step_enabled"]
         )
@@ -84,12 +86,72 @@ class SearchPlan:
             "mbr_step_enabled", default_config_general["mbr_step_enabled"]
         )
 
+        # Splitting a multistep search over several runs, see `general.multistep_steps` in default.yaml.
+        self._steps_to_run: list[str] | None = user_config_general.get(
+            "multistep_steps"
+        )
+        library_step_directory = user_config_general.get("library_step_directory")
+
         if self._transfer_step_enabled or self._mbr_step_enabled:
             self._update_paths()
             with (CONSTANTS_FOLDER_PATH / "multistep.yaml").open() as f:
                 self._multistep_config = yaml.safe_load(f)
+            if self._mbr_step_enabled:
+                self._set_mbr_fdr()
+                if library_step_directory:
+                    self._library_step_output_dir = Path(library_step_directory)
+                self._set_reuse_quant_from(
+                    LIBRARY_STEP_NAME,
+                    user_config_general.get("library_step_reuse_quant_from", []),
+                )
+                self._set_reuse_quant_from(
+                    MBR_STEP_NAME,
+                    user_config_general.get("mbr_step_reuse_quant_from", []),
+                )
+        elif self._steps_to_run is not None:
+            raise ValueError(
+                "general.multistep_steps requires general.transfer_step_enabled or general.mbr_step_enabled."
+            )
 
         self._raw_files_with_errors: list[tuple[str, str]] = []
+
+    def _set_mbr_fdr(self) -> None:
+        """Run the library step at `fdr.mbr_library_fdr` and the MBR step at the user's `fdr.fdr`.
+
+        The MBR library is built from the identifications of the library step up to `fdr.mbr_library_fdr`, so the
+        library step has to keep them: its `fdr.fdr` is raised to that value. The MBR step and the reported result stay
+        at the FDR the user asked for.
+        """
+        user_config_fdr = self._user_config.get("fdr", {})
+        fdr = user_config_fdr.get("fdr", self._default_config_fdr.get("fdr"))
+        mbr_library_fdr = user_config_fdr.get(
+            "mbr_library_fdr", self._default_config_fdr.get("mbr_library_fdr")
+        )
+        if fdr is None or mbr_library_fdr is None:
+            return
+        self._multistep_config[LIBRARY_STEP_NAME].setdefault("fdr", {})["fdr"] = max(
+            fdr, mbr_library_fdr
+        )
+        self._multistep_config[MBR_STEP_NAME].setdefault("fdr", {})["fdr"] = fdr
+
+    def _set_reuse_quant_from(self, step_name: str, quant_directories: list[str]) -> None:
+        """Let a step read the search results of its raw files from the quant directories of other runs."""
+        if quant_directories:
+            self._multistep_config[step_name].setdefault("general", {}).update(
+                {
+                    ConfigKeys.GENERAL.REUSE_QUANT: True,
+                    ConfigKeys.GENERAL.REUSE_QUANT_FROM: list(quant_directories),
+                }
+            )
+
+    def _runs_step(self, step_name: str) -> bool:
+        """Return whether this run includes the step, see `general.multistep_steps`."""
+        if self._steps_to_run is None or step_name in self._steps_to_run:
+            return True
+        logger.info(
+            f"=================== Step '{step_name}' is not part of this run ==================="
+        )
+        return False
 
     def _update_paths(self) -> None:
         """Set directories for the different steps.
@@ -125,7 +187,7 @@ class SearchPlan:
         )
 
         optimized_values_config = {}
-        if self._transfer_step_enabled:
+        if self._transfer_step_enabled and self._runs_step(TRANSFER_STEP_NAME):
             assert self._transfer_step_output_dir is not None  # type checker
 
             logger.info(
@@ -162,16 +224,17 @@ class SearchPlan:
 
         # same as transfer_step
         # output: MBR library
-        logger.info(
-            f"=================== Running step '{LIBRARY_STEP_NAME}' ==================="
-        )
-        self.run_step(
-            self._library_step_output_dir,
-            extra_config_for_library_step,
-            LIBRARY_STEP_NAME,
-        )
+        if self._runs_step(LIBRARY_STEP_NAME):
+            logger.info(
+                f"=================== Running step '{LIBRARY_STEP_NAME}' ==================="
+            )
+            self.run_step(
+                self._library_step_output_dir,
+                extra_config_for_library_step,
+                LIBRARY_STEP_NAME,
+            )
 
-        if self._mbr_step_enabled:
+        if self._mbr_step_enabled and self._runs_step(MBR_STEP_NAME):
             # (outer.sh-steps 4,5)
             logger.info(
                 f"=================== Running step '{MBR_STEP_NAME}' ==================="

@@ -125,6 +125,7 @@ class PeptideCentricWorkflow(base.WorkflowBase, ABC):
             ),
             dia_cycle=self.dia_data.cycle,
             config=self.config,
+            fragment_competition_q1_distance=self._fragment_competition_q1_distance,
             figure_path=self._figure_path,
             random_state=self._random_state_fdr_manager,
         )
@@ -181,6 +182,7 @@ class PeptideCentricWorkflow(base.WorkflowBase, ABC):
             self.dia_data,
             self._create_extraction_handler,
             self._figure_path,
+            self._target_tolerance_overrides,
         )
 
         result = optimization_handler.search_parameter_optimization()

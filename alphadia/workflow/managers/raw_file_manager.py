@@ -17,6 +17,7 @@ from alphadia.raw_data.alpharaw_wrapper import (
 )
 from alphadia.raw_data.bruker import TimsTOFTranspose
 from alphadia.raw_data.bruker_hdf import ALPHATIMS_HDF_GROUP, HDF_FILE_EXTENSION
+from alphadia.raw_data.ztscan import SciexZTScan, is_ztscan_hdf
 from alphadia.workflow.config import Config
 from alphadia.workflow.managers.base import BaseManager
 
@@ -90,6 +91,14 @@ class RawFileManager(BaseManager):
             if _is_alphatims_hdf(dia_data_path):
                 raw_data_type = "alphatims"
                 dia_data = TimsTOFTranspose(dia_data_path)
+            elif is_ztscan_hdf(dia_data_path):
+                raw_data_type = "sciex_ztscan"
+                config_ztscan = self._config["ztscan"]
+                dia_data = SciexZTScan(
+                    dia_data_path,
+                    q1_window=config_ztscan["q1_window"],
+                    q1_calibration_from=config_ztscan["q1_calibration_from"],
+                )
             else:
                 raw_data_type = "alpharaw"
                 dia_data = AlphaRawBase(dia_data_path)

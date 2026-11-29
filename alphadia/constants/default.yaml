@@ -20,6 +20,25 @@ general:
   # Enables separate MBR step
   mbr_step_enabled: false
 
+  # Splitting a two-step search (library step + MBR step) over several runs, e.g. one cluster job per raw file. Within
+  # one run alphaDIA searches the raw files one after the other, in both steps. All runs set `mbr_step_enabled`.
+  #   1. per raw file: `multistep_steps: [library]` with that file as the only raw path
+  #   2. once: `multistep_steps: [library]` with all raw paths and `library_step_reuse_quant_from` listing the
+  #      `<output of 1>/library/quant` directories. Nothing is searched; this builds the MBR library.
+  #   3. per raw file: `multistep_steps: [mbr]` with that file as the only raw path and `library_step_directory`
+  #      = `<output of 2>/library`
+  #   4. once: `multistep_steps: [mbr]` with all raw paths, the same `library_step_directory` and
+  #      `mbr_step_reuse_quant_from` listing the `<output of 3>/quant` directories. Nothing is searched; this
+  #      writes the result.
+  # steps of a multistep search that this run performs: null = all, or a list of "transfer", "library", "mbr"
+  multistep_steps: null
+  # output directory of a library step that another run performed (it holds the MBR library and the stat file), for
+  # runs that only perform the MBR step. null = the library step of this run.
+  library_step_directory: null
+  # as `reuse_quant_from`, for the library step and the MBR step of a multistep search. Sets `reuse_quant` for that step.
+  library_step_reuse_quant_from: []
+  mbr_step_reuse_quant_from: []
+
   # === advanced settings ===
   # whether to reuse previously calculated quantification data
   reuse_quant: false
@@ -201,6 +220,25 @@ search:
   # use experimental XIC correlation features
   experimental_xic: True
 
+# Sciex ZT Scan (scanning quadrupole DIA), read from the de-summed HDF written by alpharaw.sciex_ztscan
+ztscan:
+  # the isolation window of a Q1 step: "auto" = calibrated on the run (transmission centre against m/z by LOESS from the
+  # unfragmented precursor peaks in MS2, window = the half-maximum range of the transmission profile, i.e. 1 FWHM), or
+  # [lower, upper] offsets in Th added to the step's Q1 position. The file itself labels a step with its 0.6 Th
+  # spacing, while a step transmits about 2.8 Th.
+  q1_window: "auto"
+  # a de-summed HDF of the same method and batch whose Q1 calibration is taken for runs with too little signal to be
+  # calibrated on themselves (weak single cells). A run that can be calibrated on itself always is. null = a run that
+  # cannot be calibrated stops with an error.
+  q1_calibration_from: null
+  # fragment extraction window = this factor x the FWHM of a TOF peak measured on the file (overrides
+  # search.target_ms2_tolerance for ZT Scan files); 0 = use search.target_ms2_tolerance
+  ms2_tolerance_fwhm_factor: 1.0
+  # fragment competition between candidates whose precursor m/z differ by at most this number of Q1 steps, within
+  # fdr.fragment_competition_rt_tolerance and with the fragment m/z tolerance measured on the file (2.5 sigma_IQR of
+  # the fragment mass errors). Replaces "same isolation window", which is arbitrary when the windows overlap.
+  fragment_competition_q1_steps: 2
+
 calibration:
 
   # number of precursors searched and scored per batch
@@ -303,7 +341,27 @@ fdr:
   keep_decoys_in_mbr_library: true
   # decoy generation scheme for the search library and the MBR library: "diann_inner", "diann" or "pseudo_reverse"
   # ignored if the provided library already contains decoys
-  decoy_type: "diann"
+  # "diann_inner" (the mutation on the third and third-to-last residue) counts false targets better than "diann":
+  # entrapment on Sciex ZT Scan, precursors at a nominal 1 %: 0.85 % (lower bound) / 1.71 % (combined) against
+  # 2.18 % / 4.36 %. "pseudo_reverse" undercounts 12-fold there and should not be used with DIA.
+  decoy_type: "diann_inner"
+  # make the decoys BEFORE the library is predicted, so that every decoy gets its own predicted spectrum, retention time
+  # and isotope pattern like every target. If false, the decoys are made after the prediction and inherit their
+  # target's. A false target carries a prediction for its own sequence; an inherited decoy does not, and undercounts.
+  # Only has an effect when the library is predicted (library_prediction.enabled).
+  predict_decoys: true
+  # FDR of the first pass up to which precursors and protein groups enter the library of the second (MBR) pass.
+  # The second pass and the reported result stay at fdr.fdr. With decoys predicted like targets, entrapment held at 5 %
+  # (four runs, protein groups 0.86-0.91 % paired estimate) and it adds about 8 % precursors over 1 %.
+  mbr_library_fdr: 0.05
+  # number of folds of elution groups for cross-fitting the target-decoy classifier, 0 = off. With k folds every candidate
+  # is scored by a classifier that was not trained on it (alphaDIA otherwise trains on 80 % of the candidates and scores
+  # all of them). Lowers the entrapment estimate further at about 4 % fewer precursors; not needed to hold 1 % once
+  # the decoys are predicted like targets.
+  classifier_cross_fit_folds: 0
+  # retention-time neighbourhood of the fragment competition: "fwhm" = one elution peak FWHM of the file (median over
+  # the candidates' measured widths), or a number of seconds (alphaDIA's former fixed value: 3)
+  fragment_competition_rt_tolerance: "fwhm"
   # whether to perform FDR control separately for each channel
   channel_wise_fdr: false
   # optimizes the batch size and learning rate of the neural network

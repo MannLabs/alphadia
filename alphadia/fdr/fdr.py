@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Callable
-from typing import TYPE_CHECKING
+from copy import deepcopy
+from dataclasses import dataclass
+from typing import TYPE_CHECKING, Literal
 
 import numpy as np
 from sklearn.linear_model import LogisticRegression
@@ -14,7 +16,12 @@ from sklearn.preprocessing import StandardScaler
 from alphadia.exceptions import TooFewPSMError
 from alphadia.fdr.plotting import plot_fdr
 from alphadia.fdr.utils import manage_torch_threads, train_test_split_indices
-from alphadia.fragcomp.fragcomp import compete_for_fragments
+from alphadia.fragcomp.fragcomp import (
+    DEFAULT_MASS_TOLERANCE_PPM,
+    DEFAULT_RT_TOLERANCE_SECONDS,
+    compete_for_fragments,
+)
+from alphadia.fragcomp.q1_distance import compete_for_fragments_by_q1_distance
 
 if TYPE_CHECKING:
     import pandas as pd
@@ -40,6 +47,196 @@ _MAX_FDR_CLASSIFIER_REINITS = 3
 # With `train_on_best_candidate`, the classifier trains on the best candidate of each of these groups.
 BEST_CANDIDATE_GROUP_COLUMN = "precursor_idx"
 _BEST_CANDIDATE_MAX_ITER = 100
+
+# With cross-fitting, a target, its decoy and all their candidates are in the same fold.
+CROSS_FIT_GROUP_COLUMN = "elution_group_idx"
+
+# Peak widths and fragment mass errors needed to measure a fragment competition tolerance on the raw file. The first
+# calibration rounds have fewer and use the fixed tolerances.
+_MIN_VALUES_FOR_COMPETITION_TOLERANCE = 200
+# PSMs up to this q-value give the fragment mass errors that the fragment m/z tolerance is measured on.
+_COMPETITION_TOLERANCE_MAX_QVAL = 0.01
+# The fragment m/z tolerance is this factor times the robust standard deviation (IQR / 1.349) of the mass errors.
+_COMPETITION_MASS_TOLERANCE_FACTOR = 2.5
+
+
+@dataclass(frozen=True)
+class FragmentCompetitionSettings:
+    """How close two candidates need to be to compete for fragments.
+
+    Attributes
+    ----------
+    rt_tolerance
+        Retention time tolerance in seconds, or "fwhm" for one elution peak FWHM of the raw file: the median of the
+        `fwhm_rt` of the competing PSMs. Two precursors closer than one peak width are not resolved in time.
+    q1_distance
+        None lets the PSMs of one isolation window compete. A value lets PSMs compete whose precursor m/z differ by
+        at most this many Th, for raw data whose isolation windows overlap (Sciex ZT Scan). The fragment m/z
+        tolerance is then also measured on the raw file.
+    """
+
+    rt_tolerance: float | Literal["fwhm"] = DEFAULT_RT_TOLERANCE_SECONDS
+    q1_distance: float | None = None
+
+
+def _robust_std(values: np.ndarray) -> float:
+    """Standard deviation estimated from the interquartile range, which the tails of a distribution do not move."""
+    q25, q75 = np.percentile(values, [25, 75])
+    return float((q75 - q25) / 1.349)
+
+
+def _measured_competition_tolerances(
+    psm_df: pd.DataFrame, df_fragments: pd.DataFrame
+) -> tuple[float | None, float | None]:
+    """Measure the retention time and the fragment m/z tolerance of fragment competition on the competing PSMs.
+
+    Returns
+    -------
+    rt_tolerance, mass_tolerance : float | None
+        One elution peak FWHM in seconds, the median over the PSMs with a measured width, and
+        `_COMPETITION_MASS_TOLERANCE_FACTOR` times the robust standard deviation of the fragment mass errors of the
+        targets up to `_COMPETITION_TOLERANCE_MAX_QVAL`, in ppm. None for a tolerance with too few values to measure
+        it on.
+    """
+    rt_tolerance = None
+    if "fwhm_rt" in psm_df.columns:
+        widths = psm_df["fwhm_rt"].to_numpy(dtype=np.float64)
+        widths = widths[np.isfinite(widths) & (widths > 0)]
+        if len(widths) >= _MIN_VALUES_FOR_COMPETITION_TOLERANCE:
+            rt_tolerance = float(np.median(widths))
+
+    mass_tolerance = None
+    if "mass_error" in df_fragments.columns:
+        confident_df = psm_df[
+            (psm_df["qval"].to_numpy() <= _COMPETITION_TOLERANCE_MAX_QVAL)
+            & (psm_df["_decoy"].to_numpy() == 0)
+        ]
+        confident = set(
+            zip(
+                confident_df["precursor_idx"].to_numpy(),
+                confident_df["rank"].to_numpy(),
+                strict=True,
+            )
+        )
+        is_confident = np.fromiter(
+            (
+                key in confident
+                for key in zip(
+                    df_fragments["precursor_idx"].to_numpy(),
+                    df_fragments["rank"].to_numpy(),
+                    strict=True,
+                )
+            ),
+            dtype=bool,
+            count=len(df_fragments),
+        )
+        mass_errors = df_fragments["mass_error"].to_numpy()[is_confident]
+        mass_errors = mass_errors[np.isfinite(mass_errors) & (mass_errors != 0)]
+        if len(mass_errors) >= _MIN_VALUES_FOR_COMPETITION_TOLERANCE:
+            mass_tolerance = _COMPETITION_MASS_TOLERANCE_FACTOR * _robust_std(
+                mass_errors
+            )
+    return rt_tolerance, mass_tolerance
+
+
+def _compete_for_fragments(
+    psm_df: pd.DataFrame,
+    df_fragments: pd.DataFrame,
+    dia_cycle: np.ndarray,
+    settings: FragmentCompetitionSettings,
+) -> pd.DataFrame:
+    """Run fragment competition with the tolerances of `settings`, measuring those that are taken from the raw file.
+
+    Until the PSMs give enough values to measure a tolerance, the fixed tolerances apply. In `q1_distance` mode the
+    PSMs of one isolation window then compete, as without it.
+    """
+    measured_rt_tolerance, measured_mass_tolerance = _measured_competition_tolerances(
+        psm_df, df_fragments
+    )
+    rt_tolerance = settings.rt_tolerance
+    if rt_tolerance == "fwhm":
+        rt_tolerance = measured_rt_tolerance
+    n_before = len(psm_df)
+
+    if settings.q1_distance is None:
+        if rt_tolerance is None:
+            rt_tolerance = DEFAULT_RT_TOLERANCE_SECONDS
+        psm_df = compete_for_fragments(
+            psm_df, df_fragments, dia_cycle, rt_tol_seconds=rt_tolerance
+        )
+        logger.info(
+            f"fragment competition within an isolation window, {rt_tolerance:.2f} s and "
+            f"{DEFAULT_MASS_TOLERANCE_PPM:.1f} ppm: {len(psm_df):,} of {n_before:,} PSMs kept"
+        )
+        return psm_df
+
+    if rt_tolerance is None or measured_mass_tolerance is None:
+        psm_df = compete_for_fragments(psm_df, df_fragments, dia_cycle)
+        logger.info(
+            f"fragment competition: too few PSMs to measure its tolerances, within an isolation window, "
+            f"{DEFAULT_RT_TOLERANCE_SECONDS:.2f} s and {DEFAULT_MASS_TOLERANCE_PPM:.1f} ppm: "
+            f"{len(psm_df):,} of {n_before:,} PSMs kept"
+        )
+        return psm_df
+
+    psm_df = compete_for_fragments_by_q1_distance(
+        psm_df,
+        df_fragments,
+        settings.q1_distance,
+        rt_tolerance,
+        measured_mass_tolerance,
+    )
+    logger.info(
+        f"fragment competition within {settings.q1_distance:.2f} Th precursor m/z, {rt_tolerance:.2f} s and "
+        f"{measured_mass_tolerance:.1f} ppm: {len(psm_df):,} of {n_before:,} PSMs kept"
+    )
+    return psm_df
+
+
+def _cross_fit_folds(
+    groups: np.ndarray, n_folds: int, random_state: int | None
+) -> np.ndarray:
+    """Assign every row to one of `n_folds` folds by a hash of its group, so that a group is never split."""
+    seed = np.uint64(0 if random_state is None else random_state)
+    hashed = (groups.astype(np.uint64) + seed) * np.uint64(0x9E3779B97F4A7C15)
+    return ((hashed >> np.uint64(40)) % np.uint64(n_folds)).astype(np.int64)
+
+
+def _cross_fit_predict(  # noqa: PLR0913 # too many arguments
+    classifier: Classifier,
+    x: np.ndarray,
+    y: np.ndarray,
+    folds: np.ndarray,
+    best_candidate_groups: np.ndarray | None,
+    random_state: int | None,
+) -> np.ndarray:
+    """Return the decoy probability of every row from a classifier that was not trained on it.
+
+    Each fold is scored by a copy of `classifier` that starts from new weights and is trained on the other folds.
+    `classifier` itself is not trained. With `best_candidate_groups`, a copy trains on the best candidate of each of
+    these groups within its training folds, see `_best_candidate_positions`.
+    """
+    predicted_proba = np.empty(len(x), dtype=np.float64)
+    for fold in np.unique(folds):
+        idxs_fit = np.flatnonzero(folds != fold)
+        if best_candidate_groups is not None:
+            idxs_fit = idxs_fit[
+                _best_candidate_positions(
+                    x[idxs_fit],
+                    y[idxs_fit],
+                    best_candidate_groups[idxs_fit],
+                    random_state,
+                )
+            ]
+        fold_classifier = deepcopy(classifier)
+        fold_classifier.reset()
+        fold_classifier.fit(x[idxs_fit], y[idxs_fit])
+        is_fold = folds == fold
+        predicted_proba[is_fold] = fold_classifier.predict_proba(x[is_fold])[:, 1]
+        logger.info(
+            f"cross-fitting: fold {fold} trained on {len(idxs_fit):,} rows, scored {int(is_fold.sum()):,}"
+        )
+    return predicted_proba
 
 
 def _best_candidate_positions(
@@ -84,6 +281,8 @@ def perform_fdr(  # noqa: C901, PLR0912, PLR0913, PLR0915 # too complex, too man
     train_on_best_candidate: bool = False,
     fdr_heuristic: float = 0.1,
     random_state: int | None = None,
+    fragment_competition: FragmentCompetitionSettings | None = None,
+    cross_fit_folds: int = 0,
 ) -> pd.DataFrame:
     """Performs FDR calculation on a dataframe of target and decoy PSMs.
 
@@ -133,6 +332,16 @@ def perform_fdr(  # noqa: C901, PLR0912, PLR0913, PLR0915 # too complex, too man
 
     random_state : int, optional
         The random state for train-test split reproducibility.
+
+    fragment_competition : FragmentCompetitionSettings, optional
+        How close two PSMs need to be to compete for fragments. Defaults to the PSMs of one isolation window within
+        `DEFAULT_RT_TOLERANCE_SECONDS`.
+
+    cross_fit_folds : int, default=0
+        With 2 or more, every PSM is scored by a classifier that was not trained on it: the elution groups are split
+        into this many folds, and each fold is scored by a copy of `classifier` trained on the other folds.
+        `classifier` itself is then not trained. Otherwise `classifier` is trained on 80% of the PSMs and scores all
+        of them, so it scores most PSMs with the labels it has seen for them.
 
     Returns
     -------
@@ -196,7 +405,25 @@ def perform_fdr(  # noqa: C901, PLR0912, PLR0913, PLR0915 # too complex, too man
         logger.info(
             f"training on the best candidate of each precursor: {len(idxs_fit):,} of {len(idxs_train):,} rows"
         )
-    classifier.fit(X[idxs_fit], y[idxs_fit])
+    if cross_fit_folds >= 2:  # noqa: PLR2004
+        folds = _cross_fit_folds(
+            psm_df[CROSS_FIT_GROUP_COLUMN].to_numpy(), cross_fit_folds, random_state
+        )
+        best_candidate_groups = (
+            psm_df[BEST_CANDIDATE_GROUP_COLUMN].to_numpy()
+            if train_on_best_candidate
+            else None
+        )
+
+        def fit_and_score() -> np.ndarray:
+            return _cross_fit_predict(
+                classifier, X, y, folds, best_candidate_groups, random_state
+            )
+    else:
+
+        def fit_and_score() -> np.ndarray:
+            classifier.fit(X[idxs_fit], y[idxs_fit])
+            return classifier.predict_proba(X)[:, 1]
 
     psm_df["_decoy"] = y
 
@@ -209,7 +436,7 @@ def perform_fdr(  # noqa: C901, PLR0912, PLR0913, PLR0915 # too complex, too man
     else:
         group_columns = ["precursor_idx"]
 
-    predicted_proba = classifier.predict_proba(X)[:, 1]
+    predicted_proba = fit_and_score()
 
     # A collapse is usually an unlucky set of start weights, so a new fit recovers it.
     n_reinit = 0
@@ -223,8 +450,7 @@ def perform_fdr(  # noqa: C901, PLR0912, PLR0913, PLR0915 # too complex, too man
             f"({n_reinit}/{_MAX_FDR_CLASSIFIER_REINITS})."
         )
         classifier.reset()
-        classifier.fit(X[idxs_fit], y[idxs_fit])
-        predicted_proba = classifier.predict_proba(X)[:, 1]
+        predicted_proba = fit_and_score()
     del X
 
     if _is_collapsed(predicted_proba):
@@ -256,8 +482,11 @@ def perform_fdr(  # noqa: C901, PLR0912, PLR0913, PLR0915 # too complex, too man
                 raise ValueError(
                     "dia_cycle must be provided if df_fragments is provided"
                 )
-            psm_df = compete_for_fragments(
-                psm_df.iloc[:start_idx], df_fragments, dia_cycle
+            psm_df = _compete_for_fragments(
+                psm_df.iloc[:start_idx],
+                df_fragments,
+                dia_cycle,
+                fragment_competition or FragmentCompetitionSettings(),
             )
 
     psm_df = keep_best(psm_df, group_columns=group_columns)

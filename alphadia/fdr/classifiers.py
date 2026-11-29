@@ -1,9 +1,11 @@
 """Classifier module for FDR estimation."""
 
 import logging
+import os
 import warnings
 from abc import ABC, abstractmethod
-from copy import deepcopy
+from concurrent.futures import ThreadPoolExecutor
+from copy import copy, deepcopy
 from typing import Any
 
 import numpy as np
@@ -23,6 +25,68 @@ _N_QUANTILES = 1001
 # Below this number of training rows the empirical quantiles are too coarse to be
 # a better input than the raw features.
 _MIN_ROWS_FOR_QUANTILE_TRANSFORM = 2000
+
+# The quantile transform treats every feature on its own, so the features are split into this many blocks at most and
+# the blocks are fitted and transformed in threads. The result is identical to a single call. On the 9 M candidates and
+# 175 features of a final search, the single call took about 7 of the 10 minutes of the FDR step.
+_MAX_QUANTILE_TRANSFORM_THREADS = 16
+
+
+def _available_cpu_count() -> int:
+    """Number of CPUs this process may use, which on a cluster is less than the number of CPUs of the node."""
+    if hasattr(os, "sched_getaffinity"):
+        return len(os.sched_getaffinity(0))
+    return os.cpu_count() or 1
+
+
+def _feature_blocks(n_features: int) -> list[np.ndarray]:
+    """Split the feature indices into one contiguous block per thread of the quantile transform."""
+    n_blocks = max(
+        1, min(_MAX_QUANTILE_TRANSFORM_THREADS, _available_cpu_count(), n_features)
+    )
+    return np.array_split(np.arange(n_features), n_blocks)
+
+
+def _fit_quantile_transformer(x: np.ndarray) -> QuantileTransformer:
+    """Fit a QuantileTransformer on all rows, the features in blocks in threads.
+
+    Without subsampling the quantiles of a feature depend on that feature alone, so they equal those of one fit on
+    all features.
+    """
+    blocks = _feature_blocks(x.shape[1])
+
+    def fit_block(block: np.ndarray) -> QuantileTransformer:
+        return QuantileTransformer(
+            n_quantiles=_N_QUANTILES, output_distribution="normal", subsample=None
+        ).fit(x[:, block])
+
+    with ThreadPoolExecutor(len(blocks)) as executor:
+        block_transformers = list(executor.map(fit_block, blocks))
+
+    transformer = block_transformers[0]
+    transformer.quantiles_ = np.concatenate(
+        [block_transformer.quantiles_ for block_transformer in block_transformers],
+        axis=1,
+    )
+    transformer.n_features_in_ = x.shape[1]
+    return transformer
+
+
+def _quantile_transform(transformer: QuantileTransformer, x: np.ndarray) -> np.ndarray:
+    """Apply a fitted QuantileTransformer, the features in blocks in threads. Identical to `transformer.transform(x)`."""
+    blocks = _feature_blocks(x.shape[1])
+    if len(blocks) == 1:
+        return transformer.transform(x)
+
+    def transform_block(block: np.ndarray) -> np.ndarray:
+        block_transformer = copy(transformer)
+        block_transformer.quantiles_ = transformer.quantiles_[:, block]
+        block_transformer.n_features_in_ = len(block)
+        return block_transformer.transform(x[:, block])
+
+    with ThreadPoolExecutor(len(blocks)) as executor:
+        return np.concatenate(list(executor.map(transform_block, blocks)), axis=1)
+
 
 # Rows predicted at once. A forward pass over all rows at once holds the activations of every
 # layer for every row, gigabytes for the 10 M+ rows of a final search.
@@ -371,9 +435,7 @@ class BinaryClassifierLegacyNewBatching(Classifier):
             )
             return None
 
-        return QuantileTransformer(
-            n_quantiles=_N_QUANTILES, output_distribution="normal", subsample=None
-        ).fit(x)
+        return _fit_quantile_transformer(x)
 
     def _transform_features(self, x: np.ndarray) -> np.ndarray:
         """Map every feature to a standard normal score through its empirical CDF.
@@ -396,7 +458,7 @@ class BinaryClassifierLegacyNewBatching(Classifier):
         if self._quantile_transformer is None:
             return x
 
-        return self._quantile_transformer.transform(x)
+        return _quantile_transform(self._quantile_transformer, x)
 
     @manage_torch_threads(max_threads=2)
     def fit(self, x: np.ndarray, y: np.ndarray) -> None:  # noqa: PLR0915 # Too many statements

@@ -56,6 +56,7 @@ class FDRManager(BaseManager):
         config: Config,
         dia_cycle: None | np.ndarray = None,
         random_state: int | None = None,
+        fragment_competition_q1_distance: float | None = None,
         **kwargs,
     ):
         """Contains, updates and applies classifiers for target-decoy competition-based false discovery rate (FDR) estimation.
@@ -76,6 +77,9 @@ class FDRManager(BaseManager):
             DIA cycle information, if applicable. If None, no DIA cycle information is used.
         random_state: int, optional
             Random state for reproducibility.
+        fragment_competition_q1_distance: float, optional
+            Largest precursor m/z distance in Th at which two PSMs compete for fragments. If None, the PSMs of one
+            isolation window compete.
         """
         super().__init__(load_from_file=False, **kwargs)
 
@@ -85,6 +89,11 @@ class FDRManager(BaseManager):
         self._classifiers: dict[str, Classifier] = {}
 
         self._compete_for_fragments = config["search"]["compete_for_fragments"]
+        self._fragment_competition = fdr.FragmentCompetitionSettings(
+            rt_tolerance=config["fdr"]["fragment_competition_rt_tolerance"],
+            q1_distance=fragment_competition_q1_distance,
+        )
+        self._cross_fit_folds = config["fdr"]["classifier_cross_fit_folds"]
 
         self._dia_cycle = dia_cycle
 
@@ -179,6 +188,8 @@ class FDRManager(BaseManager):
                 train_on_best_candidate=train_on_best_candidate,
                 figure_path=self.figure_path,
                 random_state=random_state,
+                fragment_competition=self._fragment_competition,
+                cross_fit_folds=self._cross_fit_folds,
             )
 
         elif decoy_strategy == "precursor_channel_wise":
@@ -203,6 +214,8 @@ class FDRManager(BaseManager):
                         dia_cycle=self._dia_cycle,
                         figure_path=self.figure_path,
                         random_state=random_state,
+                        fragment_competition=self._fragment_competition,
+                        cross_fit_folds=self._cross_fit_folds,
                     )
                 )
             psm_df = pd.concat(psm_df_list)

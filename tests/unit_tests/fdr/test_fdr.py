@@ -421,7 +421,7 @@ def _run_perform_fdr_with_mocked_competition(**fragment_kwargs):
     """
     psm_df = _gen_psm_df()
     with patch.object(
-        fdr, "compete_for_fragments", side_effect=lambda psm_df, *_: psm_df
+        fdr, "compete_for_fragments", side_effect=lambda psm_df, *_, **__: psm_df
     ) as mock_compete:
         fdr.perform_fdr(
             _CollapsingClassifier(n_collapses=0),
@@ -527,3 +527,32 @@ def test_perform_fdr_trains_on_the_best_candidate_if_asked(train_on_best_candida
     else:
         assert len(fitted_precursors) == len(idxs_train)
     assert set(result["precursor_idx"]) == set(psm_df["precursor_idx"])
+
+
+def test_quantile_transform_in_feature_blocks_equals_the_single_call():
+    """Test that fitting and applying the quantile transform in blocks of features gives what one call on all
+    features gives."""
+    from sklearn.preprocessing import QuantileTransformer
+
+    from alphadia.fdr import classifiers
+
+    # Given: features of different scales, some with tied values, and more features than threads
+    rng = np.random.default_rng(0)
+    x = rng.normal(size=(5000, 40)) * rng.uniform(0.1, 100.0, 40)
+    x[:, :5] = np.round(x[:, :5])
+    reference = QuantileTransformer(
+        n_quantiles=classifiers._N_QUANTILES,
+        output_distribution="normal",
+        subsample=None,
+    ).fit(x)
+
+    # When: the transform is fitted and applied in 7 blocks of features
+    with patch.object(classifiers, "_available_cpu_count", return_value=7):
+        assert len(classifiers._feature_blocks(x.shape[1])) == 7
+        transformer = classifiers._fit_quantile_transformer(x)
+        transformed = classifiers._quantile_transform(transformer, x)
+
+    # Then: quantiles and output are identical, and the fitted transformer is a complete one
+    assert np.array_equal(transformer.quantiles_, reference.quantiles_)
+    assert np.array_equal(transformed, reference.transform(x))
+    assert np.array_equal(transformer.transform(x), reference.transform(x))

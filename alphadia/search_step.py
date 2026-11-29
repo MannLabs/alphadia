@@ -25,7 +25,7 @@ from alphadia.exceptions import (
     NoLibraryAvailableError,
 )
 from alphadia.libtransform.base import ProcessingPipeline
-from alphadia.libtransform.decoy import DecoyGenerator
+from alphadia.libtransform.decoy import DecoyGenerator, DecoysBeforePrediction
 from alphadia.libtransform.fasta_digest import FastaDigest
 from alphadia.libtransform.flatten import (
     FlattenLibrary,
@@ -345,6 +345,18 @@ class SearchStep:
                 predict_charge=prediction_config["predict_charge"],
                 min_charge_probability=prediction_config["min_charge_probability"],
             )
+
+            if self.config["fdr"]["predict_decoys"]:
+                # The decoys go through the prediction like the targets, see `DecoysBeforePrediction`. The targets are
+                # annotated first: a library with decoys cannot be annotated, and the decoys take the proteins of
+                # their targets.
+                if self.fasta_path_list:
+                    spectral_library = AnnotateFasta(self.fasta_path_list)(
+                        spectral_library
+                    )
+                spectral_library = DecoysBeforePrediction(
+                    decoy_type=self.config["fdr"]["decoy_type"]
+                )(spectral_library)
 
             spectral_library = pept_deep_prediction(spectral_library)
 

@@ -353,7 +353,13 @@ def _create_fdr_manager() -> FDRManager:
     return FDRManager(
         feature_columns=FDR_TEST_FEATURES,
         classifier_base=FDR_TEST_BASE_CLASSIFIER,
-        config={"search": {"compete_for_fragments": False}},
+        config={
+            "search": {"compete_for_fragments": False},
+            "fdr": {
+                "fragment_competition_rt_tolerance": "fwhm",
+                "classifier_cross_fit_folds": 0,
+            },
+        },
         dia_cycle=None,
     )
 
