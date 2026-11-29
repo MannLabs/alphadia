@@ -7,9 +7,9 @@ pub enum Rank {
     #[allow(dead_code)]
     Avx2 = 1,
     #[allow(dead_code)]
-    Avx512 = 3,
-    #[allow(dead_code)]
     Neon = 2,
+    #[allow(dead_code)]
+    Avx512 = 3,
 }
 
 /// The operations that can have SIMD kernels. The default of every operation is the scalar

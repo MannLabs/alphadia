@@ -1,8 +1,9 @@
-//! AVX-512F backend with the layer kernels of [`crate::mlp::avx512`] and the AVX-512 quantile
-//! transform.
+//! AVX-512F backend with the x86 ports of the NEON score and convolution kernels, the layer
+//! kernels of [`crate::mlp::avx512`] and the AVX-512 quantile transform.
 //! Every other operation uses the scalar default of [`SimdBackend`].
 
 use super::{Rank, SimdBackend};
+use numpy::ndarray::{Array1, Array2};
 
 cpufeatures::new!(avx512_check, "avx512f");
 
@@ -14,6 +15,22 @@ impl SimdBackend for Avx512Backend {
     fn test_backend(&self) -> String {
         // Dummy function to track which backend was called
         "avx512".to_string()
+    }
+
+    fn axis_log_dot_product(&self, array: &Array2<f32>, weights: &[f32]) -> Array1<f32> {
+        unsafe { crate::score::avx512::axis_log_dot_product_avx512(array, weights) }
+    }
+
+    fn axis_sqrt_dot_product(&self, array: &Array2<f32>, weights: &[f32]) -> Array1<f32> {
+        unsafe { crate::score::avx512::axis_sqrt_dot_product_avx512(array, weights) }
+    }
+
+    fn convolution(
+        &self,
+        kernel: &crate::kernel::GaussianKernel,
+        xic: &Array2<f32>,
+    ) -> Array2<f32> {
+        unsafe { crate::convolution::avx512::convolution_avx512(kernel, xic) }
     }
 
     fn quantile_transform_column(

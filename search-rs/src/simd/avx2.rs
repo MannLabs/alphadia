@@ -1,7 +1,9 @@
-//! AVX2 + FMA backend with the layer kernels of [`crate::mlp::avx2`].
+//! AVX2 + FMA backend with the x86 ports of the NEON score and convolution kernels, and the
+//! layer kernels of [`crate::mlp::avx2`].
 //! Every other operation uses the scalar default of [`SimdBackend`].
 
 use super::{Rank, SimdBackend};
+use numpy::ndarray::{Array1, Array2};
 
 cpufeatures::new!(avx2_check, "avx2", "fma");
 
@@ -13,6 +15,22 @@ impl SimdBackend for Avx2Backend {
     fn test_backend(&self) -> String {
         // Dummy function to track which backend was called
         "avx2".to_string()
+    }
+
+    fn axis_log_dot_product(&self, array: &Array2<f32>, weights: &[f32]) -> Array1<f32> {
+        unsafe { crate::score::avx2::axis_log_dot_product_avx2(array, weights) }
+    }
+
+    fn axis_sqrt_dot_product(&self, array: &Array2<f32>, weights: &[f32]) -> Array1<f32> {
+        unsafe { crate::score::avx2::axis_sqrt_dot_product_avx2(array, weights) }
+    }
+
+    fn convolution(
+        &self,
+        kernel: &crate::kernel::GaussianKernel,
+        xic: &Array2<f32>,
+    ) -> Array2<f32> {
+        unsafe { crate::convolution::avx2::convolution_avx2(kernel, xic) }
     }
 
     fn mlp_dense_forward(
