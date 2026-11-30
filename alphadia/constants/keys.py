@@ -251,6 +251,8 @@ class ProteinGroupOutputCols(metaclass=ConstantsClass):
     GENES = "pg.genes"
     MASTER_PROTEIN = "pg.master_protein"
     QVAL = "pg.qval"
+    # MBR step: q-value of the group from the precursors of this run alone
+    QVAL_RUN = "pg.qval_run"
     # MBR step: at least one precursor of the group passed the FDR in the first pass of the same run
     FIRST_PASS = "pg.first_pass"
     INTENSITY = "pg.intensity"
@@ -321,6 +323,7 @@ INTERNAL_TO_OUTPUT_MAPPING = {
     "genes": ProteinGroupOutputCols.GENES,
     "pg_master": ProteinGroupOutputCols.MASTER_PROTEIN,
     "pg_qval": ProteinGroupOutputCols.QVAL,
+    "pg_qval_run": ProteinGroupOutputCols.QVAL_RUN,
     "first_pass": PrecursorOutputCols.FIRST_PASS,
     "pg_first_pass": ProteinGroupOutputCols.FIRST_PASS,
     "run": OutputRawCols.NAME,

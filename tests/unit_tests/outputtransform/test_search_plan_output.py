@@ -249,6 +249,8 @@ def test_build_precursor_table_takes_the_protein_q_values_of_an_mbr_library(tmp_
             "group_level": "proteins",
             "keep_decoys": False,
             "mbr_first_pass_anchor": True,
+            # the run has no decoys, so it is too small for a protein FDR of its own and keeps its groups
+            "mbr_run_protein_fdr": True,
         },
         "search_output": {"file_format": "parquet"},
         # no precursor table of a library step next to it: nothing is marked or removed
@@ -325,3 +327,59 @@ def test_flag_first_pass_marks_and_anchors_on_the_first_pass_of_the_same_run(
         assert len(result) == len(psm_df)
         assert result["first_pass"].tolist() == [True, False, False, False, False, False]
         assert result["pg_first_pass"].tolist() == [True, True, False, False, False, False]
+
+
+@pytest.mark.parametrize("filter_on_run", [True, False])
+def test_run_protein_fdr_scores_a_protein_group_from_the_precursors_of_each_run(
+    filter_on_run, tmp_path
+):
+    """Test a group with strong precursors in one run and a chance match in another passes in the first run only."""
+    # given: per run 300 target groups with confident precursors and 300 decoy groups with poor ones; the group
+    # TRANSFER is confident in run_a and looks like a decoy in run_b
+    rng = np.random.default_rng(0)
+    frames = []
+    for run in ("run_a", "run_b"):
+        n = 300
+        frames.append(
+            pd.DataFrame(
+                {
+                    "run": run,
+                    "pg": [f"T{i}" for i in range(n)] + [f"D{i}" for i in range(n)],
+                    "decoy": [0] * n + [1] * n,
+                    "proba": np.concatenate(
+                        [rng.uniform(1e-6, 1e-3, n), rng.uniform(0.2, 0.5, n)]
+                    ),
+                    "qval": 0.005,
+                }
+            )
+        )
+    transfer = pd.DataFrame(
+        {
+            "run": ["run_a", "run_b"],
+            "pg": "TRANSFER",
+            "decoy": 0,
+            "proba": [1e-5, 0.45],
+            "qval": 0.005,
+        }
+    )
+    psm_df = pd.concat([*frames, transfer])  # the index repeats, as in the concatenated table of a search
+    config = {
+        "general": {"thread_count": 1, "save_figures": False},
+        "fdr": {"fdr": 0.01, "mbr_run_protein_fdr": filter_on_run},
+    }
+
+    # when
+    result = SearchPlanOutput(config, str(tmp_path))._run_protein_fdr(psm_df)
+
+    # then
+    transfer_q = result[result["pg"] == "TRANSFER"].set_index("run")["pg_qval_run"]
+    assert transfer_q["run_a"] <= 0.01
+    if filter_on_run:
+        assert "run_b" not in transfer_q.index
+        assert (result["pg_qval_run"] <= 0.01).all()
+    else:
+        assert transfer_q["run_b"] > 0.01
+        assert len(result) == len(psm_df)
+    # the confident target groups of both runs stay
+    assert set(result.loc[result["pg"].str.startswith("T"), "run"]) == {"run_a", "run_b"}
+    assert (result["pg"].str.match(r"T\d").sum()) == 600

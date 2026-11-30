@@ -1,6 +1,7 @@
 import logging
 import os
 
+import numpy as np
 import pandas as pd
 from alphabase.peptide import fragment
 from alphabase.spectral_library import base
@@ -14,7 +15,11 @@ from alphadia.constants.keys import (
     SearchPlanFiles,
 )
 from alphadia.constants.settings import FIGURES_FOLDER_NAME
-from alphadia.exceptions import NoPSMFilesFoundError, NoPSMFoundError
+from alphadia.exceptions import (
+    NoPSMFilesFoundError,
+    NoPSMFoundError,
+    TooFewProteinsError,
+)
 from alphadia.libtransform.mbr import MbrLibraryBuilder
 from alphadia.outputtransform.df_builders import (
     build_run_internal_df,
@@ -364,6 +369,7 @@ class SearchPlanOutput:
                 ),
             )
             psm_df = self._flag_first_pass(psm_df)
+            psm_df = self._run_protein_fdr(psm_df)
         else:
             logger.info("Performing protein FDR")
             psm_df = perform_protein_fdr(psm_df, self._figure_path)
@@ -371,6 +377,47 @@ class SearchPlanOutput:
 
         log_protein_fdr_summary(psm_df)
 
+        return psm_df
+
+    def _run_protein_fdr(self, psm_df: pd.DataFrame) -> pd.DataFrame:
+        """Give every protein group a q-value from the precursors of each run alone, and filter on it if configured.
+
+        The protein q-value of the MBR step is that of the whole experiment: it says the group is real somewhere. A
+        group that is real in other runs is then reported in a run as soon as one of its precursors is accepted there
+        by chance (two-proteome test, H032_E386: 16-37% of the protein groups of a run were of a species not in the
+        sample). Here the protein FDR is run on the precursors of each run separately, targets and decoys alike, and
+        the result is written to `pg_qval_run`. With `fdr.mbr_run_protein_fdr`, protein groups above `fdr.fdr` in a
+        run are removed from that run (same test with a cross-fitted classifier: 0.7-1.5% foreign groups left at 94-97%
+        of the sample's own; replicates lose 4-7% of their protein groups, single cells searched with larger runs 20%).
+        A run too small for its own protein FDR keeps all its groups.
+        """
+        # the table is a concatenation of the runs, so its index repeats
+        psm_df = psm_df.reset_index(drop=True)
+        psm_df["pg_qval_run"] = np.nan
+        fdr = self.config["fdr"]["fdr"]
+        for run, run_df in psm_df.groupby("run"):
+            confident = run_df.loc[run_df["qval"] <= fdr, ["pg", "decoy", "proba", "qval"]]
+            try:
+                scored = perform_protein_fdr(confident, None)
+            except TooFewProteinsError:
+                logger.warning(
+                    f"{run}: too few protein groups for a protein FDR of this run alone, all its groups are kept"
+                )
+                psm_df.loc[run_df.index, "pg_qval_run"] = 0.0
+                continue
+            run_qval = scored.groupby(["pg", "decoy"])["pg_qval"].min()
+            psm_df.loc[run_df.index, "pg_qval_run"] = run_qval.reindex(
+                pd.MultiIndex.from_arrays([run_df["pg"], run_df["decoy"]])
+            ).to_numpy()
+        # a group without a confident precursor in the run has no evidence there
+        psm_df["pg_qval_run"] = psm_df["pg_qval_run"].fillna(1.0)
+        targets = psm_df["decoy"] == 0
+        logger.info(
+            f"Run-specific protein FDR: {int((targets & (psm_df['pg_qval_run'] > fdr)).sum()):,} of "
+            f"{int(targets.sum()):,} target precursors are in protein groups above {fdr:.0%} in their run"
+        )
+        if self.config["fdr"]["mbr_run_protein_fdr"]:
+            psm_df = psm_df[psm_df["pg_qval_run"] <= fdr]
         return psm_df
 
     def _flag_first_pass(self, psm_df: pd.DataFrame) -> pd.DataFrame:
@@ -388,7 +435,7 @@ class SearchPlanOutput:
         With `fdr.mbr_first_pass_anchor`, target precursors of protein groups without `pg_first_pass` in a run are
         removed from that run. If the table of the library step is not found, nothing is marked or removed.
         """
-        psm_df = psm_df.copy()
+        psm_df = psm_df.reset_index(drop=True)
         psm_df["first_pass"] = False
         psm_df["pg_first_pass"] = False
         file_format = self.config["search_output"]["file_format"]

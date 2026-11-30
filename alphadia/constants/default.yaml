@@ -382,6 +382,13 @@ fdr:
   # cells searched with larger runs. Off by default; the output columns precursor.first_pass and pg.first_pass are
   # written either way, so the rule can be applied afterwards.
   mbr_first_pass_anchor: false
+  # second (MBR) pass: remove a protein group from a run when it does not pass fdr.fdr in a protein FDR over the
+  # precursors of that run alone (targets and decoys alike). Its q-value there is written to pg.qval_run either way.
+  # The protein q-value of the MBR step is otherwise that of the whole experiment, which says the group is real
+  # somewhere, not in this run. Two-proteome test with a cross-fitted classifier: 10-20 % foreign protein groups per
+  # run without, 0.7-1.5 % with, at 94-97 % of the sample's own groups. Cost on replicates of one sample: 4-7 % of
+  # the protein groups (entrapment estimate 0.83 -> 0.27 % at 250 ng), 20 % for single cells searched with larger runs.
+  mbr_run_protein_fdr: false
   # decoys of the MBR library: 0 = decoy sequences at the retention time of their target (alphaDIA's behaviour);
   # a number = the library targets themselves at a retention time shifted by that many elution peak FWHM of the first
   # pass, the null for a library entry that is absent from the searched run. Under evaluation.
