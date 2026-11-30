@@ -22,6 +22,7 @@ from alphadia.outputtransform.quantification.quant_builder import (
     direct_lfq,
     filter_frag_df,
     quantselect_lfq,
+    select_most_complete_ions,
     varmodel_precursor_table,
 )
 
@@ -280,8 +281,9 @@ class QuantOutputBuilder:
 
         The drift is corrected on the precursor table, along the retention time and the neutral
         precursor mass, not on the fragments. All levels are rolled up from the same precursor
-        table so that they share the precursor intensities; directLFQ's sample normalization does
-        not depend on the grouping, so every level also gets the same shifts.
+        table so that they share the precursor intensities. A protein group takes only its most
+        complete precursors (`search_output.pg_precursor_completeness`), so directLFQ's sample
+        normalization of the protein level is estimated on those.
 
         Parameters
         ----------
@@ -316,8 +318,19 @@ class QuantOutputBuilder:
             logger.info(
                 f"Performing label free quantification on the {quantlevel_config.level_name} level"
             )
+            level_precursor_df = precursor_df
+            if quantlevel_config.level_name == QuantificationLevelName.PROTEIN:
+                # a protein group is rolled up from its most complete precursors only
+                level_precursor_df = select_most_complete_ions(
+                    precursor_df,
+                    QuantificationLevelKey.PROTEIN,
+                    self.config["search_output"]["pg_precursor_completeness"],
+                )
+                logger.info(
+                    f"Protein groups are rolled up from {len(level_precursor_df):,} of {len(precursor_df):,} precursors"
+                )
             level_dfs[quantlevel_config.level_name] = direct_lfq(
-                intensity_df=precursor_df,
+                intensity_df=level_precursor_df,
                 lfq_config=quantlevel_config,
                 config=self.config,
                 min_nonan=MIN_PRECURSORS_PER_RUN,

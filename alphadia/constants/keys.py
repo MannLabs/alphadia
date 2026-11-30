@@ -229,6 +229,8 @@ class PrecursorOutputCols(metaclass=ConstantsClass):
     QVAL = "precursor.qval"
     PROBA = "precursor.proba"
     SCORE = "precursor.score"
+    # MBR step: the precursor passed the FDR in the first pass of the same run
+    FIRST_PASS = "precursor.first_pass"
 
     # Experimental metadata
     CHANNEL = "precursor.channel"
@@ -249,6 +251,8 @@ class ProteinGroupOutputCols(metaclass=ConstantsClass):
     GENES = "pg.genes"
     MASTER_PROTEIN = "pg.master_protein"
     QVAL = "pg.qval"
+    # MBR step: at least one precursor of the group passed the FDR in the first pass of the same run
+    FIRST_PASS = "pg.first_pass"
     INTENSITY = "pg.intensity"
 
 
@@ -317,5 +321,7 @@ INTERNAL_TO_OUTPUT_MAPPING = {
     "genes": ProteinGroupOutputCols.GENES,
     "pg_master": ProteinGroupOutputCols.MASTER_PROTEIN,
     "pg_qval": ProteinGroupOutputCols.QVAL,
+    "first_pass": PrecursorOutputCols.FIRST_PASS,
+    "pg_first_pass": ProteinGroupOutputCols.FIRST_PASS,
     "run": OutputRawCols.NAME,
 }

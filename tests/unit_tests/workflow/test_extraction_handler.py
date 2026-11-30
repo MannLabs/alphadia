@@ -128,6 +128,13 @@ def test_select_candidates_passes_the_rt_prior_of_the_optimization_context(
 EXTRACTION_HANDLER = "alphadia.workflow.peptidecentric.rust.extraction_handler"
 
 
+@pytest.mark.parametrize(
+    ("quant_tolerance_ppm", "expected_window_ppm"),
+    [
+        (30.0, 30.0),  # the window derived from the peak width measured on the file
+        (None, 11.25),  # no measurement: 1.5 x the MS2 tolerance of the search (7.5 ppm)
+    ],
+)
 @patch(f"{EXTRACTION_HANDLER}.CandidateScoring")
 @patch(f"{EXTRACTION_HANDLER}.parse_quantification")
 @patch(f"{EXTRACTION_HANDLER}.PeakGroupQuantification")
@@ -139,8 +146,10 @@ def test_quantify_candidates_passes_background_subtraction_and_intensity_window(
     mock_quantification,
     mock_parse_quantification,
     mock_candidate_scoring,
+    quant_tolerance_ppm,
+    expected_window_ppm,
 ):
-    # Given: a handler with an MS2 tolerance of 7.5 ppm and an intensity window of 1.5 times that tolerance
+    # Given: a handler with an MS2 tolerance of 7.5 ppm and a fallback window of 1.5 MS2 tolerances
     handler = _create_handler(
         {
             "search": {
@@ -149,16 +158,17 @@ def test_quantify_candidates_passes_background_subtraction_and_intensity_window(
             }
         }
     )
+    handler._quant_tolerance_ppm = quant_tolerance_ppm
     mock_parse_quantification.return_value = (MagicMock(), MagicMock())
 
     # When: the handler quantifies candidates
     with patch.object(handler, "add_columns_from_library"):
         handler.quantify_candidates(MagicMock(), None)
 
-    # Then: the backend gets the background subtraction and an intensity window of 11.25 ppm
+    # Then: the backend gets the background subtraction and the intensity window
     update = mock_quant_params.return_value.update.call_args_list[0].args[0]
     assert update["background_subtraction"] is True
-    assert update["intensity_tolerance_ppm"] == pytest.approx(11.25)
+    assert update["intensity_tolerance_ppm"] == pytest.approx(expected_window_ppm)
 
 
 def _fdr_handler(fit_predict):

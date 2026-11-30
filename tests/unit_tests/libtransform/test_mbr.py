@@ -333,3 +333,30 @@ class TestMbrLibraryBuilder:
         np.testing.assert_array_equal(
             result.precursor_df["elution_group_idx"].values, [0]
         )
+
+    def test_rt_shifted_decoys_are_the_targets_at_another_retention_time(
+        self, base_library, psm_df
+    ):
+        """Test with a retention-time shift every decoy is its target (sequence, fragments) moved by the shift."""
+        # given: elution FWHM 2 s, runs span 10 to 30 s
+        psm_df["fwhm_rt"] = 2.0
+
+        # when: shift = 5 x 2 s
+        result = MbrLibraryBuilder(fdr=0.01, keep_decoys=True, decoy_rt_shift_fwhm=5)(
+            psm_df, base_library
+        )
+
+        # then
+        df = result.precursor_df
+        targets = df[df["decoy"] == 0].set_index("elution_group_idx")
+        decoys = df[df["decoy"] == 1].set_index("elution_group_idx")
+        assert sorted(targets.index) == sorted(decoys.index) == [0, 1]
+        for column in ["sequence", "charge", "precursor_mz", "frag_start_idx", "frag_stop_idx"]:
+            np.testing.assert_array_equal(decoys.loc[[0, 1], column], targets.loc[[0, 1], column])
+        np.testing.assert_allclose(
+            np.abs(decoys.loc[[0, 1], "rt"] - targets.loc[[0, 1], "rt"]), 10.0
+        )
+        # a decoy stays inside the retention time range of the identifications
+        assert decoys["rt"].between(10.0, 30.0).all()
+        assert df["precursor_idx"].is_unique
+        assert df["mod_seq_charge_hash"].is_unique

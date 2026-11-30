@@ -31,6 +31,16 @@ _MIN_ROWS_FOR_QUANTILE_TRANSFORM = 2000
 # 175 features of a final search, the single call took about 7 of the 10 minutes of the FDR step.
 _MAX_QUANTILE_TRANSFORM_THREADS = 16
 
+# Set in a worker process that fits one of several classifiers at the same time (`fdr._run_fits`): the workers share
+# the CPUs of the job, so each keeps to its share.
+_quantile_transform_thread_limit: int | None = None
+
+
+def set_quantile_transform_threads(limit: int | None) -> None:
+    """Limit the threads of the quantile transform in this process, None for no limit beyond the CPUs available."""
+    global _quantile_transform_thread_limit  # noqa: PLW0603
+    _quantile_transform_thread_limit = limit
+
 
 def _available_cpu_count() -> int:
     """Number of CPUs this process may use, which on a cluster is less than the number of CPUs of the node."""
@@ -42,7 +52,13 @@ def _available_cpu_count() -> int:
 def _feature_blocks(n_features: int) -> list[np.ndarray]:
     """Split the feature indices into one contiguous block per thread of the quantile transform."""
     n_blocks = max(
-        1, min(_MAX_QUANTILE_TRANSFORM_THREADS, _available_cpu_count(), n_features)
+        1,
+        min(
+            _MAX_QUANTILE_TRANSFORM_THREADS,
+            _available_cpu_count(),
+            n_features,
+            _quantile_transform_thread_limit or n_features,
+        ),
     )
     return np.array_split(np.arange(n_features), n_blocks)
 
@@ -126,6 +142,12 @@ class Classifier(ABC):
     @abstractmethod
     def reset(self) -> None:
         """Set the classifier back to an unfitted state."""
+
+    def reseed(self, seed: int) -> None:  # noqa: B027 # a classifier without random numbers has nothing to do
+        """Start the random numbers of the next fit from `seed`.
+
+        Lets several copies of a classifier be fitted independently of each other and of the order they run in.
+        """
 
     @abstractmethod
     def predict(self, x: np.ndarray) -> np.ndarray:
@@ -410,6 +432,11 @@ class BinaryClassifierLegacyNewBatching(Classifier):
         self._fitted = False
         for values in self.metrics.values():
             values.clear()
+
+    def reseed(self, seed: int) -> None:
+        """Start the random numbers of the next fit (weights, validation split, batch order, dropout) from `seed`."""
+        self._np_rng = np.random.default_rng(seed=seed)
+        torch.manual_seed(int(self._np_rng.integers(0, 1_000_000)))
 
     def _fit_feature_transform(self, x: np.ndarray) -> QuantileTransformer | None:
         """Fit the configured feature transform on the training data.

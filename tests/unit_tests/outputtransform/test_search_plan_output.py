@@ -8,6 +8,7 @@ from conftest import mock_fragment_df, mock_precursor_df
 from alphadia.constants.keys import (
     InferenceStrategy,
     NormalizationMethods,
+    OutputRawCols,
     PeptideOutputCols,
     PrecursorOutputCols,
     ProteinGroupOutputCols,
@@ -72,6 +73,7 @@ def test_search_plan_output_integration(normalization_method, tmp_path):
             "normalization_method": normalization_method,
             "normalize_directlfq": True,
             "intensity_drift_correction": True,
+            "pg_precursor_completeness": 0,
         },
         "multiplexing": {"enabled": False},
         "search_initial": {
@@ -246,7 +248,11 @@ def test_build_precursor_table_takes_the_protein_q_values_of_an_mbr_library(tmp_
             "inference_strategy": InferenceStrategy.LIBRARY,
             "group_level": "proteins",
             "keep_decoys": False,
+            "mbr_first_pass_anchor": True,
         },
+        "search_output": {"file_format": "parquet"},
+        # no precursor table of a library step next to it: nothing is marked or removed
+        "library_path": str(tmp_path / "library" / "speclib.mbr.hdf"),
     }
     raw_folder = tmp_path / "run_0"
     raw_folder.mkdir()
@@ -272,3 +278,50 @@ def test_build_precursor_table_takes_the_protein_q_values_of_an_mbr_library(tmp_
     np.testing.assert_array_equal(
         psm_df["pg_qval"].to_numpy(), psm_df["pg"].map(library_pg_qval).to_numpy()
     )
+
+
+@pytest.mark.parametrize("anchor", [True, False])
+def test_flag_first_pass_marks_and_anchors_on_the_first_pass_of_the_same_run(
+    anchor, tmp_path
+):
+    """Test a precursor is marked by the first pass of its own run, and a protein group without any is removed there."""
+    # given: P1 was found in the first pass of run_a only, P2 and P3 nowhere; PG_A = P1 + P2, PG_B = P3
+    library_folder = tmp_path / "library"
+    library_folder.mkdir()
+    pd.DataFrame(
+        {
+            OutputRawCols.NAME: ["run_a", "run_a", "run_b"],
+            PrecursorOutputCols.MOD_SEQ_CHARGE_HASH: np.array([1, 3, 2], dtype="uint64"),
+            # P3 in run_a only passed above fdr.fdr, P2 in run_b was a decoy
+            PrecursorOutputCols.QVAL: [0.001, 0.03, 0.001],
+            PrecursorOutputCols.DECOY: [0, 0, 1],
+        }
+    ).to_parquet(library_folder / "precursors.parquet", index=False)
+    config = {
+        "general": {"thread_count": 1, "save_figures": False},
+        "fdr": {"fdr": 0.01, "mbr_first_pass_anchor": anchor},
+        "search_output": {"file_format": "parquet"},
+        "library_path": str(library_folder / "speclib.mbr.hdf"),
+    }
+    psm_df = pd.DataFrame(
+        {
+            "run": ["run_a", "run_a", "run_a", "run_b", "run_b", "run_b"],
+            "mod_seq_charge_hash": np.array([1, 2, 3, 1, 2, 9], dtype="uint64"),
+            "pg": ["PG_A", "PG_A", "PG_B", "PG_A", "PG_A", "PG_A"],
+            "decoy": [0, 0, 0, 0, 0, 1],
+        }
+    )
+
+    # when
+    result = SearchPlanOutput(config, str(tmp_path))._flag_first_pass(psm_df)
+
+    # then: in run_a P2 is kept through P1 of its group; PG_B and run_b's PG_A have no first-pass evidence
+    if anchor:
+        assert result["run"].tolist() == ["run_a", "run_a", "run_b"]
+        assert result["mod_seq_charge_hash"].tolist() == [1, 2, 9]
+        assert result["first_pass"].tolist() == [True, False, False]
+        assert result["decoy"].tolist() == [0, 0, 1]  # decoys are not anchored
+    else:
+        assert len(result) == len(psm_df)
+        assert result["first_pass"].tolist() == [True, False, False, False, False, False]
+        assert result["pg_first_pass"].tolist() == [True, True, False, False, False, False]

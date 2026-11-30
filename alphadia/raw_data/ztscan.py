@@ -68,8 +68,16 @@ MIN_PEAKS_FOR_Q1_CALIBRATION = 2000
 _FWHM_N_SPECTRA = 6000
 _FWHM_N_RUNS = 60
 _FWHM_MIN_SAMPLES_PER_SPECTRUM = 50
-_FWHM_MIN_IONS = 50.0
-_FWHM_MIN_SAMPLES_PER_PEAK = 4
+# Edges of the ion-count classes the peaks are pooled in. Below the first edge a peak is too close to noise.
+_FWHM_ION_CLASSES = np.array([30.0, 100.0, 300.0, 1000.0, np.inf])
+# The peak width is reported at this m/z (it scales with 1 / sqrt(m/z) in ppm).
+_FWHM_REFERENCE_MZ = 500.0
+_FWHM_MIN_SAMPLES_PER_PEAK = 2
+# Peaks needed for the pooled profile.
+_FWHM_MIN_PEAKS = 200
+# FWHM and interquartile range of a Gaussian in units of its standard deviation.
+_FWHM_PER_SIGMA = 2.355
+_IQR_PER_SIGMA = 1.349
 # Neighbouring samples belong to one peak when they are at most this many TOF sampling steps apart.
 _FWHM_MAX_GAP_STEPS = 1.6
 
@@ -401,13 +409,27 @@ def _calibrate_on_peaks(  # noqa: PLR0913 # too many arguments
     }
 
 
-def measure_tof_peak_fwhm_ppm(  # noqa: C901, PLR0912 # too complex, too many branches
+def measure_tof_peak_fwhm_ppm(
     spectrum_df: pd.DataFrame, mz_values: np.ndarray, ion_counts: np.ndarray
 ) -> tuple[float, int]:
-    """Measure the FWHM of a TOF peak of the run in ppm, as the median over its isolated strong peaks.
+    """Measure the FWHM of a TOF peak of the run in ppm at m/z `_FWHM_REFERENCE_MZ` from the pooled profile of its peaks.
 
-    A peak is a run of neighbouring profile samples with at least `_FWHM_MIN_IONS` ions and a single local maximum. Its
-    width is taken between the interpolated half-maximum crossings on both sides of the apex sample.
+    A peak is a run of neighbouring profile samples with a single local maximum. Every peak contributes its samples at
+    their offset from its own ion-weighted centre, with a total weight of 1. The centres fall anywhere relative to the
+    sampling lattice, so the pooled offsets sample the peak shape far finer than one peak does (a peak holds 2 to 4
+    samples), and the width does not depend on how many peaks or samples a run offers. The width is
+    `2.355 x IQR / 1.349` of the pooled offsets, the FWHM of a Gaussian with the same central half; it is the width as
+    stored, including the sampling step, which is what an extraction window has to cover (simulated peaks of 8 to 26
+    ppm on the 8.75 ppm lattice read 0 to 1.4 ppm above their true width).
+
+    The peaks are pooled per class of their ion count (`_FWHM_ION_CLASSES`), and the narrowest class with at least
+    `_FWHM_MIN_PEAKS` peaks is returned. Weak peaks pick up neighbouring ions in crowded spectra (30 to 100 ions:
+    12.8 ppm with 1.0 Th Q1 windows, 21.6 ppm with 7.2 Th), and the strongest peaks are widened by the detector; both
+    only widen a peak, so the narrowest class is the peak itself (12 to 14 ppm for one method at every load and
+    gradient length, where the classes range from 12.6 to 20 ppm).
+
+    The width of a TOF peak is constant in flight time, so in ppm it falls with the square root of m/z (ZenoTOF 8600,
+    ZT Scan: 28 ppm below m/z 200, 12 ppm at m/z 800 to 1000). Every offset is therefore scaled to the reference m/z.
 
     Parameters
     ----------
@@ -419,7 +441,7 @@ def measure_tof_peak_fwhm_ppm(  # noqa: C901, PLR0912 # too complex, too many br
     Returns
     -------
     tuple[float, int]
-        The median FWHM in ppm and the number of peaks it was measured on.
+        The FWHM in ppm at the reference m/z and the number of peaks it was measured on.
     """
     start = spectrum_df["peak_start_idx"].to_numpy()
     stop = spectrum_df["peak_stop_idx"].to_numpy()
@@ -438,17 +460,13 @@ def measure_tof_peak_fwhm_ppm(  # noqa: C901, PLR0912 # too complex, too many br
         raise NotValidDiaDataError(
             "No MS2 spectrum with enough samples to measure the TOF peak width."
         )
-    # The TOF sampling step grows with sqrt(m/z). Profile data hold samples only where there is signal, so the step is
-    # a low percentile of the sample distances: most larger distances are the empty stretches between peaks.
-    relative_steps = np.concatenate(
-        [(np.diff(m) / np.sqrt(m[1:]))[np.diff(m) > 0] for m, _ in spectra]
-    )
-    sampling_step = float(np.percentile(relative_steps, 10))
+    spectra = [(m[order], y[order]) for m, y in spectra for order in [np.argsort(m)]]
+    sampling_step = _tof_sampling_step(spectra)
 
-    widths = []
+    n_classes = len(_FWHM_ION_CLASSES) - 1
+    offsets = [[] for _ in range(n_classes)]
+    weights = [[] for _ in range(n_classes)]
     for m, y in spectra:
-        order = np.argsort(m)
-        m, y = m[order], y[order]  # noqa: PLW2901
         cuts = np.flatnonzero(
             np.r_[
                 True,
@@ -456,41 +474,56 @@ def measure_tof_peak_fwhm_ppm(  # noqa: C901, PLR0912 # too complex, too many br
                 True,
             ]
         )
-        for s, e in zip(cuts[:-1], cuts[1:], strict=True):
-            if e - s < _FWHM_MIN_SAMPLES_PER_PEAK or y[s:e].sum() < _FWHM_MIN_IONS:
-                continue
-            yy, mm = y[s:e], m[s:e]
-            if ((yy[1:-1] > yy[:-2]) & (yy[1:-1] >= yy[2:])).sum() != 1:
-                continue
-            k = int(np.argmax(yy))
-            if k in (0, len(yy) - 1):
-                continue
-            half = yy[k] / 2
-            i = k
-            while i > 0 and yy[i - 1] > half:
-                i -= 1
-            j = k
-            while j < len(yy) - 1 and yy[j + 1] > half:
-                j += 1
-            # A peak can run out of samples before it falls to half maximum. The baseline is then one step further.
-            x_left, y_left = (
-                (mm[i - 1], yy[i - 1])
-                if i > 0
-                else (mm[i] - sampling_step * np.sqrt(mm[i]), 0.0)
+        ions = np.add.reduceat(y, cuts[:-1])
+        ion_class = np.searchsorted(_FWHM_ION_CLASSES, ions, side="right") - 1
+        is_peak = (
+            (ion_class >= 0)
+            & (ion_class < n_classes)
+            & (np.diff(cuts) >= _FWHM_MIN_SAMPLES_PER_PEAK)
+        )
+        for i in np.flatnonzero(is_peak):
+            yy, mm = y[cuts[i] : cuts[i + 1]], m[cuts[i] : cuts[i + 1]]
+            if ((yy[1:-1] > yy[:-2]) & (yy[1:-1] >= yy[2:])).sum() > 1:
+                continue  # two maxima: two peaks
+            centre = (mm * yy).sum() / ions[i]
+            offsets[ion_class[i]].append(
+                (mm - centre) / centre * 1e6 * np.sqrt(centre / _FWHM_REFERENCE_MZ)
             )
-            x_right, y_right = (
-                (mm[j + 1], yy[j + 1])
-                if j < len(yy) - 1
-                else (mm[j] + sampling_step * np.sqrt(mm[j]), 0.0)
-            )
-            left = x_left + (half - y_left) / (yy[i] - y_left) * (mm[i] - x_left)
-            right = mm[j] + (yy[j] - half) / (yy[j] - y_right) * (x_right - mm[j])
-            widths.append((right - left) / (0.5 * (left + right)) * 1e6)
+            weights[ion_class[i]].append(yy / ions[i])
+
+    widths = [
+        (_pooled_width(np.concatenate(o), np.concatenate(w)), len(o))
+        for o, w in zip(offsets, weights, strict=True)
+        if len(o) >= _FWHM_MIN_PEAKS
+    ]
     if not widths:
         raise NotValidDiaDataError(
-            "No isolated TOF peak found to measure the peak width on."
+            f"No ion class with {_FWHM_MIN_PEAKS} isolated TOF peaks, too few to measure the peak width on."
         )
-    return float(np.median(widths)), len(widths)
+    return min(widths)
+
+
+def _pooled_width(offsets: np.ndarray, weights: np.ndarray) -> float:
+    """Return `2.355 x IQR / 1.349` of weighted offsets: the FWHM of a Gaussian with the same central half."""
+    order = np.argsort(offsets)
+    cumulative = np.cumsum(weights[order])
+    lower, upper = np.interp([0.25, 0.75], cumulative / cumulative[-1], offsets[order])
+    return float(_FWHM_PER_SIGMA * (upper - lower) / _IQR_PER_SIGMA)
+
+
+def _tof_sampling_step(spectra: list[tuple[np.ndarray, np.ndarray]]) -> float:
+    """Return the TOF sampling step of the spectra as m/z step / sqrt(m/z).
+
+    Profile data hold samples only where there is signal, so most distances between stored samples span several
+    steps. The step is the median of the smallest distances: those within 1.5 times the 0.5th percentile. A fixed
+    percentile of all distances reads a multiple of the step on sparse spectra (the 10th percentile gave 2 steps on
+    2 to 6 min gradients and 3 steps at 0.25 ng), which merges neighbouring peaks.
+    """
+    relative_steps = np.concatenate(
+        [(np.diff(m) / np.sqrt(m[1:]))[np.diff(m) > 0] for m, _ in spectra]
+    )
+    smallest = np.percentile(relative_steps, 0.5)
+    return float(np.median(relative_steps[relative_steps < 1.5 * smallest]))  # noqa: PLR2004
 
 
 def _ms2_by_position(spectrum_df: pd.DataFrame) -> tuple[pd.DataFrame, np.ndarray]:

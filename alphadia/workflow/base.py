@@ -81,6 +81,9 @@ class WorkflowBase(ABC):
         # Largest precursor m/z distance, in Th, at which two candidates compete for fragments. None = the candidates
         # of one isolation window compete. Set for raw data whose isolation windows overlap.
         self._fragment_competition_q1_distance: float | None = None
+        # m/z window (+- ppm) of the fragment quantification, where it was derived from the peak width measured on
+        # the raw file. None = derived from the MS2 tolerance of the search.
+        self._quant_tolerance_ppm: float | None = None
         self._spectral_library: SpecLibFlat | None = None
         self._calibration_manager: CalibrationManager | None = None
         self._optimization_manager: OptimizationManager | None = None
@@ -162,6 +165,13 @@ class WorkflowBase(ABC):
         Both are measured when the run is read, see `alphadia.raw_data.ztscan`.
         """
         config_ztscan = self.config["ztscan"]
+        quant_factor = config_ztscan["quant_tolerance_fwhm_factor"]
+        self._quant_tolerance_ppm = quant_factor * dia_data.tof_peak_fwhm_ppm
+        self.reporter.log_string(
+            f"ZT Scan: fragment quantification within +-{self._quant_tolerance_ppm:.2f} ppm = {quant_factor:g} x the "
+            "FWHM of a TOF peak of this file",
+            verbosity="progress",
+        )
         if (factor := config_ztscan["ms2_tolerance_fwhm_factor"]) > 0:
             ms2_target = factor * dia_data.tof_peak_fwhm_ppm
             self._target_tolerance_overrides[SearchTolerance.MS2_ERROR] = ms2_target

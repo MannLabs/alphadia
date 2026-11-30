@@ -51,6 +51,19 @@ _BEST_CANDIDATE_MAX_ITER = 100
 # With cross-fitting, a target, its decoy and all their candidates are in the same fold.
 CROSS_FIT_GROUP_COLUMN = "elution_group_idx"
 
+# Fits of a cross-fitted classifier or an ensemble that run at the same time, see `_run_fits`.
+# Threads of one fit: the classifier limits itself to 2, it does not scale above.
+_THREADS_PER_FIT = 2
+# Memory of one fit per value of its training table: the rows taken from the table (8 bytes), their quantile transform
+# (8) and the training tensor (4), with a margin for the validation split and the gradients.
+_BYTES_PER_VALUE_OF_A_FIT = 24
+# Share of the memory still free that parallel fits may take together.
+_MEMORY_SHARE_FOR_FITS = 0.6
+# A control group without a memory limit reports a number of this size.
+_NO_MEMORY_LIMIT_BYTES = 2**60
+# Seeds of the classifier copies are drawn below this.
+_MAX_SEED = 2**31 - 1
+
 # Peak widths and fragment mass errors needed to measure a fragment competition tolerance on the raw file. The first
 # calibration rounds have fewer and use the fixed tolerances.
 _MIN_VALUES_FOR_COMPETITION_TOLERANCE = 200
@@ -202,21 +215,19 @@ def _cross_fit_folds(
     return ((hashed >> np.uint64(40)) % np.uint64(n_folds)).astype(np.int64)
 
 
-def _cross_fit_predict(  # noqa: PLR0913 # too many arguments
-    classifier: Classifier,
+def _cross_fit_tasks(
     x: np.ndarray,
     y: np.ndarray,
     folds: np.ndarray,
     best_candidate_groups: np.ndarray | None,
     random_state: int | None,
-) -> np.ndarray:
-    """Return the decoy probability of every row from a classifier that was not trained on it.
+) -> list[tuple[np.ndarray, np.ndarray]]:
+    """Return per fold the rows a classifier is trained on (the other folds) and the rows it scores (the fold).
 
-    Each fold is scored by a copy of `classifier` that starts from new weights and is trained on the other folds.
-    `classifier` itself is not trained. With `best_candidate_groups`, a copy trains on the best candidate of each of
-    these groups within its training folds, see `_best_candidate_positions`.
+    With `best_candidate_groups`, the training rows are the best candidate of each of these groups within the
+    training folds, see `_best_candidate_positions`.
     """
-    predicted_proba = np.empty(len(x), dtype=np.float64)
+    tasks = []
     for fold in np.unique(folds):
         idxs_fit = np.flatnonzero(folds != fold)
         if best_candidate_groups is not None:
@@ -228,15 +239,109 @@ def _cross_fit_predict(  # noqa: PLR0913 # too many arguments
                     random_state,
                 )
             ]
-        fold_classifier = deepcopy(classifier)
-        fold_classifier.reset()
-        fold_classifier.fit(x[idxs_fit], y[idxs_fit])
-        is_fold = folds == fold
-        predicted_proba[is_fold] = fold_classifier.predict_proba(x[is_fold])[:, 1]
+        idxs_score = np.flatnonzero(folds == fold)
         logger.info(
-            f"cross-fitting: fold {fold} trained on {len(idxs_fit):,} rows, scored {int(is_fold.sum()):,}"
+            f"cross-fitting: fold {fold} trains on {len(idxs_fit):,} rows, scores {len(idxs_score):,}"
         )
-    return predicted_proba
+        tasks.append((idxs_fit, idxs_score))
+    return tasks
+
+
+def _fit_and_score(  # noqa: PLR0913 # too many arguments
+    classifier: Classifier,
+    x: np.ndarray,
+    y: np.ndarray,
+    idxs_fit: np.ndarray,
+    idxs_score: np.ndarray,
+    seed: int,
+    thread_limit: int | None = None,
+) -> np.ndarray:
+    """Return the decoy probability of the rows `idxs_score` from a copy of `classifier` trained on `idxs_fit`.
+
+    The copy starts from new weights and takes all its random numbers from `seed`, so the result does not depend on
+    what was fitted before it or next to it. `classifier` itself is not changed. `thread_limit` is given in a worker
+    process that shares the CPUs with other fits.
+    """
+    if thread_limit is not None:
+        import torch  # noqa: PLC0415 # only needed in a worker process
+
+        from alphadia.fdr import classifiers  # noqa: PLC0415
+
+        torch.set_num_threads(thread_limit)
+        classifiers.set_quantile_transform_threads(thread_limit)
+    member = deepcopy(classifier)
+    member.reset()
+    member.reseed(seed)
+    member.fit(x[idxs_fit], y[idxs_fit])
+    return member.predict_proba(x[idxs_score])[:, 1].astype(np.float64)
+
+
+def _memory_headroom_bytes() -> float:
+    """Memory this process may still take: up to the limit of its control group (a cluster job), else what is free."""
+    for limit_file, usage_file in (
+        ("/sys/fs/cgroup/memory.max", "/sys/fs/cgroup/memory.current"),
+        (
+            "/sys/fs/cgroup/memory/memory.limit_in_bytes",
+            "/sys/fs/cgroup/memory/memory.usage_in_bytes",
+        ),
+    ):
+        try:
+            with open(limit_file) as f:
+                limit = f.read().strip()
+            with open(usage_file) as f:
+                usage = float(f.read().strip())
+        except (OSError, ValueError):
+            continue
+        if limit.isdigit() and float(limit) < _NO_MEMORY_LIMIT_BYTES:
+            return float(limit) - usage
+    import psutil  # noqa: PLC0415
+
+    return float(psutil.virtual_memory().available)
+
+
+def _n_fit_workers(
+    fit_workers: int, tasks: list[tuple[np.ndarray, np.ndarray]], n_features: int
+) -> int:
+    """Number of fits to run at the same time: as asked, but no more than there are fits or than memory allows."""
+    if fit_workers <= 1 or len(tasks) <= 1:
+        return 1
+    largest_fit = max(len(idxs_fit) for idxs_fit, _ in tasks)
+    bytes_per_fit = largest_fit * n_features * _BYTES_PER_VALUE_OF_A_FIT
+    by_memory = int(_MEMORY_SHARE_FOR_FITS * _memory_headroom_bytes() / bytes_per_fit)
+    return max(1, min(fit_workers, len(tasks), by_memory))
+
+
+def _run_fits(  # noqa: PLR0913 # too many arguments
+    classifier: Classifier,
+    x: np.ndarray,
+    y: np.ndarray,
+    tasks: list[tuple[np.ndarray, np.ndarray]],
+    seeds: np.ndarray,
+    fit_workers: int,
+) -> list[np.ndarray]:
+    """Run `_fit_and_score` for every task (training rows, scored rows), several at the same time if allowed.
+
+    The fits of a cross-fitted classifier and of an ensemble are independent of each other, and one fit uses two
+    threads (it does not scale above), so on a job with 16 CPUs they ran one after the other on an eighth of it.
+    Every fit has its own seed, so the result is the same for any number of workers.
+    """
+    n_workers = _n_fit_workers(fit_workers, tasks, x.shape[1])
+    if n_workers == 1:
+        return [
+            _fit_and_score(classifier, x, y, idxs_fit, idxs_score, int(seed))
+            for (idxs_fit, idxs_score), seed in zip(tasks, seeds, strict=True)
+        ]
+    logger.info(
+        f"fitting {len(tasks)} classifiers in {n_workers} processes of {_THREADS_PER_FIT} threads"
+    )
+    from joblib import Parallel, delayed  # noqa: PLC0415
+
+    return Parallel(n_jobs=n_workers, backend="loky")(
+        delayed(_fit_and_score)(
+            classifier, x, y, idxs_fit, idxs_score, int(seed), _THREADS_PER_FIT
+        )
+        for (idxs_fit, idxs_score), seed in zip(tasks, seeds, strict=True)
+    )
 
 
 def _best_candidate_positions(
@@ -283,6 +388,8 @@ def perform_fdr(  # noqa: C901, PLR0912, PLR0913, PLR0915 # too complex, too man
     random_state: int | None = None,
     fragment_competition: FragmentCompetitionSettings | None = None,
     cross_fit_folds: int = 0,
+    ensemble_size: int = 1,
+    fit_workers: int = 1,
 ) -> pd.DataFrame:
     """Performs FDR calculation on a dataframe of target and decoy PSMs.
 
@@ -343,6 +450,17 @@ def perform_fdr(  # noqa: C901, PLR0912, PLR0913, PLR0915 # too complex, too man
         `classifier` itself is then not trained. Otherwise `classifier` is trained on 80% of the PSMs and scores all
         of them, so it scores most PSMs with the labels it has seen for them.
 
+    ensemble_size : int, default=1
+        With 2 or more, the decoy probability of a PSM is the mean over this many classifiers that differ only in
+        their random start weights and train-validation split. `classifier` is the first of them; the others are
+        discarded after scoring. Takes the fit-to-fit spread out of the score, which matters when a file holds few
+        true matches.
+
+    fit_workers : int, default=1
+        How many of the classifier copies of a cross-fit or an ensemble are fitted at the same time, each in its own
+        process with two threads. Limited by the number of copies and by the memory that is free. Every copy has its
+        own seed, so the probabilities do not depend on this number.
+
     Returns
     -------
     psm_df : pd.DataFrame
@@ -391,6 +509,8 @@ def perform_fdr(  # noqa: C901, PLR0912, PLR0913, PLR0915 # too complex, too man
         return psm_df
 
     y_train, y_test = y[idxs_train], y[idxs_test]
+    # seeds of the classifier copies of a cross-fit or an ensemble; a retry after a collapsed fit draws new ones
+    seed_rng = np.random.default_rng(random_state)
     # The other candidates of a precursor are mostly noise peaks whose target label is wrong.
     idxs_fit = idxs_train
     if train_on_best_candidate:
@@ -415,15 +535,36 @@ def perform_fdr(  # noqa: C901, PLR0912, PLR0913, PLR0915 # too complex, too man
             else None
         )
 
+        # every member of the ensemble fits every fold from its own seed
+        cross_fit_tasks = _cross_fit_tasks(
+            X, y, folds, best_candidate_groups, random_state
+        ) * max(ensemble_size, 1)
+
         def fit_and_score() -> np.ndarray:
-            return _cross_fit_predict(
-                classifier, X, y, folds, best_candidate_groups, random_state
-            )
+            seeds = seed_rng.integers(0, _MAX_SEED, size=len(cross_fit_tasks))
+            proba = np.zeros(len(X), dtype=np.float64)
+            for (_, idxs_score), fold_proba in zip(
+                cross_fit_tasks,
+                _run_fits(classifier, X, y, cross_fit_tasks, seeds, fit_workers),
+                strict=True,
+            ):
+                proba[idxs_score] += fold_proba
+            return proba / max(ensemble_size, 1)
     else:
 
         def fit_and_score() -> np.ndarray:
             classifier.fit(X[idxs_fit], y[idxs_fit])
-            return classifier.predict_proba(X)[:, 1]
+            proba = classifier.predict_proba(X)[:, 1].astype(np.float64)
+            if ensemble_size > 1:
+                # the further members: copies of the classifier, each fitted from its own seed
+                tasks = [(idxs_fit, np.arange(len(X)))] * (ensemble_size - 1)
+                seeds = seed_rng.integers(0, _MAX_SEED, size=len(tasks))
+                for member_proba in _run_fits(
+                    classifier, X, y, tasks, seeds, fit_workers
+                ):
+                    proba += member_proba
+                logger.info(f"decoy probability: mean of {ensemble_size} classifiers")
+            return proba / max(ensemble_size, 1)
 
     psm_df["_decoy"] = y
 

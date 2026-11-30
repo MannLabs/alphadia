@@ -205,6 +205,42 @@ def filter_frag_df(
     return intensity_df[mask]
 
 
+def select_most_complete_ions(
+    intensity_df: pd.DataFrame, group_column: str, min_relative_completeness: float
+) -> pd.DataFrame:
+    """Keep the ions of each group that are quantified in nearly as many runs as the group's most complete ion.
+
+    An ion quantified in a few runs only is found where it happens to read high, so its values pull the ratios of its
+    group towards 1. An ion is kept if its number of quantified runs is at least `min_relative_completeness` times
+    that of the most complete ion of its group; every group keeps at least that ion.
+
+    Parameters
+    ----------
+    intensity_df : pd.DataFrame
+        Ion table with the group column and one column per run; missing quantities are 0 or NaN
+    group_column : str
+        Column to group ions by (e.g. pg)
+    min_relative_completeness : float
+        Between 0 and 1. 0 keeps every ion.
+
+    Returns
+    -------
+    pd.DataFrame
+        Rows of intensity_df that pass
+    """
+    if min_relative_completeness <= 0:
+        return intensity_df
+    run_columns = get_run_columns(intensity_df)
+    n_runs = pd.Series(
+        (np.nan_to_num(intensity_df[run_columns].to_numpy(dtype=np.float64)) > 0).sum(
+            axis=1
+        ),
+        index=intensity_df.index,
+    )
+    n_runs_best = n_runs.groupby(intensity_df[group_column]).transform("max")
+    return intensity_df[(n_runs >= min_relative_completeness * n_runs_best).to_numpy()]
+
+
 def direct_lfq(
     intensity_df: pd.DataFrame,
     lfq_config: LFQOutputConfig,

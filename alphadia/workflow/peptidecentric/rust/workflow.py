@@ -51,6 +51,7 @@ class RustPeptideCentricWorkflow(PeptideCentricWorkflow):
             self._create_column_name_handler(),
             self.dia_data,
             spectral_library,
+            quant_tolerance_ppm=self._quant_tolerance_ppm,
         )
 
     def _convert_dia_data(self, dia_data: DiaData) -> DiaDataRust:

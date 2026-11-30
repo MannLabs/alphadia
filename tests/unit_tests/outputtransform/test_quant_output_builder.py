@@ -39,8 +39,49 @@ def config():
             "normalization_method": NormalizationMethods.DIRECTLFQ,
             "normalize_directlfq": True,
             "intensity_drift_correction": True,
+            "pg_precursor_completeness": 0.0,
         },
     }
+
+
+class TestSelectMostCompleteIons:
+    """A protein group is rolled up from its most complete precursors."""
+
+    @staticmethod
+    def _precursor_df():
+        return pd.DataFrame(
+            {
+                "ion": [1, 2, 3, 4, 5],
+                "pg": ["PG001", "PG001", "PG001", "PG002", "PG002"],
+                "mod_seq_hash": [1, 2, 3, 4, 5],
+                "mod_seq_charge_hash": [10, 20, 30, 40, 50],
+                "run1": [100.0, 50.0, 0.0, 10.0, 0.0],
+                "run2": [110.0, 60.0, 0.0, 0.0, 0.0],
+                "run3": [120.0, 0.0, np.nan, 0.0, 30.0],
+                "run4": [130.0, 70.0, 5.0, 0.0, 0.0],
+            }
+        )
+
+    def test_keeps_the_ions_near_the_completeness_of_the_best(self):
+        # When the precursors must reach 75% of the runs of the group's most complete one
+        selected = quant_builder.select_most_complete_ions(
+            self._precursor_df(), "pg", 0.75
+        )
+
+        # Then PG001 keeps its precursors with 4 and 3 runs, and PG002 both of its single-run precursors
+        assert list(selected["ion"]) == [1, 2, 4, 5]
+
+    def test_zero_keeps_every_ion(self):
+        precursor_df = self._precursor_df()
+        assert quant_builder.select_most_complete_ions(precursor_df, "pg", 0.0) is (
+            precursor_df
+        )
+
+    def test_one_keeps_the_most_complete_ions_only(self):
+        selected = quant_builder.select_most_complete_ions(
+            self._precursor_df(), "pg", 1.0
+        )
+        assert list(selected["ion"]) == [1, 4, 5]
 
 
 @pytest.fixture

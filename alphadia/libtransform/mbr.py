@@ -106,17 +106,45 @@ class IndexBuilder:
         return result
 
 
+def _rt_shifted_decoys(
+    precursor_df: pd.DataFrame, shift: float, rt_min: float, rt_max: float
+) -> pd.DataFrame:
+    """Replace the decoys of an MBR library by copies of its targets at a shifted retention time.
+
+    A library target that is real in other runs and absent from the searched run meets unrelated signal at its
+    library retention time. The same entry (sequence, precursor m/z, fragments) searched `shift` away meets unrelated
+    signal as well, so the two are exchangeable, which a decoy with another sequence at the target's retention time
+    was measured not to be (two-proteome test, H032_E386). The shift goes up or down by the parity of the precursor
+    hash and is mirrored where it would leave the range `rt_min` to `rt_max`.
+    """
+    targets = precursor_df[precursor_df["decoy"] == 0]
+    decoys = targets.copy()
+    decoys["decoy"] = 1
+    sign = np.where(decoys["mod_seq_charge_hash"].to_numpy() % 2 == 0, 1.0, -1.0)
+    rt = decoys["rt"].to_numpy() + sign * shift
+    outside = (rt < rt_min) | (rt > rt_max)
+    decoys["rt"] = np.where(outside, decoys["rt"].to_numpy() - sign * shift, rt)
+    # a hash of their own, as for any other decoy
+    decoys = hash_precursor_df(decoys, seed=1)
+    if "precursor_idx" in decoys.columns:
+        start = int(targets["precursor_idx"].max()) + 1
+        decoys["precursor_idx"] = np.arange(start, start + len(decoys))
+    return pd.concat([targets, decoys], ignore_index=True)
+
+
 class MbrLibraryBuilder(ProcessingStep):
     def __init__(
         self,
         fdr: float = 0.01,
         keep_decoys: bool = False,
         decoy_type: str = DecoyType.DIANN,
+        decoy_rt_shift_fwhm: float = 0.0,
     ) -> None:
         super().__init__()
         self.fdr = fdr
         self.keep_decoys = keep_decoys
         self.decoy_type = decoy_type
+        self.decoy_rt_shift_fwhm = decoy_rt_shift_fwhm
 
     def validate(self, psm_df: pd.DataFrame, base_library: SpecLibBase) -> bool:
         """Validate the input object. It is expected that the input is a `SpecLibFlat` object."""
@@ -227,6 +255,20 @@ class MbrLibraryBuilder(ProcessingStep):
         )
 
         self._assign_rt_and_protein_groups(mbr_speclib, agg_by_eg, agg_by_hash)
+
+        if self.keep_decoys and self.decoy_rt_shift_fwhm > 0:
+            fwhm = float(psm_df.loc[psm_df["decoy"] == 0, "fwhm_rt"].median())
+            shift = self.decoy_rt_shift_fwhm * fwhm
+            mbr_speclib._precursor_df = _rt_shifted_decoys(
+                mbr_speclib._precursor_df,
+                shift,
+                float(psm_df[CalibCols.RT_OBSERVED].min()),
+                float(psm_df[CalibCols.RT_OBSERVED].max()),
+            )
+            logger.info(
+                f"MBR library decoys: the targets at a retention time shifted by {shift:.1f} s "
+                f"({self.decoy_rt_shift_fwhm:g} x the median elution FWHM of {fwhm:.2f} s)"
+            )
 
         # a decoy group carries the protein names of its target group, so the groups are told apart by `decoy`
         pg_qval = psm_df.groupby(["pg", "decoy"])["pg_qval"].max()

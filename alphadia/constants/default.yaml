@@ -196,8 +196,9 @@ search:
   # fragment trace over the apex +- 2 cycles minus the off-peak level of that trace (median of the cycles 5 to 20 from
   # the apex). False: the plain sum over the peak group's cycles.
   quant_background_subtraction: True
-  # m/z window of the fragment intensity trace as a multiple of the MS2 tolerance of the search. The backend's own
-  # default (7 ppm) is narrower than a TOF peak, which makes the collected share of a peak depend on its intensity.
+  # m/z window (+-) of the fragment intensity trace as a multiple of the MS2 tolerance of the search, for raw files
+  # whose fragment peak width is not measured (ZT Scan files take `ztscan.quant_tolerance_fwhm_factor`). The backend's
+  # own default (7 ppm) is narrower than a TOF peak, which makes the collected share of a peak depend on its intensity.
   quant_tolerance_factor: 1.5
   # number of peak group candidates to identify during recalibration
   target_num_candidates: 3
@@ -238,9 +239,18 @@ ztscan:
   # calibrated on themselves (weak single cells). A run that can be calibrated on itself always is. null = a run that
   # cannot be calibrated stops with an error.
   q1_calibration_from: null
-  # fragment extraction window = this factor x the FWHM of a TOF peak measured on the file (overrides
-  # search.target_ms2_tolerance for ZT Scan files); 0 = use search.target_ms2_tolerance
-  ms2_tolerance_fwhm_factor: 1.0
+  # fragment extraction window = this factor x the FWHM of a TOF peak measured on the file (pooled profile of its
+  # peaks at m/z 500, narrowest ion class: 12 to 14 ppm on the 2.8 Th method; overrides search.target_ms2_tolerance
+  # for ZT Scan files); 0 = use search.target_ms2_tolerance. From first-pass window scans (SCIEX_8600.md, 3.3): the
+  # best window is +-16 to 20 ppm at 250 ng (width 12 to 16 ppm) and widens as the signal per precursor falls
+  # (+-20 to 26 ppm on a 6.4 min gradient and at 0.25 ng); 1.5 x (about +-20 ppm) is within about 1% of the best on
+  # every 250 ng set and loses the least at low load.
+  ms2_tolerance_fwhm_factor: 1.5
+  # m/z window (+-) of the fragment quantification = this factor x the same FWHM. From a window scan on mixed-species
+  # runs of 13.4 ppm (SCIEX_8600.md, 3.9): the ratio error is lowest and flat from +-24 to 32 ppm, 2.1 x is the middle
+  # (+-28 ppm). The factor belongs to the acquisition mode: conventional DIA spectra of the same instrument show wider
+  # peaks (19 to 21 ppm with the same estimator) and their optimum is +-20 to 30 ppm, 1.0 to 1.5 x.
+  quant_tolerance_fwhm_factor: 2.1
   # fragment competition between candidates whose precursor m/z differ by at most this number of Q1 steps, within
   # fdr.fragment_competition_rt_tolerance and with the fragment m/z tolerance measured on the file (2.5 sigma_IQR of
   # the fragment mass errors). Replaces "same isolation window", which is arbitrary when the windows overlap.
@@ -361,11 +371,36 @@ fdr:
   # The second pass and the reported result stay at fdr.fdr. With decoys predicted like targets, entrapment held at 5 %
   # (four runs, protein groups 0.86-0.91 % paired estimate) and it adds about 8 % precursors over 1 %.
   mbr_library_fdr: 0.05
+  # second (MBR) pass: report a protein group in a run only if at least one of its precursors passed fdr.fdr in the
+  # FIRST pass of that run, which used nothing from the other runs. The MBR step searches a run with the
+  # identifications of all runs and takes its protein q-values from the whole experiment, so a peptide that is real in
+  # another run can be reported where it is absent: two-proteome test (single-species runs searched together), per run
+  # 1.7-4.3 % of the precursors and 16-37 % of the protein groups were of a species not in the sample; with the anchor
+  # 0.2-0.6 % and 2-6.5 %, at 97-99 % of the sample's own protein groups. The anchor is a filter applied to the targets
+  # after the q-values are computed, not a target-decoy procedure, and it removes real identifications where the first
+  # pass is weak: replicates of one sample lose 1 % of their protein groups at 250 ng, 10 % at 0.25 ng, 36 % in single
+  # cells searched with larger runs. Off by default; the output columns precursor.first_pass and pg.first_pass are
+  # written either way, so the rule can be applied afterwards.
+  mbr_first_pass_anchor: false
+  # decoys of the MBR library: 0 = decoy sequences at the retention time of their target (alphaDIA's behaviour);
+  # a number = the library targets themselves at a retention time shifted by that many elution peak FWHM of the first
+  # pass, the null for a library entry that is absent from the searched run. Under evaluation.
+  mbr_decoy_rt_shift_fwhm: 0
   # number of folds of elution groups for cross-fitting the target-decoy classifier, 0 = off. With k folds every candidate
   # is scored by a classifier that was not trained on it (alphaDIA otherwise trains on 80 % of the candidates and scores
   # all of them). Lowers the entrapment estimate further at about 4 % fewer precursors; not needed to hold 1 % once
   # the decoys are predicted like targets.
   classifier_cross_fit_folds: 0
+  # number of target-decoy classifiers whose decoy probabilities are averaged, 1 = one classifier (alphaDIA's behaviour).
+  # The classifiers differ only in their random start weights and train-validation split. On the candidates of a
+  # 0.25 ng run (cross-fitted, outside a search) the mean of 5 gave 30 % more targets at 1 % than one classifier at
+  # no more entrapment hits; the training time of the classifier scales with the number.
+  classifier_ensemble_size: 1
+  # how many of the classifiers of a cross-fit or an ensemble are fitted at the same time, each in its own process with
+  # two threads (one fit does not scale above two). 0 = general.thread_count / 2, 1 = one after the other. Never more
+  # than there are classifiers or than the free memory allows. Every classifier has its own seed, so the result does not
+  # depend on this number. Has no effect with one classifier and no cross-fitting.
+  classifier_fit_workers: 0
   # retention-time neighbourhood of the fragment competition: "fwhm" = one elution peak FWHM of the file (median over
   # the candidates' measured widths), or a number of seconds (alphaDIA's former fixed value: 3)
   fragment_competition_rt_tolerance: "fwhm"
@@ -387,9 +422,10 @@ search_output:
   peptide_level_lfq: True
 
   # === advanced settings ===
-  # Minimum number of fragments required for quantification
-  min_k_fragments: 12
-  # Minimum correlation required between fragment XICs for quantification
+  # A precursor is quantified from its `min_k_fragments` fragments with the best XIC correlation (mean over the runs),
+  # plus every fragment whose mean correlation is above `min_correlation`. With a library of 12 fragments per
+  # precursor, 12 means all of them; 5 keeps the fragments that follow the peptide's elution (SCIEX_8600.md, 3.10).
+  min_k_fragments: 5
   min_correlation: 0.9
   # Number of samples used for quadratic fit in retention time alignment
   num_samples_quadratic: 50
@@ -406,6 +442,11 @@ search_output:
   # below that run's detection limit instead of being dropped, and fragments with a poor XIC correlation in a run are
   # down-weighted in that run. Trades replicate precision of faint precursors for ratio accuracy.
   fragment_censoring_correction: True
+  # varmodel_directlfq: a protein group is rolled up from the precursors quantified in at least this share of the
+  # number of runs its most complete precursor is quantified in. A precursor found in a few runs only is found where it
+  # reads high and pulls the ratios of its group towards 1. 0 = every precursor (default: the protein table makes no
+  # completeness decision); 0.9 is the value for the most accurate ratios, at the cost of values (SCIEX_8600.md, 3.10).
+  pg_precursor_completeness: 0
 
   # Correct intensity drifts along the gradient that differ between runs (e.g. a spray that weakens late in one run),
   # so that they do not show up as fold changes.

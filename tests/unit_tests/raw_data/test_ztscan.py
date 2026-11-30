@@ -192,19 +192,19 @@ def test_calibrate_q1_raises_with_too_few_peaks():
 
 
 def test_measure_tof_peak_fwhm_ppm_recovers_the_peak_width():
-    """Test that the TOF peak width is measured between interpolated half-maximum crossings."""
-    # Given: profile spectra of Gaussian peaks, 20 ppm wide, sampled about 6 times across their FWHM on a grid
-    # whose step grows with sqrt(m/z)
+    """Test that the TOF peak width is read from the pooled profile of moderate peaks, at m/z 500."""
+    # Given: profile spectra of Gaussian peaks of about 60 ions that are 20 ppm wide at m/z 500 and constant in flight
+    # time (their width in ppm falls with sqrt(m/z)), on a grid whose step grows with sqrt(m/z)
     fwhm_ppm = 20.0
     peak_mzs = np.array([300.0, 450.0, 600.0, 750.0, 900.0, 1050.0])
     grid = (np.sqrt(250.0) + 2.0e-5 * np.arange(1_000_000)) ** 2
     spectrum_mz, spectrum_ions = [], []
     for peak_mz in peak_mzs:
-        sigma = peak_mz * fwhm_ppm * 1e-6 / 2.3548
+        sigma = peak_mz * fwhm_ppm * np.sqrt(500.0 / peak_mz) * 1e-6 / 2.3548
         near = grid[np.abs(grid - peak_mz) < 4 * sigma]
-        ions = 200.0 * np.exp(-0.5 * ((near - peak_mz) / sigma) ** 2)
-        spectrum_mz.append(near[ions >= 0.5])
-        spectrum_ions.append(ions[ions >= 0.5])
+        ions = 5.0 * np.exp(-0.5 * ((near - peak_mz) / sigma) ** 2)
+        spectrum_mz.append(near[ions >= 0.05])
+        spectrum_ions.append(ions[ions >= 0.05])
     spectrum_mz = np.concatenate(spectrum_mz).astype(np.float32)
     spectrum_ions = np.concatenate(spectrum_ions).astype(np.float32)
     n_spectra = 150
@@ -221,7 +221,7 @@ def test_measure_tof_peak_fwhm_ppm_recovers_the_peak_width():
         spectrum_df, np.tile(spectrum_mz, n_spectra), np.tile(spectrum_ions, n_spectra)
     )
 
-    # Then: it is the simulated width
+    # Then: it is the simulated width at m/z 500
     assert n_peaks > 0
     assert measured == pytest.approx(fwhm_ppm, rel=0.08)
 

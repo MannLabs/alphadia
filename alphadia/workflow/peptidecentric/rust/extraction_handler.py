@@ -46,7 +46,18 @@ class RustExtractionHandler(ExtractionHandler):
         column_name_handler: ColumnNameHandler,
         dia_data: DiaDataRust,
         spectral_library: SpecLibFlat,
+        quant_tolerance_ppm: float | None = None,
     ):
+        """
+        Parameters
+        ----------
+        quant_tolerance_ppm : float, optional
+            m/z window (+- ppm) of the fragment quantification, derived from the peak width measured on the raw
+            file. None: `search.quant_tolerance_factor` times the MS2 tolerance of the search.
+
+        See superclass documentation for the other parameters.
+        """
+        self._quant_tolerance_ppm = quant_tolerance_ppm
         super().__init__(
             config,
             optimization_context,
@@ -141,14 +152,20 @@ class RustExtractionHandler(ExtractionHandler):
         # run quantification
         quant_params = QuantificationParameters()
         # Fragment intensity = the trace around the apex minus its off-peak level, read within a window as wide as
-        # the peak (SCIEX_8600.md, 3.9). A backend without these parameters ignores them and keeps its plain sum
-        # within its built-in 7 ppm.
+        # the peak (SCIEX_8600.md, 3.9): derived from the peak width measured on the file, or, for a file without
+        # that measurement, a multiple of the MS2 tolerance of the search. A backend without these parameters
+        # ignores them and keeps its plain sum within its built-in 7 ppm.
         search_config = self._config["search"]
+        quant_tolerance_ppm = (
+            self._quant_tolerance_ppm
+            if self._quant_tolerance_ppm is not None
+            else search_config["quant_tolerance_factor"]
+            * self._optimization_context.ms2_error
+        )
         quant_params.update(
             {
                 "background_subtraction": search_config["quant_background_subtraction"],
-                "intensity_tolerance_ppm": search_config["quant_tolerance_factor"]
-                * self._optimization_context.ms2_error,
+                "intensity_tolerance_ppm": quant_tolerance_ppm,
             }
         )
         if top_k_fragments is not None:

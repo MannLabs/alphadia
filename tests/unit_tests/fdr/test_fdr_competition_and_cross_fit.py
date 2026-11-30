@@ -302,3 +302,104 @@ def test_perform_fdr_without_cross_fit_trains_the_given_classifier():
     assert classifier.fitted
     assert len(_RecordingClassifier.scored) == 1
     assert len(_RecordingClassifier.scored[0]) == len(psm_df)
+
+
+def test_perform_fdr_with_an_ensemble_fits_and_scores_that_many_classifiers():
+    """Test that with an ensemble every member is fitted on the same rows and scores all rows, and the given classifier is one of them."""
+    # Given
+    psm_df = _gen_psm_df()
+    _RecordingClassifier.fitted_on, _RecordingClassifier.scored = [], []
+    classifier = _RecordingClassifier()
+
+    # When: perform_fdr averages 3 classifiers
+    result_df = fdr.perform_fdr(
+        classifier,
+        ["feature"],
+        psm_df,
+        psm_df["decoy"].to_numpy() == 1,
+        ensemble_size=3,
+        random_state=42,
+    )
+
+    # Then
+    assert classifier.fitted
+    assert len(_RecordingClassifier.fitted_on) == len(_RecordingClassifier.scored) == 3
+    assert all(
+        set(fitted_on) == set(_RecordingClassifier.fitted_on[0])
+        for fitted_on in _RecordingClassifier.fitted_on
+    )
+    assert all(len(scored) == len(psm_df) for scored in _RecordingClassifier.scored)
+    assert (result_df["qval"] <= 0.05).sum() > 100
+
+
+def _gen_feature_psm_df(n_samples: int = 3000, n_features: int = 6) -> pd.DataFrame:
+    """Targets, a third of them true, and decoys with several noisy features."""
+    rng = np.random.default_rng(1)
+    decoy = np.repeat([0, 1], n_samples // 2)
+    is_true = (decoy == 0) & (rng.random(n_samples) < 1 / 3)
+    features = rng.normal(size=(n_samples, n_features)) + 1.5 * is_true[:, None]
+    psm_df = pd.DataFrame(features, columns=[f"f{i}" for i in range(n_features)])
+    psm_df["decoy"] = decoy
+    psm_df["precursor_idx"] = np.arange(n_samples)
+    psm_df["elution_group_idx"] = np.tile(np.arange(n_samples // 2), 2)
+    psm_df["channel"] = 0
+    return psm_df
+
+
+@pytest.mark.parametrize(
+    ("cross_fit_folds", "ensemble_size"), [(3, 1), (3, 2), (0, 3)]
+)
+def test_perform_fdr_gives_the_same_probabilities_for_any_number_of_fit_workers(
+    cross_fit_folds, ensemble_size
+):
+    """Test that fitting the classifier copies in parallel processes changes nothing: every copy has its own seed."""
+    # Given: the real classifier, small and with two epochs
+    from alphadia.fdr.classifiers import BinaryClassifierLegacyNewBatching
+
+    psm_df = _gen_feature_psm_df()
+    columns = [c for c in psm_df.columns if c.startswith("f")]
+
+    def run(fit_workers: int) -> pd.DataFrame:
+        classifier = BinaryClassifierLegacyNewBatching(
+            test_size=0.2, batch_size=100, epochs=2, learning_rate=0.001, random_state=7
+        )
+        return fdr.perform_fdr(
+            classifier,
+            columns,
+            psm_df,
+            psm_df["decoy"].to_numpy() == 1,
+            random_state=42,
+            cross_fit_folds=cross_fit_folds,
+            ensemble_size=ensemble_size,
+            fit_workers=fit_workers,
+        ).sort_values("precursor_idx")
+
+    # When
+    with patch("alphadia.fdr.fdr._memory_headroom_bytes", return_value=1e12):
+        sequential, parallel = run(1), run(3)
+
+    # Then
+    np.testing.assert_allclose(
+        parallel["proba"].to_numpy(), sequential["proba"].to_numpy(), rtol=0, atol=1e-6
+    )
+    assert sequential["proba"].std() > 0.01
+
+
+@pytest.mark.parametrize(
+    ("fit_workers", "n_tasks", "headroom", "expected"),
+    [
+        (8, 25, 1e12, 8),  # as asked
+        (8, 3, 1e12, 3),  # not more than there are fits
+        (8, 25, 24e6 * 4 / 0.6, 4),  # memory for 4 fits of 1000 rows x 1000 features
+        (8, 25, 0.0, 1),  # no memory to spare: one after the other
+        (1, 25, 1e12, 1),
+        (8, 1, 1e12, 1),
+    ],
+)
+def test_number_of_fit_workers_is_limited_by_the_fits_and_the_memory(
+    fit_workers, n_tasks, headroom, expected
+):
+    """Test that no more fits run at once than asked for, than there are, and than the free memory holds."""
+    tasks = [(np.arange(1000), np.arange(10))] * n_tasks
+    with patch("alphadia.fdr.fdr._memory_headroom_bytes", return_value=headroom):
+        assert fdr._n_fit_workers(fit_workers, tasks, n_features=1000) == expected

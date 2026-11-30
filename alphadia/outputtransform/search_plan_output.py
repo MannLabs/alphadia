@@ -363,6 +363,7 @@ class SearchPlanOutput:
                     columns={"proteins": "pg"}
                 ),
             )
+            psm_df = self._flag_first_pass(psm_df)
         else:
             logger.info("Performing protein FDR")
             psm_df = perform_protein_fdr(psm_df, self._figure_path)
@@ -370,6 +371,64 @@ class SearchPlanOutput:
 
         log_protein_fdr_summary(psm_df)
 
+        return psm_df
+
+    def _flag_first_pass(self, psm_df: pd.DataFrame) -> pd.DataFrame:
+        """Mark what the first pass found in the same run, and anchor the MBR result on it.
+
+        The MBR step searches every run with the identifications of all runs, and its protein q-values are those of
+        the whole experiment. A peptide that is real in another run can then be reported in a run that does not hold
+        it (two-proteome test, H032_E386: up to 4% of the precursors and 37% of the protein groups of a run). The
+        first pass of a run used nothing from the other runs. Two columns are added from the precursor table the
+        library step wrote next to the MBR library:
+
+        - `first_pass`: the precursor passed `fdr.fdr` in the first pass of this run
+        - `pg_first_pass`: at least one precursor of the protein group did
+
+        With `fdr.mbr_first_pass_anchor`, target precursors of protein groups without `pg_first_pass` in a run are
+        removed from that run. If the table of the library step is not found, nothing is marked or removed.
+        """
+        psm_df = psm_df.copy()
+        psm_df["first_pass"] = False
+        psm_df["pg_first_pass"] = False
+        file_format = self.config["search_output"]["file_format"]
+        path = os.path.join(
+            os.path.dirname(str(self.config[ConfigKeys.LIBRARY_PATH])),
+            f"{SearchPlanFiles.PRECURSORS_FILE_STEM}.{file_format}",
+        )
+        if not os.path.exists(path):
+            logger.warning(
+                f"No precursor table of the library step at {path}: first-pass evidence is not marked"
+            )
+            return psm_df
+        run, hash_, qval, decoy = (
+            INTERNAL_TO_OUTPUT_MAPPING[c]
+            for c in ("run", "mod_seq_charge_hash", "qval", "decoy")
+        )
+        first = (
+            pd.read_parquet(path, columns=[run, hash_, qval, decoy])
+            if file_format == "parquet"
+            else pd.read_csv(path, sep="\t", usecols=[run, hash_, qval, decoy])
+        )
+        first = first[(first[qval] <= self.config["fdr"]["fdr"]) & (first[decoy] == 0)]
+        # the hash is read back as written (uint64 in parquet, text in a tsv), so both sides are compared as uint64
+        found = pd.MultiIndex.from_arrays(
+            [first[run].astype(str), first[hash_].astype("uint64")]
+        )
+        psm_df["first_pass"] = pd.MultiIndex.from_arrays(
+            [psm_df["run"].astype(str), psm_df["mod_seq_charge_hash"].astype("uint64")]
+        ).isin(found) & (psm_df["decoy"] == 0).to_numpy()
+        psm_df["pg_first_pass"] = psm_df.groupby(["run", "pg", "decoy"])[
+            "first_pass"
+        ].transform("any")
+        targets = psm_df["decoy"] == 0
+        logger.info(
+            f"First-pass evidence in the same run: {int(psm_df.loc[targets, 'first_pass'].sum()):,} of "
+            f"{int(targets.sum()):,} target precursors; {int((targets & ~psm_df['pg_first_pass']).sum()):,} are in "
+            "protein groups without any"
+        )
+        if self.config["fdr"]["mbr_first_pass_anchor"]:
+            psm_df = psm_df[psm_df["pg_first_pass"] | ~targets]
         return psm_df
 
     def _build_stat_df(
@@ -473,6 +532,7 @@ class SearchPlanOutput:
             fdr=self.config["fdr"]["mbr_library_fdr"],
             keep_decoys=self.config["fdr"]["keep_decoys_in_mbr_library"],
             decoy_type=self.config["fdr"]["decoy_type"],
+            decoy_rt_shift_fwhm=self.config["fdr"]["mbr_decoy_rt_shift_fwhm"],
         )
         mbr_spec_lib = libbuilder(psm_df, base_spec_lib)
 

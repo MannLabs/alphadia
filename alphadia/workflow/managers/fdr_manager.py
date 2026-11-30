@@ -94,6 +94,11 @@ class FDRManager(BaseManager):
             q1_distance=fragment_competition_q1_distance,
         )
         self._cross_fit_folds = config["fdr"]["classifier_cross_fit_folds"]
+        self._ensemble_size = config["fdr"]["classifier_ensemble_size"]
+        # 0 = as many as the threads of the search allow at two threads per fit
+        self._fit_workers = config["fdr"]["classifier_fit_workers"] or max(
+            1, config["general"]["thread_count"] // 2
+        )
 
         self._dia_cycle = dia_cycle
 
@@ -190,6 +195,8 @@ class FDRManager(BaseManager):
                 random_state=random_state,
                 fragment_competition=self._fragment_competition,
                 cross_fit_folds=self._cross_fit_folds,
+                ensemble_size=self._ensemble_size,
+                fit_workers=self._fit_workers,
             )
 
         elif decoy_strategy == "precursor_channel_wise":

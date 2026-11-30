@@ -108,12 +108,37 @@ class SearchPlan:
                     MBR_STEP_NAME,
                     user_config_general.get("mbr_step_reuse_quant_from", []),
                 )
+                self._set_library_outputs(user_config_general)
         elif self._steps_to_run is not None:
             raise ValueError(
                 "general.multistep_steps requires general.transfer_step_enabled or general.mbr_step_enabled."
             )
 
         self._raw_files_with_errors: list[tuple[str, str]] = []
+
+    def _set_library_outputs(self, user_config_general: dict) -> None:
+        """Write a library only where a later step reads it.
+
+        The only library a two-step search needs on disk is the MBR library of the library step. The MBR step wrote
+        a copy of its input library and built an MBR library again, which nothing reads: both are now written only if
+        the user asks for them (`general.save_library`, `general.save_mbr_library` set to true explicitly).
+        A run that does the library step alone and is not followed by the MBR step in the same run (the first pass of
+        one file, see `general.multistep_steps`) can switch the MBR library off with `general.save_mbr_library: false`;
+        with it goes the copy of the input library that is only written to build the MBR library from (on a 2.3 min
+        file with a library of 10.7 M entries: 1 min to write and 2 min to read back, of 16 min).
+        """
+        mbr_general = self._multistep_config.setdefault(MBR_STEP_NAME, {}).setdefault(
+            "general", {}
+        )
+        mbr_general["save_library"] = user_config_general.get("save_library") is True
+        mbr_general["save_mbr_library"] = (
+            user_config_general.get("save_mbr_library") is True
+        )
+        runs_mbr_step_too = self._steps_to_run is None or MBR_STEP_NAME in self._steps_to_run
+        if user_config_general.get("save_mbr_library") is False and not runs_mbr_step_too:
+            self._multistep_config.setdefault(LIBRARY_STEP_NAME, {}).setdefault("general", {})[
+                "save_mbr_library"
+            ] = False
 
     def _set_mbr_fdr(self) -> None:
         """Run the library step at `fdr.mbr_library_fdr` and the MBR step at the user's `fdr.fdr`.

@@ -358,6 +358,8 @@ def _create_fdr_manager() -> FDRManager:
             "fdr": {
                 "fragment_competition_rt_tolerance": "fwhm",
                 "classifier_cross_fit_folds": 0,
+                "classifier_ensemble_size": 1,
+                "classifier_fit_workers": 1,
             },
         },
         dia_cycle=None,

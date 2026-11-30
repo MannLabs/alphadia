@@ -125,7 +125,43 @@ def test_step_reuse_quant_from_is_set_for_its_step_only():
         "reuse_quant": True,
         "reuse_quant_from": ["/run1/quant", "/run2/quant"],
     }
-    assert "general" not in search_plan._multistep_config["mbr"]
+    assert "reuse_quant_from" not in search_plan._multistep_config["mbr"]["general"]
+
+
+@pytest.mark.parametrize(
+    ("user_general", "expected_library", "expected_mbr"),
+    [
+        # nothing asked for: the MBR step writes no library, the library step is left as multistep.yaml has it
+        ({}, None, {"save_library": False, "save_mbr_library": False}),
+        # libraries of the MBR step only on explicit request
+        (
+            {"save_library": True, "save_mbr_library": True},
+            None,
+            {"save_library": True, "save_mbr_library": True},
+        ),
+        # a two-step run needs the MBR library of its library step whatever the user says
+        ({"save_mbr_library": False}, None, {"save_library": False, "save_mbr_library": False}),
+        # the library step alone (first pass of one file) can go without
+        (
+            {"save_mbr_library": False, "multistep_steps": ["library"]},
+            False,
+            {"save_library": False, "save_mbr_library": False},
+        ),
+    ],
+)
+def test_libraries_are_written_only_where_a_later_step_reads_them(
+    user_general, expected_library, expected_mbr
+):
+    """Test that the MBR step writes no library unless asked, and a lone library step can skip its MBR library."""
+    # Given / When
+    search_plan = _get_search_plan(
+        {"general": {"mbr_step_enabled": True} | user_general}
+    )
+
+    # Then
+    library_general = search_plan._multistep_config["library"].get("general", {})
+    assert library_general.get("save_mbr_library") == expected_library
+    assert search_plan._multistep_config["mbr"]["general"] == expected_mbr
 
 
 def test_multistep_steps_requires_a_multistep_search():
