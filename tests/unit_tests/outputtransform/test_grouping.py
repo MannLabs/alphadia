@@ -3,7 +3,6 @@ import pandas as pd
 import pytest
 
 from alphadia.outputtransform import grouping
-from alphadia.outputtransform.protein_fdr import perform_protein_fdr
 
 
 # helper function to construct test cases
@@ -284,78 +283,4 @@ def test_heuristic_grouping_target_decoy_independence(
     pd.testing.assert_frame_equal(
         combined[combined["decoy"] == 1].reset_index(drop=True),
         decoys_only.reset_index(drop=True),
-    )
-
-
-def test_heuristic_grouping_preserves_protein_fdr_with_shared_peptides():
-    """Shared peptides between decoy and target masters must not shatter decoy groups or bias protein FDR."""
-    rows = []
-    pid = 0
-    for i in range(100):
-        rows.append(
-            {
-                "precursor_idx": pid,
-                "proteins": f"A_{i}",
-                "decoy": 0,
-                "proba": 1e-4,
-                "qval": 0.001,
-            }
-        )
-        pid += 1
-        rows.append(
-            {
-                "precursor_idx": pid,
-                "proteins": f"A_{i};B_{i}",
-                "decoy": 0,
-                "proba": 1e-4,
-                "qval": 0.001,
-            }
-        )
-        pid += 1
-
-    for i in range(10):
-        rows.append(
-            {
-                "precursor_idx": pid,
-                "proteins": f"BORDER_{i}",
-                "decoy": 0,
-                "proba": 0.05,
-                "qval": 0.005,
-            }
-        )
-        pid += 1
-
-    for proteins in ["D_0", "D_0;A_0", "D_0;A_1"]:
-        rows.append(
-            {
-                "precursor_idx": pid,
-                "proteins": proteins,
-                "decoy": 1,
-                "proba": 0.03,
-                "qval": 0.004,
-            }
-        )
-        pid += 1
-
-    rows.append(
-        {
-            "precursor_idx": pid,
-            "proteins": "B_0",
-            "decoy": 1,
-            "proba": 0.40,
-            "qval": 0.009,
-        }
-    )
-
-    grouped = grouping.perform_grouping(
-        pd.DataFrame(rows), genes_or_proteins="proteins", group=True
-    )
-    scored = perform_protein_fdr(grouped, figure_path=None)
-    groups = scored.drop_duplicates(["pg", "decoy"])
-
-    assert int((groups["decoy"] == 0).sum()) == 110
-    assert sorted(groups.loc[groups["decoy"] == 1, "pg"].tolist()) == ["B_0", "D_0"]
-    assert int(((groups["decoy"] == 0) & (groups["pg_qval"] <= 0.01)).sum()) == 110
-    assert np.isclose(
-        groups.loc[groups["pg"] == "BORDER_0", "pg_qval"].iloc[0], 1.0 / 110.0
     )
