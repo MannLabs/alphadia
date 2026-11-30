@@ -608,22 +608,10 @@ class SearchStep:
                 del workflow
 
         try:
-            if self.config["general"]["save_mbr_library"]:
-                # TODO: find a way to avoid loading the library again from disk
-                base_spec_lib = SpecLibBase()
-                base_spec_lib.load_hdf(
-                    os.path.join(self.output_folder, SPECLIB_FILE_NAME),
-                    load_mod_seq=True,
-                )
+            if self.config["search_output"]["enabled"]:
+                self._build_search_output(workflow_folder_list)
             else:
-                base_spec_lib = None
-
-            output = SearchPlanOutput(self.config, self.output_folder)
-            output.build(
-                workflow_folder_list,
-                base_spec_lib,
-                self.spectral_library.precursor_df,
-            )
+                logger.info("Skipping the search output")
 
         except Exception as e:
             _log_exception_event(e)
@@ -636,6 +624,25 @@ class SearchStep:
         )
 
         return raw_files_with_errors
+
+    def _build_search_output(self, workflow_folder_list: list[str]) -> None:
+        """Combine the per-run results of all raw files into the search output."""
+        if self.config["general"]["save_mbr_library"]:
+            # TODO: find a way to avoid loading the library again from disk
+            base_spec_lib = SpecLibBase()
+            base_spec_lib.load_hdf(
+                os.path.join(self.output_folder, SPECLIB_FILE_NAME),
+                load_mod_seq=True,
+            )
+        else:
+            base_spec_lib = None
+
+        output = SearchPlanOutput(self.config, self.output_folder)
+        output.build(
+            workflow_folder_list,
+            base_spec_lib,
+            self.spectral_library.precursor_df,
+        )
 
     def _process_raw_file(
         self, workflow: PeptideCentricWorkflow, dia_path: str, speclib: SpecLibFlat
@@ -765,6 +772,18 @@ class SearchStep:
             )
 
         general_config = self._config[ConfigKeys.GENERAL]
+
+        if not self._config["search_output"]["enabled"] and (
+            general_config["transfer_step_enabled"]
+            or general_config["mbr_step_enabled"]
+        ):
+            raise ConfigError(
+                "search_output.enabled",
+                "False",
+                "final",
+                "Multistep search needs the search output of each step.",
+            )
+
         reuse_quant_from = general_config[ConfigKeys.GENERAL.REUSE_QUANT_FROM]
 
         # silently ignoring the directories would lead to re-searching all raw files

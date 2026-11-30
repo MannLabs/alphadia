@@ -62,11 +62,20 @@ QUANT_LEVEL_CONFIGS: dict[str, LFQOutputConfig] = {
     ),
 }
 
-# the protein level is always quantified, the others can be switched off
 LEVEL_ENABLED_CONFIG_KEYS = {
     QuantificationLevelName.PRECURSOR: "precursor_level_lfq",
     QuantificationLevelName.PEPTIDE: "peptide_level_lfq",
+    QuantificationLevelName.PROTEIN: "protein_level_lfq",
 }
+
+
+def get_requested_quant_level_names(config: dict) -> list[str]:
+    """Get the names of the quantification levels that the config enables."""
+    return [
+        level_name
+        for level_name, config_key in LEVEL_ENABLED_CONFIG_KEYS.items()
+        if config["search_output"][config_key]
+    ]
 
 
 class QuantOutputBuilder:
@@ -198,10 +207,8 @@ class QuantOutputBuilder:
     def _requested_quant_level_configs(self) -> list[LFQOutputConfig]:
         """Quantification levels switched on in the config."""
         return [
-            level_config
-            for level_name, level_config in QUANT_LEVEL_CONFIGS.items()
-            if level_name not in LEVEL_ENABLED_CONFIG_KEYS
-            or self.config["search_output"][LEVEL_ENABLED_CONFIG_KEYS[level_name]]
+            QUANT_LEVEL_CONFIGS[level_name]
+            for level_name in get_requested_quant_level_names(self.config)
         ]
 
     def _quantify_with_quantselect(

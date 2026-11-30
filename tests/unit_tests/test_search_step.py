@@ -593,3 +593,39 @@ def test_is_rust_backend(backend, expected):
 
     # when / then
     assert SearchStep._is_rust_backend(config, []) is expected
+
+
+@patch("alphadia.search_step.SearchPlanOutput")
+def test_run_skips_search_output_if_disabled(mock_output_cls, tmp_path):
+    # Given: a search step with the search output disabled
+    step = SearchStep(
+        str(tmp_path / "output"),
+        config={
+            "raw_paths": ["/raw_files/raw1.raw"],
+            "search_output": {"enabled": False},
+        },
+    )
+    step.spectral_library = MagicMock()
+
+    # When: the search step runs
+    with patch.object(step, "_process_raw_file") as mock_process_raw_file:
+        raw_files_with_errors = step.run()
+
+    # Then: the step searches the raw file and builds no search output
+    mock_process_raw_file.assert_called_once()
+    mock_output_cls.assert_not_called()
+    assert raw_files_with_errors == []
+
+
+@pytest.mark.parametrize("multistep_key", ["transfer_step_enabled", "mbr_step_enabled"])
+def test_raises_if_search_output_is_disabled_with_multistep(multistep_key, tmp_path):
+    # Given: a multistep config with the search output disabled
+    multistep_config = {
+        "search_output": {"enabled": False},
+        "general": {multistep_key: True},
+    }
+
+    # When: a search step starts with this config
+    # Then: the config validation raises a config error
+    with pytest.raises(ConfigError, match="CONFIG_ERROR"):
+        SearchStep(str(tmp_path / "output"), config=multistep_config)
