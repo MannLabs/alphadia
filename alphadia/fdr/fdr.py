@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import os
 from collections.abc import Callable
 from copy import deepcopy
 from dataclasses import dataclass
@@ -59,8 +60,8 @@ _THREADS_PER_FIT = 2
 _BYTES_PER_VALUE_OF_A_FIT = 24
 # Share of the memory still free that parallel fits may take together.
 _MEMORY_SHARE_FOR_FITS = 0.6
-# A control group without a memory limit reports a number of this size.
-_NO_MEMORY_LIMIT_BYTES = 2**60
+# Where the control groups (cgroup v2) of the machine are mounted.
+_CGROUP_ROOT = "/sys/fs/cgroup"
 # Seeds of the classifier copies are drawn below this.
 _MAX_SEED = 2**31 - 1
 
@@ -281,26 +282,35 @@ def _fit_and_score(  # noqa: PLR0913 # too many arguments
 
 
 def _memory_headroom_bytes() -> float:
-    """Memory this process may still take: up to the limit of its control group (a cluster job), else what is free."""
-    for limit_file, usage_file in (
-        ("/sys/fs/cgroup/memory.max", "/sys/fs/cgroup/memory.current"),
-        (
-            "/sys/fs/cgroup/memory/memory.limit_in_bytes",
-            "/sys/fs/cgroup/memory/memory.usage_in_bytes",
-        ),
-    ):
-        try:
-            with open(limit_file) as f:
-                limit = f.read().strip()
-            with open(usage_file) as f:
-                usage = float(f.read().strip())
-        except (OSError, ValueError):
-            continue
-        if limit.isdigit() and float(limit) < _NO_MEMORY_LIMIT_BYTES:
-            return float(limit) - usage
+    """Memory this process may still take: what is free, and no more than the control groups it is in allow.
+
+    A cluster job runs in a control group with a memory limit (cgroup v2: `memory.max` of the group named in
+    /proc/self/cgroup or of one of its parents). The memory free on the node says nothing about that limit.
+    """
     import psutil  # noqa: PLC0415
 
-    return float(psutil.virtual_memory().available)
+    headroom = float(psutil.virtual_memory().available)
+    try:
+        with open("/proc/self/cgroup") as f:
+            own = next(line for line in f if line.startswith("0::")).split("::", 1)[1]
+    except (OSError, StopIteration):
+        return headroom
+    root = _CGROUP_ROOT
+    node = os.path.normpath(os.path.join(root, own.strip().lstrip("/")))
+    while node.startswith(root):
+        try:
+            with open(os.path.join(node, "memory.max")) as f:
+                limit = f.read().strip()
+            with open(os.path.join(node, "memory.current")) as f:
+                usage = float(f.read().strip())
+            if limit.isdigit():
+                headroom = min(headroom, float(limit) - usage)
+        except (OSError, ValueError):
+            pass
+        if node == root:
+            break
+        node = os.path.dirname(node)
+    return headroom
 
 
 def _n_fit_workers(

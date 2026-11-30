@@ -403,3 +403,32 @@ def test_number_of_fit_workers_is_limited_by_the_fits_and_the_memory(
     tasks = [(np.arange(1000), np.arange(10))] * n_tasks
     with patch("alphadia.fdr.fdr._memory_headroom_bytes", return_value=headroom):
         assert fdr._n_fit_workers(fit_workers, tasks, n_features=1000) == expected
+
+
+def test_memory_headroom_is_limited_by_the_control_group_of_the_process(tmp_path):
+    """Test that the smallest limit among the control group of the process and its parents counts, not the free memory of the machine."""
+    # Given: a job group with 100 GB limit and 30 GB used, inside a parent without a limit
+    job = tmp_path / "system.slice" / "job_1" / "step_batch"
+    job.mkdir(parents=True)
+    (tmp_path / "system.slice" / "memory.max").write_text("max\n")
+    (tmp_path / "system.slice" / "memory.current").write_text("1\n")
+    (tmp_path / "system.slice" / "job_1" / "memory.max").write_text(f"{100 * 2**30}\n")
+    (tmp_path / "system.slice" / "job_1" / "memory.current").write_text(f"{30 * 2**30}\n")
+    cgroup_file = tmp_path / "proc_self_cgroup"
+    cgroup_file.write_text("0::/system.slice/job_1/step_batch\n")
+    real_open = open
+
+    def fake_open(path, *args, **kwargs):
+        return real_open(cgroup_file if path == "/proc/self/cgroup" else path, *args, **kwargs)
+
+    # When
+    with (
+        patch("alphadia.fdr.fdr._CGROUP_ROOT", str(tmp_path)),
+        patch("builtins.open", fake_open),
+        patch("psutil.virtual_memory") as virtual_memory,
+    ):
+        virtual_memory.return_value.available = 500 * 2**30
+        headroom = fdr._memory_headroom_bytes()
+
+    # Then
+    assert headroom == 70 * 2**30
