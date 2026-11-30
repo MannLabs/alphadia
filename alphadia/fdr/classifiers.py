@@ -149,6 +149,17 @@ class Classifier(ABC):
         Lets several copies of a classifier be fitted independently of each other and of the order they run in.
         """
 
+    def fit_feature_transform(self, x: np.ndarray) -> object | None:  # noqa: ARG002, B027
+        """Return the feature transform this classifier would fit on the training data `x`, None if it has none.
+
+        Copies of a classifier that are trained on the same rows fit the same transform, so it is fitted once and
+        handed to each of them with `use_feature_transform`.
+        """
+        return None
+
+    def use_feature_transform(self, transform: object | None) -> None:  # noqa: B027
+        """Let the next fit take `transform` (from `fit_feature_transform` on the same rows) instead of fitting it."""
+
     @abstractmethod
     def predict(self, x: np.ndarray) -> np.ndarray:
         """Predict the class of the data.
@@ -335,6 +346,8 @@ class BinaryClassifierLegacyNewBatching(Classifier):
         self.optimizer = None
         self._fitted = False
         self._quantile_transformer: QuantileTransformer | None = None
+        # (transform,) once `use_feature_transform` was called: the next fit takes it instead of fitting its own
+        self._given_feature_transform: tuple | None = None
 
         self.metrics = {
             "epoch": [],
@@ -433,6 +446,14 @@ class BinaryClassifierLegacyNewBatching(Classifier):
         for values in self.metrics.values():
             values.clear()
 
+    def fit_feature_transform(self, x: np.ndarray) -> QuantileTransformer | None:
+        """Return the quantile transform fitted on `x`, None if the raw features are used."""
+        return self._fit_feature_transform(x)
+
+    def use_feature_transform(self, transform: QuantileTransformer | None) -> None:
+        """Let the next fit take `transform` instead of fitting its own on the training rows."""
+        self._given_feature_transform = (transform,)
+
     def reseed(self, seed: int) -> None:
         """Start the random numbers of the next fit (weights, validation split, batch order, dropout) from `seed`."""
         self._np_rng = np.random.default_rng(seed=seed)
@@ -500,7 +521,11 @@ class BinaryClassifierLegacyNewBatching(Classifier):
             Target values of shape (n_samples,) or (n_samples, n_classes).
 
         """
-        self._quantile_transformer = self._fit_feature_transform(x)
+        if self._given_feature_transform is not None:
+            (self._quantile_transformer,) = self._given_feature_transform
+            self._given_feature_transform = None
+        else:
+            self._quantile_transformer = self._fit_feature_transform(x)
         x = self._transform_features(x)
 
         if self.experimental_hyperparameter_tuning:

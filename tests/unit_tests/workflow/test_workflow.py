@@ -360,6 +360,7 @@ def _create_fdr_manager() -> FDRManager:
                 "classifier_cross_fit_folds": 0,
                 "classifier_ensemble_size": 1,
                 "classifier_fit_workers": 1,
+                "save_classifier_table": False,
             },
         },
         dia_cycle=None,

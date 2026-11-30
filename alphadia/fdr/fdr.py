@@ -254,13 +254,15 @@ def _fit_and_score(  # noqa: PLR0913 # too many arguments
     idxs_fit: np.ndarray,
     idxs_score: np.ndarray,
     seed: int,
+    feature_transform: tuple | None = None,
     thread_limit: int | None = None,
 ) -> np.ndarray:
     """Return the decoy probability of the rows `idxs_score` from a copy of `classifier` trained on `idxs_fit`.
 
     The copy starts from new weights and takes all its random numbers from `seed`, so the result does not depend on
-    what was fitted before it or next to it. `classifier` itself is not changed. `thread_limit` is given in a worker
-    process that shares the CPUs with other fits.
+    what was fitted before it or next to it. `classifier` itself is not changed. `feature_transform` holds the
+    transform already fitted on the rows `idxs_fit`, see `_run_fits`. `thread_limit` is given in a worker process that
+    shares the CPUs with other fits.
     """
     if thread_limit is not None:
         import torch  # noqa: PLC0415 # only needed in a worker process
@@ -272,6 +274,8 @@ def _fit_and_score(  # noqa: PLR0913 # too many arguments
     member = deepcopy(classifier)
     member.reset()
     member.reseed(seed)
+    if feature_transform is not None:
+        member.use_feature_transform(feature_transform[0])
     member.fit(x[idxs_fit], y[idxs_fit])
     return member.predict_proba(x[idxs_score])[:, 1].astype(np.float64)
 
@@ -324,11 +328,20 @@ def _run_fits(  # noqa: PLR0913 # too many arguments
     The fits of a cross-fitted classifier and of an ensemble are independent of each other, and one fit uses two
     threads (it does not scale above), so on a job with 16 CPUs they ran one after the other on an eighth of it.
     Every fit has its own seed, so the result is the same for any number of workers.
+
+    The feature transform of a classifier depends only on its training rows. The members of an ensemble share them,
+    so the transform is fitted once per set of training rows, here with all threads, and handed to the fits.
     """
+    transforms: dict[int, tuple] = {}
+    for idxs_fit, _ in tasks:
+        if id(idxs_fit) not in transforms:
+            transforms[id(idxs_fit)] = (classifier.fit_feature_transform(x[idxs_fit]),)
     n_workers = _n_fit_workers(fit_workers, tasks, x.shape[1])
     if n_workers == 1:
         return [
-            _fit_and_score(classifier, x, y, idxs_fit, idxs_score, int(seed))
+            _fit_and_score(
+                classifier, x, y, idxs_fit, idxs_score, int(seed), transforms[id(idxs_fit)]
+            )
             for (idxs_fit, idxs_score), seed in zip(tasks, seeds, strict=True)
         ]
     logger.info(
@@ -338,7 +351,14 @@ def _run_fits(  # noqa: PLR0913 # too many arguments
 
     return Parallel(n_jobs=n_workers, backend="loky")(
         delayed(_fit_and_score)(
-            classifier, x, y, idxs_fit, idxs_score, int(seed), _THREADS_PER_FIT
+            classifier,
+            x,
+            y,
+            idxs_fit,
+            idxs_score,
+            int(seed),
+            transforms[id(idxs_fit)],
+            _THREADS_PER_FIT,
         )
         for (idxs_fit, idxs_score), seed in zip(tasks, seeds, strict=True)
     )
@@ -390,6 +410,7 @@ def perform_fdr(  # noqa: C901, PLR0912, PLR0913, PLR0915 # too complex, too man
     cross_fit_folds: int = 0,
     ensemble_size: int = 1,
     fit_workers: int = 1,
+    classifier_table_path: str | None = None,
 ) -> pd.DataFrame:
     """Performs FDR calculation on a dataframe of target and decoy PSMs.
 
@@ -460,6 +481,10 @@ def perform_fdr(  # noqa: C901, PLR0912, PLR0913, PLR0915 # too complex, too man
         How many of the classifier copies of a cross-fit or an ensemble are fitted at the same time, each in its own
         process with two threads. Limited by the number of copies and by the memory that is free. Every copy has its
         own seed, so the probabilities do not depend on this number.
+
+    classifier_table_path : str, optional
+        If given, all scored PSMs are written there as parquet with the classifier inputs, the decoy label `_decoy`
+        and the probability, before any competition. For diagnostics; every call overwrites the file.
 
     Returns
     -------
@@ -601,6 +626,11 @@ def perform_fdr(  # noqa: C901, PLR0912, PLR0913, PLR0915 # too complex, too man
         )
 
     psm_df["proba"] = predicted_proba
+    if classifier_table_path is not None:
+        # every candidate as the classifier saw it: its inputs, its label and its decoy probability, before the
+        # target-decoy and the fragment competition remove any
+        psm_df.to_parquet(classifier_table_path, index=False)
+        logger.info(f"classifier table written to {classifier_table_path}")
     psm_df.sort_values(
         ["proba", "precursor_idx"], ascending=True, inplace=True
     )  # last sort to break ties

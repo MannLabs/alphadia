@@ -1,4 +1,5 @@
 import logging
+import os
 from collections.abc import Callable, Collection
 from copy import deepcopy
 from typing import Literal
@@ -99,6 +100,7 @@ class FDRManager(BaseManager):
         self._fit_workers = config["fdr"]["classifier_fit_workers"] or max(
             1, config["general"]["thread_count"] // 2
         )
+        self._save_classifier_table = config["fdr"]["save_classifier_table"]
 
         self._dia_cycle = dia_cycle
 
@@ -197,6 +199,12 @@ class FDRManager(BaseManager):
                 cross_fit_folds=self._cross_fit_folds,
                 ensemble_size=self._ensemble_size,
                 fit_workers=self._fit_workers,
+                # next to the figures folder of the raw file; the last call (the final scoring) is the one that stays
+                classifier_table_path=os.path.join(
+                    os.path.dirname(self.figure_path), "classifier_table.parquet"
+                )
+                if self._save_classifier_table and self.figure_path
+                else None,
             )
 
         elif decoy_strategy == "precursor_channel_wise":

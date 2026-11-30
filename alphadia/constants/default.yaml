@@ -401,6 +401,9 @@ fdr:
   # than there are classifiers or than the free memory allows. Every classifier has its own seed, so the result does not
   # depend on this number. Has no effect with one classifier and no cross-fitting.
   classifier_fit_workers: 0
+  # diagnostics: write every candidate of the final scoring with its classifier inputs, label and decoy probability to
+  # classifier_table.parquet in the quant folder of the raw file (needs general.save_figures)
+  save_classifier_table: false
   # retention-time neighbourhood of the fragment competition: "fwhm" = one elution peak FWHM of the file (median over
   # the candidates' measured widths), or a number of seconds (alphaDIA's former fixed value: 3)
   fragment_competition_rt_tolerance: "fwhm"
