@@ -32,7 +32,7 @@ class OptimizationLock:
 
         self.has_target_num_precursors = False
 
-        self._elution_group_order = library._precursor_df["elution_group_idx"].unique()
+        self._elution_group_order = self._library_elution_groups()
         rng = np.random.default_rng(seed=772)
         rng.shuffle(self._elution_group_order)
 
@@ -51,7 +51,7 @@ class OptimizationLock:
             len(self._elution_group_order), self._batch_size
         )
 
-        self.batch_library: SpecLibFlat | None = None
+        self.batch_library = None
         self.set_batch_dfs(self._elution_groups(self.start_idx, self.stop_idx))
 
         self._feature_dfs = []
@@ -309,9 +309,17 @@ class OptimizationLock:
         """
         if eg_idxes is None:
             eg_idxes = self._elution_groups(self.start_idx, self.stop_idx)
-        self.batch_library = SpecLibFlat()
+        self.batch_library = self._batch_library(eg_idxes)
+
+    def _library_elution_groups(self) -> np.ndarray:
+        """Return the elution groups of the library, each once, in the order of their first precursor."""
+        return self._library._precursor_df["elution_group_idx"].unique()
+
+    def _batch_library(self, eg_idxes: np.ndarray) -> SpecLibFlat:
+        """Return the library of the precursors of the elution groups `eg_idxes` and their fragments."""
+        batch_library = SpecLibFlat()
         # TODO using batch_library.precursor_df (no underscore) here will trigger the setter method, which will additionally call refine_precursor_df()
-        self.batch_library._precursor_df, (self.batch_library._fragment_df,) = (
+        batch_library._precursor_df, (batch_library._fragment_df,) = (
             remove_unused_fragments(
                 self._library._precursor_df[
                     self._library._precursor_df["elution_group_idx"].isin(eg_idxes)
@@ -321,3 +329,4 @@ class OptimizationLock:
                 frag_stop_col="flat_frag_stop_idx",
             )
         )
+        return batch_library

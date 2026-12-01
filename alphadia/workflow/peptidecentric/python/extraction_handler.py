@@ -91,11 +91,56 @@ class PythonExtractionHandler(ExtractionHandler):
             }
         )
 
-    def _select_candidates(self) -> pd.DataFrame:
-        """Select candidates from DIA data using CandidateSelection.
+    def select_candidates(self, apply_cutoff: bool = False) -> pd.DataFrame:
+        """Select the candidates of the spectral library in the DIA data.
 
-        See superclass documentation for interface details.
+        Parameters
+        ----------
+        apply_cutoff : bool
+            If True, only the candidates with a score above the score cutoff of the optimization context are kept.
+
+        Returns
+        -------
+        pd.DataFrame
+            Candidates dataframe
         """
+        self._reporter.log_string(
+            f"Extracting batch of {len(self._spectral_library.precursor_df)} precursors",
+            verbosity="progress",
+        )
+        candidates_df = self._select_candidates()
+
+        if apply_cutoff:
+            candidates_df = self._apply_score_cutoff(candidates_df)
+
+        return candidates_df
+
+    def _apply_score_cutoff(self, candidates_df: pd.DataFrame) -> pd.DataFrame:
+        """Keep only the candidates with a score above the score cutoff of the optimization context.
+
+        Parameters
+        ----------
+        candidates_df : pd.DataFrame
+            Selected candidates
+
+        Returns
+        -------
+        pd.DataFrame
+            Candidates with a score above the score cutoff
+        """
+        num_before = len(candidates_df)
+        candidates_df = candidates_df[
+            candidates_df["score"] > self._optimization_context.score_cutoff
+        ]
+        num_after = len(candidates_df)
+        num_removed = num_before - num_after
+        self._reporter.log_string(
+            f"Removed {num_removed} precursors with score below cutoff {self._optimization_context.score_cutoff}",
+        )
+        return candidates_df
+
+    def _select_candidates(self) -> pd.DataFrame:
+        """Select the candidates of the spectral library in the DIA data."""
 
         self._log_parameters()
 

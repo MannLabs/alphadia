@@ -10,22 +10,29 @@ from alphadia.workflow.peptidecentric.optimization_handler import (
 from alphadia.workflow.peptidecentric.rust.extraction_handler import (
     RustExtractionHandler,
 )
+from alphadia.workflow.peptidecentric.rust.optimization_lock import (
+    RustOptimizationLock,
+)
 
 
 class RustOptimizationHandler(OptimizationHandler[RustExtractionHandler]):
     """Optimization on the Rust backend: each batch is scored and quantified separately, then FDR-filtered."""
 
+    def _create_optimization_lock(self) -> RustOptimizationLock:
+        return RustOptimizationLock(self._spectral_library, self._config)
+
     def _extract_batch(
         self, extraction_handler: RustExtractionHandler
     ) -> ExtractedBatch:
-        candidates_df = extraction_handler.select_candidates()
+        # The calibration rounds use all candidates. Only the main search applies the score cutoff.
+        candidates = extraction_handler.select_candidates(score_cutoff=None)
 
         precursor_w_features_df = extraction_handler.score_candidates(
-            candidates_df, FeatureSet.Calibration
+            candidates, FeatureSet.Calibration
         )
 
         precursor_quantified_df, fragments_df = extraction_handler.quantify_candidates(
-            candidates_df, None
+            candidates, None
         )
 
         # in order to keep the relation between precursor_quantified_df and fragments_df, we keep the former, but merge the features from scoring
@@ -46,7 +53,7 @@ class RustOptimizationHandler(OptimizationHandler[RustExtractionHandler]):
         )
 
         return ExtractedBatch(
-            candidates_df, precursor_quantified_w_features_df, fragments_df
+            candidates, precursor_quantified_w_features_df, fragments_df
         )
 
     def _perform_fdr(
@@ -54,9 +61,8 @@ class RustOptimizationHandler(OptimizationHandler[RustExtractionHandler]):
     ) -> pd.DataFrame:
         # Pruning the lock needs the q-values above the FDR threshold.
         prune_qval = self._optlock.prune_qval
-        _, precursor_df = extraction_handler.perform_fdr_and_filter_candidates(
+        precursor_df = extraction_handler.perform_fdr(
             self._optlock.features_df,
-            batch.candidates_df,
             df_fragments=self._optlock.fragments_df,
             max_qval=prune_qval,
         )
