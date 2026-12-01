@@ -146,6 +146,7 @@ class RustPeptideCentricWorkflow(PeptideCentricWorkflow):
                 candidates_df,
                 final_round=True,
                 train_on_best_candidate=True,
+                remove_riding=self.config["fdr"]["interference_removal"],
             )
         )
 

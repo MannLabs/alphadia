@@ -1,5 +1,9 @@
 """Extraction handler of the Rust (alphadia-search-rs) backend."""
 
+from collections.abc import Callable
+
+import numba as nb
+import numpy as np
 import pandas as pd
 from alphabase.spectral_library.flat import SpecLibFlat
 from alphadia_search_rs import DIAData as DiaDataRust
@@ -16,6 +20,7 @@ from alphadia_search_rs import (
 from alphadia_search_rs import SpecLibFlat as SpecLibFlatRust
 
 from alphadia.constants.keys import CalibCols
+from alphadia.fdr import riding
 from alphadia.fragcomp.utils import candidate_hash
 from alphadia.raw_data.alpharaw_wrapper import DEFAULT_VALUE_NO_MOBILITY
 from alphadia.reporting.reporting import Pipeline
@@ -32,6 +37,145 @@ from alphadia.workflow.peptidecentric.rust.mapper import (
     speclib_to_rust,
     to_features_df,
 )
+
+# fragment type code of y ions in the flat library (ASCII); the backend leaves y1 out of its fragment selection
+_Y_ION_TYPE = ord("y")
+# candidates whose riding fragments are quantified at once: the backend's per-candidate results and their conversion
+# to arrays take ~100 bytes per fragment, so quantifying all 40 M candidates of a 200 ng entrapment file at once
+# peaked at ~80 GB above the search
+_RIDING_QUANT_CHUNK = 2_000_000
+# the candidate columns the backend needs (see candidates_to_rust)
+_RUST_CANDIDATE_COLUMNS = [
+    "precursor_idx",
+    "rank",
+    "score",
+    "scan_center",
+    "scan_start",
+    "scan_stop",
+    "frame_center",
+    "frame_start",
+    "frame_stop",
+]
+
+
+@nb.njit(cache=True)
+def _top_library_fragments(  # noqa: PLR0913 # one array per library fragment attribute
+    start: np.ndarray,
+    stop: np.ndarray,
+    mz_library: np.ndarray,
+    intensity: np.ndarray,
+    fragment_type: np.ndarray,
+    fragment_number: np.ndarray,
+    k: int,
+) -> tuple[np.ndarray, np.ndarray]:
+    """(len(start), k) m/z and intensity of each precursor's k most intense fragments (no y1, intensity > 0).
+
+    Equal intensities keep their library order, as a stable sort does.
+    """
+    n = len(start)
+    top_mz = np.zeros((n, k), dtype=np.float32)
+    top_intensity = np.zeros((n, k), dtype=np.float32)
+    for i in range(n):
+        filled = 0
+        for j in range(start[i], stop[i]):
+            value = intensity[j]
+            if not value > 0 or (
+                fragment_type[j] == _Y_ION_TYPE and fragment_number[j] == 1
+            ):
+                continue
+            pos = filled
+            while pos > 0 and top_intensity[i, pos - 1] < value:
+                pos -= 1
+            if pos >= k:
+                continue
+            for m in range(min(filled, k - 1), pos, -1):
+                top_mz[i, m] = top_mz[i, m - 1]
+                top_intensity[i, m] = top_intensity[i, m - 1]
+            top_mz[i, pos] = mz_library[j]
+            top_intensity[i, pos] = value
+            filled = min(filled + 1, k)
+    return top_mz, top_intensity
+
+
+@nb.njit(cache=True)
+def _fill_slots(  # noqa: PLR0913 # one array per quantified fragment attribute
+    row: np.ndarray,
+    fragment_mz: np.ndarray,
+    fragment_intensity: np.ndarray,
+    fragment_correlation: np.ndarray,
+    mz: np.ndarray,
+    observed: np.ndarray,
+    correlation: np.ndarray,
+) -> None:
+    """Write each quantified fragment into the first slot of its row with the same library m/z."""
+    for i in range(len(row)):
+        r = row[i]
+        if r < 0:
+            continue
+        for s in range(mz.shape[1]):
+            if mz[r, s] == fragment_mz[i]:
+                observed[r, s] = fragment_intensity[i]
+                correlation[r, s] = fragment_correlation[i]
+                break
+
+
+def _riding_library_fragments(
+    candidates_df: pd.DataFrame,
+    spectral_library: SpecLibFlat,
+) -> tuple[np.ndarray, np.ndarray]:
+    """(len(candidates_df), riding.TOP_K_FRAGMENTS) library m/z and intensity of the fragments the backend selects for
+    quantification (non-zero library intensity, no y1, the most intense); empty slots have m/z 0. float32, the
+    precision of the library.
+    """
+    precursor_df = spectral_library.precursor_df
+    library_idx = precursor_df["precursor_idx"].to_numpy()
+    by_idx = np.argsort(library_idx)
+    precursors, inverse = np.unique(
+        candidates_df["precursor_idx"].to_numpy(), return_inverse=True
+    )
+    position = by_idx[np.searchsorted(library_idx[by_idx], precursors)]
+    fragment_df = spectral_library.fragment_df
+    library_mz, library_intensity = _top_library_fragments(
+        precursor_df["flat_frag_start_idx"].to_numpy(np.int64)[position],
+        precursor_df["flat_frag_stop_idx"].to_numpy(np.int64)[position],
+        fragment_df["mz_library"].to_numpy(np.float32),
+        fragment_df["intensity"].to_numpy(np.float32),
+        fragment_df["type"].to_numpy(),
+        fragment_df["number"].to_numpy(),
+        riding.TOP_K_FRAGMENTS,
+    )
+    return library_mz[inverse], library_intensity[inverse]
+
+
+def _riding_observed_fragments(
+    fragments_df: pd.DataFrame,
+    candidates_df: pd.DataFrame,
+    mz: np.ndarray,
+) -> tuple[np.ndarray, np.ndarray]:
+    """Observed intensity and correlation of the library fragments `mz` of each candidate (rows as `candidates_df`),
+    from the quantified `fragments_df`; 0 where the backend found no signal. float32, the precision of the backend.
+    """
+    observed = np.zeros(mz.shape, dtype=np.float32)
+    correlation = np.zeros(mz.shape, dtype=np.float32)
+    row = pd.Index(
+        candidate_hash(
+            candidates_df["precursor_idx"].to_numpy(), candidates_df["rank"].to_numpy()
+        )
+    ).get_indexer(
+        candidate_hash(
+            fragments_df["precursor_idx"].to_numpy(), fragments_df["rank"].to_numpy()
+        )
+    )
+    _fill_slots(
+        row,
+        fragments_df["mz_library"].to_numpy(np.float32),
+        fragments_df["intensity"].to_numpy(np.float32),
+        fragments_df["correlation"].to_numpy(np.float32),
+        mz,
+        observed,
+        correlation,
+    )
+    return observed, correlation
 
 
 class RustExtractionHandler(ExtractionHandler):
@@ -169,6 +313,38 @@ class RustExtractionHandler(ExtractionHandler):
 
         return precursor_df, fragments_df
 
+    def _quantify_fragments(
+        self,
+        candidates_df: pd.DataFrame,
+        top_k_fragments: int,
+        tolerance_ppm: float,
+    ) -> pd.DataFrame:
+        """Quantified fragments (precursor_idx, rank, mz_library, intensity, correlation) of `candidates_df`.
+
+        Unlike `quantify_candidates`, no precursor table is built and nothing is merged from the candidates or the
+        library.
+        """
+        quant_params = QuantificationParameters()
+        quant_params.update(
+            {"top_k_fragments": top_k_fragments, "tolerance_ppm": tolerance_ppm}
+        )
+        quantified_lib = PeakGroupQuantification(quant_params).quantify(
+            self._dia_data,
+            self._speclib_rust,
+            candidates_to_rust(candidates_df, self._dia_data),
+        )
+        _, fragment_dict = quantified_lib.to_dict_arrays()
+        del quantified_lib
+        return pd.DataFrame(
+            {
+                "precursor_idx": fragment_dict["precursor_idx"],
+                "rank": fragment_dict["rank"],
+                "mz_library": fragment_dict["mz_library"],
+                "intensity": fragment_dict["intensity"],
+                "correlation": fragment_dict["correlation_observed"],
+            }
+        )
+
     def add_columns_from_library(
         self, features_or_precursor_df: pd.DataFrame
     ) -> pd.DataFrame:
@@ -212,6 +388,7 @@ class RustExtractionHandler(ExtractionHandler):
         final_round: bool = False,
         train_on_best_candidate: bool = False,
         max_qval: float | None = None,
+        remove_riding: bool = False,
     ) -> tuple[pd.DataFrame, pd.DataFrame]:
         """Perform FDR on features and filter candidates accordingly.
 
@@ -233,6 +410,9 @@ class RustExtractionHandler(ExtractionHandler):
             Train the classifier only on the most target-like candidate of each precursor.
         max_qval : float, optional
             Keep the precursors up to this q-value instead of `fdr.fdr`.
+        remove_riding : bool, optional
+            Remove the PSMs that ride on the fragment signal of a better co-eluting PSM before the classifier is
+            fitted.
 
         Returns
         -------
@@ -246,6 +426,45 @@ class RustExtractionHandler(ExtractionHandler):
         candidates_df["_candidate_idx"] = candidate_hash(
             candidates_df["precursor_idx"].values, candidates_df["rank"].values
         )
+
+        if remove_riding:
+            library_precursors = self._spectral_library.precursor_df.set_index(
+                "precursor_idx"
+            )
+            sequence_id = pd.Series(
+                pd.factorize(library_precursors["sequence"])[0],
+                index=library_precursors.index,
+            )
+            features_df[riding.SEQUENCE_ID_COLUMN] = (
+                features_df["precursor_idx"].map(sequence_id).to_numpy()
+            )
+
+        def riding_fragments(
+            psm_df: pd.DataFrame,
+            to_quantify: Callable[[np.ndarray], np.ndarray],
+        ) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+            # in the row order of psm_df, which the dense fragment arrays follow; quantified in chunks, because the
+            # backend's results of all candidates at once take several times the dense arrays
+            position = pd.Index(candidates_df["_candidate_idx"]).get_indexer(
+                psm_df["_candidate_idx"].to_numpy()
+            )
+            competing = candidates_df[_RUST_CANDIDATE_COLUMNS].take(position)
+            mz, library = _riding_library_fragments(competing, self._spectral_library)
+            observed = np.zeros(mz.shape, dtype=np.float32)
+            correlation = np.zeros(mz.shape, dtype=np.float32)
+            quantified = np.flatnonzero(to_quantify(mz))
+            for start in range(0, len(quantified), _RIDING_QUANT_CHUNK):
+                rows = quantified[start : start + _RIDING_QUANT_CHUNK]
+                part = competing.iloc[rows]
+                fragments_df = self._quantify_fragments(
+                    part,
+                    top_k_fragments=riding.TOP_K_FRAGMENTS,
+                    tolerance_ppm=self._optimization_context.ms2_error,
+                )
+                observed[rows], correlation[rows] = _riding_observed_fragments(
+                    fragments_df, part, mz[rows]
+                )
+            return mz, library, observed, correlation
 
         def quantified_fragments(psm_df: pd.DataFrame) -> pd.DataFrame:
             # Fragment competition needs observed fragments, which scoring does not return.
@@ -265,6 +484,8 @@ class RustExtractionHandler(ExtractionHandler):
             fragment_provider=quantified_fragments if df_fragments is None else None,
             excluded_columns=FINAL_ROUND_EXCLUDED_FEATURES if final_round else (),
             train_on_best_candidate=train_on_best_candidate,
+            riding_provider=riding_fragments if remove_riding else None,
+            ms2_tolerance_ppm=self._optimization_context.ms2_error,
         )
         # experiment only: the final round's FDR table before the q-value filter
         if final_round and self.final_dump_dir is not None:

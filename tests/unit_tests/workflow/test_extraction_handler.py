@@ -2,10 +2,13 @@
 
 from unittest.mock import MagicMock, patch
 
+import numpy as np
 import pandas as pd
 import pytest
 from alphadia_search_rs import FeatureSet, OptimizationContext
 
+from alphadia.fdr import riding
+from alphadia.workflow.peptidecentric.rust import extraction_handler
 from alphadia.workflow.peptidecentric.rust.extraction_handler import (
     RustExtractionHandler,
 )
@@ -244,3 +247,135 @@ def test_perform_fdr_and_filter_candidates_passes_train_on_best_candidate(
     # Then: the FDR step gets the setting
     kwargs = fdr_manager.fit_predict.call_args.kwargs
     assert kwargs["train_on_best_candidate"] is train_on_best_candidate
+
+
+@pytest.mark.parametrize("remove_riding", [True, False])
+def test_perform_fdr_and_filter_candidates_provides_riding_fragments_if_asked(
+    remove_riding,
+):
+    # Given: precursors 1 and 3 are charge states of one peptide
+    received = {}
+
+    def fit_predict(features_df, **kwargs):
+        received["features_df"] = features_df.copy()
+        received["kwargs"] = kwargs
+        if kwargs["riding_provider"] is not None:
+            # the provider is asked for the PSMs in a different order than the candidates; only the second needs
+            # its fragments quantified
+            received["riding"] = kwargs["riding_provider"](
+                features_df.iloc[[2, 0]], lambda mz: np.array([False, True])
+            )
+        return features_df.assign(qval=0.0)
+
+    handler, _ = _fdr_handler(fit_predict)
+    features_df, candidates_df = _fdr_inputs()
+    for column in extraction_handler._RUST_CANDIDATE_COLUMNS:
+        if column not in candidates_df.columns:
+            candidates_df[column] = 0
+    handler._spectral_library.precursor_df = pd.DataFrame(
+        {"precursor_idx": [3, 2, 1], "sequence": ["PEPTIDEK", "SAMPLER", "PEPTIDEK"]}
+    )
+    fragments_df = pd.DataFrame()
+    k = riding.TOP_K_FRAGMENTS
+    library_fragments = tuple(
+        np.full((2, k), i + 1, dtype=np.float32) for i in range(2)
+    )
+    observed_fragments = tuple(
+        np.full((1, k), i + 3, dtype=np.float32) for i in range(2)
+    )
+
+    # When: the handler performs FDR with or without the riding removal
+    with (
+        patch.object(
+            handler, "_quantify_fragments", return_value=fragments_df
+        ) as mock_quantify,
+        patch.object(
+            extraction_handler,
+            "_riding_library_fragments",
+            return_value=library_fragments,
+        ),
+        patch.object(
+            extraction_handler,
+            "_riding_observed_fragments",
+            return_value=observed_fragments,
+        ) as mock_observed,
+    ):
+        handler.perform_fdr_and_filter_candidates(
+            features_df,
+            candidates_df,
+            df_fragments=pd.DataFrame(),
+            remove_riding=remove_riding,
+        )
+
+    # Then: the FDR step gets the calibrated MS2 tolerance, and a provider only if asked
+    kwargs = received["kwargs"]
+    assert kwargs["ms2_tolerance_ppm"] == OPTIMIZATION_CONTEXT_PARAMS["ms2_error"]
+    if not remove_riding:
+        assert kwargs["riding_provider"] is None
+        assert riding.SEQUENCE_ID_COLUMN not in received["features_df"].columns
+        return
+    # charge states of one peptide share a sequence id, so they never explain each other's fragments
+    sequence_id = received["features_df"][riding.SEQUENCE_ID_COLUMN].tolist()
+    assert sequence_id[0] == sequence_id[2] != sequence_id[1]
+    # only the PSM asked for is quantified, with the riding fragments at the calibrated tolerance
+    quantified = mock_quantify.call_args.args[0]
+    assert quantified[["precursor_idx", "rank"]].values.tolist() == [[1, 0]]
+    assert mock_quantify.call_args.kwargs == {
+        "top_k_fragments": riding.TOP_K_FRAGMENTS,
+        "tolerance_ppm": OPTIMIZATION_CONTEXT_PARAMS["ms2_error"],
+    }
+    assert mock_observed.call_args.args[0] is fragments_df
+    mz, library, observed, correlation = received["riding"]
+    np.testing.assert_array_equal(mz, library_fragments[0])
+    np.testing.assert_array_equal(library, library_fragments[1])
+    # the PSM not quantified carries no signal
+    assert (observed[0] == 0).all() and (correlation[0] == 0).all()
+    np.testing.assert_array_equal(observed[1], observed_fragments[0][0])
+    np.testing.assert_array_equal(correlation[1], observed_fragments[1][0])
+
+
+def test_riding_fragments_selects_top_library_fragments_and_fills_missing():
+    # Given: precursor 7 with five library fragments (one y1, one without intensity), quantified at rank 0 and 1
+    spectral_library = MagicMock(name="spectral_library")
+    spectral_library.precursor_df = pd.DataFrame(
+        {
+            "precursor_idx": [9, 7],
+            "flat_frag_start_idx": [5, 0],
+            "flat_frag_stop_idx": [6, 5],
+        }
+    )
+    spectral_library.fragment_df = pd.DataFrame(
+        {
+            "mz_library": [200.0, 300.0, 400.0, 500.0, 600.0, 700.0],
+            "intensity": [0.5, 1.0, 0.0, 0.9, 0.2, 1.0],
+            "type": [ord("b"), ord("y"), ord("b"), ord("y"), ord("b"), ord("b")],
+            "number": [2, 1, 3, 4, 5, 2],
+        }
+    )
+    candidates_df = pd.DataFrame({"precursor_idx": [7, 7], "rank": [1, 0]})
+    fragments_df = pd.DataFrame(
+        {
+            "precursor_idx": [7, 7],
+            "rank": [0, 1],
+            "mz_library": [500.0, 200.0],
+            "intensity": [90.0, 40.0],
+            "correlation": [0.9, 0.4],
+        }
+    )
+
+    # When: the library fragments are selected and the quantified ones filled in
+    mz, library = extraction_handler._riding_library_fragments(
+        candidates_df, spectral_library
+    )
+    observed, correlation = extraction_handler._riding_observed_fragments(
+        fragments_df, candidates_df, mz
+    )
+
+    # Then: most intense first, y1 and zero-intensity fragments left out, unquantified fragments carry no signal
+    k = riding.TOP_K_FRAGMENTS
+    assert mz.shape == (2, k)
+    assert mz[:, :3].tolist() == [[500.0, 200.0, 600.0]] * 2
+    assert (mz[:, 3:] == 0).all()
+    np.testing.assert_allclose(library[0, :3], [0.9, 0.5, 0.2])
+    assert observed[:, :3].tolist() == [[0.0, 40.0, 0.0], [90.0, 0.0, 0.0]]
+    np.testing.assert_allclose(correlation[:, :3], [[0.0, 0.4, 0.0], [0.9, 0.0, 0.0]])
