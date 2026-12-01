@@ -134,7 +134,7 @@ class RustPeptideCentricWorkflow(PeptideCentricWorkflow):
             candidates_df, FeatureSet.Full
         )
 
-        if os.environ.get(FINAL_DUMP_ENV):
+        if os.environ.get(FINAL_DUMP_ENV, "1"):
             self._dump_final_round(
                 extraction_handler, candidates_df, precursor_w_features_df
             )
