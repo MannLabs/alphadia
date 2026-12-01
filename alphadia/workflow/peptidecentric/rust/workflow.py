@@ -97,7 +97,9 @@ class RustPeptideCentricWorkflow(PeptideCentricWorkflow):
         candidates_df.to_parquet(os.path.join(dump_dir, "candidates.parquet"))
         _, fragments_df = extraction_handler.quantify_candidates(candidates_df, None)
         fragments_df.to_parquet(os.path.join(dump_dir, "fragments.parquet"))
-        self.spectral_library.precursor_df.to_parquet(
+        # only the precursors with a candidate: the whole library is ~0.6 GB per raw file
+        library = self.spectral_library.precursor_df
+        library[library["precursor_idx"].isin(features_df["precursor_idx"])].to_parquet(
             os.path.join(dump_dir, "library_precursors.parquet")
         )
         np.save(os.path.join(dump_dir, "dia_cycle.npy"), self.dia_data.cycle)
