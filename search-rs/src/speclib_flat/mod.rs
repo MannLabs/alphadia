@@ -86,7 +86,7 @@ struct ElutionGroupIndex {
 impl ElutionGroupIndex {
     fn new(elution_group: &[u64]) -> Self {
         let mut order: Vec<u32> = (0..elution_group.len() as u32).collect();
-        // alphaDIA sorts its libraries by elution group, which makes the sort unnecessary
+        // alphaDIA sorts its libraries by elution group, so the sort is usually not necessary
         if !elution_group.is_sorted() {
             order.sort_unstable_by_key(|&i| (elution_group[i as usize], i));
         }
