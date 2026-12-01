@@ -61,7 +61,6 @@ def _create_workflow(workflow_class, tmp_path):
         },
         "fdr": {
             "enable_nn_hyperparameter_tuning": True,
-            "feature_transform": "quantile",
         },
     }
     workflow = workflow_class("raw1", config)

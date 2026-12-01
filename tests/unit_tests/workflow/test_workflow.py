@@ -401,9 +401,9 @@ def test_fdr_manager_continues_one_classifier_per_feature_columns(perform_fdr):
     assert first is not FDR_TEST_BASE_CLASSIFIER
 
 
-def test_get_classifier_base_passes_feature_transform():
-    # When: the base classifier is created with the quantile feature transform
-    classifier = _get_classifier_base(feature_transform=FeatureTransform.QUANTILE)
+def test_get_classifier_base_uses_quantile_feature_transform():
+    # When: the base classifier is created
+    classifier = _get_classifier_base()
 
-    # Then: the classifier applies the transform
+    # Then: the classifier applies the quantile feature transform
     assert classifier.feature_transform == FeatureTransform.QUANTILE

@@ -26,19 +26,17 @@ from alphadia.workflow.peptidecentric.utils import (
 
 def _get_classifier_base(
     enable_nn_hyperparameter_tuning: bool = False,
-    feature_transform: str = FeatureTransform.NONE,
     random_state: int | None = None,
 ) -> BinaryClassifierLegacyNewBatching:
     """Creates and returns a classifier base instance.
+
+    The classifier applies the quantile feature transform, which keeps extreme values inside the range the network was trained on.
 
     Parameters
     ----------
     enable_nn_hyperparameter_tuning: bool, optional
         If True, uses hyperparameter tuning for the neural network.
         If False (default), uses default hyperparameters for the neural network.
-
-    feature_transform: str, optional
-        Transform applied to the features before they enter the network, either "none" (default) or "quantile".
 
     random_state : int | None, optional
         Random state for reproducibility. Default is None.
@@ -54,7 +52,7 @@ def _get_classifier_base(
         learning_rate=0.001,
         epochs=10,
         experimental_hyperparameter_tuning=enable_nn_hyperparameter_tuning,
-        feature_transform=feature_transform,
+        feature_transform=FeatureTransform.QUANTILE,
         random_state=random_state,
     )
 

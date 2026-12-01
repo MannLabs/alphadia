@@ -43,12 +43,10 @@ class PythonPeptideCentricWorkflow(PeptideCentricWorkflow):
         return feature_columns
 
     def _create_classifier_base(self) -> BinaryClassifierLegacyNewBatching:
-        config_fdr = self.config["fdr"]
         return _get_classifier_base(
-            enable_nn_hyperparameter_tuning=config_fdr[
+            enable_nn_hyperparameter_tuning=self.config["fdr"][
                 "enable_nn_hyperparameter_tuning"
             ],
-            feature_transform=config_fdr["feature_transform"],
             random_state=self._random_state_fdr_classifier,
         )
 
