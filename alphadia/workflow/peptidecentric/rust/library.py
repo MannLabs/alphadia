@@ -130,6 +130,16 @@ class RustSpectralLibrary:
         )
 
     @property
+    def columns(self) -> list[str]:
+        """Names of the precursor columns that `get_precursor_df` can return."""
+        search_columns = [
+            c
+            for c in [self.rt_column, self.precursor_mz_column]
+            if c not in RUST_PRECURSOR_COLUMNS
+        ]
+        return [*RUST_PRECURSOR_COLUMNS, *search_columns, *self._annotations.columns]
+
+    @property
     def num_precursors(self) -> int:
         """Number of precursors of this view."""
         return self._speclib.num_precursors
@@ -220,8 +230,7 @@ class RustSpectralLibrary:
         precursor_idx : np.ndarray, optional
             The precursors of the table. All precursors of this view if None.
         columns : list[str], optional
-            The columns of the table in addition to `precursor_idx`. All columns if None. Columns that the library
-            does not have are left out.
+            The columns of the table in addition to `precursor_idx`, from `columns`. All columns if None.
 
         Returns
         -------
@@ -229,7 +238,18 @@ class RustSpectralLibrary:
             One row per precursor, ordered by `precursor_idx`. The columns are the columns of `RUST_PRECURSOR_COLUMNS`
             and the annotation columns. If the search RT and m/z are calibrated, the table also has the columns
             `rt_column` and `precursor_mz_column`. The integer Rust columns are int64.
+
+        Raises
+        ------
+        KeyError
+            If the library does not have a column of `columns`.
         """
+        if columns is not None:
+            missing_columns = [c for c in columns if c not in self.columns]
+            if missing_columns:
+                raise KeyError(
+                    f"The spectral library does not have the columns {missing_columns}"
+                )
         view = self if precursor_idx is None else self.subset(np.unique(precursor_idx))
         search_columns = {
             name: rust_name
@@ -292,8 +312,16 @@ class RustSpectralLibrary:
 
 
 def _annotations(precursor_df: pd.DataFrame) -> pd.DataFrame:
-    """Return the precursor columns that the Rust library does not hold, with the index `precursor_idx`."""
-    columns = [c for c in precursor_df.columns if c not in RUST_PRECURSOR_COLUMNS]
+    """Return the precursor columns that the Rust library does not hold, with the index `precursor_idx`.
+
+    The calibrated columns of an earlier search are left out, because the Rust library computes them for each view.
+    """
+    columns = [
+        c
+        for c in precursor_df.columns
+        if c not in RUST_PRECURSOR_COLUMNS
+        and c not in (CalibCols.RT_CALIBRATED, CalibCols.MZ_CALIBRATED)
+    ]
     annotations = precursor_df[columns].copy()
     annotations.index = pd.Index(
         precursor_df["precursor_idx"].to_numpy(dtype=np.int64), name="precursor_idx"

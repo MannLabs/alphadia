@@ -173,13 +173,38 @@ def test_get_precursor_df_returns_only_the_given_precursors_and_columns():
 
     # When: the table of some precursors and columns is requested
     precursor_df = library.get_precursor_df(
-        np.array([7, 3, 7]), columns=["decoy", "sequence", "pg_qval"]
+        np.array([7, 3, 7]), columns=["decoy", "sequence"]
     )
 
-    # Then: unique precursors in ascending order, columns the library does not have are left out
+    # Then: the table has the unique precursors in ascending order and the requested columns
     assert precursor_df["precursor_idx"].tolist() == [3, 7]
     assert list(precursor_df.columns) == ["precursor_idx", "decoy", "sequence"]
     assert precursor_df["sequence"].tolist() == ["PEPTIDE3", "PEPTIDE7"]
+
+
+def test_get_precursor_df_with_a_column_that_the_library_does_not_have_raises():
+    # Given: a Rust library without the column pg_qval
+    library = RustSpectralLibrary.from_speclib(_flat_library())
+
+    # When: the table with the column pg_qval is requested
+    # Then: the library raises a KeyError
+    assert "pg_qval" not in library.columns
+    with pytest.raises(KeyError, match="pg_qval"):
+        library.get_precursor_df(columns=["decoy", "pg_qval"])
+
+
+def test_uncalibrated_view_has_no_calibrated_columns_of_the_input_library():
+    # Given: an input library with calibrated RT and m/z from an earlier search
+    speclib = _flat_library()
+    speclib._precursor_df[CalibCols.RT_CALIBRATED] = 1.0
+    speclib._precursor_df[CalibCols.MZ_CALIBRATED] = 1.0
+
+    # When: the Rust library is made from it
+    library = RustSpectralLibrary.from_speclib(speclib)
+
+    # Then: the uncalibrated view has no calibrated columns
+    assert CalibCols.RT_CALIBRATED not in library.columns
+    assert CalibCols.MZ_CALIBRATED not in library.columns
 
 
 @pytest.mark.parametrize("channel_filter", [None, "4"])

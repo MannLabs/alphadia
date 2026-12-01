@@ -669,9 +669,10 @@ class SearchStep:
     def _library_precursor_df(self) -> pd.DataFrame:
         """Return the library precursors with at least the columns that `SearchPlanOutput.build` uses."""
         if isinstance(self.spectral_library, RustSpectralLibrary):
-            return self.spectral_library.get_precursor_df(
-                columns=["proteins", "decoy", "pg_qval"]
-            )
+            columns = ["proteins", "decoy"]
+            if "pg_qval" in self.spectral_library.columns:
+                columns.append("pg_qval")
+            return self.spectral_library.get_precursor_df(columns=columns)
         return self.spectral_library.precursor_df
 
     def _process_raw_file(

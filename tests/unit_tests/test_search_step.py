@@ -609,6 +609,7 @@ def test_run_passes_the_rust_library_to_the_rust_workflow(mock_output_cls, tmp_p
         },
     )
     step.spectral_library = MagicMock(spec=RustSpectralLibrary)
+    step.spectral_library.columns = ["proteins", "decoy", "pg_qval"]
     mock_workflow = MagicMock(spec=RustPeptideCentricWorkflow)
     mock_workflow.path = str(tmp_path / "output" / "quant" / "raw")
     mock_workflow.instance_name = "raw"

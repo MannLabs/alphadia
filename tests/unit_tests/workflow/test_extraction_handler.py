@@ -66,6 +66,11 @@ def test_add_columns_from_library_uses_the_search_columns_of_the_library():
             "mod_sites": ["", ""],
         }
     )
+    spectral_library.columns = [
+        *spectral_library.get_precursor_df.return_value.columns,
+        "i_0",
+        "score_library",
+    ]
     column_name_handler = MagicMock()
     column_name_handler.get_mobility_column.return_value = "mobility_library"
     handler = RustExtractionHandler(
@@ -83,11 +88,15 @@ def test_add_columns_from_library_uses_the_search_columns_of_the_library():
         pd.DataFrame({"precursor_idx": [2, 1], "rank": [0, 0]})
     )
 
-    # Then: the precursors get the calibrated RT of the library view and the library m/z as observed m/z
+    # Then: the precursors get the calibrated RT of the library view and the library m/z as observed m/z, and the
+    # handler requests only the library columns that it adds
     assert precursor_df["rt_calibrated"].tolist() == [21.0, 11.0]
     assert precursor_df["mz_observed"].tolist() == [600.0, 500.0]
     assert precursor_df["elution_group_idx"].tolist() == [8, 7]
     assert spectral_library.get_precursor_df.call_args.args[0].tolist() == [2, 1]
+    requested_columns = spectral_library.get_precursor_df.call_args.kwargs["columns"]
+    assert {"i_0", "rt_calibrated", "elution_group_idx"} <= set(requested_columns)
+    assert "score_library" not in requested_columns
 
 
 @pytest.mark.parametrize("feature_set", [FeatureSet.Calibration, FeatureSet.Full])
@@ -204,10 +213,7 @@ def test_perform_fdr_uses_given_fragments():
     fragments_df = pd.DataFrame({"precursor_idx": [1], "mz_observed": [1.0]})
 
     # When: the handler performs FDR with these fragments
-    handler.perform_fdr(
-        features_df,
-        df_fragments=fragments_df,
-    )
+    handler.perform_fdr(features_df, fragments_df)
 
     # Then: the FDR step gets them directly and no provider
     kwargs = fdr_manager.fit_predict.call_args.kwargs
@@ -230,7 +236,7 @@ def test_perform_fdr_leaves_fwhm_rt_out_of_the_final_round(final_round, excluded
     # When: the handler performs FDR in the final round or in a calibration round
     handler.perform_fdr(
         features_df,
-        df_fragments=pd.DataFrame(),
+        pd.DataFrame(),
         final_round=final_round,
     )
 
@@ -253,7 +259,7 @@ def test_perform_fdr_passes_train_on_best_candidate(
     # When: the handler performs FDR with the train on best candidate setting
     handler.perform_fdr(
         features_df,
-        df_fragments=pd.DataFrame(),
+        pd.DataFrame(),
         train_on_best_candidate=train_on_best_candidate,
     )
 

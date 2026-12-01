@@ -203,15 +203,29 @@ class RustExtractionHandler(ExtractionHandler):
         pd.DataFrame
             DataFrame with added columns
         """
+        library = self._spectral_library
+        rt_column = library.rt_column
+        mobility_column = self._column_name_handler.get_mobility_column()
+        precursor_mz_column = library.precursor_mz_column
+        precursor_df_columns = DEFAULT_PRECURSOR_COLUMNS + ["elution_group_idx"]
+        isotope_columns = [c for c in library.columns if c.startswith("i_")]
+        library_columns = list(
+            dict.fromkeys(
+                precursor_df_columns
+                + isotope_columns
+                + [rt_column, mobility_column, precursor_mz_column]
+            )
+        )
         features_or_precursor_df = CandidateScoring.merge_precursor_data(
             features_or_precursor_df,
-            self._spectral_library.get_precursor_df(
-                features_or_precursor_df["precursor_idx"].to_numpy()
+            library.get_precursor_df(
+                features_or_precursor_df["precursor_idx"].to_numpy(),
+                columns=library_columns,
             ),
-            rt_column=self._spectral_library.rt_column,
-            mobility_column=self._column_name_handler.get_mobility_column(),
-            precursor_mz_column=self._spectral_library.precursor_mz_column,
-            precursor_df_columns=DEFAULT_PRECURSOR_COLUMNS + ["elution_group_idx"],
+            rt_column=rt_column,
+            mobility_column=mobility_column,
+            precursor_mz_column=precursor_mz_column,
+            precursor_df_columns=precursor_df_columns,
         )
 
         features_or_precursor_df[CalibCols.MZ_OBSERVED] = features_or_precursor_df[
@@ -229,8 +243,8 @@ class RustExtractionHandler(ExtractionHandler):
     def perform_fdr(
         self,
         features_df: pd.DataFrame,
-        candidates: CandidateCollection | None = None,
-        df_fragments: pd.DataFrame | None = None,
+        fragments: pd.DataFrame | CandidateCollection,
+        *,
         final_round: bool = False,
         train_on_best_candidate: bool = False,
         max_qval: float | None = None,
@@ -241,11 +255,9 @@ class RustExtractionHandler(ExtractionHandler):
         ----------
         features_df : pd.DataFrame
             DataFrame with features (scored candidates)
-        candidates : CandidateCollection, optional
-            The candidates of `features_df`. If `df_fragments` is not given, the candidates that enter fragment
-            competition are quantified.
-        df_fragments : pd.DataFrame, optional
-            Quantified fragments of all candidates.
+        fragments : pd.DataFrame | CandidateCollection
+            The quantified fragments of all candidates of `features_df`, or these candidates. For candidates, only
+            the candidates that enter fragment competition are quantified.
         final_round : bool, default=False
             Whether this is the FDR of the final search, which leaves `FINAL_ROUND_EXCLUDED_FEATURES` out.
         train_on_best_candidate : bool, optional
@@ -263,16 +275,17 @@ class RustExtractionHandler(ExtractionHandler):
             # Fragment competition needs observed fragments, which scoring does not return.
             # Quantifying only the PSMs that enter competition avoids quantifying every candidate.
             _, fragments_df = self.quantify_candidates(
-                candidates_of(candidates, psm_df), None
+                candidates_of(fragments, psm_df), None
             )
             return fragments_df
 
+        fragments_given = isinstance(fragments, pd.DataFrame)
         precursor_fdr_df = self._fdr_manager.fit_predict(
             features_df,
             decoy_strategy="precursor",  # TODO support channel_wise, raise error for now
             competitive=self._config["fdr"]["competitive_scoring"],
-            df_fragments=df_fragments,
-            fragment_provider=quantified_fragments if df_fragments is None else None,
+            df_fragments=fragments if fragments_given else None,
+            fragment_provider=None if fragments_given else quantified_fragments,
             excluded_columns=FINAL_ROUND_EXCLUDED_FEATURES if final_round else (),
             train_on_best_candidate=train_on_best_candidate,
         )
