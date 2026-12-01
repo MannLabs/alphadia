@@ -6,7 +6,11 @@ import pandas as pd
 from alphabase.spectral_library.flat import SpecLibFlat
 
 from alphadia.constants.keys import FeatureTransform
-from alphadia.fdr.classifiers import BinaryClassifierLegacyNewBatching, Classifier
+from alphadia.fdr.classifiers import (
+    FDR_CLASSIFIER_BATCH_SIZE,
+    BinaryClassifierLegacyNewBatching,
+    Classifier,
+)
 from alphadia.workflow import base
 from alphadia.workflow.config import Config
 from alphadia.workflow.managers.calibration_manager import CalibrationGroups
@@ -48,7 +52,7 @@ def _get_classifier_base(
     """
     return BinaryClassifierLegacyNewBatching(
         test_size=0.001,
-        batch_size=5000,
+        batch_size=FDR_CLASSIFIER_BATCH_SIZE,
         learning_rate=0.001,
         epochs=10,
         experimental_hyperparameter_tuning=enable_nn_hyperparameter_tuning,

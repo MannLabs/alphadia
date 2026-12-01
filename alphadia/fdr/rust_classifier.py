@@ -14,26 +14,12 @@ from alphadia_search_rs import (
 from alphadia.fdr.classifiers import (
     _MIN_ROWS_FOR_QUANTILE_TRANSFORM,
     _N_QUANTILES,
+    FDR_CLASSIFIER_BATCH_SIZE,
     Classifier,
+    _get_scaled_training_params,
 )
 
 logger = logging.getLogger()
-
-
-def _get_scaled_training_params(
-    x: np.ndarray,
-    base_lr: float = 0.001,
-    max_batch: int = 4096,
-    min_batch: int = 128,
-) -> tuple[int, float]:
-    """Scale batch size and learning rate with the number of rows, as the torch classifier does."""
-    n_samples = len(x)
-    if n_samples >= 1_000_000:  # noqa: PLR2004
-        return max_batch, base_lr
-
-    batch_size = int(np.clip((n_samples / 1_000_000) * max_batch, min_batch, max_batch))
-    learning_rate = base_lr * np.sqrt(batch_size / max_batch)
-    return batch_size, learning_rate
 
 
 class RustMLPClassifier(Classifier):
@@ -48,7 +34,7 @@ class RustMLPClassifier(Classifier):
         self,
         layers: list[int] | None = None,
         epochs: int = 10,
-        batch_size: int = 5000,
+        batch_size: int = FDR_CLASSIFIER_BATCH_SIZE,
         learning_rate: float = 0.001,
         weight_decay: float = 0.00001,
         *,
@@ -65,8 +51,8 @@ class RustMLPClassifier(Classifier):
         epochs : int, default=10
             Number of passes over the training data.
 
-        batch_size : int, default=5000
-            Rows per optimizer step.
+        batch_size : int, default=FDR_CLASSIFIER_BATCH_SIZE
+            Rows per optimizer step. Ignored if `experimental_hyperparameter_tuning` is True.
 
         learning_rate : float, default=0.001
             Adam learning rate.
