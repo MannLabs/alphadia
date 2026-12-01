@@ -193,6 +193,38 @@ def test_get_precursor_df_with_a_column_that_the_library_does_not_have_raises():
         library.get_precursor_df(columns=["decoy", "pg_qval"])
 
 
+def test_with_isotopes_gives_a_view_with_isotopes_and_keeps_the_library_unchanged():
+    # Given: a Rust library without MS1 isotopes
+    library = RustSpectralLibrary.from_speclib(_flat_library())
+
+    # When: two precursors get MS1 isotopes
+    view = library.with_isotopes(
+        np.array([3, 7]),
+        np.array([2, 3]),
+        np.array([500.0, 600.0]),
+        np.array([[1.0, 0.5], [1.0, 0.6]]),
+    )
+
+    # Then: the view has isotopes and all precursors, and the library has no isotopes
+    assert view.speclib.has_isotopes
+    assert not library.speclib.has_isotopes
+    assert view.num_precursors == library.num_precursors
+
+
+def test_with_isotopes_with_mismatched_lengths_raises():
+    # Given: a Rust library
+    library = RustSpectralLibrary.from_speclib(_flat_library())
+
+    # When / Then: one charge for two precursors raises
+    with pytest.raises(ValueError, match="expected one charge"):
+        library.with_isotopes(
+            np.array([3, 7]),
+            np.array([2]),
+            np.array([500.0, 600.0]),
+            np.array([[1.0, 0.5], [1.0, 0.6]]),
+        )
+
+
 def test_uncalibrated_view_has_no_calibrated_columns_of_the_input_library():
     # Given: an input library with calibrated RT and m/z from an earlier search
     speclib = _flat_library()

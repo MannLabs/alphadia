@@ -218,6 +218,38 @@ class RustSpectralLibrary:
         )
         return self._view(speclib)
 
+    def with_isotopes(
+        self,
+        precursor_idx: np.ndarray,
+        charge: np.ndarray,
+        ms1_mz: np.ndarray,
+        isotope_intensity: np.ndarray,
+    ) -> "RustSpectralLibrary":
+        """Return the view with the MS1 isotopes of the precursors, see `SpecLibFlatRust.with_isotopes`.
+
+        The search values are kept. `calibrated` returns a view without the isotopes, because the MS1 m/z derive from
+        the search m/z.
+
+        Parameters
+        ----------
+        precursor_idx : np.ndarray
+            The precursors with isotopes. The other precursors of this view get no isotopes.
+        charge : np.ndarray
+            Charge of each precursor.
+        ms1_mz : np.ndarray
+            Monoisotopic m/z of each precursor at which the MS1 isotopes are extracted.
+        isotope_intensity : np.ndarray
+            Library isotope abundances, shape (precursors, isotopes).
+        """
+        return self._view(
+            self._speclib.with_isotopes(
+                np.asarray(precursor_idx, dtype=np.uint64),
+                np.asarray(charge, dtype=np.uint8),
+                np.asarray(ms1_mz, dtype=np.float32),
+                np.ascontiguousarray(isotope_intensity, dtype=np.float32),
+            )
+        )
+
     def get_precursor_df(
         self,
         precursor_idx: np.ndarray | None = None,

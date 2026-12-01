@@ -11,7 +11,7 @@ from alphadia.exceptions import GenericUserError
 from alphadia.fdr.rust_classifier import RustMLPClassifier
 from alphadia.raw_data import DiaData
 from alphadia.raw_data.bruker import TimsTOFTranspose
-from alphadia.workflow.config import MULTIPLEXING_CHANNELS_DELIM
+from alphadia.workflow.config import MULTIPLEXING_CHANNELS_DELIM, Config
 from alphadia.workflow.peptidecentric.peptidecentric import PeptideCentricWorkflow
 from alphadia.workflow.peptidecentric.rust.extraction_handler import (
     RustExtractionHandler,
@@ -20,7 +20,8 @@ from alphadia.workflow.peptidecentric.rust.library import RustSpectralLibrary
 from alphadia.workflow.peptidecentric.rust.mapper import (
     candidates_of,
     dia_data_to_rust,
-    get_feature_names,
+    get_classifier_feature_columns,
+    get_enabled_feature_groups,
     set_thread_count,
 )
 from alphadia.workflow.peptidecentric.rust.optimization_handler import (
@@ -42,6 +43,18 @@ class RustPeptideCentricWorkflow(PeptideCentricWorkflow):
     """
 
     OPTIMIZATION_HANDLER_CLASS = RustOptimizationHandler
+
+    def __init__(
+        self,
+        instance_name: str,
+        config: Config,
+        quant_path: str | None = None,
+        random_state: int | None = None,
+    ) -> None:
+        super().__init__(instance_name, config, quant_path, random_state)
+        # Whether the raw file has MS1 scans, set by `_convert_dia_data`: the converted alphadia-search-rs DIA data
+        # always reports has_ms1 False.
+        self._raw_data_has_ms1: bool = False
 
     @property
     def spectral_library(self) -> RustSpectralLibrary | None:
@@ -83,7 +96,9 @@ class RustPeptideCentricWorkflow(PeptideCentricWorkflow):
         """Keep the library values in the spectral library. Each extraction handler applies the current calibration to its library."""
 
     def _classifier_feature_columns(self) -> list[str]:
-        return get_feature_names(FeatureSet.Full)
+        return get_classifier_feature_columns(
+            get_enabled_feature_groups(self.config["search"])
+        )
 
     def _create_classifier_base(self) -> RustMLPClassifier:
         return RustMLPClassifier(
@@ -107,6 +122,7 @@ class RustPeptideCentricWorkflow(PeptideCentricWorkflow):
             column_name_handler,
             self.dia_data,
             spectral_library.calibrated(self.calibration_manager, column_name_handler),
+            raw_data_has_ms1=self._raw_data_has_ms1,
         )
 
     def _create_requantification_extraction_handler(
@@ -128,6 +144,7 @@ class RustPeptideCentricWorkflow(PeptideCentricWorkflow):
             RustSpectralLibrary.from_speclib(spectral_library).calibrated(
                 self.calibration_manager, column_name_handler
             ),
+            raw_data_has_ms1=self._raw_data_has_ms1,
         )
 
     def _convert_dia_data(self, dia_data: DiaData) -> DiaDataRust:
@@ -143,6 +160,7 @@ class RustPeptideCentricWorkflow(PeptideCentricWorkflow):
         set_thread_count(self.config["general"]["thread_count"])
 
         dia_data_rust = dia_data_to_rust(dia_data)
+        self._raw_data_has_ms1 = dia_data.has_ms1
 
         # TODO: remove these asserts
         assert dia_data.cycle.shape[1] == dia_data_rust.cycle.shape[1]
@@ -177,7 +195,9 @@ class RustPeptideCentricWorkflow(PeptideCentricWorkflow):
         )
 
         precursor_df, fragments_df = extraction_handler.quantify_candidates(
-            candidates_of(candidates, precursor_fdr_df), precursor_fdr_df
+            candidates_of(candidates, precursor_fdr_df),
+            precursor_fdr_df,
+            fragment_isotopes=self.config["search"]["quant_fragment_isotopes"],
         )
 
         log_precursor_df(self.reporter, precursor_df)
