@@ -135,6 +135,7 @@ class RustPeptideCentricWorkflow(PeptideCentricWorkflow):
             self._dump_final_round(
                 extraction_handler, candidates_df, precursor_w_features_df
             )
+            extraction_handler.final_dump_dir = os.path.join(self.path, "final_dump")
 
         # The calibration rounds train on `FeatureSet.Calibration`, the main search on `FeatureSet.Full` without
         # `FINAL_ROUND_EXCLUDED_FEATURES`. The FDR manager stores classifiers per feature columns, so no calibration

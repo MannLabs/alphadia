@@ -63,6 +63,8 @@ class RustExtractionHandler(ExtractionHandler):
             precursor_mz_column=column_name_handler.get_precursor_mz_column(),
             fragment_mz_column=column_name_handler.get_fragment_mz_column(),
         )
+        # experiment only: where the final round writes its FDR table, see `ALPHADIA_EXP_FINAL_DUMP`
+        self.final_dump_dir: str | None = None
 
     def _select_candidates(self) -> pd.DataFrame:
         """Select candidates using the Rust backend.
@@ -264,6 +266,9 @@ class RustExtractionHandler(ExtractionHandler):
             excluded_columns=FINAL_ROUND_EXCLUDED_FEATURES if final_round else (),
             train_on_best_candidate=train_on_best_candidate,
         )
+        # experiment only: the final round's FDR table before the q-value filter
+        if final_round and self.final_dump_dir is not None:
+            precursor_fdr_df.to_parquet(f"{self.final_dump_dir}/fdr_all.parquet")
         precursor_fdr_df = precursor_fdr_df[
             precursor_fdr_df["qval"]
             <= (self._config["fdr"]["fdr"] if max_qval is None else max_qval)
