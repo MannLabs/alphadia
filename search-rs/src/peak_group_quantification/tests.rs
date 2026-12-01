@@ -114,11 +114,14 @@ mod fragment_isotopes {
 
     #[test]
     fn test_fragment_isotopes_default_to_off() {
-        // Given / When: default quantification parameters
+        // Given: default quantification parameters
         let params = QuantificationParameters::new();
 
+        // When: the fragment isotope setting is read
+        let fragment_isotopes = params.fragment_isotopes;
+
         // Then: the M+1 XICs are not added
-        assert!(!params.fragment_isotopes);
+        assert!(!fragment_isotopes);
     }
 
     #[test]
