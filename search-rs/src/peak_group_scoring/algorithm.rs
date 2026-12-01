@@ -2,6 +2,10 @@ use rayon::prelude::*;
 use std::time::Instant;
 
 use crate::candidate::{Candidate, CandidateCollection};
+use crate::dense_xic_observation::DenseXICObservation;
+use crate::peak_group_scoring::apex_coincidence::{
+    calculate_apex_coincidence_features, cycle_range, ApexCoincidenceFeatures,
+};
 use crate::peak_group_scoring::core::calculate_core_features;
 use crate::peak_group_scoring::feature_set::FeatureBlockId;
 use crate::peak_group_scoring::features::{CandidateFeature, CandidateFeatureCollection};
@@ -146,12 +150,45 @@ fn score_candidate_generic<T: DIADataTrait + Sync>(
             )
         });
 
+    let apex_coincidence = feature_set
+        .has_block(FeatureBlockId::ApexCoincidence)
+        .then(|| score_apex_coincidence(params, dia_data, precursor, candidate));
+
     let feature = CandidateFeature {
         precursor_idx: candidate.precursor_idx,
         rank: candidate.rank,
         core,
         ion_coverage,
         library_agreement,
+        apex_coincidence,
     };
     Some((feature, CandidateEvidence { ion: ion_evidence }))
+}
+
+/// The apex-coincidence features of one candidate. They read the fragment XICs over more cycles than the candidate
+/// has, because the cycles away from the peak give the chance rates.
+fn score_apex_coincidence<T: DIADataTrait>(
+    params: &ScoringParameters,
+    dia_data: &T,
+    precursor: &Precursor,
+    candidate: &Candidate,
+) -> ApexCoincidenceFeatures {
+    let apex = candidate.cycle_center;
+    let (cycle_start, cycle_stop) = cycle_range(apex, dia_data.rt_index().rt.len());
+    if apex >= cycle_stop {
+        return ApexCoincidenceFeatures::default();
+    }
+    let observation = DenseXICObservation::new(
+        dia_data,
+        precursor.mz,
+        cycle_start,
+        cycle_stop,
+        params.mass_tolerance,
+        &precursor.fragment_mz,
+    );
+    calculate_apex_coincidence_features(
+        &observation.dense_xic,
+        apex - cycle_start,
+        &precursor.fragment_intensity,
+    )
 }

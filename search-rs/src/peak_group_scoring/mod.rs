@@ -6,6 +6,7 @@ use crate::peak_group_scoring::features::CandidateFeatureCollection;
 use crate::SpecLibFlat;
 
 mod algorithm;
+pub mod apex_coincidence;
 pub mod core;
 pub mod feature_block;
 pub mod feature_set;

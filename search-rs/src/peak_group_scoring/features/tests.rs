@@ -2,7 +2,7 @@ use super::*;
 use pyo3::types::PyDict;
 
 const NUM_CALIBRATION_FEATURES: usize = 20;
-const NUM_FULL_FEATURES: usize = 37;
+const NUM_FULL_FEATURES: usize = 40;
 
 /// Core fields hold their 1-based column position, so that a column at the wrong position shows its own value.
 fn numbered_core() -> CoreFeatures {
@@ -38,6 +38,7 @@ fn numbered_calibration_feature() -> CandidateFeature {
         core: numbered_core(),
         ion_coverage: None,
         library_agreement: None,
+        apex_coincidence: None,
     }
 }
 
@@ -67,6 +68,11 @@ fn numbered_full_feature() -> CandidateFeature {
             lib_cosine_over_50: 35.0,
             ent_sim: 36.0,
             ent_sim_corrweighted: 37.0,
+        }),
+        apex_coincidence: Some(ApexCoincidenceFeatures {
+            apex_coincidence: 38.0,
+            apex_lib_excess: 39.0,
+            flank_hit_rate: 40.0,
         }),
     }
 }
@@ -120,7 +126,7 @@ fn test_calibration_feature_names_are_the_core_block() {
 }
 
 #[test]
-fn test_full_feature_names_are_core_ion_coverage_and_library_agreement() {
+fn test_full_feature_names_are_the_names_of_its_blocks_in_order() {
     // given / when
     let names = FeatureSet::Full.feature_names();
 
@@ -130,7 +136,8 @@ fn test_full_feature_names_are_core_ion_coverage_and_library_agreement() {
         [
             CoreFeatures::NAMES,
             IonCoverageFeatures::NAMES,
-            LibraryAgreementFeatures::NAMES
+            LibraryAgreementFeatures::NAMES,
+            ApexCoincidenceFeatures::NAMES
         ]
         .concat()
     );
@@ -139,12 +146,18 @@ fn test_full_feature_names_are_core_ion_coverage_and_library_agreement() {
 }
 
 #[test]
-fn test_calibration_leaves_out_the_ion_coverage_and_library_agreement_features() {
+fn test_calibration_leaves_out_the_features_of_the_other_blocks() {
     // given / when
     let names = FeatureSet::Calibration.feature_names();
 
     // then
-    for name in [IonCoverageFeatures::NAMES, LibraryAgreementFeatures::NAMES].concat() {
+    for name in [
+        IonCoverageFeatures::NAMES,
+        LibraryAgreementFeatures::NAMES,
+        ApexCoincidenceFeatures::NAMES,
+    ]
+    .concat()
+    {
         assert!(!names.contains(&name), "{name}");
     }
 }

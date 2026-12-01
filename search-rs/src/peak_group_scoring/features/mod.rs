@@ -6,6 +6,7 @@ use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 use pyo3::types::{PyDict, PyDictMethods};
 
+use crate::peak_group_scoring::apex_coincidence::ApexCoincidenceFeatures;
 use crate::peak_group_scoring::core::CoreFeatures;
 use crate::peak_group_scoring::feature_block::FeatureBlock;
 use crate::peak_group_scoring::feature_set::{FeatureBlockId, FeatureSet};
@@ -23,6 +24,7 @@ pub struct CandidateFeature {
     pub core: CoreFeatures,
     pub ion_coverage: Option<IonCoverageFeatures>,
     pub library_agreement: Option<LibraryAgreementFeatures>,
+    pub apex_coincidence: Option<ApexCoincidenceFeatures>,
 }
 
 impl CandidateFeature {
@@ -42,6 +44,9 @@ impl CandidateFeature {
             FeatureBlockId::IonCoverage => self.ion_coverage.map(|features| features.values()),
             FeatureBlockId::LibraryAgreement => {
                 self.library_agreement.map(|features| features.values())
+            }
+            FeatureBlockId::ApexCoincidence => {
+                self.apex_coincidence.map(|features| features.values())
             }
         }
     }
