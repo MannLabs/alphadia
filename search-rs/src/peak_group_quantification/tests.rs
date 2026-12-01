@@ -97,9 +97,9 @@ mod fragment_isotopes {
     use crate::peak_group_scoring::tests::feature_sets::{
         dia_data, dia_data_with_isotopes, library, APEX_CYCLE, FRAGMENTS,
     };
-    use crate::precursor_quantified::PrecursorQuantified;
+    use crate::precursor_quantified::{PrecursorQuantified, MONOISOTOPIC, MPLUS1};
 
-    /// Quantifies the library precursor at its apex in `run`, with or without the M+1 XICs.
+    /// Quantifies the library precursor at its apex in `run`, with or without the M+1 rows.
     fn quantify(run: &crate::dia_data::DIAData, fragment_isotopes: bool) -> PrecursorQuantified {
         let mut params = QuantificationParameters::new();
         params.fragment_isotopes = fragment_isotopes;
@@ -120,50 +120,68 @@ mod fragment_isotopes {
         // When: the fragment isotope setting is read
         let fragment_isotopes = params.fragment_isotopes;
 
-        // Then: the M+1 XICs are not added
+        // Then: no M+1 rows are added
         assert!(!fragment_isotopes);
     }
 
     #[test]
-    fn test_fragment_isotopes_add_the_mplus1_intensity_and_keep_the_mass_errors() {
+    fn test_fragment_isotopes_add_one_row_per_mplus1_peak_and_keep_the_monoisotopic_rows() {
         // Given: a run in which every fragment has its M+1 peak at the averagine ratio
         let run = dia_data_with_isotopes();
 
-        // When: the precursor is quantified with and without the M+1 XICs
+        // When: the precursor is quantified with and without the M+1 rows
         let monoisotopic = quantify(&run, false);
-        let summed = quantify(&run, true);
+        let with_isotopes = quantify(&run, true);
 
-        // Then: each fragment intensity grows by its M+1 share, and the observed m/z values stay the same
-        assert_eq!(summed.fragment_mz, monoisotopic.fragment_mz);
-        for i in 0..monoisotopic.fragment_mz.len() {
-            let expected_ratio = 1.0 + 0.000_54 * monoisotopic.fragment_mz[i];
-            let ratio = summed.fragment_intensity[i] / monoisotopic.fragment_intensity[i];
+        // Then: the monoisotopic rows are the same, and each fragment has one M+1 row with its own values
+        let n = monoisotopic.fragment_mz.len();
+        assert_eq!(with_isotopes.fragment_mz.len(), 2 * n);
+        assert_eq!(
+            with_isotopes.fragment_intensity[..n],
+            monoisotopic.fragment_intensity[..]
+        );
+        assert_eq!(
+            with_isotopes.fragment_correlation_observed[..n],
+            monoisotopic.fragment_correlation_observed[..]
+        );
+        assert_eq!(
+            with_isotopes.fragment_isotope[..n],
+            vec![MONOISOTOPIC; n][..]
+        );
+        assert_eq!(with_isotopes.fragment_isotope[n..], vec![MPLUS1; n][..]);
+        for i in 0..n {
+            let mplus1 = n + i;
+            assert_eq!(
+                with_isotopes.fragment_number[mplus1],
+                monoisotopic.fragment_number[i]
+            );
+            assert!(with_isotopes.fragment_mz[mplus1] > monoisotopic.fragment_mz[i]);
+            let expected_ratio = 0.000_54 * monoisotopic.fragment_mz[i];
+            let ratio =
+                with_isotopes.fragment_intensity[mplus1] / monoisotopic.fragment_intensity[i];
             assert!(
                 (ratio - expected_ratio).abs() < 1e-3,
                 "{ratio} vs {expected_ratio}"
             );
+            assert!(with_isotopes.fragment_correlation_observed[mplus1] > 0.99);
+            assert!(with_isotopes.fragment_mass_error_observed[mplus1].abs() < 1.0);
         }
-        assert_eq!(
-            summed.fragment_mz_observed,
-            monoisotopic.fragment_mz_observed
-        );
-        assert_eq!(
-            summed.fragment_mass_error_observed,
-            monoisotopic.fragment_mass_error_observed
-        );
     }
 
     #[test]
-    fn test_fragment_isotopes_change_nothing_in_a_run_without_isotope_peaks() {
+    fn test_fragment_isotopes_add_no_rows_in_a_run_without_isotope_peaks() {
         // Given: a run without isotope peaks
         let run = dia_data();
 
-        // When: the precursor is quantified with and without the M+1 XICs
+        // When: the precursor is quantified with and without the M+1 rows
         let monoisotopic = quantify(&run, false);
-        let summed = quantify(&run, true);
+        let with_isotopes = quantify(&run, true);
 
-        // Then: the intensities are the same
-        assert_eq!(summed.fragment_intensity, monoisotopic.fragment_intensity);
-        assert_eq!(summed.fragment_mz.len(), FRAGMENTS.len());
+        // Then: the fragment rows are the same
+        assert_eq!(
+            with_isotopes.fragment_intensity,
+            monoisotopic.fragment_intensity
+        );
+        assert_eq!(with_isotopes.fragment_mz.len(), FRAGMENTS.len());
     }
 }
