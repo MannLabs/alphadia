@@ -1,5 +1,6 @@
 import logging
 import os
+from typing import TYPE_CHECKING
 
 import pandas as pd
 from alphabase.peptide import fragment
@@ -43,8 +44,10 @@ from alphadia.outputtransform.utils import (
     prepare_psm_dataframe,
     write_table,
 )
-from alphadia.transferlearning.train import FinetuneManager
 from alphadia.workflow.config import Config
+
+if TYPE_CHECKING:
+    from alphadia.transferlearning.train import FinetuneManager
 
 logger = logging.getLogger()
 
@@ -197,12 +200,12 @@ class SearchPlanOutput:
         logger.info(f"Writing spectral library to {library_path}")
         spec_lib.save_hdf(library_path)
 
-    def _write_model(self, tune_mgr: FinetuneManager) -> None:
+    def _write_model(self, tune_mgr: "FinetuneManager") -> None:
         tune_mgr.save_models(
             os.path.join(self.output_folder, SearchPlanFiles.TRANSFER_MODEL_FOLDER_NAME)
         )
 
-    def _build_transfer_model(self) -> tuple[FinetuneManager, pd.DataFrame]:
+    def _build_transfer_model(self) -> tuple["FinetuneManager", pd.DataFrame]:
         """Finetune PeptDeep models using the transfer library on disk.
 
         Returns
@@ -210,6 +213,9 @@ class SearchPlanOutput:
         tuple[FinetuneManager, pd.DataFrame]
             The manager holding the finetuned models and the combined finetuning statistics
         """
+        # imported here so that searches without transfer learning do not import peptdeep
+        from alphadia.transferlearning.train import FinetuneManager
+
         logger.progress("Train PeptDeep Models")
 
         transfer_lib_path = os.path.join(
