@@ -136,8 +136,9 @@ class RustExtractionHandler(ExtractionHandler):
     ) -> tuple[pd.DataFrame, pd.DataFrame]:
         """Quantify candidates using the Rust backend.
 
-        See superclass documentation for interface details. With `fragment_isotopes`, the M+1 isotope peak of each
-        fragment adds to its intensity, except for fragments whose M+1 peak can overlap a peak of a different ion.
+        See superclass documentation for interface details. With `fragment_isotopes`, the fragments table has one
+        more row for the M+1 isotope peak of each fragment, except for fragments whose M+1 peak can overlap a peak
+        of a different ion. The `isotope` column tells the rows apart.
         """
         candidates_collection = candidates_to_rust(candidates_df, self._dia_data)
 

@@ -10,6 +10,7 @@ from alphadia.outputtransform.quantification.quant_builder import (
     DEFAULT_FEATURE_COLUMNS,
     ION_COLUMN,
     ION_HASH_COLUMNS,
+    ISOTOPE_COLUMN,
     precursor_idx_from_ion,
     prepare_df,
 )
@@ -192,7 +193,15 @@ class FragmentQuantLoader:
             self._check_read_columns(frag_path)
 
             logger.info(f"reading frag file for {raw_name}")
-            yield raw_name, pd.read_parquet(frag_path, columns=self._read_columns)
+            has_isotopes = ISOTOPE_COLUMN in pq.read_schema(frag_path).names
+            yield (
+                raw_name,
+                pd.read_parquet(
+                    frag_path,
+                    columns=self._read_columns
+                    + ([ISOTOPE_COLUMN] if has_isotopes else []),
+                ),
+            )
 
     def _check_read_columns(self, frag_path: str) -> None:
         """Raise if the fragment file does not contain all required columns."""
