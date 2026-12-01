@@ -12,6 +12,7 @@ from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import StandardScaler
 
 from alphadia.exceptions import TooFewPSMError
+from alphadia.fdr.classifiers import CrossFitClassifier
 from alphadia.fdr.plotting import plot_fdr
 from alphadia.fdr.utils import manage_torch_threads, train_test_split_indices
 from alphadia.fragcomp.fragcomp import compete_for_fragments
@@ -182,6 +183,11 @@ def perform_fdr(  # noqa: C901, PLR0912, PLR0913, PLR0915 # too complex, too man
         return psm_df
 
     y_train, y_test = y[idxs_train], y[idxs_test]
+    # Cross-fitting already scores every row with a network that did not see it, so a held-out
+    # share would only take rows away from every fold's fit.
+    if isinstance(classifier, CrossFitClassifier):
+        idxs_train = np.arange(len(X))
+        y_train = y
     # The other candidates of a precursor are mostly noise peaks whose target label is wrong.
     idxs_fit = idxs_train
     if train_on_best_candidate:
