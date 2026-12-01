@@ -17,7 +17,7 @@ pub struct IsotopeXics {
     /// M+1 XICs of the isotope-eligible fragments, zero in the other rows
     pub mplus1: Array2<f32>,
     /// M-1 XICs of the isotope-eligible fragments that co-elute and have a monoisotopic signal, zero in the other
-    /// rows. The isotope features read the M-1 XICs of these fragments only.
+    /// rows. Only the M-1 XICs of these fragments count in the isotope features.
     pub mminus1: Array2<f32>,
     /// monoisotopic fragment XICs
     pub monoisotopic: Array2<f32>,

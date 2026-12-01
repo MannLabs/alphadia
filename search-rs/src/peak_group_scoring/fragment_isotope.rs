@@ -4,8 +4,7 @@
 //! intensity ratio that the fragment mass predicts. A chance peak at the fragment m/z has no such partner.
 //!
 //! A real monoisotopic fragment has no peak at M-1. A co-eluting peak at M-1 shows that the matched peak can be the
-//! M+1 isotope of a different ion. In HeLa Astral runs, the M-1 peak co-eluted with 2.2 % of the co-eluting
-//! fragments of confident targets and with 6.4-6.9 % of those of decoys.
+//! M+1 isotope of a different ion.
 //!
 //! The features use only the co-eluting fragments of the candidate. The isotope XICs have the tolerance and the
 //! cycles of the fragment XICs.
