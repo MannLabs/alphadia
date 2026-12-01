@@ -62,8 +62,7 @@ def speclib_to_rust(
 ) -> "SpecLibFlatRust":  # noqa: F821
     """Convert a spectral library to the alphadia-search-rs format.
 
-    The library keeps the elution group of each precursor. The scoring compares the ions of the precursors of an
-    elution group, so that a decoy gets no isotope evidence from the peaks of its target.
+    The Rust backend uses the elution groups to keep target isotope signal out of decoys.
     """
 
     precursor_df = speclib.precursor_df
