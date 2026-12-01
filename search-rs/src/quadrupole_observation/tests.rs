@@ -265,3 +265,32 @@ fn test_memory_footprint() {
         + 3 * std::mem::size_of::<Vec<u32>>(); // 3 Vec overheads
     assert!(memory_bytes >= expected_min_size);
 }
+
+#[test]
+fn test_first_peak_in_cycle_is_the_lowest_m_z_index_with_a_peak_in_the_cycle() {
+    use crate::traits::QuadrupoleObservationTrait;
+
+    // Given: an observation with peaks in cycle 3 at the m/z indices 2 and 4
+    let mz_index = MZIndex::new();
+    let num_slices = 10;
+    let mut observation =
+        QuadrupoleObservation::new_with_capacity([100.0, 150.0], 5, num_slices, 20);
+    for mz_idx in 0..num_slices {
+        if mz_idx == 2 || mz_idx == 4 {
+            observation.add_peak_data(3, 100.0);
+        }
+        observation.finalize_slice();
+    }
+    let mz_between_the_peaks = mz_index.mz[3];
+    let mass_tolerance_ppm = 2.5;
+
+    // When: the first peak near the m/z is looked up in the cycle of the peaks and in a cycle without peaks
+    let in_cycle_with_peaks =
+        observation.first_peak_in_cycle(&mz_index, 3, mass_tolerance_ppm, mz_between_the_peaks);
+    let in_cycle_without_peaks =
+        observation.first_peak_in_cycle(&mz_index, 0, mass_tolerance_ppm, mz_between_the_peaks);
+
+    // Then: the peak of lowest m/z is found, and only in its cycle
+    assert_eq!(in_cycle_with_peaks, Some(2));
+    assert_eq!(in_cycle_without_peaks, None);
+}

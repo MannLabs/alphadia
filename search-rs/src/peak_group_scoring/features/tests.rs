@@ -2,7 +2,7 @@ use super::*;
 use pyo3::types::PyDict;
 
 const NUM_CALIBRATION_FEATURES: usize = 20;
-const NUM_FULL_FEATURES: usize = 41;
+const NUM_FULL_FEATURES: usize = 42;
 
 /// Core fields hold their 1-based column position, so that a column at the wrong position shows its own value.
 fn numbered_core() -> CoreFeatures {
@@ -77,6 +77,7 @@ fn numbered_full_feature() -> CandidateFeature {
         }),
         scan_context: Some(ScanContextFeatures {
             scan_log_candidates: 41.0,
+            claim_rarity: 42.0,
         }),
     }
 }

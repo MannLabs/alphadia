@@ -1476,5 +1476,6 @@ mod feature_sets {
         assert!(library_agreement.ent_sim > 0.99);
         assert!(apex.apex_coincidence.unwrap().apex_lib_excess > 0.0);
         assert!(apex.scan_context.unwrap().scan_log_candidates >= 0.0);
+        assert!(apex.scan_context.unwrap().claim_rarity > 0.0);
     }
 }

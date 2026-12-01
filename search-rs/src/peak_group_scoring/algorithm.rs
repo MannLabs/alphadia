@@ -18,7 +18,7 @@ use crate::peak_group_scoring::scan_context::{
     ApexScanEvidence, ScanContextFeatures, ScanContextModel,
 };
 use crate::precursor::Precursor;
-use crate::traits::DIADataTrait;
+use crate::traits::{DIADataTrait, QuadrupoleObservationTrait};
 use crate::SpecLibFlat;
 
 use super::ScoringParameters;
@@ -179,7 +179,7 @@ fn score_candidate_generic<T: DIADataTrait + Sync>(
 
     let has_scan_context = feature_set.has_block(FeatureBlockId::ScanContext);
     let apex_scan = has_scan_context
-        .then(|| apex_scan_evidence(dia_data, precursor, candidate))
+        .then(|| apex_scan_evidence(params, dia_data, precursor, candidate))
         .flatten();
 
     let feature = CandidateFeature {
@@ -226,15 +226,29 @@ fn score_apex_coincidence<T: DIADataTrait>(
     )
 }
 
-/// The apex scan of one candidate, or `None` if no observation isolates the precursor.
+/// The apex scan of one candidate and the peaks that its fragments match there, or `None` if no observation
+/// isolates the precursor.
 fn apex_scan_evidence<T: DIADataTrait>(
+    params: &ScoringParameters,
     dia_data: &T,
     precursor: &Precursor,
     candidate: &Candidate,
 ) -> Option<ApexScanEvidence> {
-    let observation = *dia_data.get_valid_observations(precursor.mz).first()?;
+    let observations = dia_data.get_valid_observations(precursor.mz);
+    let cycle = candidate.cycle_center;
+    let first_peak = |mz: f32| {
+        observations.iter().find_map(|&observation| {
+            dia_data.quadrupole_observations()[observation]
+                .first_peak_in_cycle(dia_data.mz_index(), cycle, params.mass_tolerance, mz)
+                .map(|mz_idx| (observation, mz_idx, cycle))
+        })
+    };
     Some(ApexScanEvidence {
-        observation,
-        cycle: candidate.cycle_center,
+        scan: (*observations.first()?, cycle),
+        matched_peaks: precursor
+            .fragment_mz
+            .iter()
+            .filter_map(|&mz| first_peak(mz))
+            .collect(),
     })
 }
