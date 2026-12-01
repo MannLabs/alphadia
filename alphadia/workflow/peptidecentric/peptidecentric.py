@@ -7,7 +7,7 @@ from alphabase.spectral_library.flat import SpecLibFlat
 
 from alphadia.constants.keys import FeatureTransform
 from alphadia.fdr.classifiers import (
-    FDR_CLASSIFIER_BATCH_SIZE,
+    BATCH_SIZE_WITHOUT_HYPERPARAMETER_TUNING,
     BinaryClassifierLegacyNewBatching,
     Classifier,
 )
@@ -52,7 +52,7 @@ def _get_classifier_base(
     """
     return BinaryClassifierLegacyNewBatching(
         test_size=0.001,
-        batch_size=FDR_CLASSIFIER_BATCH_SIZE,
+        batch_size=BATCH_SIZE_WITHOUT_HYPERPARAMETER_TUNING,
         learning_rate=0.001,
         epochs=10,
         experimental_hyperparameter_tuning=enable_nn_hyperparameter_tuning,

@@ -14,7 +14,7 @@ from alphadia_search_rs import (
 from alphadia.fdr.classifiers import (
     _MIN_ROWS_FOR_QUANTILE_TRANSFORM,
     _N_QUANTILES,
-    FDR_CLASSIFIER_BATCH_SIZE,
+    BATCH_SIZE_WITHOUT_HYPERPARAMETER_TUNING,
     Classifier,
     _get_scaled_training_params,
 )
@@ -34,11 +34,11 @@ class RustMLPClassifier(Classifier):
         self,
         layers: list[int] | None = None,
         epochs: int = 10,
-        batch_size: int = FDR_CLASSIFIER_BATCH_SIZE,
+        batch_size: int = BATCH_SIZE_WITHOUT_HYPERPARAMETER_TUNING,
         learning_rate: float = 0.001,
         weight_decay: float = 0.00001,
         *,
-        experimental_hyperparameter_tuning: bool = False,
+        hyperparameter_tuning: bool = False,
         random_state: int | None = None,
     ):
         """Binary classifier for FDR estimation, computed in alphadia-search-rs.
@@ -51,8 +51,8 @@ class RustMLPClassifier(Classifier):
         epochs : int, default=10
             Number of passes over the training data.
 
-        batch_size : int, default=FDR_CLASSIFIER_BATCH_SIZE
-            Rows per optimizer step. Ignored if `experimental_hyperparameter_tuning` is True.
+        batch_size : int, default=BATCH_SIZE_WITHOUT_HYPERPARAMETER_TUNING
+            Rows per optimizer step. Ignored if `hyperparameter_tuning` is True.
 
         learning_rate : float, default=0.001
             Adam learning rate.
@@ -60,7 +60,7 @@ class RustMLPClassifier(Classifier):
         weight_decay : float, default=0.00001
             L2 penalty added to the gradient.
 
-        experimental_hyperparameter_tuning : bool, default=False
+        hyperparameter_tuning : bool, default=False
             Scale batch size and learning rate with the number of rows, as the torch classifier does.
 
         random_state : int, optional
@@ -72,7 +72,7 @@ class RustMLPClassifier(Classifier):
         self.batch_size = batch_size
         self.learning_rate = learning_rate
         self.weight_decay = weight_decay
-        self.experimental_hyperparameter_tuning = experimental_hyperparameter_tuning
+        self.hyperparameter_tuning = hyperparameter_tuning
 
         self.input_dim: int | None = None
         self._params: np.ndarray | None = None
@@ -106,7 +106,7 @@ class RustMLPClassifier(Classifier):
         x = self._transform_features(x, quantiles)
 
         batch_size, learning_rate = self.batch_size, self.learning_rate
-        if self.experimental_hyperparameter_tuning:
+        if self.hyperparameter_tuning:
             batch_size, learning_rate = _get_scaled_training_params(x)
 
         params = self._params

@@ -43,9 +43,7 @@ class RustPeptideCentricWorkflow(PeptideCentricWorkflow):
 
     def _create_classifier_base(self) -> RustMLPClassifier:
         return RustMLPClassifier(
-            experimental_hyperparameter_tuning=self.config["fdr"][
-                "enable_nn_hyperparameter_tuning"
-            ],
+            hyperparameter_tuning=self.config["fdr"]["enable_nn_hyperparameter_tuning"],
             random_state=self._random_state_fdr_classifier,
         )
 
