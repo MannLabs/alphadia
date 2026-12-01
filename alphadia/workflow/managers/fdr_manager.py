@@ -102,6 +102,8 @@ class FDRManager(BaseManager):
         fragment_provider: Callable[[pd.DataFrame], pd.DataFrame] | None = None,
         excluded_columns: Collection[str] = (),
         train_on_best_candidate: bool = False,
+        riding_provider: Callable[[pd.DataFrame, Callable], tuple] | None = None,
+        ms2_tolerance_ppm: float | None = None,
     ):
         """Fit the classifier and perform FDR estimation.
 
@@ -125,6 +127,12 @@ class FDRManager(BaseManager):
         train_on_best_candidate: bool
             Train the classifier only on the most target-like candidate of each precursor. Only used with
             decoy_strategy "precursor".
+        riding_provider: None | Callable[[pd.DataFrame, Callable], tuple]
+            Returns the quantified top library fragments of the PSMs it is given (dense arrays in their row order),
+            for the removal of PSMs that ride on a better co-eluting PSM before the classifier is fitted. Only used
+            with decoy_strategy "precursor".
+        ms2_tolerance_ppm: None | float
+            The calibrated MS2 tolerance, needed with `riding_provider`.
         """
         available_columns = list(
             set(features_df.columns)
@@ -175,6 +183,8 @@ class FDRManager(BaseManager):
                 fragment_provider=fragment_provider
                 if self._compete_for_fragments
                 else None,
+                riding_provider=riding_provider,
+                ms2_tolerance_ppm=ms2_tolerance_ppm,
                 dia_cycle=self._dia_cycle,
                 train_on_best_candidate=train_on_best_candidate,
                 figure_path=self.figure_path,
