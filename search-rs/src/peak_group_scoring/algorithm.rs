@@ -26,7 +26,7 @@ pub(super) fn score_generic<T: DIADataTrait + Sync>(
     let start_time = Instant::now();
 
     // Parallel iteration over candidates to score each one
-    let (mut scored_candidates, ion_evidence): (Vec<_>, Vec<Vec<IonEvidence>>) = candidates
+    let (mut scored_candidates, evidence): (Vec<_>, Vec<CandidateEvidence>) = candidates
         .par_iter()
         .filter_map(|candidate| {
             // Find precursor by idx (not array position)
@@ -50,9 +50,9 @@ pub(super) fn score_generic<T: DIADataTrait + Sync>(
         .unzip();
 
     if params.feature_set.has_block(FeatureBlockId::IonCoverage) {
-        set_ion_fisher_lib(params, &mut scored_candidates, &ion_evidence);
+        set_ion_fisher_lib(params, &mut scored_candidates, &evidence);
     }
-    drop(ion_evidence);
+    drop(evidence);
 
     let feature_collection =
         CandidateFeatureCollection::from_vec(params.feature_set, scored_candidates);
@@ -76,34 +76,40 @@ pub(super) fn score_generic<T: DIADataTrait + Sync>(
 fn set_ion_fisher_lib(
     params: &ScoringParameters,
     scored_candidates: &mut [CandidateFeature],
-    ion_evidence: &[Vec<IonEvidence>],
+    evidence: &[CandidateEvidence],
 ) {
     let noise_model = IonNoiseModel::fit(
         scored_candidates
             .par_iter()
-            .zip(ion_evidence.par_iter())
+            .zip(evidence.par_iter())
             .filter(|(feature, _)| feature.rank >= 1)
-            .map(|(_, evidence)| evidence.as_slice()),
+            .map(|(_, evidence)| evidence.ion.as_slice()),
         num_ion_classes(params.top_k_fragments),
     );
     scored_candidates
         .par_iter_mut()
-        .zip(ion_evidence.par_iter())
+        .zip(evidence.par_iter())
         .for_each(|(feature, evidence)| {
             if let Some(ion_coverage) = &mut feature.ion_coverage {
-                ion_coverage.ion_fisher_lib = noise_model.fisher(evidence);
+                ion_coverage.ion_fisher_lib = noise_model.fisher(&evidence.ion);
             }
         });
 }
 
-/// Scores one candidate with the blocks of the feature set. The ion evidence feeds the noise model of
-/// `ion_fisher_lib` and is empty if the feature set has no ion-coverage block.
+/// The evidence of one candidate for the features that need all scored candidates.
+#[derive(Default)]
+struct CandidateEvidence {
+    /// Evidence for the noise model of `ion_fisher_lib`. It is empty if the feature set has no ion-coverage block.
+    ion: Vec<IonEvidence>,
+}
+
+/// Scores one candidate with the blocks of the feature set.
 fn score_candidate_generic<T: DIADataTrait + Sync>(
     params: &ScoringParameters,
     dia_data: &T,
     precursor: &Precursor,
     candidate: &Candidate,
-) -> Option<(CandidateFeature, Vec<IonEvidence>)> {
+) -> Option<(CandidateFeature, CandidateEvidence)> {
     let observation =
         PeakGroupObservation::new(dia_data, precursor, candidate, params.mass_tolerance);
 
@@ -147,5 +153,5 @@ fn score_candidate_generic<T: DIADataTrait + Sync>(
         ion_coverage,
         library_agreement,
     };
-    Some((feature, ion_evidence))
+    Some((feature, CandidateEvidence { ion: ion_evidence }))
 }
