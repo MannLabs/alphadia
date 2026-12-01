@@ -175,11 +175,8 @@ impl SpecLibFlat {
 
     /// Returns the view for the search of a raw file.
     ///
-    /// The view keeps the precursors of this view whose library m/z is in `mz_range`, limits included.
-    /// If `channels` is given, the view keeps only the precursors whose channel is in `channels`. The
-    /// library RT is scaled so that the minimum and the maximum library RT of the whole library become
-    /// `rt_range`. This scaling gives the same values as alphaDIA `_norm_to_rt`. The search values are
-    /// the library values.
+    /// The view keeps only the precursors in `mz_range` and in `channels`, and has the library RT in
+    /// `rt_range`. The search values are the library values.
     #[pyo3(signature = (rt_range, mz_range, channels = None))]
     fn for_run(
         &self,
@@ -188,6 +185,7 @@ impl SpecLibFlat {
         channels: Option<Vec<i64>>,
     ) -> Self {
         let data = &self.data;
+        // The limits of `mz_range` are included. Without `channels`, the view keeps all channels.
         let rows: Vec<usize> = self
             .rows
             .iter()
@@ -202,6 +200,9 @@ impl SpecLibFlat {
             })
             .collect();
 
+        // The minimum and the maximum library RT of the whole library become `rt_range`, not those of
+        // this view. Thus all views get the same scaling, and the values are equal to alphaDIA
+        // `_norm_to_rt`.
         let (rt_min, rt_max) = data
             .precursor_rt_library
             .iter()
