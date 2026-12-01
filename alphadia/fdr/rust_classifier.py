@@ -11,15 +11,13 @@ from alphadia_search_rs import (
     fdr_quantile_transform,
 )
 
-from alphadia.fdr.classifiers import Classifier
+from alphadia.fdr.classifiers import (
+    _MIN_ROWS_FOR_QUANTILE_TRANSFORM,
+    _N_QUANTILES,
+    Classifier,
+)
 
 logger = logging.getLogger()
-
-_N_QUANTILES = 1001
-
-# Below this number of training rows the empirical quantiles are too coarse to be
-# a better input than the raw features.
-_MIN_ROWS_FOR_QUANTILE_TRANSFORM = 2000
 
 
 def _get_scaled_training_params(
@@ -28,11 +26,7 @@ def _get_scaled_training_params(
     max_batch: int = 4096,
     min_batch: int = 128,
 ) -> tuple[int, float]:
-    """Scale batch size and learning rate with the number of rows, as the torch classifier does.
-
-    The batch size scales linearly between `min_batch` and `max_batch` up to 1 M rows. The learning rate
-    scales with the square root of the batch size.
-    """
+    """Scale batch size and learning rate with the number of rows, as the torch classifier does."""
     n_samples = len(x)
     if n_samples >= 1_000_000:  # noqa: PLR2004
         return max_batch, base_lr
@@ -45,19 +39,9 @@ def _get_scaled_training_params(
 class RustMLPClassifier(Classifier):
     """Binary classifier for FDR estimation, computed in alphadia-search-rs.
 
-    Fully connected ReLU layers with one output logit, BCE-with-logits loss and Adam, as in
-    `BinaryClassifierLegacyNewBatching`, without batch norm and dropout. The feature transform and the
-    training run in Rust on the alphadia-search-rs thread pool.
-
-    The training is fixed:
-    - Every feature is mapped to a standard normal score with a quantile transform. Ties at the lowest or
-      highest quantile (e.g. a feature that is 0 in most rows) go to the middle of their tie group, as for
-      every other tie group.
-    - The learning rate is constant.
-    - Prediction uses the mean of the parameters over the minibatches of the last epoch.
-
-    A second `fit` continues from the current parameters, as in the torch classifier. The classifier
-    deep-copies like a plain Python object. It does not support state dicts.
+    The network has the same layers, loss and optimizer as `BinaryClassifierLegacyNewBatching`.
+    Every feature is mapped to a standard normal score before training.
+    A second `fit` continues from the current parameters, as in the torch classifier.
     """
 
     def __init__(  # noqa: PLR0913 # Too many arguments
@@ -203,11 +187,11 @@ class RustMLPClassifier(Classifier):
         return np.stack([1 - proba, proba], axis=1)
 
     def to_state_dict(self) -> dict:
-        """Not supported: the classifier is not saved to a state dict."""
+        """Raise NotImplementedError. RustMLPClassifier has no state dict."""
         raise NotImplementedError("RustMLPClassifier does not support state dicts.")
 
     def from_state_dict(self, state_dict: dict) -> None:
-        """Not supported: the classifier is not loaded from a state dict."""
+        """Raise NotImplementedError. RustMLPClassifier has no state dict."""
         raise NotImplementedError("RustMLPClassifier does not support state dicts.")
 
     def _fit_quantiles(self, x: np.ndarray, seed: int) -> np.ndarray | None:
