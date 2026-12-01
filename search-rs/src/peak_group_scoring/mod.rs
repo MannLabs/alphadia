@@ -15,7 +15,7 @@ pub mod library_agreement;
 pub mod observation;
 pub mod parameters;
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 pub mod utils;
 pub use feature_set::FeatureSet;
 pub use parameters::ScoringParameters;

@@ -192,6 +192,13 @@ fn search_precursor_generic<T: DIADataTrait>(
     for i in 0..max_count {
         let cycle_center_idx = local_maxima_indices[i];
         let score = local_maxima_values[i];
+        // The maxima are in descending score order. Thus the candidates above the cutoff come first, and
+        // their ranks start at 0 without gaps.
+        if let Some(score_cutoff) = params.score_cutoff {
+            if score.is_nan() || score <= score_cutoff {
+                break;
+            }
+        }
 
         let (cycle_start_idx, cycle_stop_idx) = candidate_cycle_limits(
             cycle_center_idx,
