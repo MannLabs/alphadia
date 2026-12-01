@@ -350,9 +350,8 @@ search_output:
   fragment_censoring_correction: True
 
   # Correct intensity drifts along the gradient that differ between runs (e.g. a spray that weakens late in one run),
-  # so that they do not show up as fold changes.
-  # - varmodel_directlfq: corrected along the retention time and the peptide mass
-  # - directlfq, quantselect: corrected along the retention time only
+  # so that they do not show up as fold changes. The drift is corrected on the precursor intensities along the retention time
+  # and the peptide mass. Only applies when normalization_method is "varmodel_directlfq".
   # The overall intensity of a run stays unchanged; that is the job of the LFQ normalization.
   # Runs that share too few peptides with the others are skipped, with a warning.
   intensity_drift_correction: True

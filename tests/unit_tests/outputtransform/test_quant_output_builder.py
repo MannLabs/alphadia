@@ -595,31 +595,22 @@ def _passthrough_precursor_drift(precursor_df, psm_df):
     return precursor_df
 
 
-def _passthrough_fragment_drift(intensity_df, correlation_df, psm_df):
-    return intensity_df
-
-
 class TestIntensityDriftCorrectionPath:
-    """One drift correction per quantification path: precursors for the variance model, fragments otherwise."""
+    """Only the variance-model path corrects the intensity drift, on its precursor table."""
 
     @patch(
         f"{DRIFT_MODULE}.correct_precursor_intensity_drift",
         side_effect=_passthrough_precursor_drift,
     )
-    @patch(
-        f"{DRIFT_MODULE}.correct_intensity_drift",
-        side_effect=_passthrough_fragment_drift,
-    )
     @patch(ACCUMULATE)
-    def test_varmodel_corrects_the_precursor_table_and_not_the_fragments(
+    def test_varmodel_corrects_the_precursor_table(
         self,
         mock_accumulate,
-        mock_fragment_drift,
         mock_precursor_drift,
         varmodel_psm_df,
         varmodel_config,
     ):
-        """Given the variance-model path, when built, then only the varmodel precursor table is drift corrected."""
+        """Given the variance-model path, when built, then the varmodel precursor table is drift corrected."""
         # Given
         mock_accumulate.return_value = _varmodel_feature_dfs()
         builder = QuantOutputBuilder(varmodel_psm_df, varmodel_config)
@@ -628,7 +619,6 @@ class TestIntensityDriftCorrectionPath:
         lfq_results, _ = builder.build(["folder1"])
 
         # Then
-        mock_fragment_drift.assert_not_called()
         mock_precursor_drift.assert_called_once()
         precursor_df, psm_df = mock_precursor_drift.call_args.args
         assert set(precursor_df["mod_seq_charge_hash"]) == {10, 20, 30}
@@ -640,25 +630,20 @@ class TestIntensityDriftCorrectionPath:
         f"{DRIFT_MODULE}.correct_precursor_intensity_drift",
         side_effect=_passthrough_precursor_drift,
     )
-    @patch(
-        f"{DRIFT_MODULE}.correct_intensity_drift",
-        side_effect=_passthrough_fragment_drift,
-    )
     @patch(f"{DRIFT_MODULE}.direct_lfq")
     @patch(f"{DRIFT_MODULE}.filter_frag_df")
     @patch(ACCUMULATE)
-    def test_directlfq_corrects_the_fragments_and_not_a_precursor_table(
+    def test_directlfq_does_not_correct_the_drift(
         self,
         mock_accumulate,
         mock_filter,
         mock_direct_lfq,
-        mock_fragment_drift,
         mock_precursor_drift,
         psm_df,
         config,
         feature_dfs,
     ):
-        """Given the plain directLFQ path, when built, then only the fragment intensities are drift corrected."""
+        """Given the plain directLFQ path, when built, then no drift correction runs."""
         # Given
         mock_accumulate.return_value = feature_dfs
         mock_filter.return_value = feature_dfs["intensity"]
@@ -669,21 +654,18 @@ class TestIntensityDriftCorrectionPath:
         builder.build(["folder1"])
 
         # Then
-        mock_fragment_drift.assert_called_once()
         mock_precursor_drift.assert_not_called()
 
     @patch(f"{DRIFT_MODULE}.correct_precursor_intensity_drift")
-    @patch(f"{DRIFT_MODULE}.correct_intensity_drift")
     @patch(ACCUMULATE)
     def test_no_correction_when_disabled(
         self,
         mock_accumulate,
-        mock_fragment_drift,
         mock_precursor_drift,
         varmodel_psm_df,
         varmodel_config,
     ):
-        """Given the drift correction switched off, when built, then neither correction runs."""
+        """Given the drift correction switched off, when built, then no drift correction runs."""
         # Given
         varmodel_config["search_output"]["intensity_drift_correction"] = False
         mock_accumulate.return_value = _varmodel_feature_dfs()
@@ -693,30 +675,24 @@ class TestIntensityDriftCorrectionPath:
         builder.build(["folder1"])
 
         # Then
-        mock_fragment_drift.assert_not_called()
         mock_precursor_drift.assert_not_called()
 
     @patch(
         f"{DRIFT_MODULE}.correct_precursor_intensity_drift",
         side_effect=_passthrough_precursor_drift,
     )
-    @patch(
-        f"{DRIFT_MODULE}.correct_intensity_drift",
-        side_effect=_passthrough_fragment_drift,
-    )
     @patch(f"{DRIFT_MODULE}.quantselect_lfq")
     @patch(ACCUMULATE)
-    def test_quantselect_corrects_the_fragments_once(
+    def test_quantselect_does_not_correct_the_drift(
         self,
         mock_accumulate,
         mock_quantselect,
-        mock_fragment_drift,
         mock_precursor_drift,
         psm_df,
         config,
         feature_dfs,
     ):
-        """Given the QuantSelect path, when built, then the fragment intensities are drift corrected once for all levels."""
+        """Given the QuantSelect path, when built, then no drift correction runs."""
         # Given
         config["search_output"]["normalization_method"] = (
             NormalizationMethods.QUANTSELECT
@@ -729,7 +705,6 @@ class TestIntensityDriftCorrectionPath:
         builder.build(["folder1"])
 
         # Then
-        mock_fragment_drift.assert_called_once()
         mock_precursor_drift.assert_not_called()
         assert mock_quantselect.call_count == 3
 

@@ -12,7 +12,6 @@ from alphadia.outputtransform.quantification.fragment_accumulator import (
     FragmentQuantLoader,
 )
 from alphadia.outputtransform.quantification.intensity_drift_correction import (
-    correct_intensity_drift,
     correct_precursor_intensity_drift,
 )
 from alphadia.outputtransform.quantification.quant_builder import (
@@ -189,21 +188,6 @@ class QuantOutputBuilder:
     def _is_drift_corrected(self) -> bool:
         return self.config["search_output"]["intensity_drift_correction"]
 
-    def _drift_corrected_fragments(
-        self, feature_dfs_dict: dict[str, pd.DataFrame]
-    ) -> dict[str, pd.DataFrame]:
-        """Return `feature_dfs_dict` with the intensity drift removed from the fragment intensities if enabled."""
-        if not self._is_drift_corrected():
-            return feature_dfs_dict
-        return {
-            **feature_dfs_dict,
-            "intensity": correct_intensity_drift(
-                feature_dfs_dict["intensity"],
-                feature_dfs_dict["correlation"],
-                self._psm_no_decoys_df,
-            ),
-        }
-
     def _requested_quant_level_configs(self) -> list[LFQOutputConfig]:
         """Quantification levels switched on in the config."""
         return [
@@ -216,7 +200,7 @@ class QuantOutputBuilder:
         quantlevel_configs: list[LFQOutputConfig],
         feature_dfs_dict: dict[str, pd.DataFrame],
     ) -> dict[str, pd.DataFrame]:
-        """Remove the fragment intensity drift if enabled and quantify every requested level with QuantSelect.
+        """Quantify every requested level with QuantSelect.
 
         Parameters
         ----------
@@ -230,7 +214,6 @@ class QuantOutputBuilder:
         dict[str, pd.DataFrame]
             Quantification results by level name
         """
-        feature_dfs_dict = self._drift_corrected_fragments(feature_dfs_dict)
         level_dfs = {}
         for quantlevel_config in quantlevel_configs:
             logger.info(
@@ -248,7 +231,7 @@ class QuantOutputBuilder:
         quantlevel_configs: list[LFQOutputConfig],
         feature_dfs_dict: dict[str, pd.DataFrame],
     ) -> dict[str, pd.DataFrame]:
-        """Remove the fragment intensity drift if enabled, filter fragments per level and estimate the level intensities with directLFQ.
+        """Filter fragments per level and estimate the level intensities with directLFQ.
 
         Parameters
         ----------
@@ -262,7 +245,6 @@ class QuantOutputBuilder:
         dict[str, pd.DataFrame]
             Quantification results by level name
         """
-        feature_dfs_dict = self._drift_corrected_fragments(feature_dfs_dict)
         level_dfs = {}
         for quantlevel_config in quantlevel_configs:
             logger.info(
