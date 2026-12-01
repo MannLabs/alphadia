@@ -20,6 +20,10 @@ logger = logging.getLogger()
 
 _N_QUANTILES = 1001
 
+# Batch size of the FDR classifiers when hyperparameter tuning is off. With tuning on,
+# `_get_scaled_training_params` sets the batch size from the number of rows instead.
+BATCH_SIZE_WITHOUT_HYPERPARAMETER_TUNING = 5000
+
 # Below this number of training rows the empirical quantiles are too coarse to be
 # a better input than the raw features.
 _MIN_ROWS_FOR_QUANTILE_TRANSFORM = 2000
