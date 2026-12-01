@@ -32,6 +32,13 @@ _PREDICT_ROWS_CHUNK_SIZE = 250_000
 
 _FOLD_HASH_MULTIPLIER = np.uint64(0x9E3779B97F4A7C15)
 _FOLD_HASH_SHIFT = np.uint64(40)
+# xor-ed into the row hash once per repeat and mixed with the splitmix64 finalizer, so that every repeat of a
+# cross-fit gets its own fold partition; a salt added before the multiplier only shifts the fold labels
+_FOLD_HASH_REPEAT_SALT = np.uint64(0x632BE59BD9B4E019)
+_SPLITMIX_MULTIPLIERS = (np.uint64(0xBF58476D1CE4E5B9), np.uint64(0x94D049BB133111EB))
+_SPLITMIX_SHIFTS = (np.uint64(30), np.uint64(27), np.uint64(31))
+# probabilities are clipped here before their logits are averaged
+_MIN_ENSEMBLE_PROBA = 1e-15
 
 
 class Classifier(ABC):
@@ -163,7 +170,7 @@ def _get_scaled_training_params(
     return batch_size, learning_rate
 
 
-def _row_folds(x: np.ndarray, n_folds: int) -> np.ndarray:
+def _row_folds(x: np.ndarray, n_folds: int, repeat: int = 0) -> np.ndarray:
     """Assign every row to one of `n_folds` folds by a hash of its values.
 
     A row gets the same fold in every call, so a fit and a later prediction agree on it
@@ -177,6 +184,9 @@ def _row_folds(x: np.ndarray, n_folds: int) -> np.ndarray:
     n_folds : int
         Number of folds.
 
+    repeat : int, default=0
+        Every repeat partitions the rows into folds differently.
+
     Returns
     -------
     np.ndarray, dtype=int
@@ -188,6 +198,13 @@ def _row_folds(x: np.ndarray, n_folds: int) -> np.ndarray:
         stop = start + _PREDICT_ROWS_CHUNK_SIZE
         bits = np.ascontiguousarray(x[start:stop], dtype=np.float64).view(np.uint64)
         mixed = bits.sum(axis=1, dtype=np.uint64) * _FOLD_HASH_MULTIPLIER
+        if repeat:
+            mixed ^= np.uint64(repeat) * _FOLD_HASH_REPEAT_SALT
+            mixed ^= mixed >> _SPLITMIX_SHIFTS[0]
+            mixed *= _SPLITMIX_MULTIPLIERS[0]
+            mixed ^= mixed >> _SPLITMIX_SHIFTS[1]
+            mixed *= _SPLITMIX_MULTIPLIERS[1]
+            mixed ^= mixed >> _SPLITMIX_SHIFTS[2]
         folds[start:stop] = (mixed >> _FOLD_HASH_SHIFT) % np.uint64(n_folds)
     return folds
 
@@ -195,19 +212,23 @@ def _row_folds(x: np.ndarray, n_folds: int) -> np.ndarray:
 class CrossFitClassifier(Classifier):
     """Copies of a classifier, each fitted without one fold of the rows.
 
-    Every row is scored by the copy that was fitted without it. A classifier that scores
+    Every row is scored by the copies that were fitted without it. A classifier that scores
     the rows it was fitted on rates them by their label as well as by their features. In
     the target-decoy fit most targets are false and still labelled as targets, so
     in-sample scores place false targets above the decoys that estimate their number, the
     more so the more features there are.
+
+    With several repeats the cross-fit is run once per repeat, each time with a different
+    partition of the rows into folds, and the score of a row is the mean logit of its copy
+    from every repeat. Every copy that scores a row was still fitted without it.
 
     The copies are fitted in parallel threads. They draw from torch's global random
     generator in the order the threads run, so a fixed random state does not reproduce a
     fit bit for bit.
     """
 
-    def __init__(self, classifier_base: Classifier, n_folds: int):
-        """Create `n_folds` unfitted copies of `classifier_base`.
+    def __init__(self, classifier_base: Classifier, n_folds: int, n_repeats: int = 1):
+        """Create `n_folds` x `n_repeats` unfitted copies of `classifier_base`.
 
         Parameters
         ----------
@@ -217,10 +238,22 @@ class CrossFitClassifier(Classifier):
         n_folds : int
             Number of folds, at least 2.
 
+        n_repeats : int, default=1
+            Number of cross-fits with different fold partitions whose scores are averaged.
+
         """
         if n_folds < 2:  # noqa: PLR2004
             raise ValueError(f"Cross-fitting needs at least 2 folds, got {n_folds}.")
-        self._classifiers = [deepcopy(classifier_base) for _ in range(n_folds)]
+        if n_repeats < 1:
+            raise ValueError(f"Cross-fitting needs at least 1 repeat, got {n_repeats}.")
+        self._n_folds = n_folds
+        self._n_repeats = n_repeats
+        self._classifiers = [
+            deepcopy(classifier_base) for _ in range(n_folds * n_repeats)
+        ]
+
+    def _copy(self, repeat: int, fold: int) -> Classifier:
+        return self._classifiers[repeat * self._n_folds + fold]
 
     @property
     def fitted(self) -> bool:
@@ -240,12 +273,18 @@ class CrossFitClassifier(Classifier):
             Target values of shape (n_samples,) or (n_samples, n_classes).
 
         """
-        folds = _row_folds(x, len(self._classifiers))
         with ThreadPoolExecutor(max_workers=len(self._classifiers)) as executor:
-            futures = [
-                executor.submit(classifier.fit, x[folds != fold], y[folds != fold])
-                for fold, classifier in enumerate(self._classifiers)
-            ]
+            futures = []
+            for repeat in range(self._n_repeats):
+                folds = _row_folds(x, self._n_folds, repeat)
+                futures += [
+                    executor.submit(
+                        self._copy(repeat, fold).fit,
+                        x[folds != fold],
+                        y[folds != fold],
+                    )
+                    for fold in range(self._n_folds)
+                ]
             for future in futures:
                 future.result()
 
@@ -255,7 +294,7 @@ class CrossFitClassifier(Classifier):
             classifier.reset()
 
     def predict(self, x: np.ndarray) -> np.ndarray:
-        """Predict the class of the data, every row by the copy fitted without its fold.
+        """Predict the class of the data, every row by the copies fitted without it.
 
         Parameters
         ----------
@@ -272,7 +311,7 @@ class CrossFitClassifier(Classifier):
 
     @manage_torch_threads(max_threads=2)
     def predict_proba(self, x: np.ndarray) -> np.ndarray:
-        """Predict the class probabilities, every row by the copy fitted without its fold.
+        """Predict the class probabilities, every row by the copies fitted without it.
 
         Parameters
         ----------
@@ -285,11 +324,29 @@ class CrossFitClassifier(Classifier):
             Predicted class probabilities of shape (n_samples, n_classes).
 
         """
-        folds = _row_folds(x, len(self._classifiers))
-        proba = np.empty((len(x), 2), dtype=np.float64)
-        for fold, classifier in enumerate(self._classifiers):
-            proba[folds == fold] = classifier.predict_proba(x[folds == fold])
-        return proba
+        if self._n_repeats == 1:
+            folds = _row_folds(x, self._n_folds)
+            proba = np.empty((len(x), 2), dtype=np.float64)
+            for fold in range(self._n_folds):
+                proba[folds == fold] = self._copy(0, fold).predict_proba(
+                    x[folds == fold]
+                )
+            return proba
+
+        mean_logit = np.zeros(len(x), dtype=np.float64)
+        for repeat in range(self._n_repeats):
+            folds = _row_folds(x, self._n_folds, repeat)
+            positive = np.empty(len(x), dtype=np.float64)
+            for fold in range(self._n_folds):
+                in_fold = folds == fold
+                positive[in_fold] = self._copy(repeat, fold).predict_proba(x[in_fold])[
+                    :, 1
+                ]
+            positive = np.clip(positive, _MIN_ENSEMBLE_PROBA, 1 - _MIN_ENSEMBLE_PROBA)
+            mean_logit += np.log(positive) - np.log1p(-positive)
+        mean_logit /= self._n_repeats
+        positive = 1 / (1 + np.exp(-mean_logit))
+        return np.stack([1 - positive, positive], axis=1)
 
     def to_state_dict(self) -> dict:
         """Return the state dicts of all copies.
@@ -704,9 +761,9 @@ class BinaryClassifierLegacyNewBatching(Classifier):
         assert (
             x.ndim == 2  # noqa: PLR2004
         ), "Input data must have batch and feature dimension. (n_samples, n_features)"
-        assert (
-            x.shape[1] == self.input_dim
-        ), "Input data must have the same number of features as the fitted classifier."
+        assert x.shape[1] == self.input_dim, (
+            "Input data must have the same number of features as the fitted classifier."
+        )
 
         assert self.network is not None, "Network must be initialized after fitting"
         return (self._predict_logit(x) > 0).astype(int)
@@ -732,9 +789,9 @@ class BinaryClassifierLegacyNewBatching(Classifier):
         assert (
             x.ndim == 2  # noqa: PLR2004
         ), "Input data must have batch and feature dimension. (n_samples, n_features)"
-        assert (
-            x.shape[1] == self.input_dim
-        ), "Input data must have the same number of features as the fitted classifier."
+        assert x.shape[1] == self.input_dim, (
+            "Input data must have the same number of features as the fitted classifier."
+        )
 
         assert self.network is not None, "Network must be initialized after fitting"
         logit = self._predict_logit(x).astype(np.float64)

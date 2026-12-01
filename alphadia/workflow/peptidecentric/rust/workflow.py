@@ -115,6 +115,7 @@ class RustPeptideCentricWorkflow(PeptideCentricWorkflow):
                         "compete_for_fragments"
                     ],
                     "cross_fit_folds": self.config["fdr"]["cross_fit_folds"],
+                    "cross_fit_repeats": self.config["fdr"]["cross_fit_repeats"],
                     "fdr": self.config["fdr"]["fdr"],
                 },
                 f,

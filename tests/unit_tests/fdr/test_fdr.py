@@ -497,6 +497,58 @@ def test_cross_fit_classifier_reset_and_state_dict_round_trip():
     assert classifier.fitted is False
 
 
+def test_row_folds_of_repeats_partition_the_rows_differently():
+    # Given: rows
+    x, _ = _noise_data()
+
+    # When: they are assigned to folds in two repeats
+    first, second = _row_folds(x, 4, repeat=0), _row_folds(x, 4, repeat=1)
+
+    # Then: the first repeat is the plain partition and the second one is about independent of it
+    assert np.array_equal(first, _row_folds(x, 4))
+    assert 0.15 < np.mean(first == second) < 0.35
+
+
+def test_repeated_cross_fit_does_not_score_its_training_labels():
+    # Given: features without any information about the labels
+    x, y = _noise_data()
+    hyperparameters = {"batch_size": 100, "epochs": 20, "learning_rate": 0.005}
+
+    # When: a cross-fit with three repeats scores the rows
+    cross_fit = CrossFitClassifier(
+        BinaryClassifierLegacyNewBatching(**hyperparameters), n_folds=4, n_repeats=3
+    )
+    cross_fit.fit(x, y)
+
+    # Then: the scores do not follow the labels
+    assert 0.42 < roc_auc_score(y, cross_fit.predict_proba(x)[:, 1]) < 0.58
+
+
+def test_repeated_cross_fit_averages_the_logits_of_the_copies_fitted_without_a_row():
+    # Given: a cross-fit with two repeats
+    x, y = gen_data_np(n_samples=2000)
+    classifier = CrossFitClassifier(
+        BinaryClassifierLegacyNewBatching(batch_size=100), n_folds=3, n_repeats=2
+    )
+    classifier.fit(x, y)
+
+    # When: all rows are scored
+    proba = classifier.predict_proba(x)
+
+    # Then: every row has the mean logit of its out-of-fold copy of each repeat
+    logits = []
+    for repeat in range(2):
+        folds = _row_folds(x, 3, repeat)
+        positive = np.empty(len(x))
+        for fold in range(3):
+            copy = classifier._classifiers[repeat * 3 + fold]
+            positive[folds == fold] = copy.predict_proba(x[folds == fold])[:, 1]
+        logits.append(np.log(positive) - np.log1p(-positive))
+    expected = 1 / (1 + np.exp(-np.mean(logits, axis=0)))
+    assert np.allclose(proba[:, 1], expected)
+    assert np.allclose(proba.sum(axis=1), 1)
+
+
 def test_cross_fit_classifier_needs_two_folds():
     with pytest.raises(ValueError, match="at least 2 folds"):
         CrossFitClassifier(BinaryClassifierLegacyNewBatching(), n_folds=1)

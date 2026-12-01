@@ -33,6 +33,7 @@ def _get_classifier_base(
     feature_transform: str = FeatureTransform.NONE,
     random_state: int | None = None,
     cross_fit_folds: int = 0,
+    cross_fit_repeats: int = 1,
 ) -> Classifier:
     """Creates and returns a classifier base instance.
 
@@ -52,6 +53,10 @@ def _get_classifier_base(
         Number of folds for cross-fitting, in which every candidate is scored by a network fitted without it.
         0 (default) fits one network and scores all candidates with it.
 
+    cross_fit_repeats : int, optional
+        Number of cross-fits with different fold partitions; a candidate's score is the mean logit of the networks of
+        all repeats that were fitted without it. 1 (default) is a single cross-fit.
+
     Returns
     -------
     Classifier
@@ -67,7 +72,7 @@ def _get_classifier_base(
         random_state=random_state,
     )
     if cross_fit_folds:
-        return CrossFitClassifier(classifier, cross_fit_folds)
+        return CrossFitClassifier(classifier, cross_fit_folds, cross_fit_repeats)
     return classifier
 
 
@@ -135,6 +140,7 @@ class PeptideCentricWorkflow(base.WorkflowBase, ABC):
                 feature_transform=config_fdr["feature_transform"],
                 random_state=self._random_state_fdr_classifier,
                 cross_fit_folds=config_fdr["cross_fit_folds"],
+                cross_fit_repeats=config_fdr["cross_fit_repeats"],
             ),
             dia_cycle=self.dia_data.cycle,
             config=self.config,

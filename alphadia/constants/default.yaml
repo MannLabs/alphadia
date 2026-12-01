@@ -318,6 +318,9 @@ fdr:
   # fitted without it. 0 fits one network and scores all candidates with it, which rates the false targets
   # it was fitted on above the decoys.
   cross_fit_folds: 4
+  # number of cross-fits with different fold partitions whose scores are averaged (mean logit). Every network that
+  # scores a candidate was fitted without it; more repeats cost proportionally more fits.
+  cross_fit_repeats: 1
 
 search_output:
   # Whether to combine the per-run results of all raw files into the search output.
