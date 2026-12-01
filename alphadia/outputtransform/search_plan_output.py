@@ -1,5 +1,6 @@
 import logging
 import os
+from typing import TYPE_CHECKING
 
 import pandas as pd
 from alphabase.peptide import fragment
@@ -30,7 +31,10 @@ from alphadia.outputtransform.protein_fdr import (
     apply_library_pg_qval,
     perform_protein_fdr,
 )
-from alphadia.outputtransform.quantification import QuantOutputBuilder
+from alphadia.outputtransform.quantification import (
+    QuantOutputBuilder,
+    get_requested_quant_level_names,
+)
 from alphadia.outputtransform.utils import (
     apply_output_column_names,
     apply_protein_inference,
@@ -40,8 +44,10 @@ from alphadia.outputtransform.utils import (
     prepare_psm_dataframe,
     write_table,
 )
-from alphadia.transferlearning.train import FinetuneManager
 from alphadia.workflow.config import Config
+
+if TYPE_CHECKING:
+    from alphadia.transferlearning.train import FinetuneManager
 
 logger = logging.getLogger()
 
@@ -155,10 +161,9 @@ class SearchPlanOutput:
         # LFQ is the most memory-intensive step and runs last, so an OOM kill here
         # does not discard the MBR library and transfer model already on disk
         # Assumption: no step upfront mutates psm_df in place
-        if (
-            self.config["search_output"]["normalization_method"].lower()
-            != NormalizationMethods.NONE
-        ):
+        lfq_method = self.config["search_output"]["normalization_method"].lower()
+        quant_level_names = get_requested_quant_level_names(self.config)
+        if lfq_method != NormalizationMethods.NONE and quant_level_names:
             lfq_results, psm_df_with_quant = QuantOutputBuilder(
                 psm_df, self.config
             ).build(folder_list)
@@ -195,12 +200,12 @@ class SearchPlanOutput:
         logger.info(f"Writing spectral library to {library_path}")
         spec_lib.save_hdf(library_path)
 
-    def _write_model(self, tune_mgr: FinetuneManager) -> None:
+    def _write_model(self, tune_mgr: "FinetuneManager") -> None:
         tune_mgr.save_models(
             os.path.join(self.output_folder, SearchPlanFiles.TRANSFER_MODEL_FOLDER_NAME)
         )
 
-    def _build_transfer_model(self) -> tuple[FinetuneManager, pd.DataFrame]:
+    def _build_transfer_model(self) -> tuple["FinetuneManager", pd.DataFrame]:
         """Finetune PeptDeep models using the transfer library on disk.
 
         Returns
@@ -208,6 +213,9 @@ class SearchPlanOutput:
         tuple[FinetuneManager, pd.DataFrame]
             The manager holding the finetuned models and the combined finetuning statistics
         """
+        # imported here so that searches without transfer learning do not import peptdeep
+        from alphadia.transferlearning.train import FinetuneManager
+
         logger.progress("Train PeptDeep Models")
 
         transfer_lib_path = os.path.join(

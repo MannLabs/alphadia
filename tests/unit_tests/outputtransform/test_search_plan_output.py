@@ -63,6 +63,7 @@ def test_search_plan_output_integration(normalization_method, tmp_path):
         "search_output": {
             "precursor_level_lfq": True,
             "peptide_level_lfq": True,
+            "protein_level_lfq": True,
             "min_k_fragments": 3,
             "fragment_censoring_correction": False,
             "min_correlation": 0.25,

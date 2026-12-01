@@ -9,10 +9,11 @@ from typing import TYPE_CHECKING, Any
 import alphabase
 import alpharaw
 import directlfq
-import peptdeep
 
 import alphadia
 from alphadia.utils import USE_NUMBA_CACHING
+
+PEPTDEEP_DISTRIBUTION = "peptdeep"
 
 # Type stub for extended Logger with progress method
 # The progress method is added in reporting.py at module load time
@@ -59,7 +60,8 @@ def print_environment() -> None:
     logger.info("================ AlphaX Environment ===============")
     logger.info(f"{'alphabase':<15} : {alphabase.__version__}")
     logger.info(f"{'alpharaw':<15} : {alpharaw.__version__}")
-    logger.info(f"{'alphapeptdeep':<15} : {peptdeep.__version__}")
+    # read from the package metadata, so that logging does not import peptdeep
+    logger.info(f"{'alphapeptdeep':<15} : {metadata.version(PEPTDEEP_DISTRIBUTION)}")
     logger.info(f"{'directlfq':<15} : {directlfq.__version__}")
     logger.info("===================================================")
 
