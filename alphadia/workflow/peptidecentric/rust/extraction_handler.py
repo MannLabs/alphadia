@@ -18,6 +18,7 @@ from alphadia_search_rs import SpecLibFlat as SpecLibFlatRust
 from alphadia.constants.keys import CalibCols
 from alphadia.fragcomp.utils import candidate_hash
 from alphadia.raw_data.alpharaw_wrapper import DEFAULT_VALUE_NO_MOBILITY
+from alphadia.raw_data.ztscan_ms1 import Ms1Survey
 from alphadia.reporting.reporting import Pipeline
 from alphadia.search.python.scoring.scoring import CandidateScoring
 from alphadia.workflow.config import Config
@@ -47,6 +48,7 @@ class RustExtractionHandler(ExtractionHandler):
         dia_data: DiaDataRust,
         spectral_library: SpecLibFlat,
         quant_tolerance_ppm: float | None = None,
+        ms1_survey: Ms1Survey | None = None,
     ):
         """
         Parameters
@@ -54,10 +56,14 @@ class RustExtractionHandler(ExtractionHandler):
         quant_tolerance_ppm : float, optional
             m/z window (+- ppm) of the fragment quantification, derived from the peak width measured on the raw
             file. None: `search.quant_tolerance_factor` times the MS2 tolerance of the search.
+        ms1_survey : Ms1Survey, optional
+            MS1 survey spectra of the run. If given, the final scoring gets the precursor evidence in them as
+            additional classifier inputs.
 
         See superclass documentation for the other parameters.
         """
         self._quant_tolerance_ppm = quant_tolerance_ppm
+        self._ms1_survey = ms1_survey
         super().__init__(
             config,
             optimization_context,
@@ -135,7 +141,39 @@ class RustExtractionHandler(ExtractionHandler):
             self._dia_data, self._speclib_rust, candidates
         )
 
-        return to_features_df(candidate_features, self._spectral_library)
+        features_df = to_features_df(candidate_features, self._spectral_library)
+        if self._ms1_survey is not None and feature_set == FeatureSet.Full:
+            features_df = self._add_ms1_features(features_df)
+        return features_df
+
+    def _add_ms1_features(self, features_df: pd.DataFrame) -> pd.DataFrame:
+        """Add the precursor evidence of the MS1 survey spectra to scored candidates.
+
+        The sums are taken within the MS2 tolerance of the search around the library m/z of the precursor: MS1 and
+        MS2 peaks come from the same analyser.
+        """
+        precursor_df = self._spectral_library.precursor_df
+        from_library = precursor_df.set_index("precursor_idx").loc[
+            features_df["precursor_idx"].to_numpy(),
+            [c for c in ("charge", "i_0", "i_1") if c in precursor_df.columns],
+        ]
+        library_isotope_ratio = (
+            (
+                (from_library["i_1"].to_numpy() + 1e-3)
+                / (from_library["i_0"].to_numpy() + 1e-3)
+            )
+            if "i_1" in from_library.columns
+            else None
+        )
+        ms1_features_df = self._ms1_survey.precursor_features(
+            features_df[CalibCols.MZ_LIBRARY].to_numpy(),
+            from_library["charge"].to_numpy(),
+            features_df["rt_observed"].to_numpy(),
+            self._optimization_context.ms2_error,
+            library_isotope_ratio,
+        )
+        ms1_features_df.index = features_df.index
+        return pd.concat([features_df, ms1_features_df], axis=1)
 
     def quantify_candidates(
         self,

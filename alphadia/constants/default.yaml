@@ -255,6 +255,12 @@ ztscan:
   # fdr.fragment_competition_rt_tolerance and with the fragment m/z tolerance measured on the file (2.5 sigma_IQR of
   # the fragment mass errors). Replaces "same isolation window", which is arbitrary when the windows overlap.
   fragment_competition_q1_steps: 2
+  # classifier inputs from the MS1 survey spectra, in the final scoring of each step: the signal at the precursor's
+  # M, M+1 and M+2 around the apex, the chance level halfway between M and M+1, and the isotope ratio against the
+  # library (alphadia/raw_data/ztscan_ms1.py). The search itself stays on MS2. Off: in two-pass searches it gave
+  # +2.6% sequences on 0.25 ng replicates and +2.9% on single cells searched without a reference (protein-group
+  # entrapment 1.01 -> 0.35% at 0.25 ng), +0.6% at 250 ng, but -1.8% on single cells searched together with 5 ng runs.
+  ms1_features: false
 
 calibration:
 

@@ -10,6 +10,7 @@ from alphadia_search_rs import FeatureSet
 from alphadia.exceptions import GenericUserError
 from alphadia.raw_data import DiaData
 from alphadia.raw_data.bruker import TimsTOFTranspose
+from alphadia.raw_data.ztscan_ms1 import MS1_FEATURE_NAMES
 from alphadia.workflow.peptidecentric.peptidecentric import PeptideCentricWorkflow
 from alphadia.workflow.peptidecentric.rust.extraction_handler import (
     RustExtractionHandler,
@@ -38,7 +39,11 @@ class RustPeptideCentricWorkflow(PeptideCentricWorkflow):
     OPTIMIZATION_HANDLER_CLASS = RustOptimizationHandler
 
     def _classifier_feature_columns(self) -> list[str]:
-        return get_feature_names(FeatureSet.Full)
+        feature_names = get_feature_names(FeatureSet.Full)
+        if self._ms1_survey is not None:
+            # ztscan.ms1_features: computed beside the backend from the survey spectra read with the raw file
+            feature_names = feature_names + MS1_FEATURE_NAMES
+        return feature_names
 
     def _create_extraction_handler(
         self, spectral_library: SpecLibFlat
@@ -52,6 +57,7 @@ class RustPeptideCentricWorkflow(PeptideCentricWorkflow):
             self.dia_data,
             spectral_library,
             quant_tolerance_ppm=self._quant_tolerance_ppm,
+            ms1_survey=self._ms1_survey,
         )
 
     def _convert_dia_data(self, dia_data: DiaData) -> DiaDataRust:

@@ -10,6 +10,7 @@ from alphadia.constants.keys import ConfigKeys, SearchTolerance
 from alphadia.constants.settings import FIGURES_FOLDER_NAME
 from alphadia.raw_data import DiaData
 from alphadia.raw_data.ztscan import SciexZTScan
+from alphadia.raw_data.ztscan_ms1 import Ms1Survey
 from alphadia.reporting import reporting
 from alphadia.workflow.config import Config
 from alphadia.workflow.managers.calibration_manager import CalibrationManager
@@ -84,6 +85,8 @@ class WorkflowBase(ABC):
         # m/z window (+- ppm) of the fragment quantification, where it was derived from the peak width measured on
         # the raw file. None = derived from the MS2 tolerance of the search.
         self._quant_tolerance_ppm: float | None = None
+        # MS1 survey spectra of a ZT Scan run, read beside the search for classifier inputs (ztscan.ms1_features)
+        self._ms1_survey: Ms1Survey | None = None
         self._spectral_library: SpecLibFlat | None = None
         self._calibration_manager: CalibrationManager | None = None
         self._optimization_manager: OptimizationManager | None = None
@@ -127,6 +130,13 @@ class WorkflowBase(ABC):
 
         if isinstance(self._dia_data, SciexZTScan):
             self._apply_ztscan_measurements(self._dia_data)
+            if self.config["ztscan"]["ms1_features"]:
+                self._ms1_survey = Ms1Survey.from_desummed_hdf(dia_data_path)
+                if self._ms1_survey is None:
+                    self.reporter.log_string(
+                        "ZT Scan: the file holds no MS1 survey spectra - no MS1 classifier inputs",
+                        verbosity="warning",
+                    )
 
         self._dia_data = self._convert_dia_data(self._dia_data)
 
