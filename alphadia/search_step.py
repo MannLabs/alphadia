@@ -381,10 +381,19 @@ class SearchStep:
             )
             spectral_library = multiplexing(spectral_library)
 
-        if general_config["save_library"] or general_config["save_mbr_library"]:
+        if general_config["save_library"]:
             library_path = os.path.join(self.output_folder, SPECLIB_FILE_NAME)
             logger.info(f"Saving library to {library_path}")
             spectral_library.save_hdf(library_path)
+
+        # The MBR library is built from the library as it is here, before decoys are added and it is flattened. It was
+        # written to disk for that and read back after the search (with 10.7 M entries: 1 min to write, 2 min to read);
+        # a copy in memory is the same library without the round trip.
+        self._base_spectral_library = None
+        if general_config["save_mbr_library"]:
+            self._base_spectral_library = spectral_library.copy()
+            if "mod_seq_charge_hash" not in self._base_spectral_library.precursor_df:
+                self._base_spectral_library.hash_precursor_df()
 
         # 4. prepare library for search
         # This part is always performed, even if a fully compliant library is provided
@@ -620,15 +629,8 @@ class SearchStep:
                 del workflow
 
         try:
-            if self.config["general"]["save_mbr_library"]:
-                # TODO: find a way to avoid loading the library again from disk
-                base_spec_lib = SpecLibBase()
-                base_spec_lib.load_hdf(
-                    os.path.join(self.output_folder, SPECLIB_FILE_NAME),
-                    load_mod_seq=True,
-                )
-            else:
-                base_spec_lib = None
+            # the library before decoys and flattening, kept in memory when the MBR library is to be built
+            base_spec_lib = getattr(self, "_base_spectral_library", None)
 
             output = SearchPlanOutput(self.config, self.output_folder)
             output.build(
