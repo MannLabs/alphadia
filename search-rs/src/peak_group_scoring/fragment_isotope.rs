@@ -10,10 +10,9 @@
 //! The features use only the co-eluting fragments of the candidate. The isotope XICs have the tolerance and the
 //! cycles of the fragment XICs.
 //!
-//! Decoys must not get isotope evidence that false targets cannot get. A decoy elutes in the window of its target, so
-//! a decoy isotope XIC that overlaps a peak of its target picks up real signal. `isotope_shifted_ions` and
-//! `isotope_eligible_fragments` exclude the fragments at which this can occur. The rules use only the library and the
-//! elution groups and are the same for targets and decoys.
+//! Decoys must not get isotope evidence that false targets cannot get. The fragments at which a decoy can pick up the
+//! signal of its target give no isotope evidence. The rules use only the library and the elution groups and are the
+//! same for targets and decoys.
 
 use numpy::ndarray::{ArrayView2, Axis};
 
@@ -606,13 +605,20 @@ mod tests {
             })
             .collect();
 
-        // When / Then: both orders give the same result
-        for (a, b) in pairs {
-            assert_eq!(
-                is_isotope_shift(a, b, 1, 7.0),
-                is_isotope_shift(b, a, 1, 7.0),
-                "{a} {b}"
-            );
+        // When: each pair is checked in both orders
+        let results: Vec<(bool, bool)> = pairs
+            .iter()
+            .map(|&(a, b)| {
+                (
+                    is_isotope_shift(a, b, 1, 7.0),
+                    is_isotope_shift(b, a, 1, 7.0),
+                )
+            })
+            .collect();
+
+        // Then: both orders give the same result
+        for ((a, b), (forward, backward)) in pairs.iter().zip(&results) {
+            assert_eq!(forward, backward, "{a} {b}");
         }
     }
 }
