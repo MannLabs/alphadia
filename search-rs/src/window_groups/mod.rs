@@ -14,6 +14,9 @@
 
 use std::collections::HashMap;
 
+/// The window group of an m/z outside all isolation windows (and of NaN).
+pub const NO_WINDOW_GROUP: u32 = 0;
+
 #[cfg(test)]
 mod tests;
 
@@ -39,7 +42,7 @@ impl WindowGroups {
         limits.dedup();
 
         // the same set of windows is the same group; the empty set (outside all windows) is group 0
-        let mut group_ids = HashMap::from([(Vec::new(), 0)]);
+        let mut group_ids = HashMap::from([(Vec::new(), NO_WINDOW_GROUP)]);
         let range_groups = (0..=limits.len())
             .map(|range| {
                 let members: Vec<usize> = match (range.checked_sub(1), limits.get(range)) {
@@ -61,7 +64,7 @@ impl WindowGroups {
         }
     }
 
-    /// The window group of `mz`; 0 outside all windows and for NaN.
+    /// The window group of `mz`; NO_WINDOW_GROUP outside all windows and for NaN.
     pub fn group_of(&self, mz: f32) -> u32 {
         self.range_groups[self.limits.partition_point(|&limit| limit <= mz)]
     }

@@ -1494,6 +1494,15 @@ fn test_apex_window_signal_frac_uses_the_apex_column() {
 }
 
 #[test]
+fn test_apex_window_signal_frac_is_capped_at_one() {
+    use super::window_share::apex_window_signal_frac;
+    // a raw peak matched by two fragments is counted twice in the XICs but once in the window intensity
+    let xic = arr2(&[[6.0], [6.0]]);
+
+    assert_close(apex_window_signal_frac(&xic, 0, 6.0), 1.0);
+}
+
+#[test]
 fn test_cycle_intensity_sums_adds_all_slices_per_cycle() {
     use super::window_share::cycle_intensity_sums;
     use crate::quadrupole_observation::QuadrupoleObservation;
@@ -1539,6 +1548,7 @@ fn test_window_share_entry_without_signal_uses_the_cycle_center() {
     let entry = window_share_entry(&xic, &[0.0, 0.0, 0.0], 10, 12, &[], &[], 0);
 
     assert_eq!(entry.apex_cycle, 12);
+    assert_eq!(entry.window_group, 0);
     assert_eq!(entry.frac, 0.0);
 }
 
@@ -1546,13 +1556,13 @@ fn test_window_share_entry_without_signal_uses_the_cycle_center() {
 fn test_window_share_features_compare_within_window_group_and_cycle_radius() {
     use super::window_share::window_share_features;
     let entries = [
-        window_share_entry(0, 10, 0.1),
-        window_share_entry(0, 11, 0.3),
-        window_share_entry(0, 12, 0.2),
+        window_share_entry(1, 10, 0.1),
+        window_share_entry(1, 11, 0.3),
+        window_share_entry(1, 12, 0.2),
         // too far in cycles from the first
-        window_share_entry(0, 20, 0.9),
+        window_share_entry(1, 20, 0.9),
         // other window group
-        window_share_entry(1, 10, 0.5),
+        window_share_entry(2, 10, 0.5),
     ];
 
     let features = window_share_features(&entries, 1);
@@ -1564,10 +1574,8 @@ fn test_window_share_features_compare_within_window_group_and_cycle_radius() {
     assert_close(features[0].apex_window_signal_frac_rank, 0.0);
     // second: neighbours 0.1 and 0.2, both lower
     assert_close(features[1].apex_window_signal_frac_rank, 1.0);
-    assert_close(
-        features[1].apex_window_signal_frac_zscore,
-        (0.3 - 0.2) / (2.0f32 / 300.0).sqrt(),
-    );
+    // leave-one-out: the others have mean 0.15 and std 0.05
+    assert_close(features[1].apex_window_signal_frac_zscore, 3.0);
     // alone in its window group or cycle range
     assert_close(features[3].apex_window_signal_frac_rank, 0.5);
     assert_close(features[3].apex_window_signal_frac_zscore, 0.0);
@@ -1575,13 +1583,57 @@ fn test_window_share_features_compare_within_window_group_and_cycle_radius() {
 }
 
 #[test]
+fn test_window_share_features_do_not_compare_candidates_outside_every_window() {
+    use super::window_share::window_share_features;
+    use crate::window_groups::NO_WINDOW_GROUP;
+    let features = window_share_features(
+        &[
+            window_share_entry(NO_WINDOW_GROUP, 5, 0.0),
+            window_share_entry(NO_WINDOW_GROUP, 5, 0.0),
+            window_share_entry(NO_WINDOW_GROUP, 5, 0.0),
+            window_share_entry(1, 5, 0.4),
+        ],
+        2,
+    );
+
+    for feature in &features[..3] {
+        assert_close(feature.apex_window_signal_frac_rank, 0.5);
+        assert_close(feature.apex_window_signal_frac_zscore, 0.0);
+    }
+    assert_close(features[3].apex_window_signal_frac_rank, 0.5);
+}
+
+#[test]
+fn test_window_share_zscore_leaves_the_candidate_out() {
+    use super::window_share::window_share_features;
+    let features = window_share_features(
+        &[
+            window_share_entry(1, 5, 0.1),
+            window_share_entry(1, 5, 0.2),
+            window_share_entry(1, 5, 0.9),
+            // two candidates: one other has no spread, so no z-score
+            window_share_entry(2, 5, 0.01),
+            window_share_entry(2, 5, 0.9),
+        ],
+        0,
+    );
+
+    // others 0.1 and 0.2: mean 0.15, std 0.05; with the candidate included it would be bounded by sqrt(2)
+    assert_close(features[2].apex_window_signal_frac_zscore, 15.0);
+    assert_close(features[0].apex_window_signal_frac_zscore, -0.45 / 0.35);
+    assert_close(features[3].apex_window_signal_frac_zscore, 0.0);
+    assert_close(features[4].apex_window_signal_frac_zscore, 0.0);
+    assert_close(features[4].apex_window_signal_frac_rank, 1.0);
+}
+
+#[test]
 fn test_window_share_features_count_ties_half() {
     use super::window_share::window_share_features;
     let features = window_share_features(
         &[
-            window_share_entry(0, 5, 0.2),
-            window_share_entry(0, 5, 0.2),
-            window_share_entry(0, 5, 0.1),
+            window_share_entry(1, 5, 0.2),
+            window_share_entry(1, 5, 0.2),
+            window_share_entry(1, 5, 0.1),
         ],
         0,
     );
@@ -1607,11 +1659,11 @@ fn test_apply_cross_candidate_features_sets_the_whole_window_share_block() {
     let mut features = vec![candidate(), candidate()];
     let contexts = vec![
         CandidateContext {
-            window_share: window_share_entry(0, 5, 0.1),
+            window_share: window_share_entry(1, 5, 0.1),
             ..Default::default()
         },
         CandidateContext {
-            window_share: window_share_entry(0, 5, 0.3),
+            window_share: window_share_entry(1, 5, 0.3),
             ..Default::default()
         },
     ];
@@ -1895,7 +1947,7 @@ fn test_apply_cross_candidate_features_fits_noise_model_on_non_best_candidates()
         .iter()
         .map(|ion_evidence| CandidateContext {
             ion_evidence: ion_evidence.clone(),
-            window_share: window_share_entry(0, 0, 0.0),
+            window_share: window_share_entry(1, 0, 0.0),
         })
         .collect();
 
