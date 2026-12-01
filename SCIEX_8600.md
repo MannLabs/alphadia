@@ -608,3 +608,97 @@ New unit tests: `tests/unit_tests/raw_data/test_ztscan.py` (Q1 calibration and T
 `fragcomp/test_q1_distance.py`, `fdr/test_fdr_competition_and_cross_fit.py`, `libtransform/test_decoys_before_prediction.py`,
 `test_search_plan_split.py`, and additions to `workflow/test_peptidecentric.py`. The unit test suite passes
 (466 passed, 5 skipped; `workflow/test_extraction_handler.py` covers the quantification parameters of 3.9).
+
+## 10. Changes after 2026-11-29
+
+Sections 1 to 9 describe the branch up to `f87c87b7`. This section is the record of the later commits. Decisions of
+2026-12-01 on the defaults: no cross-fitting, no ensemble, no run-specific protein filter, no first-pass anchor; the
+evidence for a later filter is written as columns.
+
+### 10.1 Windows from the measured peak width (`f9b1078a`)
+
+`ztscan.ms2_tolerance_fwhm_factor` 1.5 (was 1.0, section 3.3): window scans on first passes put the best fragment
+window at +-16 to 20 ppm at 250 ng and wider where the signal per precursor is low (+-20 to 26 ppm on a 6.4 min
+gradient and at 0.25 ng); 1.5 x the TOF peak width is within about 1% of the best on every 250 ng set and loses the
+least at low load. `ztscan.quant_tolerance_fwhm_factor` 2.1: the quantification window of 3.9 as a multiple of the
+same width (ratio error lowest and flat from +-24 to 32 ppm). `search_output.min_k_fragments` 5,
+`pg_precursor_completeness` 0.
+
+### 10.2 Classifier: ensemble, parallel fits, seeds (`f9b1078a`, `7eb33cb5`, `062cfa19`, `71900675`)
+
+- `fdr.classifier_ensemble_size` (1): mean of several classifiers. Without cross-fitting it memorises its training
+  labels (entrapment 2% with 10 members at 0.25 ng) and must not be used alone.
+- The copies of a cross-fit or ensemble are fitted in parallel processes of two threads
+  (`fdr.classifier_fit_workers`, 0 = threads / 2, limited by the memory the job may use, read from its control
+  group; 16 bytes per value of the training table, measured 14.8). Every copy has its own seed drawn from the random
+  state of the call, so the result does not depend on the number of workers. The feature transform of a fold is
+  fitted once and handed to its fits.
+- Calibration rounds fit one classifier without cross-fitting; only the final scoring uses the full setting. With
+  cross-fitting this changes the candidates of the final round (one 500 SPD file: 79,285 to 83,325 PSMs).
+- `fdr.save_classifier_table` (off): every candidate of the final scoring with its inputs, label and score.
+- `general.random_state`: a number = reproducible, -1 = random and logged, null = none.
+- A second pass with 5 folds x 5 members: 4.6 min in parallel against 8.6 min, bit-identical. One classifier without
+  cross-fitting, the default, is unchanged by all of this.
+
+Cross-fitting + ensemble (+ the run-specific protein filter of 10.3) as a candidate default, mean per run, sequences /
+protein groups in % of PEAKS:
+
+| set | default | cross-fit + ensemble | + run-specific protein filter |
+|---|---|---|---|
+| 250 ng, 4 replicates | 110.0 / 117.4 | 107.3 / 115.2 | 106.9 / 110.5 |
+| 0.25 ng, 4 replicates | 72.9 / 91.4 | 73.6 / 89.0 | 73.1 / 81.7 |
+| 200 SPD human | 108.4 / 110.4 | | 98.8 / 99.0 |
+| 500 SPD human | 106.7 / 106.7 | 102.3 / 104.6 | 100.7 / 95.2 |
+
+Paired protein-group entrapment 0.83 / 0.52 / 0.19% at 250 ng and 1.01 / 0.49 / 0.17% at 0.25 ng. Not adopted: it
+costs identifications everywhere and does not close the low-input gap.
+
+### 10.3 False transfers in the second pass (`f9b1078a`, `5a5300dc`)
+
+Two-proteome test: single-species runs of H032_E386 (human, yeast, E. coli) searched together with a three-species
+library. Per run, the default second pass reports 1.7 to 4.3% precursors and 16 to 37% protein groups of a species
+that is not in the sample (lower bounds). It is not carry-over, and a second-pass library at 1% instead of 5% is no
+better. The protein-level number is structural: the protein q-value of the MBR step is experiment-wide.
+
+| configuration | foreign precursors | foreign protein groups |
+|---|---|---|
+| default | 1.7 to 4.3% | 16 to 37% |
+| cross-fitted classifier | about halved (human runs 1.05%) | 10 to 20% |
+| cross-fitted + `fdr.mbr_run_protein_fdr` | human 0.10% | human 0.67%, yeast 1.15%, E. coli 1.5% |
+| `fdr.mbr_first_pass_anchor` | 0.2 to 0.6% | 2 to 6.5% |
+
+Columns written by every two-step search: `precursor.first_pass`, `pg.first_pass` (the precursor / a precursor of the
+group passed `fdr.fdr` in the first pass of the same run) and `pg.qval_run` (protein-group q-value from the
+precursors of that run alone). The two filters are options and off: the run-specific filter costs replicates 4 to 7%
+of their protein groups and single cells searched with larger runs 20%; the anchor 1% (250 ng), 10% (0.25 ng) and
+36% (single cells). `fdr.mbr_decoy_rt_shift_fwhm` (decoys of the MBR library as the targets at a shifted retention
+time) was tested and rejected: no better than sequence decoys once cross-fitted, and second passes that start from a
+wide RT window cannot calibrate. A foreign target beats its decoy in 66% of the pairs even with cross-fitting; this
+is not understood.
+
+### 10.4 Library outputs (`f9b1078a`, `33c06250`)
+
+The MBR step writes no library unless asked. A library step run alone can switch its MBR library off
+(`general.save_mbr_library: false`), and with it the copy of the input library. The library step keeps the input
+library in memory instead of writing `speclib.hdf` and reading it back; `speclib.hdf` is only written with
+`general.save_library`. Identical identifications and MBR library; 500 SPD first pass 11.5 to 8.2 min (with the
+dictionary text columns of alphabase, branch `faster-hdf-text-columns`), library step over four runs 3.3 to 1.9 min.
+
+### 10.5 Settings added after section 8
+
+```yaml
+ztscan:
+  ms2_tolerance_fwhm_factor: 1.5        # was 1.0
+  quant_tolerance_fwhm_factor: 2.1      # new
+fdr:
+  classifier_ensemble_size: 1           # new
+  classifier_fit_workers: 0             # new
+  save_classifier_table: false          # new
+  mbr_first_pass_anchor: false          # new
+  mbr_run_protein_fdr: false            # new
+  mbr_decoy_rt_shift_fwhm: 0            # new, rejected
+search_output:
+  min_k_fragments: 5
+```
+
+Unit tests at `33c06250`: 491 passed, 5 skipped.
