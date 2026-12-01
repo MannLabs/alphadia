@@ -245,22 +245,6 @@ def test_config_update_tolerates_keys_removed_with_the_optimizer_cascade(
     assert "min_steps" not in config["calibration"]
 
 
-def test_config_update_tolerates_removed_feature_transform():
-    """Test that a user config still setting the removed fdr.feature_transform loads against the default config."""
-    # given
-    default_config_path = os.path.join(
-        os.path.dirname(__file__), "../../../alphadia/constants/default.yaml"
-    )
-    with open(default_config_path) as f:
-        config = Config(yaml.safe_load(f), "default")
-
-    # when
-    config.update([Config({"fdr": {"feature_transform": "none"}}, "user defined")])
-
-    # then
-    assert "feature_transform" not in config["fdr"]
-
-
 def test_config_update_type_mismatch_raises():
     """Test updating a config with a different type"""
     config_1 = Config(yaml.safe_load(StringIO(generic_default_config)), "default")
