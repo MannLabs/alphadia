@@ -147,3 +147,21 @@ fn test_select_with_an_unknown_candidate_is_an_error() {
         .to_string()
         .contains("1 of 2 candidates are not in the collection"));
 }
+
+#[test]
+fn test_select_with_an_unknown_candidate_and_a_repeated_candidate_is_an_error() {
+    // Given: a collection that holds the candidate of precursor 1 and rank 0 twice
+    pyo3::Python::initialize();
+    let collection = CandidateCollection::from_vec(vec![
+        Candidate::new(1, 0, 3.0, 0, 1, 2),
+        Candidate::new(1, 0, 3.0, 0, 1, 2),
+    ]);
+
+    // When: the candidates of precursors 1 and 2 are selected
+    let error = collection.select(vec![1, 2], vec![0, 0]).unwrap_err();
+
+    // Then: the error gives the number of missing candidates
+    assert!(error
+        .to_string()
+        .contains("1 of 2 candidates are not in the collection"));
+}

@@ -246,12 +246,13 @@ impl SpecLibFlat {
 
     /// Returns a view with the search values of a calibration.
     ///
-    /// For each given estimator, the search value is the prediction of the estimator for the library
+    /// A calibration sets all search values, so each estimator must be given, also as `None`.
+    /// For each estimator, the search value is the prediction of the estimator for the library
     /// value. For each estimator that is `None`, the search value is the library value. The input of
     /// the RT estimator is the library RT of this view. Thus this view must come from `for_run`.
     ///
     /// Raises `ValueError` if an estimator is not fitted.
-    #[pyo3(signature = (rt = None, precursor_mz = None, fragment_mz = None))]
+    #[pyo3(signature = (rt, precursor_mz, fragment_mz))]
     fn calibrated(
         &self,
         rt: Option<PyRef<'_, CalibrationEstimator>>,
@@ -768,7 +769,9 @@ impl SpecLibFlat {
             fragment_mz,
             rt_calibrated: rt.is_some(),
             precursor_mz_calibrated: precursor_mz_estimator_given,
-            ..self.clone()
+            data: Arc::clone(&self.data),
+            rows: self.rows.clone(),
+            precursor_rt_library: self.precursor_rt_library.clone(),
         })
     }
 

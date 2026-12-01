@@ -93,10 +93,14 @@ impl CandidateCollection {
             .filter(|c| keys.contains(&(c.precursor_idx, c.rank)))
             .cloned()
             .collect();
-        if candidates.len() != keys.len() {
+        let found: HashSet<(usize, usize)> = candidates
+            .iter()
+            .map(|c| (c.precursor_idx, c.rank))
+            .collect();
+        if found.len() < keys.len() {
             return Err(pyo3::exceptions::PyValueError::new_err(format!(
                 "{} of {} candidates are not in the collection",
-                keys.len() - candidates.len(),
+                keys.len() - found.len(),
                 keys.len()
             )));
         }
