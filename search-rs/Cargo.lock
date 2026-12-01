@@ -19,7 +19,7 @@ dependencies = [
 
 [[package]]
 name = "alphadia-search-rs"
-version = "1.15.0"
+version = "1.15.1-dev0"
 dependencies = [
  "approx 0.4.0",
  "cpufeatures 0.3.1",
