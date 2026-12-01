@@ -14,10 +14,6 @@ from alphadia.search.python.scoring.utils import (
     candidate_features_to_candidates,
 )
 from alphadia.workflow.config import Config
-from alphadia.workflow.managers.calibration_manager import (
-    CalibrationGroups,
-    CalibrationManager,
-)
 from alphadia.workflow.peptidecentric.extraction_handler import ExtractionHandler
 
 
@@ -29,12 +25,15 @@ class TransferLibraryRequantificationHandler:
     def __init__(
         self,
         config: Config,
-        calibration_manager: CalibrationManager,
         reporter: Pipeline,
         create_extraction_handler: Callable[[SpecLibFlat], ExtractionHandler],
     ):
+        """Initialize the handler.
+
+        `create_extraction_handler` creates the extraction handler for the candidate library with the current
+        calibration.
+        """
         self._config = config
-        self._calibration_manager = calibration_manager
         self._reporter = reporter
         self._create_extraction_handler = create_extraction_handler
 
@@ -70,18 +69,6 @@ class TransferLibraryRequantificationHandler:
 
         candidate_speclib_flat, scored_candidates = _build_candidate_speclib_flat(
             psm_df, fragment_types=fragment_types, max_charge=max_charge
-        )
-
-        self._reporter.log_string(
-            "Calibrating library",
-        )
-
-        # calibrate
-        self._calibration_manager.predict(
-            candidate_speclib_flat.precursor_df, CalibrationGroups.PRECURSOR
-        )
-        self._calibration_manager.predict(
-            candidate_speclib_flat.fragment_df, CalibrationGroups.FRAGMENT
         )
 
         self._reporter.log_string(

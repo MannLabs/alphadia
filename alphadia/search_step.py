@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 import numpy as np
+import pandas as pd
 import torch
 from alphabase.constants import modification
 from alphabase.spectral_library.base import SpecLibBase
@@ -56,6 +57,7 @@ from alphadia.workflow.peptidecentric.peptidecentric import PeptideCentricWorkfl
 from alphadia.workflow.peptidecentric.python.workflow import (
     PythonPeptideCentricWorkflow,
 )
+from alphadia.workflow.peptidecentric.rust.library import RustSpectralLibrary
 from alphadia.workflow.peptidecentric.rust.workflow import RustPeptideCentricWorkflow
 
 SPECLIB_FILE_NAME = "speclib.hdf"
@@ -128,7 +130,7 @@ class SearchStep:
         self.library_path = self._config[ConfigKeys.LIBRARY_PATH]
         self.fasta_path_list = self._config[ConfigKeys.FASTA_PATHS]
 
-        self.spectral_library: SpecLibFlat | None = None
+        self.spectral_library: SpecLibFlat | RustSpectralLibrary | None = None
 
         self._init_alphabase()
 
@@ -246,12 +248,17 @@ class SearchStep:
         return self._config
 
     @property
-    def spectral_library(self) -> SpecLibFlat:
-        """Flattened Spectral Library."""
+    def spectral_library(self) -> SpecLibFlat | RustSpectralLibrary | None:
+        """Flattened spectral library.
+
+        It is an alphabase `SpecLibFlat` for the Python backend and a `RustSpectralLibrary` for the Rust backend.
+        """
         return self._spectral_library
 
     @spectral_library.setter
-    def spectral_library(self, spectral_library: SpecLibFlat) -> None:
+    def spectral_library(
+        self, spectral_library: SpecLibFlat | RustSpectralLibrary | None
+    ) -> None:
         self._spectral_library = spectral_library
 
     def _init_alphabase(self):
@@ -311,6 +318,11 @@ class SearchStep:
                 )
 
             logger.progress("Loading library (type: flat) from disk..")
+            if self._is_rust_backend(self.config, []):
+                self.spectral_library = RustSpectralLibrary.from_hdf(self.library_path)
+                self.spectral_library.log_stats()
+                return
+
             speclib_flat = SpecLibFlat()
             speclib_flat.load_hdf(self.library_path)
             LogFlatLibraryStats()(speclib_flat)
@@ -406,6 +418,12 @@ class SearchStep:
             logger.info(f"Saving flat library to {library_path}")
             self.spectral_library.save_hdf(library_path)
 
+        if self._is_rust_backend(self.config, []):
+            logger.progress("Converting spectral library for alphadia-search-rs")
+            self.spectral_library = RustSpectralLibrary.from_speclib(
+                self.spectral_library
+            )
+
     def _validate_multiplexing(self):
         """Validate that the spectral library contains the required channels for multiplexing."""
         library_channels = set(self.spectral_library.precursor_df["channel"].unique())
@@ -427,7 +445,9 @@ class SearchStep:
                 f"to library_multiplexing.multiplex_mapping and recreate the library. "
             )
 
-    def _get_run_data(self) -> Generator[tuple[str, str, SpecLibFlat]]:
+    def _get_run_data(
+        self,
+    ) -> Generator[tuple[str, str, SpecLibFlat | RustSpectralLibrary]]:
         """Generator for raw data and spectral library."""
         # iterate over raw files and yield raw data and spectral library
         for raw_location in self.raw_path_list:
@@ -643,11 +663,23 @@ class SearchStep:
         output.build(
             workflow_folder_list,
             base_spec_lib,
-            self.spectral_library.precursor_df,
+            self._library_precursor_df(),
         )
 
+    def _library_precursor_df(self) -> pd.DataFrame:
+        """Return the library precursors with at least the columns that `SearchPlanOutput.build` uses."""
+        if isinstance(self.spectral_library, RustSpectralLibrary):
+            columns = ["proteins", "decoy"]
+            if "pg_qval" in self.spectral_library.columns:
+                columns.append("pg_qval")
+            return self.spectral_library.get_precursor_df(columns=columns)
+        return self.spectral_library.precursor_df
+
     def _process_raw_file(
-        self, workflow: PeptideCentricWorkflow, dia_path: str, speclib: SpecLibFlat
+        self,
+        workflow: PeptideCentricWorkflow,
+        dia_path: str,
+        speclib: SpecLibFlat | RustSpectralLibrary,
     ) -> None:
         """Process a single raw file, storing the results on disk."""
         workflow.timing_manager.set_start_time("total")

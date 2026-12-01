@@ -74,9 +74,12 @@ class CalibrationCheckpoint:
 
 @dataclass
 class ExtractedBatch:
-    """Extraction results for one batch of the optimization lock."""
+    """Extraction results for one batch of the optimization lock.
 
-    candidates_df: pd.DataFrame
+    `candidates` is a DataFrame for the Python backend and a `CandidateCollection` for the Rust backend.
+    """
+
+    candidates: "pd.DataFrame | CandidateCollection"  # noqa: F821
     precursors_df: pd.DataFrame
     fragments_df: pd.DataFrame
 
@@ -147,9 +150,11 @@ class OptimizationHandler(ABC, Generic[ExtractionHandlerT]):
         self._figure_path = figure_path
         self._create_extraction_handler = create_extraction_handler
 
-        self._optlock: OptimizationLock = OptimizationLock(
-            self._spectral_library, self._config
-        )
+        self._optlock: OptimizationLock = self._create_optimization_lock()
+
+    def _create_optimization_lock(self) -> OptimizationLock:
+        """Create the optimization lock on the spectral library."""
+        return OptimizationLock(self._spectral_library, self._config)
 
     def _active_tolerances(self) -> list[str]:
         """Return the names of the tolerances that the raw file has data for."""

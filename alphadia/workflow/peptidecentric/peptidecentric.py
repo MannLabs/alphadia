@@ -124,6 +124,10 @@ class PeptideCentricWorkflow(base.WorkflowBase, ABC):
             random_state=self._random_state_fdr_manager,
         )
 
+        self._init_spectral_library()
+
+    def _init_spectral_library(self) -> None:
+        """Prepare the spectral library for the search of this raw file, see `init_spectral_library`."""
         init_spectral_library(
             self.dia_data.cycle,
             self.dia_data.rt_values,
@@ -145,6 +149,22 @@ class PeptideCentricWorkflow(base.WorkflowBase, ABC):
         self, spectral_library: SpecLibFlat
     ) -> ExtractionHandler:
         """Create an extraction handler of this backend for the given spectral library and the current calibration state."""
+
+    def _create_requantification_extraction_handler(
+        self, spectral_library: SpecLibFlat
+    ) -> ExtractionHandler:
+        """Create an extraction handler for a library that is not a part of the searched library.
+
+        An example is the library of the transfer library candidates. The handler searches the library with the
+        calibrated columns of the current calibration.
+        """
+        self.calibration_manager.predict(
+            spectral_library.precursor_df, CalibrationGroups.PRECURSOR
+        )
+        self.calibration_manager.predict(
+            spectral_library.fragment_df, CalibrationGroups.FRAGMENT
+        )
+        return self._create_extraction_handler(spectral_library)
 
     def _create_column_name_handler(self) -> ColumnNameHandler:
         return ColumnNameHandler(
@@ -191,6 +211,10 @@ class PeptideCentricWorkflow(base.WorkflowBase, ABC):
 
         self._save_managers()
 
+        self._calibrate_spectral_library()
+
+    def _calibrate_spectral_library(self) -> None:
+        """Add the calibrated columns of the final calibration to the spectral library."""
         self.calibration_manager.predict(
             self.spectral_library.precursor_df, CalibrationGroups.PRECURSOR
         )
@@ -228,9 +252,8 @@ class PeptideCentricWorkflow(base.WorkflowBase, ABC):
 
         requantification_handler = TransferLibraryRequantificationHandler(
             self.config,
-            self.calibration_manager,
             self.reporter,
-            self._create_extraction_handler,
+            self._create_requantification_extraction_handler,
         )
 
         return requantification_handler.requantify(psm_df)

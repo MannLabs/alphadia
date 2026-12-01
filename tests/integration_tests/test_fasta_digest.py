@@ -17,8 +17,8 @@ def test_fasta_digest():
     )
     step.load_library()
 
-    assert len(step.spectral_library.precursor_df) > 0
-    assert len(step.spectral_library.fragment_df) > 0
+    assert step.spectral_library.num_precursors > 0
+    assert step.spectral_library.num_fragments > 0
 
     speclib_path = os.path.join(tempdir, "speclib.hdf")
     assert os.path.exists(speclib_path)
@@ -31,8 +31,8 @@ def test_fasta_digest():
     )
     step.load_library()
 
-    assert len(step.spectral_library.precursor_df) > 0
-    assert len(step.spectral_library.fragment_df) > 0
+    assert step.spectral_library.num_precursors > 0
+    assert step.spectral_library.num_fragments > 0
 
     # load existing library without predict
     step = search_step.SearchStep(
@@ -42,5 +42,5 @@ def test_fasta_digest():
     )
     step.load_library()
 
-    assert len(step.spectral_library.precursor_df) > 0
-    assert len(step.spectral_library.fragment_df) > 0
+    assert step.spectral_library.num_precursors > 0
+    assert step.spectral_library.num_fragments > 0
