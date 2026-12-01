@@ -14,6 +14,7 @@ use rayon::prelude::*;
 use std::collections::HashMap;
 
 use crate::peak_group_scoring::feature_block::feature_block;
+use crate::peak_group_scoring::utils::finite_or_zero;
 use crate::quadrupole_observation::QuadrupoleObservation;
 
 /// Candidates of the same isolation window whose apex lies within this many cycles are compared for the rank and
@@ -35,7 +36,7 @@ feature_block! {
 
 /// What the cross-candidate step needs of one candidate: the quadrupole observation (isolation window) and apex
 /// cycle it is compared in, and its share. u32 keeps it at 12 bytes, since it is held for every candidate.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Default, Clone, Copy, PartialEq)]
 pub struct WindowShareEntry {
     pub quadrupole_observation_idx: u32,
     pub apex_cycle: u32,
@@ -86,14 +87,6 @@ pub fn cycle_intensity_sums(quadrupole_observation: &QuadrupoleObservation) -> V
         }
     }
     sums
-}
-
-fn finite_or_zero(value: f32) -> f32 {
-    if value.is_finite() {
-        value
-    } else {
-        0.0
-    }
 }
 
 /// Apex of the candidate (index into the XIC columns): the maximum of the median profile, or `fallback` if the

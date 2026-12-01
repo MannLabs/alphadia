@@ -60,7 +60,7 @@ impl PeakGroupScoring {
         {
             dia_data
                 .quadrupole_observations()
-                .iter()
+                .par_iter()
                 .map(cycle_intensity_sums)
                 .collect()
         } else {
@@ -185,14 +185,14 @@ impl PeakGroupScoring {
             });
 
         if feature_set.has_block(FeatureBlockId::WindowShare) {
-            context.window_share = Some(window_share_entry(
+            context.window_share = window_share_entry(
                 &observation.dense_xic,
                 &observation.median_profile_filtered,
                 candidate.cycle_start,
                 candidate.cycle_center,
                 &observation.quadrupole_observation_indices,
                 cycle_intensities,
-            ));
+            );
         }
 
         let feature = CandidateFeature {

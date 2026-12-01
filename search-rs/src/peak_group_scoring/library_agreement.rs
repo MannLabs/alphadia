@@ -15,7 +15,7 @@ use numpy::ndarray::Array2;
 use crate::constants::FragmentType;
 use crate::peak_group_scoring::feature_block::feature_block;
 use crate::peak_group_scoring::utils::{
-    calculate_correlation_safe, shares, COELUTION_MIN_CORRELATION,
+    calculate_correlation_safe, finite_or_zero, shares, COELUTION_MIN_CORRELATION,
 };
 use crate::utils::calculate_std;
 
@@ -127,14 +127,6 @@ fn fitted_spread(
     }
 }
 
-fn finite_or_zero(value: f32) -> f32 {
-    if value.is_finite() {
-        value
-    } else {
-        0.0
-    }
-}
-
 /// Scales `values` to unit sum; all zeros if the sum is not positive.
 fn unit_sum(values: &[f32]) -> Vec<f32> {
     let total: f32 = values.iter().sum();
@@ -166,12 +158,15 @@ pub fn fit_to_profile(xic: &Array2<f32>, profile: &[f32]) -> Vec<f32> {
 }
 
 /// Mean, sample std and max of `|observed_i - library_i|` after scaling both to unit sum over all fragments, over
-/// the fragments selected by `mask` (all if `None`).
+/// the fragments selected by `mask` (all if `None`); all 0 if `observed`, `library` and `mask` differ in length.
 pub fn intensity_abs_diff_stats(
     observed: &[f32],
     library: &[f32],
     mask: Option<&[bool]>,
 ) -> (f32, f32, f32) {
+    if observed.len() != library.len() || mask.is_some_and(|m| m.len() != observed.len()) {
+        return (0.0, 0.0, 0.0);
+    }
     let observed = unit_sum(observed);
     let library = unit_sum(library);
     let diffs: Vec<f32> = observed

@@ -27,7 +27,8 @@ pub struct PeakGroupObservation {
     pub observation_intensities: Vec<f32>,
     /// observed intensity > 0 per fragment
     pub matched_mask: Vec<bool>,
-    /// the quadrupole observations (isolation windows) the XICs were extracted from
+    /// the quadrupole observations the XICs were extracted from: all whose isolation window contains the precursor
+    /// m/z, so more than one where isolation windows overlap
     pub quadrupole_observation_indices: Vec<usize>,
 }
 

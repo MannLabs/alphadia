@@ -1335,6 +1335,19 @@ fn test_intensity_abs_diff_stats_masks_after_normalizing_over_all_fragments() {
 }
 
 #[test]
+fn test_intensity_abs_diff_stats_is_zero_if_the_lengths_differ() {
+    use super::library_agreement::intensity_abs_diff_stats;
+    assert_eq!(
+        intensity_abs_diff_stats(&[1.0, 2.0], &[1.0, 2.0, 3.0], None),
+        (0.0, 0.0, 0.0)
+    );
+    assert_eq!(
+        intensity_abs_diff_stats(&[1.0, 2.0], &[2.0, 1.0], Some(&[true])),
+        (0.0, 0.0, 0.0)
+    );
+}
+
+#[test]
 fn test_intensity_abs_diff_stats_without_signal_compares_to_zero() {
     use super::library_agreement::intensity_abs_diff_stats;
     let (mean, _, max) = intensity_abs_diff_stats(&[0.0, 0.0], &[1.0, 3.0], None);
@@ -1595,11 +1608,11 @@ fn test_apply_cross_candidate_features_sets_the_whole_window_share_block() {
     let mut features = vec![candidate(), candidate()];
     let contexts = vec![
         CandidateContext {
-            window_share: Some(window_share_entry(0, 5, 0.1)),
+            window_share: window_share_entry(0, 5, 0.1),
             ..Default::default()
         },
         CandidateContext {
-            window_share: Some(window_share_entry(0, 5, 0.3)),
+            window_share: window_share_entry(0, 5, 0.3),
             ..Default::default()
         },
     ];
@@ -1883,7 +1896,7 @@ fn test_apply_cross_candidate_features_fits_noise_model_on_non_best_candidates()
         .iter()
         .map(|ion_evidence| CandidateContext {
             ion_evidence: ion_evidence.clone(),
-            window_share: Some(window_share_entry(0, 0, 0.0)),
+            window_share: window_share_entry(0, 0, 0.0),
         })
         .collect();
 

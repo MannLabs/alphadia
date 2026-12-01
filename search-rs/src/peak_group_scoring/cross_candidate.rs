@@ -4,8 +4,8 @@
 //!
 //! Every such block follows one pattern:
 //! 1. `score_candidate_generic` computes the block's per-candidate fields, leaves the cross-candidate fields at 0,
-//!    and puts what the cross-candidate step needs into one field of `CandidateContext`. The field stays empty if
-//!    the feature set has no such block.
+//!    and puts what the cross-candidate step needs into one field of `CandidateContext`. The field stays empty (or
+//!    at its default) if the feature set has no such block.
 //! 2. `apply_cross_candidate_features` runs one step per block, in block order: it reads that field of all
 //!    candidates, writes the cross-candidate fields of the block, and frees the field before the next step.
 //!
@@ -21,14 +21,14 @@ use crate::peak_group_scoring::window_share::{
     window_share_features, WindowShareEntry, WINDOW_SHARE_CYCLE_RADIUS,
 };
 
-/// What one candidate hands to the cross-candidate step, one field per block. A field is empty if the feature set
-/// has no such block.
+/// What one candidate hands to the cross-candidate step, one field per block. A field is empty (or at its default) if
+/// the feature set has no such block.
 #[derive(Debug, Default)]
 pub struct CandidateContext {
     /// ion-coverage block: the fragment evidence for the noise model of `ion_fisher_lib`
     pub ion_evidence: Vec<IonEvidence>,
-    /// window-share block: where the candidate's share is compared (12 bytes)
-    pub window_share: Option<WindowShareEntry>,
+    /// window-share block: where the candidate's share is compared (12 bytes); unused (all 0) without the block
+    pub window_share: WindowShareEntry,
 }
 
 /// Computes the cross-candidate fields of every block of `feature_set`. `features` and `contexts` are in the same
@@ -79,15 +79,11 @@ fn set_ion_fisher_lib(
 }
 
 /// The window-share block compares each candidate's share with the candidates of the same quadrupole observation
-/// whose apex lies within WINDOW_SHARE_CYCLE_RADIUS cycles. Every candidate has an entry when the block is scored.
+/// whose apex lies within WINDOW_SHARE_CYCLE_RADIUS cycles.
 fn set_window_share(features: &mut [CandidateFeature], contexts: &[CandidateContext]) {
     let entries: Vec<WindowShareEntry> = contexts
         .iter()
-        .map(|context| {
-            context
-                .window_share
-                .expect("every candidate has a window-share entry when the block is scored")
-        })
+        .map(|context| context.window_share)
         .collect();
     let blocks = window_share_features(&entries, WINDOW_SHARE_CYCLE_RADIUS);
     for (feature, block) in features.iter_mut().zip(blocks) {
