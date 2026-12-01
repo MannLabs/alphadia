@@ -112,12 +112,17 @@ fn quantify_precursor<T: DIADataTrait>(
         naa: precursor.naa,
         rank: candidate.rank,
         rt_observed,
+        score: candidate.score,
+        cycle_start: candidate.cycle_start,
+        cycle_center: candidate.cycle_center,
+        cycle_stop: candidate.cycle_stop,
         // Clone is necessary because we only have a borrowed reference (&Precursor) to the precursor,
         // but PrecursorQuantified needs to own its Vec<T> data. Since Vec<T> contains heap-allocated
         // data, we must clone to create new owned copies rather than trying to move from a borrowed value.
         fragment_mz_library: precursor.fragment_mz_library.clone(),
         fragment_mz: precursor.fragment_mz.clone(),
         fragment_intensity: observation_intensities.to_vec(),
+        fragment_intensity_library: precursor.fragment_intensity.clone(),
         fragment_cardinality: precursor.fragment_cardinality.clone(),
         fragment_charge: precursor.fragment_charge.clone(),
         fragment_loss_type: precursor.fragment_loss_type.clone(),

@@ -1,8 +1,9 @@
 use numpy::{ndarray::Array1, IntoPyArray};
 use pyo3::prelude::*;
 use rayon::prelude::*;
+use std::collections::HashSet;
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct Candidate {
     pub precursor_idx: usize,
     pub rank: usize,
@@ -39,6 +40,7 @@ impl Candidate {
 }
 
 #[pyclass]
+#[derive(Debug)]
 pub struct CandidateCollection {
     candidates: Vec<Candidate>,
 }
@@ -64,6 +66,41 @@ impl CandidateCollection {
 
     pub fn is_empty(&self) -> bool {
         self.candidates.is_empty()
+    }
+
+    fn __len__(&self) -> usize {
+        self.candidates.len()
+    }
+
+    /// Returns the candidates with the keys (`precursor_idx[i]`, `rank[i]`), in the order of this collection.
+    ///
+    /// Raises `ValueError` if `precursor_idx` and `rank` have different lengths, or if a key is not in
+    /// this collection.
+    pub fn select(&self, precursor_idx: Vec<u64>, rank: Vec<u64>) -> PyResult<Self> {
+        if precursor_idx.len() != rank.len() {
+            return Err(pyo3::exceptions::PyValueError::new_err(
+                "precursor_idx and rank must have the same length",
+            ));
+        }
+        let keys: HashSet<(usize, usize)> = precursor_idx
+            .iter()
+            .zip(&rank)
+            .map(|(&p, &r)| (p as usize, r as usize))
+            .collect();
+        let candidates: Vec<Candidate> = self
+            .candidates
+            .iter()
+            .filter(|c| keys.contains(&(c.precursor_idx, c.rank)))
+            .cloned()
+            .collect();
+        if candidates.len() != keys.len() {
+            return Err(pyo3::exceptions::PyValueError::new_err(format!(
+                "{} of {} candidates are not in the collection",
+                keys.len() - candidates.len(),
+                keys.len()
+            )));
+        }
+        Ok(Self { candidates })
     }
 
     /// Create a CandidateCollection from separate arrays
