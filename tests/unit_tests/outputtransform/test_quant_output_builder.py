@@ -18,6 +18,7 @@ from alphadia.outputtransform.quantification.quant_builder import (
 from alphadia.outputtransform.quantification.quant_output_builder import (
     LFQOutputConfig,
     _annotate_quant_df,
+    get_requested_quant_level_names,
     merge_quant_levels_to_psm,
 )
 
@@ -30,6 +31,7 @@ def config():
         "search_output": {
             "precursor_level_lfq": True,
             "peptide_level_lfq": True,
+            "protein_level_lfq": True,
             "min_k_fragments": 3,
             "fragment_censoring_correction": False,
             "min_correlation": 0.5,
@@ -266,6 +268,33 @@ class TestQuantOutputBuilder:
         decoy_row = psm_df_with_quant[psm_df_with_quant["precursor_idx"] == 4]
         assert target_row[lfq_intensity_columns].notna().all(axis=None)
         assert decoy_row[lfq_intensity_columns].isna().all(axis=None)
+
+    @patch("alphadia.outputtransform.quantification.quant_output_builder.direct_lfq")
+    @patch(
+        "alphadia.outputtransform.quantification.quant_output_builder.filter_frag_df"
+    )
+    @patch(
+        "alphadia.outputtransform.quantification.fragment_accumulator.FragmentQuantLoader.accumulate_from_folders"
+    )
+    def test_build_skips_protein_level_if_disabled(
+        self, mock_accumulate, mock_filter, mock_direct_lfq, psm_df, config, feature_dfs
+    ):
+        # Given: a config with protein-level LFQ disabled
+        config["search_output"]["protein_level_lfq"] = False
+        mock_accumulate.return_value = feature_dfs
+        mock_filter.return_value = feature_dfs["intensity"]
+        mock_direct_lfq.side_effect = lfq_side_effect
+        builder = QuantOutputBuilder(psm_df, config)
+
+        # When: the builder builds the quantification outputs
+        lfq_results, psm_df_with_quant = builder.build(["folder1", "folder2"])
+
+        # Then: the results contain no protein level
+        assert set(lfq_results) == {
+            QuantificationLevelName.PRECURSOR,
+            QuantificationLevelName.PEPTIDE,
+        }
+        assert "pg_lfq_intensity" not in psm_df_with_quant.columns
 
     def test_annotate_precursor(self, psm_df, config):
         """Given precursor-level LFQ dataframe, when annotated, then adds pg, sequence, mods, mod_sites, and charge."""
@@ -703,3 +732,15 @@ class TestIntensityDriftCorrectionPath:
         mock_fragment_drift.assert_called_once()
         mock_precursor_drift.assert_not_called()
         assert mock_quantselect.call_count == 3
+
+
+def test_get_requested_quant_level_names_returns_the_enabled_levels(config):
+    # Given: a config with only the protein level enabled
+    config["search_output"]["precursor_level_lfq"] = False
+    config["search_output"]["peptide_level_lfq"] = False
+
+    # When: getting the requested levels
+    level_names = get_requested_quant_level_names(config)
+
+    # Then: the result contains only the protein level
+    assert level_names == [QuantificationLevelName.PROTEIN]

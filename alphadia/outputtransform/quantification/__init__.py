@@ -11,6 +11,7 @@ from alphadia.outputtransform.quantification.fragment_accumulator import (
 from alphadia.outputtransform.quantification.quant_output_builder import (
     LFQOutputConfig,
     QuantOutputBuilder,
+    get_requested_quant_level_names,
 )
 
 __all__ = [
@@ -22,4 +23,5 @@ __all__ = [
     "QuantificationLevelKey",
     "QuantificationLevelName",
     "QuantOutputBuilder",
+    "get_requested_quant_level_names",
 ]
