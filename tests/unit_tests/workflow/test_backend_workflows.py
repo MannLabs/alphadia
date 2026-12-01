@@ -9,6 +9,8 @@ from alphadia_search_rs import FeatureSet
 
 from alphadia.constants.keys import SearchTolerance
 from alphadia.exceptions import GenericUserError
+from alphadia.fdr.classifiers import BinaryClassifierLegacyNewBatching
+from alphadia.fdr.rust_classifier import RustMLPClassifier
 from alphadia.raw_data.bruker import TimsTOFTranspose
 from alphadia.workflow.managers.optimization_manager import OptimizationManager
 from alphadia.workflow.peptidecentric.optimization_handler import CalibrationResult
@@ -57,6 +59,9 @@ def _create_workflow(workflow_class, tmp_path):
             "quant_all": True,
             "experimental_xic": False,
         },
+        "fdr": {
+            "enable_nn_hyperparameter_tuning": True,
+        },
     }
     workflow = workflow_class("raw1", config)
     workflow.reporter = MagicMock()
@@ -84,6 +89,26 @@ def test_classifier_feature_columns_match_backend(
 
     # then
     assert columns == expected_columns
+
+
+@pytest.mark.parametrize(
+    ("workflow_class", "classifier_class"),
+    [
+        (PythonPeptideCentricWorkflow, BinaryClassifierLegacyNewBatching),
+        (RustPeptideCentricWorkflow, RustMLPClassifier),
+    ],
+)
+def test_workflow_creates_classifier_of_its_backend(
+    workflow_class, classifier_class, tmp_path
+):
+    # Given: a workflow of a backend
+    workflow = _create_workflow(workflow_class, tmp_path)
+
+    # When: the FDR classifier is created
+    classifier = workflow._create_classifier_base()
+
+    # Then: it is the classifier of the backend
+    assert isinstance(classifier, classifier_class)
 
 
 @pytest.mark.parametrize(

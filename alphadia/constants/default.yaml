@@ -308,9 +308,6 @@ fdr:
   channel_wise_fdr: false
   # optimizes the batch size and learning rate of the neural network
   enable_nn_hyperparameter_tuning: true
-  # feature transform before the neural network, either "none" or "quantile".
-  # "quantile" keeps extreme values inside the range the network was trained on.
-  feature_transform: quantile
 
 search_output:
   # Whether to combine the per-run results of all raw files into the search output.

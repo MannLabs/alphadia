@@ -8,6 +8,7 @@ from alphadia_search_rs import DIAData as DiaDataRust
 from alphadia_search_rs import FeatureSet
 
 from alphadia.exceptions import GenericUserError
+from alphadia.fdr.rust_classifier import RustMLPClassifier
 from alphadia.raw_data import DiaData
 from alphadia.raw_data.bruker import TimsTOFTranspose
 from alphadia.workflow.config import MULTIPLEXING_CHANNELS_DELIM
@@ -83,6 +84,12 @@ class RustPeptideCentricWorkflow(PeptideCentricWorkflow):
 
     def _classifier_feature_columns(self) -> list[str]:
         return get_feature_names(FeatureSet.Full)
+
+    def _create_classifier_base(self) -> RustMLPClassifier:
+        return RustMLPClassifier(
+            hyperparameter_tuning=self.config["fdr"]["enable_nn_hyperparameter_tuning"],
+            random_state=self._random_state_fdr_classifier,
+        )
 
     def _create_extraction_handler(
         self, spectral_library: RustSpectralLibrary

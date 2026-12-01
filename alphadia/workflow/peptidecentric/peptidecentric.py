@@ -6,7 +6,11 @@ import pandas as pd
 from alphabase.spectral_library.flat import SpecLibFlat
 
 from alphadia.constants.keys import FeatureTransform
-from alphadia.fdr.classifiers import BinaryClassifierLegacyNewBatching
+from alphadia.fdr.classifiers import (
+    BATCH_SIZE_WITHOUT_HYPERPARAMETER_TUNING,
+    BinaryClassifierLegacyNewBatching,
+    Classifier,
+)
 from alphadia.workflow import base
 from alphadia.workflow.config import Config
 from alphadia.workflow.managers.calibration_manager import CalibrationGroups
@@ -26,19 +30,17 @@ from alphadia.workflow.peptidecentric.utils import (
 
 def _get_classifier_base(
     enable_nn_hyperparameter_tuning: bool = False,
-    feature_transform: str = FeatureTransform.NONE,
     random_state: int | None = None,
 ) -> BinaryClassifierLegacyNewBatching:
     """Creates and returns a classifier base instance.
+
+    The classifier applies the quantile feature transform, which keeps extreme values inside the range the network was trained on.
 
     Parameters
     ----------
     enable_nn_hyperparameter_tuning: bool, optional
         If True, uses hyperparameter tuning for the neural network.
         If False (default), uses default hyperparameters for the neural network.
-
-    feature_transform: str, optional
-        Transform applied to the features before they enter the network, either "none" (default) or "quantile".
 
     random_state : int | None, optional
         Random state for reproducibility. Default is None.
@@ -50,11 +52,11 @@ def _get_classifier_base(
     """
     return BinaryClassifierLegacyNewBatching(
         test_size=0.001,
-        batch_size=5000,
+        batch_size=BATCH_SIZE_WITHOUT_HYPERPARAMETER_TUNING,
         learning_rate=0.001,
         epochs=10,
         experimental_hyperparameter_tuning=enable_nn_hyperparameter_tuning,
-        feature_transform=feature_transform,
+        feature_transform=FeatureTransform.QUANTILE,
         random_state=random_state,
     )
 
@@ -113,16 +115,9 @@ class PeptideCentricWorkflow(base.WorkflowBase, ABC):
             f"Initializing {type(self).__name__} {self.instance_name}",
             verbosity="progress",
         )
-        config_fdr = self.config["fdr"]
         self._fdr_manager = FDRManager(
             feature_columns=self._classifier_feature_columns(),
-            classifier_base=_get_classifier_base(
-                enable_nn_hyperparameter_tuning=config_fdr[
-                    "enable_nn_hyperparameter_tuning"
-                ],
-                feature_transform=config_fdr["feature_transform"],
-                random_state=self._random_state_fdr_classifier,
-            ),
+            classifier_base=self._create_classifier_base(),
             dia_cycle=self.dia_data.cycle,
             config=self.config,
             figure_path=self._figure_path,
@@ -144,6 +139,10 @@ class PeptideCentricWorkflow(base.WorkflowBase, ABC):
     @abstractmethod
     def _classifier_feature_columns(self) -> list[str]:
         """Feature columns the FDR classifier is trained on."""
+
+    @abstractmethod
+    def _create_classifier_base(self) -> Classifier:
+        """Create the FDR classifier of this backend. Each set of feature columns trains a copy of it."""
 
     @abstractmethod
     def _create_extraction_handler(
