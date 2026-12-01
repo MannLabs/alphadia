@@ -320,7 +320,7 @@ fdr:
   cross_fit_folds: 4
   # number of cross-fits with different fold partitions whose scores are averaged (mean logit). Every network that
   # scores a candidate was fitted without it; more repeats cost proportionally more fits.
-  cross_fit_repeats: 1
+  cross_fit_repeats: 3
 
 search_output:
   # Whether to combine the per-run results of all raw files into the search output.
