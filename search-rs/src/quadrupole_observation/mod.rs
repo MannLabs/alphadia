@@ -88,10 +88,10 @@ impl QuadrupoleObservation {
             let cycle_indices = &self.cycle_indices[start..stop];
             let intensities = &self.intensities[start..stop];
 
-            // Binary search for start position
-            let start_pos = cycle_indices
-                .binary_search(&(cycle_start_idx as u16))
-                .unwrap_or_else(|idx| idx);
+            // First peak at or after the start cycle. A cycle can repeat (several peaks of one spectrum in one m/z
+            // bin), and binary_search may return any of the repeats, so take the lower bound.
+            let start_pos =
+                cycle_indices.partition_point(|&cycle| (cycle as usize) < cycle_start_idx);
 
             // Process cycles within range
             for i in start_pos..cycle_indices.len() {
@@ -173,10 +173,10 @@ impl crate::traits::QuadrupoleObservationTrait for QuadrupoleObservation {
             let cycle_indices = &self.cycle_indices[start..stop];
             let intensities = &self.intensities[start..stop];
 
-            // Binary search for start position
-            let start_pos = cycle_indices
-                .binary_search(&(cycle_start_idx as u16))
-                .unwrap_or_else(|idx| idx);
+            // First peak at or after the start cycle. A cycle can repeat (several peaks of one spectrum in one m/z
+            // bin), and binary_search may return any of the repeats, so take the lower bound.
+            let start_pos =
+                cycle_indices.partition_point(|&cycle| (cycle as usize) < cycle_start_idx);
 
             // Process cycles within range
             for i in start_pos..cycle_indices.len() {

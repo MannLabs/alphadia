@@ -265,3 +265,56 @@ fn test_memory_footprint() {
         + 3 * std::mem::size_of::<Vec<u32>>(); // 3 Vec overheads
     assert!(memory_bytes >= expected_min_size);
 }
+
+/// An observation with one m/z bin holding several peaks in the same cycles, as when a spectrum has more than one peak
+/// in one bin: cycle 3 x4 (1 + 2 + 4 + 8) and cycle 4 x1 (16).
+fn observation_with_repeated_cycles() -> (QuadrupoleObservation, f32) {
+    let mz_index = MZIndex::global();
+    let mz_idx = mz_index.mz.len() / 2;
+    let mut obs = QuadrupoleObservation::new_with_capacity([100.0, 150.0], 6, mz_index.mz.len(), 5);
+    for idx in 0..mz_index.mz.len() {
+        if idx == mz_idx {
+            for (cycle, intensity) in [(3u16, 1.0f32), (3, 2.0), (3, 4.0), (3, 8.0), (4, 16.0)] {
+                obs.add_peak_data(cycle, intensity);
+            }
+        }
+        obs.finalize_slice();
+    }
+    (obs, mz_index.mz[mz_idx])
+}
+
+#[test]
+fn test_fill_xic_slice_sums_every_peak_of_the_first_cycle() {
+    // given
+    let (obs, mz) = observation_with_repeated_cycles();
+    let mut xic = Array1::<f32>::zeros(2);
+
+    // when: the extraction starts at the repeated cycle
+    obs.fill_xic_slice(MZIndex::global(), &mut xic.view_mut(), 3, 5, 0.1, mz);
+
+    // then
+    assert_eq!(xic.to_vec(), vec![15.0, 16.0]);
+}
+
+#[test]
+fn test_fill_xic_and_mz_slice_sums_every_peak_of_the_first_cycle() {
+    // given
+    let (obs, mz) = observation_with_repeated_cycles();
+    let mut xic = Array1::<f32>::zeros(2);
+    let mut xic_mz = Array1::<f32>::zeros(2);
+
+    // when
+    crate::traits::QuadrupoleObservationTrait::fill_xic_and_mz_slice(
+        &obs,
+        MZIndex::global(),
+        &mut xic.view_mut(),
+        &mut xic_mz.view_mut(),
+        3,
+        5,
+        0.1,
+        mz,
+    );
+
+    // then
+    assert_eq!(xic.to_vec(), vec![15.0, 16.0]);
+}
