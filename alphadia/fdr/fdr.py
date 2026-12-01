@@ -55,11 +55,12 @@ CROSS_FIT_GROUP_COLUMN = "elution_group_idx"
 # Fits of a cross-fitted classifier or an ensemble that run at the same time, see `_run_fits`.
 # Threads of one fit: the classifier limits itself to 2, it does not scale above.
 _THREADS_PER_FIT = 2
-# Memory of one fit per value of its training table: the rows taken from the table (8 bytes), their quantile transform
-# (8) and the training tensor (4), with a margin for the validation split and the gradients.
-_BYTES_PER_VALUE_OF_A_FIT = 24
+# Memory of one fit per value of its training table (rows x inputs). Measured on a first pass with 1.72 M training
+# rows and 175 float32 inputs: 8 fits at the same time took 31.2 GB more than one after the other (peak memory of the
+# job 82.7 against 51.5 GB), 4.5 GB or 14.8 bytes per value for each further fit, its Python process included.
+_BYTES_PER_VALUE_OF_A_FIT = 16
 # Share of the memory still free that parallel fits may take together.
-_MEMORY_SHARE_FOR_FITS = 0.6
+_MEMORY_SHARE_FOR_FITS = 0.8
 # Where the control groups (cgroup v2) of the machine are mounted.
 _CGROUP_ROOT = "/sys/fs/cgroup"
 # Seeds of the classifier copies are drawn below this.
@@ -286,6 +287,8 @@ def _memory_headroom_bytes() -> float:
 
     A cluster job runs in a control group with a memory limit (cgroup v2: `memory.max` of the group named in
     /proc/self/cgroup or of one of its parents). The memory free on the node says nothing about that limit.
+    What the group holds as file cache that is not in use (`inactive_file`: the raw file and the library just read)
+    is given back by the kernel when needed, so it does not count as taken.
     """
     import psutil  # noqa: PLC0415
 
@@ -303,6 +306,12 @@ def _memory_headroom_bytes() -> float:
                 limit = f.read().strip()
             with open(os.path.join(node, "memory.current")) as f:
                 usage = float(f.read().strip())
+            try:
+                with open(os.path.join(node, "memory.stat")) as f:
+                    stat = dict(line.split()[:2] for line in f if line.strip())
+                usage -= float(stat.get("inactive_file", 0))
+            except (OSError, ValueError):
+                pass
             if limit.isdigit():
                 headroom = min(headroom, float(limit) - usage)
         except (OSError, ValueError):

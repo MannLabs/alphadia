@@ -118,6 +118,7 @@ class FDRManager(BaseManager):
         fragment_provider: Callable[[pd.DataFrame], pd.DataFrame] | None = None,
         excluded_columns: Collection[str] = (),
         train_on_best_candidate: bool = False,
+        single_classifier: bool = False,
     ):
         """Fit the classifier and perform FDR estimation.
 
@@ -141,6 +142,10 @@ class FDRManager(BaseManager):
         train_on_best_candidate: bool
             Train the classifier only on the most target-like candidate of each precursor. Only used with
             decoy_strategy "precursor".
+        single_classifier: bool
+            Fit one classifier without cross-fitting, whatever `fdr.classifier_cross_fit_folds` and
+            `fdr.classifier_ensemble_size` say. For the calibration rounds, which only need the confident precursors
+            to calibrate on and otherwise train every copy in every round. Only used with decoy_strategy "precursor".
         """
         available_columns = list(
             set(features_df.columns)
@@ -196,8 +201,8 @@ class FDRManager(BaseManager):
                 figure_path=self.figure_path,
                 random_state=random_state,
                 fragment_competition=self._fragment_competition,
-                cross_fit_folds=self._cross_fit_folds,
-                ensemble_size=self._ensemble_size,
+                cross_fit_folds=0 if single_classifier else self._cross_fit_folds,
+                ensemble_size=1 if single_classifier else self._ensemble_size,
                 fit_workers=self._fit_workers,
                 # next to the figures folder of the raw file; the last call (the final scoring) is the one that stays
                 classifier_table_path=os.path.join(

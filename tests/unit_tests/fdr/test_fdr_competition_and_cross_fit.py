@@ -390,7 +390,7 @@ def test_perform_fdr_gives_the_same_probabilities_for_any_number_of_fit_workers(
     [
         (8, 25, 1e12, 8),  # as asked
         (8, 3, 1e12, 3),  # not more than there are fits
-        (8, 25, 24e6 * 4 / 0.6, 4),  # memory for 4 fits of 1000 rows x 1000 features
+        (8, 25, 16e6 * 4.5 / 0.8, 4),  # memory for 4 fits of 1000 rows x 1000 features
         (8, 25, 0.0, 1),  # no memory to spare: one after the other
         (1, 25, 1e12, 1),
         (8, 1, 1e12, 1),
@@ -432,3 +432,31 @@ def test_memory_headroom_is_limited_by_the_control_group_of_the_process(tmp_path
 
     # Then
     assert headroom == 70 * 2**30
+
+
+def test_memory_headroom_does_not_count_unused_file_cache_as_taken(tmp_path):
+    """Test that file cache the kernel can give back (inactive_file) is not part of the memory in use."""
+    # Given: 100 GB limit, 60 GB charged to the group, 25 GB of it file cache that is not in use
+    job = tmp_path / "job_1"
+    job.mkdir()
+    (job / "memory.max").write_text(f"{100 * 2**30}\n")
+    (job / "memory.current").write_text(f"{60 * 2**30}\n")
+    (job / "memory.stat").write_text(f"anon {30 * 2**30}\ninactive_file {25 * 2**30}\nactive_file {5 * 2**30}\n")
+    cgroup_file = tmp_path / "proc_self_cgroup"
+    cgroup_file.write_text("0::/job_1\n")
+    real_open = open
+
+    def fake_open(path, *args, **kwargs):
+        return real_open(cgroup_file if path == "/proc/self/cgroup" else path, *args, **kwargs)
+
+    # When
+    with (
+        patch("alphadia.fdr.fdr._CGROUP_ROOT", str(tmp_path)),
+        patch("builtins.open", fake_open),
+        patch("psutil.virtual_memory") as virtual_memory,
+    ):
+        virtual_memory.return_value.available = 500 * 2**30
+        headroom = fdr._memory_headroom_bytes()
+
+    # Then
+    assert headroom == 65 * 2**30

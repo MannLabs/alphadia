@@ -291,6 +291,8 @@ class RustExtractionHandler(ExtractionHandler):
             fragment_provider=quantified_fragments if df_fragments is None else None,
             excluded_columns=FINAL_ROUND_EXCLUDED_FEATURES if final_round else (),
             train_on_best_candidate=train_on_best_candidate,
+            # the calibration rounds only need confident precursors to calibrate on
+            single_classifier=not final_round,
         )
         precursor_fdr_df = precursor_fdr_df[
             precursor_fdr_df["qval"]
