@@ -1,3 +1,4 @@
+import os
 from dataclasses import dataclass
 
 import numpy as np
@@ -10,6 +11,9 @@ from alphadia.workflow.managers.calibration_manager import (
     CalibrationGroups,
     CalibrationManager,
 )
+
+# Experiment only: a fixed minimum peak group score instead of the one derived from the identifications.
+SCORE_CUTOFF_ENV = "ALPHADIA_EXP_SCORE_CUTOFF"
 
 
 @dataclass(frozen=True)
@@ -38,7 +42,9 @@ def peak_parameters(
     return PeakParameters(
         fwhm_rt=identifications["fwhm_rt"].median(),
         fwhm_mobility=identifications["fwhm_mobility"].median(),
-        score_cutoff=factor * np.percentile(identifications["score"], percentile),
+        score_cutoff=float(os.environ[SCORE_CUTOFF_ENV])
+        if SCORE_CUTOFF_ENV in os.environ
+        else factor * np.percentile(identifications["score"], percentile),
     )
 
 
