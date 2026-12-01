@@ -14,6 +14,9 @@ use crate::peak_group_scoring::ion_coverage::{
 };
 use crate::peak_group_scoring::library_agreement::calculate_library_agreement_features;
 use crate::peak_group_scoring::observation::PeakGroupObservation;
+use crate::peak_group_scoring::scan_context::{
+    ApexScanEvidence, ScanContextFeatures, ScanContextModel,
+};
 use crate::precursor::Precursor;
 use crate::traits::DIADataTrait;
 use crate::SpecLibFlat;
@@ -55,6 +58,9 @@ pub(super) fn score_generic<T: DIADataTrait + Sync>(
 
     if params.feature_set.has_block(FeatureBlockId::IonCoverage) {
         set_ion_fisher_lib(params, &mut scored_candidates, &evidence);
+    }
+    if params.feature_set.has_block(FeatureBlockId::ScanContext) {
+        set_scan_context(&mut scored_candidates, &evidence);
     }
     drop(evidence);
 
@@ -100,11 +106,28 @@ fn set_ion_fisher_lib(
         });
 }
 
+/// The scan-context model needs all candidates. It is fitted on the apex scans of targets and decoys alike, and then
+/// gives the features of every candidate.
+fn set_scan_context(scored_candidates: &mut [CandidateFeature], evidence: &[CandidateEvidence]) {
+    let model = ScanContextModel::fit(evidence.iter().filter_map(|e| e.apex_scan.as_ref()));
+    scored_candidates
+        .par_iter_mut()
+        .zip(evidence.par_iter())
+        .for_each(|(feature, evidence)| {
+            if let Some(apex_scan) = &evidence.apex_scan {
+                feature.scan_context = Some(model.features(apex_scan));
+            }
+        });
+}
+
 /// The evidence of one candidate for the features that need all scored candidates.
 #[derive(Default)]
 struct CandidateEvidence {
     /// Evidence for the noise model of `ion_fisher_lib`. It is empty if the feature set has no ion-coverage block.
     ion: Vec<IonEvidence>,
+    /// Evidence for the scan-context model. It is `None` if the feature set has no scan-context block, or if no
+    /// observation isolates the precursor.
+    apex_scan: Option<ApexScanEvidence>,
 }
 
 /// Scores one candidate with the blocks of the feature set.
@@ -154,6 +177,11 @@ fn score_candidate_generic<T: DIADataTrait + Sync>(
         .has_block(FeatureBlockId::ApexCoincidence)
         .then(|| score_apex_coincidence(params, dia_data, precursor, candidate));
 
+    let has_scan_context = feature_set.has_block(FeatureBlockId::ScanContext);
+    let apex_scan = has_scan_context
+        .then(|| apex_scan_evidence(dia_data, precursor, candidate))
+        .flatten();
+
     let feature = CandidateFeature {
         precursor_idx: candidate.precursor_idx,
         rank: candidate.rank,
@@ -161,8 +189,13 @@ fn score_candidate_generic<T: DIADataTrait + Sync>(
         ion_coverage,
         library_agreement,
         apex_coincidence,
+        scan_context: has_scan_context.then(ScanContextFeatures::default),
     };
-    Some((feature, CandidateEvidence { ion: ion_evidence }))
+    let evidence = CandidateEvidence {
+        ion: ion_evidence,
+        apex_scan,
+    };
+    Some((feature, evidence))
 }
 
 /// The apex-coincidence features of one candidate. They read the fragment XICs over more cycles than the candidate
@@ -191,4 +224,17 @@ fn score_apex_coincidence<T: DIADataTrait>(
         apex - cycle_start,
         &precursor.fragment_intensity,
     )
+}
+
+/// The apex scan of one candidate, or `None` if no observation isolates the precursor.
+fn apex_scan_evidence<T: DIADataTrait>(
+    dia_data: &T,
+    precursor: &Precursor,
+    candidate: &Candidate,
+) -> Option<ApexScanEvidence> {
+    let observation = *dia_data.get_valid_observations(precursor.mz).first()?;
+    Some(ApexScanEvidence {
+        observation,
+        cycle: candidate.cycle_center,
+    })
 }

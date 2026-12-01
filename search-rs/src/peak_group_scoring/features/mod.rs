@@ -12,6 +12,7 @@ use crate::peak_group_scoring::feature_block::FeatureBlock;
 use crate::peak_group_scoring::feature_set::{FeatureBlockId, FeatureSet};
 use crate::peak_group_scoring::ion_coverage::IonCoverageFeatures;
 use crate::peak_group_scoring::library_agreement::LibraryAgreementFeatures;
+use crate::peak_group_scoring::scan_context::ScanContextFeatures;
 
 #[cfg(test)]
 mod tests;
@@ -25,6 +26,7 @@ pub struct CandidateFeature {
     pub ion_coverage: Option<IonCoverageFeatures>,
     pub library_agreement: Option<LibraryAgreementFeatures>,
     pub apex_coincidence: Option<ApexCoincidenceFeatures>,
+    pub scan_context: Option<ScanContextFeatures>,
 }
 
 impl CandidateFeature {
@@ -48,6 +50,7 @@ impl CandidateFeature {
             FeatureBlockId::ApexCoincidence => {
                 self.apex_coincidence.map(|features| features.values())
             }
+            FeatureBlockId::ScanContext => self.scan_context.map(|features| features.values()),
         }
     }
 }

@@ -8,6 +8,7 @@ use crate::peak_group_scoring::core::CoreFeatures;
 use crate::peak_group_scoring::feature_block::FeatureBlock;
 use crate::peak_group_scoring::ion_coverage::IonCoverageFeatures;
 use crate::peak_group_scoring::library_agreement::LibraryAgreementFeatures;
+use crate::peak_group_scoring::scan_context::ScanContextFeatures;
 
 #[pyclass(eq, eq_int, hash, frozen, from_py_object)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -23,6 +24,7 @@ pub enum FeatureBlockId {
     IonCoverage,
     LibraryAgreement,
     ApexCoincidence,
+    ScanContext,
 }
 
 impl FeatureSet {
@@ -35,6 +37,7 @@ impl FeatureSet {
                 FeatureBlockId::IonCoverage,
                 FeatureBlockId::LibraryAgreement,
                 FeatureBlockId::ApexCoincidence,
+                FeatureBlockId::ScanContext,
             ],
         }
     }
@@ -58,6 +61,7 @@ impl FeatureBlockId {
             FeatureBlockId::IonCoverage => IonCoverageFeatures::NAMES,
             FeatureBlockId::LibraryAgreement => LibraryAgreementFeatures::NAMES,
             FeatureBlockId::ApexCoincidence => ApexCoincidenceFeatures::NAMES,
+            FeatureBlockId::ScanContext => ScanContextFeatures::NAMES,
         }
     }
 }

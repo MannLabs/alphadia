@@ -1457,6 +1457,7 @@ mod feature_sets {
         assert_eq!(apex.ion_coverage, None);
         assert_eq!(apex.library_agreement, None);
         assert_eq!(apex.apex_coincidence, None);
+        assert_eq!(apex.scan_context, None);
         assert_eq!(apex.core.num_over_80, FRAGMENTS.len() as f32);
     }
 
@@ -1474,5 +1475,6 @@ mod feature_sets {
         assert!(ion_coverage.ion_fisher_lib > 0.0);
         assert!(library_agreement.ent_sim > 0.99);
         assert!(apex.apex_coincidence.unwrap().apex_lib_excess > 0.0);
+        assert!(apex.scan_context.unwrap().scan_log_candidates >= 0.0);
     }
 }

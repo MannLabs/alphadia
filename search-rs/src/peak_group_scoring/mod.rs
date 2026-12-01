@@ -15,6 +15,7 @@ pub mod ion_coverage;
 pub mod library_agreement;
 pub mod observation;
 pub mod parameters;
+pub mod scan_context;
 #[cfg(test)]
 mod tests;
 pub mod utils;
