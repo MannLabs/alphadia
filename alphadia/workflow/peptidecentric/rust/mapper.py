@@ -23,7 +23,12 @@ def set_thread_count(thread_count: int) -> None:
 
 
 def dia_data_to_rust(dia_data: DiaData) -> "DiaDataRust":  # noqa: F821
-    """Convert DIA data to the alphadia-search-rs format."""
+    """Convert DIA data to the alphadia-search-rs format.
+
+    MS1 scans in the DIA cycle are found by alphadia-search-rs by their isolation window. MS1 scans that do not follow
+    the cycle (`ms1_spectrum_df` of the raw data, see `AlphaRaw._preprocess_raw_data`) are passed apart, on their own
+    time axis.
+    """
 
     spectrum_df = dia_data.spectrum_df
     peak_df = dia_data.peak_df
@@ -38,7 +43,7 @@ def dia_data_to_rust(dia_data: DiaData) -> "DiaDataRust":  # noqa: F821
         :spectrum_df_len
     ]
 
-    return DiaDataRust.from_arrays(
+    dia_data_rust = DiaDataRust.from_arrays(
         delta_scan_idx.astype(np.int64),
         spectrum_df["isolation_lower_mz"].values.astype(np.float32),
         spectrum_df["isolation_upper_mz"].values.astype(np.float32),
@@ -50,6 +55,16 @@ def dia_data_to_rust(dia_data: DiaData) -> "DiaDataRust":  # noqa: F821
         peak_df["intensity"].values.astype(np.float32),
         dia_data.cycle.astype(np.float32),
     )
+    ms1_spectrum_df = getattr(dia_data, "ms1_spectrum_df", None)
+    if ms1_spectrum_df is not None:
+        dia_data_rust.set_ms1_scans(
+            ms1_spectrum_df["rt"].to_numpy(dtype=np.float32) * 60,
+            ms1_spectrum_df["peak_start_idx"].to_numpy(dtype=np.int64),
+            ms1_spectrum_df["peak_stop_idx"].to_numpy(dtype=np.int64),
+            peak_df["mz"].to_numpy(dtype=np.float32),
+            peak_df["intensity"].to_numpy(dtype=np.float32),
+        )
+    return dia_data_rust
 
 
 def get_feature_names(feature_set: FeatureSet) -> list[str]:

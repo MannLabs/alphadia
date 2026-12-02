@@ -2,10 +2,15 @@
 
 from unittest.mock import MagicMock, patch
 
+import numpy as np
 import pandas as pd
 import pytest
 from alphadia_search_rs import CandidateCollection, FeatureSet, OptimizationContext
 
+from alphadia.calibration.ms1_calibration import (
+    MS1_PREPASS_TOLERANCE_PPM,
+    Ms1Calibration,
+)
 from alphadia.workflow.peptidecentric.rust.extraction_handler import (
     RustExtractionHandler,
 )
@@ -29,14 +34,14 @@ OPTIMIZATION_CONTEXT = OptimizationContext(**OPTIMIZATION_CONTEXT_PARAMS)
 def _create_handler(
     config, fdr_manager=None, optimization_context=OPTIMIZATION_CONTEXT
 ):
-    """Create a handler on mock DIA data and a mock spectral library."""
+    """Create a handler on mock DIA data without MS1 scans and a mock spectral library."""
     return RustExtractionHandler(
         config,
         optimization_context,
         fdr_manager or MagicMock(),
         MagicMock(),
         MagicMock(),
-        MagicMock(name="dia_data"),
+        MagicMock(name="dia_data", num_ms1_scans=0),
         MagicMock(name="spectral_library"),
     )
 
@@ -266,3 +271,131 @@ def test_perform_fdr_passes_train_on_best_candidate(
     # Then: the FDR step gets the setting
     kwargs = fdr_manager.fit_predict.call_args.kwargs
     assert kwargs["train_on_best_candidate"] is train_on_best_candidate
+
+
+HANDLER = "alphadia.workflow.peptidecentric.rust.extraction_handler"
+
+
+class _RecordingScoringParameters:
+    """Stands in for alphadia_search_rs.ScoringParameters, which needs a release with the MS1 parameters."""
+
+    def __init__(self):
+        self.params = {}
+
+    def update(self, params):
+        self.params.update(params)
+
+
+def _ms1_handler():
+    """A handler on DIA data with MS1 scans and a library with isotopes, with four candidates: a rank-0 target, a
+    rank-1 target, a rank-0 decoy and a second rank-0 target."""
+    spectral_library = MagicMock(name="spectral_library", has_isotopes=True)
+    spectral_library.precursor_mz_column = "mz_calibrated"
+    spectral_library.get_precursor_df.return_value = pd.DataFrame(
+        {
+            "precursor_idx": [1, 2, 3],
+            "decoy": [0, 1, 0],
+            "mz_calibrated": [500.0, 600.0, 700.0],
+        }
+    )
+    handler = RustExtractionHandler(
+        {"search": {"top_k_fragments_scoring": 12}},
+        OPTIMIZATION_CONTEXT,
+        MagicMock(),
+        MagicMock(),
+        MagicMock(),
+        MagicMock(name="dia_data", num_ms1_scans=261),
+        spectral_library,
+    )
+    candidates = MagicMock(name="candidates")
+    candidates.to_arrays.return_value = (
+        np.array([1, 1, 2, 3], dtype=np.uint64),
+        np.array([0, 1, 0, 0], dtype=np.uint64),
+        np.array([3.0, 9.0, 8.0, 2.0], dtype=np.float32),
+    )
+    return handler, candidates, spectral_library
+
+
+@patch(f"{HANDLER}.ScoringParameters", _RecordingScoringParameters)
+@patch(f"{HANDLER}.fit_ms1_calibration")
+@patch(f"{HANDLER}.to_features_df")
+@patch(f"{HANDLER}.PeakGroupScoring")
+def test_final_round_calibrates_the_ms1_mz_once_on_target_candidates(
+    mock_scoring, mock_to_features_df, mock_fit
+):
+    # Given: a handler that can score the MS1 features and an MS1 calibration with a tolerance of 4.2 ppm
+    handler, candidates, spectral_library = _ms1_handler()
+    mock_scoring.return_value.score_ms1_calibration.return_value = {
+        "precursor_idx": np.array([3, 1], dtype=np.uint64),
+        "ms1_ppm_signed": np.array([1.0, 2.0], dtype=np.float32),
+        "ms1_n_isotopes": np.array([3.0, 3.0], dtype=np.float32),
+        "ms1_log_m0_apex": np.array([5.0, 5.0], dtype=np.float32),
+        "ms1_iso_cosine": np.array([0.95, 0.95], dtype=np.float32),
+    }
+    estimator = MagicMock(name="ms1_estimator")
+    mock_fit.return_value = Ms1Calibration(estimator, 4.2, 300, 1.05)
+
+    # When: the final round scores the candidates two times
+    handler.score_candidates(candidates, FeatureSet.Full)
+    handler.score_candidates(candidates, FeatureSet.Full)
+
+    # Then: the pre-pass ran once, on the rank-0 targets, at the pre-pass tolerance around the search m/z
+    mock_scoring.return_value.score_ms1_calibration.assert_called_once()
+    selected_idx, selected_rank = candidates.select.call_args.args
+    assert sorted(selected_idx.tolist()) == [1, 3]
+    assert selected_rank.tolist() == [0, 0]
+    prepass_params = mock_scoring.call_args_list[0].args[0].params
+    assert prepass_params["feature_set"] == FeatureSet.Calibration
+    assert prepass_params["ms1_mass_tolerance"] == MS1_PREPASS_TOLERANCE_PPM
+    matches = mock_fit.call_args.args[0]
+    assert matches.mz.tolist() == [700.0, 500.0]
+    # and the features are scored at the calibrated MS1 m/z and the fitted tolerance
+    spectral_library.ms1_calibrated.assert_called_once_with(estimator)
+    calibrated_library = spectral_library.ms1_calibrated.return_value
+    assert handler._spectral_library is calibrated_library
+    scoring_params = mock_scoring.call_args_list[-1].args[0].params
+    assert scoring_params["feature_set"] == FeatureSet.Full
+    assert scoring_params["ms1_mass_tolerance"] == pytest.approx(4.2)
+    mock_scoring.return_value.score.assert_called_with(
+        handler._dia_data, calibrated_library.speclib, candidates
+    )
+
+
+@patch(f"{HANDLER}.ScoringParameters", _RecordingScoringParameters)
+@patch(f"{HANDLER}.to_features_df")
+@patch(f"{HANDLER}.PeakGroupScoring")
+def test_calibration_rounds_calibrate_no_ms1(mock_scoring, mock_to_features_df):
+    # Given: a handler that can score the MS1 features
+    handler, candidates, spectral_library = _ms1_handler()
+
+    # When: a calibration round scores the candidates
+    handler.score_candidates(candidates, FeatureSet.Calibration)
+
+    # Then: no pre-pass and no MS1 calibration
+    mock_scoring.return_value.score_ms1_calibration.assert_not_called()
+    spectral_library.ms1_calibrated.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    ("num_ms1_scans", "has_isotopes", "reason"),
+    [(0, True, "no MS1 scans"), (261, False, "no isotope abundances")],
+)
+@patch(f"{HANDLER}.ScoringParameters", _RecordingScoringParameters)
+@patch(f"{HANDLER}.to_features_df")
+@patch(f"{HANDLER}.PeakGroupScoring")
+def test_ms1_features_are_0_with_a_warning_when_they_cannot_be_scored(
+    mock_scoring, mock_to_features_df, num_ms1_scans, has_isotopes, reason
+):
+    # Given: a handler on DIA data or a library that the MS1 features cannot use
+    handler, candidates, spectral_library = _ms1_handler()
+    handler._dia_data.num_ms1_scans = num_ms1_scans
+    spectral_library.has_isotopes = has_isotopes
+
+    # When: the final round scores the candidates
+    handler.score_candidates(candidates, FeatureSet.Full)
+
+    # Then: no pre-pass, the default MS1 tolerance of alphadia-search-rs, and a warning with the reason
+    mock_scoring.return_value.score_ms1_calibration.assert_not_called()
+    assert "ms1_mass_tolerance" not in mock_scoring.call_args.args[0].params
+    message = handler._reporter.log_string.call_args.args[0]
+    assert reason in message

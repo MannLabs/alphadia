@@ -252,6 +252,28 @@ class CalibrationEstimator:
             axis=1,
         )
 
+    def robust_sd(self, df: pd.DataFrame) -> float | None:
+        """Calculate the robust standard deviation of the residual deviation.
+
+        1.4826 x the median absolute deviation of the residuals from their median (in the Rust backend). Unlike `ci`,
+        a share of wrong matches in the tails does not widen it.
+
+        Parameters
+        ----------
+        df : pandas.DataFrame
+            Dataframe containing the input and target columns.
+
+        Returns
+        -------
+        float | None
+            the robust standard deviation of the residual deviation after calibration. None if the estimator is not
+            fitted.
+
+        """
+        return self._calibration_estimator.robust_sd(
+            self._get_input_array(df), self._get_target_array(df)
+        )
+
     def ci(self, df: pd.DataFrame, ci: float = 0.95) -> float | None:
         """Calculate the residual deviation at the given confidence interval.
 

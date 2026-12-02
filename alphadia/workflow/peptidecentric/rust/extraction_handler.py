@@ -1,5 +1,6 @@
 """Extraction handler of the Rust (alphadia-search-rs) backend."""
 
+import numpy as np
 import pandas as pd
 from alphadia_search_rs import (
     CandidateCollection,
@@ -14,6 +15,11 @@ from alphadia_search_rs import (
 )
 from alphadia_search_rs import DIAData as DiaDataRust
 
+from alphadia.calibration.ms1_calibration import (
+    MS1_PREPASS_TOLERANCE_PPM,
+    Ms1PrepassMatches,
+    fit_ms1_calibration,
+)
 from alphadia.constants.keys import CalibCols
 from alphadia.raw_data.alpharaw_wrapper import DEFAULT_VALUE_NO_MOBILITY
 from alphadia.reporting.reporting import Pipeline
@@ -33,6 +39,11 @@ from alphadia.workflow.peptidecentric.rust.mapper import (
     parse_quantification,
     to_features_df,
 )
+
+# The MS1 features (FeatureSet.Full, i.e. the final round only) need an MS1 mass calibration: a pre-pass extracts the
+# MS1 of this many best-scoring rank-0 target candidates at a wide tolerance and fits it on them
+# (alphadia/calibration/ms1_calibration.py).
+MS1_PREPASS_CANDIDATES = 10_000
 
 
 class RustExtractionHandler(ExtractionHandler):
@@ -66,6 +77,10 @@ class RustExtractionHandler(ExtractionHandler):
             spectral_library,
         )
         self._spectral_library: RustSpectralLibrary = spectral_library
+        # MS1 extraction tolerance (ppm) of the MS1 calibration; None until the final round prepared the MS1
+        # features, or if they cannot be scored
+        self._ms1_tolerance_ppm: float | None = None
+        self._ms1_prepared = False
 
     def select_candidates(self, *, score_cutoff: float | None) -> CandidateCollection:
         """Select the candidates of the library.
@@ -122,20 +137,132 @@ class RustExtractionHandler(ExtractionHandler):
         pd.DataFrame
             precursors dataframe with results from scoring (= features)
         """
-        scoring_params = ScoringParameters()
-        scoring_params.update(
-            {
-                "top_k_fragments": self._config["search"]["top_k_fragments_scoring"],
-                "mass_tolerance": self._optimization_context.ms2_error,
-                "feature_set": feature_set,
-            }
-        )
+        if feature_set == FeatureSet.Full and not self._ms1_prepared:
+            self._ms1_tolerance_ppm = self._prepare_ms1(candidates)
+            self._ms1_prepared = True
 
-        candidate_features = PeakGroupScoring(scoring_params).score(
-            self._dia_data, self._spectral_library.speclib, candidates
-        )
+        candidate_features = PeakGroupScoring(
+            self._scoring_parameters(
+                feature_set, ms1_tolerance_ppm=self._ms1_tolerance_ppm
+            )
+        ).score(self._dia_data, self._spectral_library.speclib, candidates)
 
         return to_features_df(candidate_features, self._spectral_library)
+
+    def _scoring_parameters(
+        self,
+        feature_set: FeatureSet,
+        *,
+        ms1_tolerance_ppm: float | None = None,
+    ) -> ScoringParameters:
+        """Get the scoring parameters of alphadia-search-rs.
+
+        Parameters
+        ----------
+        feature_set : FeatureSet
+            Feature set to score.
+        ms1_tolerance_ppm : float | None, default=None
+            MS1 extraction tolerance (ppm); the default of alphadia-search-rs if not given.
+
+        Returns
+        -------
+        ScoringParameters
+            Parameters for `PeakGroupScoring`.
+        """
+        params = {
+            "top_k_fragments": self._config["search"]["top_k_fragments_scoring"],
+            "mass_tolerance": self._optimization_context.ms2_error,
+            "feature_set": feature_set,
+        }
+        if ms1_tolerance_ppm is not None:
+            params["ms1_mass_tolerance"] = ms1_tolerance_ppm
+        scoring_params = ScoringParameters()
+        scoring_params.update(params)
+        return scoring_params
+
+    def _can_score_ms1(self) -> bool:
+        """Check whether the MS1 features can be scored, and log why they are 0 if not.
+
+        Returns
+        -------
+        bool
+            Whether the raw file has MS1 scans and the library has isotope abundances.
+        """
+        # DiaDataRust.has_ms1 is always False, so that alphaDIA's MS1 calibration and optimization stay off
+        if self._dia_data.num_ms1_scans == 0:
+            reason = "the raw file has no MS1 scans"
+        elif not self._spectral_library.has_isotopes:
+            reason = "the library has no isotope abundances (i_0, i_1, ...)"
+        else:
+            return True
+        self._reporter.log_string(
+            f"The MS1 features are 0 for this raw file: {reason}.", verbosity="warning"
+        )
+        return False
+
+    def _prepare_ms1(self, candidates: CandidateCollection) -> float | None:
+        """Calibrate the MS1 m/z of the library and return the MS1 extraction tolerance (ppm).
+
+        The pre-pass extracts the MS1 of the `MS1_PREPASS_CANDIDATES` best rank-0 target candidates at
+        `MS1_PREPASS_TOLERANCE_PPM` around the search precursor m/z, and the MS1 calibration is fitted on them. Targets
+        only, so the calibration carries no decoy information. The library view then extracts the MS1 isotopes at the
+        calibrated MS1 m/z (`RustSpectralLibrary.ms1_calibrated`).
+
+        Returns
+        -------
+        float | None
+            The MS1 extraction tolerance, None if the MS1 features cannot be scored.
+        """
+        if not self._can_score_ms1():
+            return None
+
+        precursor_idx, rank, score, *_ = candidates.to_arrays()
+        precursor_df = self._spectral_library.get_precursor_df(
+            precursor_idx,
+            columns=["decoy", self._spectral_library.precursor_mz_column],
+        ).set_index("precursor_idx")
+        best = (
+            pd.DataFrame(
+                {
+                    "precursor_idx": precursor_idx,
+                    "rank": rank,
+                    "score": score,
+                    "decoy": precursor_df["decoy"].reindex(precursor_idx).to_numpy(),
+                }
+            )
+            .query("decoy == 0 and rank == 0")
+            .nlargest(MS1_PREPASS_CANDIDATES, "score")
+        )
+        prepass = PeakGroupScoring(
+            self._scoring_parameters(
+                FeatureSet.Calibration, ms1_tolerance_ppm=MS1_PREPASS_TOLERANCE_PPM
+            )
+        ).score_ms1_calibration(
+            self._dia_data,
+            self._spectral_library.speclib,
+            candidates_of(candidates, best),
+        )
+        calibration = fit_ms1_calibration(
+            Ms1PrepassMatches(
+                mz=precursor_df[self._spectral_library.precursor_mz_column]
+                .reindex(prepass["precursor_idx"])
+                .to_numpy(np.float64),
+                ppm_signed=prepass["ms1_ppm_signed"],
+                n_isotopes=prepass["ms1_n_isotopes"],
+                log_m0_apex=prepass["ms1_log_m0_apex"],
+                iso_cosine=prepass["ms1_iso_cosine"],
+            )
+        )
+        self._reporter.log_string(
+            f"MS1 calibration from the pre-pass on the {len(best)} best target candidates: "
+            f"{calibration.describe()}",
+            verbosity="info",
+        )
+        if calibration.estimator is not None:
+            self._spectral_library = self._spectral_library.ms1_calibrated(
+                calibration.estimator
+            )
+        return calibration.tolerance_ppm
 
     def quantify_candidates(
         self,
