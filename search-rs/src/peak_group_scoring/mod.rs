@@ -7,9 +7,7 @@ use crate::dia_data::DIAData;
 use crate::peak_group_scoring::core::calculate_core_features;
 use crate::peak_group_scoring::feature_set::FeatureBlockId;
 use crate::peak_group_scoring::features::{CandidateFeature, CandidateFeatureCollection};
-use crate::peak_group_scoring::fragment_isotope::{
-    isotope_eligible_fragments, isotope_shifted_ions,
-};
+use crate::peak_group_scoring::fragment_isotope::isotope_eligible_fragments;
 use crate::peak_group_scoring::ion_coverage::{
     calculate_ion_coverage_features, num_ion_classes, IonEvidence, IonNoiseModel,
 };
@@ -81,20 +79,18 @@ impl PeakGroupScoring {
                     self.params.top_k_fragments,
                 ) {
                     Some(precursor) => {
-                        let isotope_shifted = if sums_isotopes {
-                            lib.precursor_array_index(candidate.precursor_idx)
-                                .map(|index| {
-                                    isotope_shifted_ions(lib, index, self.params.mass_tolerance)
-                                })
-                                .unwrap_or_default()
-                        } else {
-                            Vec::new()
-                        };
+                        let isotope_eligible = sums_isotopes.then(|| {
+                            isotope_eligible_fragments(
+                                &precursor,
+                                lib.elution_group_members(precursor.precursor_idx),
+                                self.params.mass_tolerance,
+                            )
+                        });
                         self.score_candidate_generic(
                             dia_data,
                             &precursor,
                             candidate,
-                            &isotope_shifted,
+                            isotope_eligible.as_deref(),
                         )
                     }
                     None => {
@@ -160,24 +156,22 @@ impl PeakGroupScoring {
     }
 
     /// Scores one candidate with the blocks of the feature set. The ion evidence feeds the noise model of
-    /// `ion_fisher_lib` and is empty if the feature set has no ion-coverage block.
+    /// `ion_fisher_lib` and is empty if the feature set has no ion-coverage block. `isotope_eligible` holds one value per
+    /// fragment (see `isotope_eligible_fragments`) if the feature set sums fragment isotopes.
     fn score_candidate_generic<T: DIADataTrait + Sync>(
         &self,
         dia_data: &T,
         precursor: &Precursor,
         candidate: &Candidate,
-        isotope_shifted: &[u64],
+        isotope_eligible: Option<&[bool]>,
     ) -> Option<(CandidateFeature, Vec<IonEvidence>)> {
         let feature_set = self.params.feature_set;
-        let isotope_eligible = feature_set.sums_fragment_isotopes().then(|| {
-            isotope_eligible_fragments(precursor, self.params.mass_tolerance, isotope_shifted)
-        });
         let observation = PeakGroupObservation::new(
             dia_data,
             precursor,
             candidate,
             self.params.mass_tolerance,
-            isotope_eligible.as_deref(),
+            isotope_eligible,
         );
 
         let core =
