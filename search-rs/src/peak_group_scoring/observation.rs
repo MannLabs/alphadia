@@ -4,7 +4,7 @@ use numpy::ndarray::{Array2, Axis};
 
 use crate::candidate::Candidate;
 use crate::dense_xic_observation::{DenseXICMZObservation, DenseXICObservation};
-use crate::peak_group_scoring::fragment_isotope::ISOTOPE_SPACING;
+use crate::peak_group_scoring::fragment_isotope::isotope_spacing;
 use crate::peak_group_scoring::utils::{
     correlation_axis_0, filter_non_zero, median_axis_0, normalize_profiles,
     COELUTION_MIN_CORRELATION,
@@ -43,6 +43,8 @@ pub struct PeakGroupObservation {
     pub observation_intensities: Vec<f32>,
     /// observed intensity > 0 per fragment
     pub matched_mask: Vec<bool>,
+    /// monoisotopic intensity > 0 per fragment. Only these fragments have an observed m/z and a mass error.
+    pub monoisotopic_matched_mask: Vec<bool>,
     /// None if the observation has no isotope XICs
     pub isotope_xics: Option<IsotopeXics>,
 }
@@ -73,15 +75,16 @@ impl PeakGroupObservation {
         let extract_rows = |rows: &[usize], shift: f32| {
             extract_isotope_rows(dia_data, precursor, candidate, mass_tolerance, rows, shift)
         };
-        let eligible_rows: Vec<usize> = isotope_eligible
-            .map(|eligible| (0..eligible.len()).filter(|&i| eligible[i]).collect())
-            .unwrap_or_default();
-
-        let (dense_xic, mplus1) = match isotope_eligible {
-            None => (monoisotopic.clone(), None),
-            Some(_) => {
+        let (dense_xic, isotopes) = match isotope_eligible {
+            None => (monoisotopic, None),
+            Some(eligible) => {
+                let eligible_rows: Vec<usize> =
+                    (0..eligible.len()).filter(|&i| eligible[i]).collect();
                 let mplus1 = extract_rows(&eligible_rows, 1.0);
-                (&monoisotopic + &mplus1, Some(mplus1))
+                (
+                    &monoisotopic + &mplus1,
+                    Some((monoisotopic, mplus1, eligible_rows)),
+                )
             }
         };
 
@@ -93,9 +96,9 @@ impl PeakGroupObservation {
         let correlations = correlation_axis_0(&median_profile_filtered, &normalized_xic);
 
         let observation_intensities = dense_xic.sum_axis(Axis(1)).to_vec();
-        let matched_mask = observation_intensities.iter().map(|&x| x > 0.0).collect();
+        let matched_mask: Vec<bool> = observation_intensities.iter().map(|&x| x > 0.0).collect();
 
-        let isotope_xics = mplus1.map(|mplus1| {
+        let isotope_xics = isotopes.map(|(monoisotopic, mplus1, eligible_rows)| {
             let monoisotopic_intensities = monoisotopic.sum_axis(Axis(1)).to_vec();
             let coeluting_rows: Vec<usize> = eligible_rows
                 .iter()
@@ -111,6 +114,14 @@ impl PeakGroupObservation {
                 monoisotopic_intensities,
             }
         });
+        let monoisotopic_matched_mask = match &isotope_xics {
+            None => matched_mask.clone(),
+            Some(isotopes) => isotopes
+                .monoisotopic_intensities
+                .iter()
+                .map(|&x| x > 0.0)
+                .collect(),
+        };
 
         Self {
             dense_xic,
@@ -121,19 +132,8 @@ impl PeakGroupObservation {
             correlations,
             observation_intensities,
             matched_mask,
+            monoisotopic_matched_mask,
             isotope_xics,
-        }
-    }
-
-    /// Monoisotopic intensity > 0 per fragment. Only these fragments have an observed m/z and a mass error.
-    pub fn monoisotopic_matched_mask(&self) -> Vec<bool> {
-        match &self.isotope_xics {
-            None => self.matched_mask.clone(),
-            Some(isotopes) => isotopes
-                .monoisotopic_intensities
-                .iter()
-                .map(|&x| x > 0.0)
-                .collect(),
         }
     }
 
@@ -161,10 +161,7 @@ fn extract_isotope_rows<T: DIADataTrait>(
     }
     let mz: Vec<f32> = rows
         .iter()
-        .map(|&i| {
-            precursor.fragment_mz[i]
-                + shift * ISOTOPE_SPACING / precursor.fragment_charge[i].max(1) as f32
-        })
+        .map(|&i| precursor.fragment_mz[i] + shift * isotope_spacing(precursor.fragment_charge[i]))
         .collect();
     let extracted = DenseXICObservation::new(
         dia_data,

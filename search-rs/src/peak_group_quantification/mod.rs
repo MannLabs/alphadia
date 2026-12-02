@@ -11,18 +11,19 @@ use std::time::Instant;
 use crate::candidate::{Candidate, CandidateCollection};
 use crate::dense_xic_observation::DenseXICMZObservation;
 use crate::dia_data::DIAData;
-use crate::peak_group_scoring::fragment_isotope::{isotope_eligible_fragments, ISOTOPE_SPACING};
+use crate::peak_group_scoring::fragment_isotope::{isotope_eligible_fragments, isotope_spacing};
 use crate::peak_group_scoring::utils::{
-    calculate_correlation_safe, filter_non_zero, median_axis_0, normalize_profiles,
+    correlation_axis_0, filter_non_zero, median_axis_0, normalize_profiles,
 };
 use crate::precursor_quantified::{PrecursorQuantified, MONOISOTOPIC, MPLUS1};
 use crate::traits::DIADataTrait;
 use crate::utils::calculate_fragment_mz_and_errors;
 use crate::{SpecLibFlat, SpecLibFlatQuantified};
-use numpy::ndarray::{Array2, Axis};
+use numpy::ndarray::Axis;
 
 pub mod parameters;
-pub mod tests;
+#[cfg(test)]
+mod tests;
 pub use parameters::QuantificationParameters;
 
 #[pyclass]
@@ -135,7 +136,7 @@ impl PeakGroupQuantification {
         let filtered_xic = filter_non_zero(&normalized_xic);
         let median_profile = median_axis_0(&filtered_xic);
 
-        let fragment_correlation_observed = profile_correlations(&normalized_xic, &median_profile);
+        let fragment_correlation_observed = correlation_axis_0(&median_profile, &normalized_xic);
 
         // Calculate observed intensities from the dense XIC observation (sum across cycles)
         let observation_intensities = dense_xic_mz_obs.dense_xic.sum_axis(Axis(1));
@@ -194,7 +195,7 @@ impl PeakGroupQuantification {
         candidate: &Candidate,
         isotope_eligible: &[bool],
         median_profile: &[f32],
-        precursor_quantified: &mut PrecursorQuantified,
+        quantified: &mut PrecursorQuantified,
     ) {
         let eligible: Vec<usize> = isotope_eligible
             .iter()
@@ -204,7 +205,7 @@ impl PeakGroupQuantification {
         if eligible.is_empty() {
             return;
         }
-        let spacing = |i: usize| ISOTOPE_SPACING / precursor.fragment_charge[i].max(1) as f32;
+        let spacing = |i: usize| isotope_spacing(precursor.fragment_charge[i]);
         let mplus1_mz: Vec<f32> = eligible
             .iter()
             .map(|&i| precursor.fragment_mz[i] + spacing(i))
@@ -221,10 +222,9 @@ impl PeakGroupQuantification {
         let (mz_observed, mass_error_observed) =
             calculate_fragment_mz_and_errors(&mplus1.dense_mz, &mplus1.dense_xic, &mplus1_mz);
         let correlation =
-            profile_correlations(&normalize_profiles(&mplus1.dense_xic, 1), median_profile);
+            correlation_axis_0(median_profile, &normalize_profiles(&mplus1.dense_xic, 1));
         let intensity = mplus1.dense_xic.sum_axis(Axis(1));
 
-        let quantified = precursor_quantified;
         for (row, &i) in eligible.iter().enumerate() {
             quantified
                 .fragment_mz_library
@@ -257,15 +257,4 @@ impl PeakGroupQuantification {
                 .push(mass_error_observed[row]);
         }
     }
-}
-
-/// The correlation of each row of `normalized_xic` with `median_profile`.
-fn profile_correlations(normalized_xic: &Array2<f32>, median_profile: &[f32]) -> Vec<f32> {
-    normalized_xic
-        .rows()
-        .into_iter()
-        .map(|profile| {
-            calculate_correlation_safe(profile.as_slice().unwrap_or(&[]), median_profile)
-        })
-        .collect()
 }
