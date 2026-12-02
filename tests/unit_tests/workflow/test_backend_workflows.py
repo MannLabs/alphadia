@@ -225,7 +225,7 @@ def test_rust_workflow_converts_dia_data(
         name="dia_data", cycle=np.zeros((1, 4)), rt_values=np.arange(3)
     )
     mock_dia_data_to_rust.return_value = MagicMock(
-        cycle=dia_data.cycle, rt_values=dia_data.rt_values
+        cycle_len=dia_data.cycle.shape[1], rt_values=dia_data.rt_values
     )
 
     # when

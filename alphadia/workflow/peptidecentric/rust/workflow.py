@@ -145,7 +145,7 @@ class RustPeptideCentricWorkflow(PeptideCentricWorkflow):
         dia_data_rust = dia_data_to_rust(dia_data)
 
         # TODO: remove these asserts
-        assert dia_data.cycle.shape[1] == dia_data_rust.cycle.shape[1]
+        assert dia_data.cycle.shape[1] == dia_data_rust.cycle_len
         assert all(dia_data.rt_values == dia_data_rust.rt_values)
 
         self.reporter.log_string(
