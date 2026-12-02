@@ -11,9 +11,7 @@ use std::time::Instant;
 use crate::candidate::{Candidate, CandidateCollection};
 use crate::dense_xic_observation::DenseXICMZObservation;
 use crate::dia_data::DIAData;
-use crate::peak_group_scoring::fragment_isotope::{
-    isotope_eligible_fragments, isotope_shifted_ions, ISOTOPE_SPACING,
-};
+use crate::peak_group_scoring::fragment_isotope::{isotope_eligible_fragments, ISOTOPE_SPACING};
 use crate::peak_group_scoring::utils::{
     calculate_correlation_safe, filter_non_zero, median_axis_0, normalize_profiles,
 };
@@ -69,16 +67,19 @@ impl PeakGroupQuantification {
                     self.params.top_k_fragments,
                 ) {
                     Some(precursor) => {
-                        let isotope_shifted = if self.params.fragment_isotopes {
-                            lib.precursor_array_index(candidate.precursor_idx)
-                                .map(|index| {
-                                    isotope_shifted_ions(lib, index, self.params.tolerance_ppm)
-                                })
-                                .unwrap_or_default()
-                        } else {
-                            Vec::new()
-                        };
-                        self.quantify_precursor(dia_data, &precursor, candidate, &isotope_shifted)
+                        let isotope_eligible = self.params.fragment_isotopes.then(|| {
+                            isotope_eligible_fragments(
+                                &precursor,
+                                lib.elution_group_members(precursor.precursor_idx),
+                                self.params.tolerance_ppm,
+                            )
+                        });
+                        self.quantify_precursor(
+                            dia_data,
+                            &precursor,
+                            candidate,
+                            isotope_eligible.as_deref(),
+                        )
                     }
                     None => None,
                 }
@@ -100,7 +101,7 @@ impl PeakGroupQuantification {
         dia_data: &T,
         precursor: &crate::precursor::Precursor,
         candidate: &Candidate,
-        isotope_shifted: &[u64],
+        isotope_eligible: Option<&[bool]>,
     ) -> Option<PrecursorQuantified> {
         let cycle_start = candidate.cycle_start;
         let cycle_stop = candidate.cycle_stop;
@@ -168,12 +169,12 @@ impl PeakGroupQuantification {
             fragment_mass_error_observed,
         };
 
-        if self.params.fragment_isotopes {
+        if let Some(isotope_eligible) = isotope_eligible {
             self.append_mplus1_fragments(
                 dia_data,
                 precursor,
                 candidate,
-                isotope_shifted,
+                isotope_eligible,
                 &median_profile,
                 &mut precursor_quantified,
             );
@@ -182,7 +183,7 @@ impl PeakGroupQuantification {
         precursor_quantified.filter_fragments_by_intensity(0.0)
     }
 
-    /// Adds one fragment row for the M+1 peak of each isotope-eligible fragment.
+    /// Adds one fragment row for the M+1 peak of each fragment that `isotope_eligible` (one value per fragment) marks.
     ///
     /// An M+1 row has the ion annotation of its fragment and its own m/z, intensity, mass error and correlation.
     /// The correlation is against `median_profile`, the median profile of the monoisotopic fragments.
@@ -191,16 +192,15 @@ impl PeakGroupQuantification {
         dia_data: &T,
         precursor: &crate::precursor::Precursor,
         candidate: &Candidate,
-        isotope_shifted: &[u64],
+        isotope_eligible: &[bool],
         median_profile: &[f32],
         precursor_quantified: &mut PrecursorQuantified,
     ) {
-        let eligible: Vec<usize> =
-            isotope_eligible_fragments(precursor, self.params.tolerance_ppm, isotope_shifted)
-                .iter()
-                .enumerate()
-                .filter_map(|(i, &is_eligible)| is_eligible.then_some(i))
-                .collect();
+        let eligible: Vec<usize> = isotope_eligible
+            .iter()
+            .enumerate()
+            .filter_map(|(i, &is_eligible)| is_eligible.then_some(i))
+            .collect();
         if eligible.is_empty() {
             return;
         }
