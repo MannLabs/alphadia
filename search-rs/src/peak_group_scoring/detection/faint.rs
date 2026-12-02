@@ -181,12 +181,6 @@ pub struct FaintFeatures {
     pub det_faint_miss: f32,
 }
 
-impl FaintFeatures {
-    pub fn missing() -> Self {
-        Self::default()
-    }
-}
-
 /// One fragment of a candidate at the apex scan.
 #[derive(Debug, Clone, Copy)]
 pub struct ApexFragment {
@@ -275,7 +269,7 @@ fn ln_signal_miss(mu: f64, curve: &DetectionCurve) -> f64 {
 /// Faint-detection features of one candidate.
 pub fn faint_features(fragments: &[ApexFragment], model: &FaintModel) -> FaintFeatures {
     if fragments.is_empty() {
-        return FaintFeatures::missing();
+        return FaintFeatures::default();
     }
     let curve = &model.curve;
     // the parts of a hit term that do not depend on the abundance: ln((1 - b) / (b f_B(y))) + ln P(seen | y) - ln norm

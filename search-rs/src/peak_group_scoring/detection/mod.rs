@@ -250,7 +250,7 @@ impl DetectionModel {
     /// The faint-detection terms of one candidate.
     pub fn faint_features(&self, evidence: &DetectionEvidence) -> FaintFeatures {
         apex_fragments_of(evidence, self.flank_hit_rate)
-            .map_or_else(FaintFeatures::missing, |fragments| {
+            .map_or_else(FaintFeatures::default, |fragments| {
                 faint_features(&fragments, &self.faint)
             })
     }

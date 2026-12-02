@@ -151,7 +151,7 @@ mod faint {
         let none = faint_features(&fragments(&[]), &model());
         let llr = none.det_faint_hits + none.det_faint_miss;
         assert!(llr <= 0.0 && llr > -0.5);
-        assert_eq!(faint_features(&[], &model()), FaintFeatures::missing());
+        assert_eq!(faint_features(&[], &model()), FaintFeatures::default());
         assert!(apex_fragments(&[0.0; 2], &[1.0, 0.5, 0.2], &[0.1, 0.1, 0.1]).is_none());
         assert!(apex_fragments(&[0.0; 3], &[1.0, 0.5], &[0.1, 0.1]).is_none());
         assert!(apex_fragments(&[], &[], &[]).is_none());
