@@ -1,4 +1,5 @@
-//! The fragments of a candidate whose isotope XICs can give isotope evidence.
+//! Fragment isotope peaks: their m/z, and the fragments whose isotope XICs can give isotope evidence. Scoring and
+//! quantification both use these rules.
 //!
 //! The M+1 XIC of a fragment is at +1.00336 Da / z from the fragment m/z, and its M-1 XIC is at -1.00336 Da / z.
 //!
