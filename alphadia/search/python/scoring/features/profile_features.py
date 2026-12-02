@@ -94,8 +94,8 @@ def profile_features(
     b_ion_mask = fragment_type == 98
     y_ion_mask = fragment_type == 121
 
-    b_ion_index_sorted = fragment_idx_sorted[b_ion_mask]
-    y_ion_index_sorted = fragment_idx_sorted[y_ion_mask]
+    b_ion_index_sorted = fragment_idx_sorted[b_ion_mask[fragment_idx_sorted]]
+    y_ion_index_sorted = fragment_idx_sorted[y_ion_mask[fragment_idx_sorted]]
 
     if len(b_ion_index_sorted) > 0:
         b_ion_limit = min(len(b_ion_index_sorted), 3)
