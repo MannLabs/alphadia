@@ -119,6 +119,42 @@ def test_few_decoy_groups_still_give_accepted_groups():
     assert len(accepted) == N_SMALL_TRUE_TARGET_GROUPS
 
 
+def test_excluded_groups_get_a_protein_fdr_of_their_own():
+    # given: the proteome groups of the first test, plus a class of excluded entries (de novo sequences and their twins)
+    # with its own true and false targets and decoys
+    rng = np.random.default_rng(RANDOM_STATE)
+    proteome = (
+        _groups("T", N_TRUE_TARGET_GROUPS, 0, rng, True)
+        + _groups("F", N_FALSE_TARGET_GROUPS, 0, rng, False)
+        + _groups("D", N_DECOY_GROUPS, 1, rng, False)
+    )
+    excluded = (
+        _groups("ENTRAP_DNV_", 1000, 0, rng, True)
+        + _groups("ENTRAP_DNT_", 100, 0, rng, False)
+        + _groups("ENTRAP_DNV_D", 100, 1, rng, False)
+    )
+    alone = perform_protein_fdr(pd.DataFrame(proteome), figure_path=None)
+
+    # when
+    scored = perform_protein_fdr(
+        pd.DataFrame(proteome + excluded),
+        figure_path=None,
+        exclude_prefixes=["ENTRAP_DNV", "ENTRAP_DNT"],
+    )
+
+    # then: the proteome groups get exactly the q-values they get without the excluded entries
+    key = ["pg", "decoy"]
+    a = alone.drop_duplicates(key).set_index(key)["pg_qval"]
+    b = scored[~scored["pg"].str.startswith("ENTRAP")].drop_duplicates(key).set_index(key)["pg_qval"]
+    pd.testing.assert_series_equal(a.sort_index(), b.sort_index())
+    # and the excluded class is controlled by its own target-decoy competition
+    side = scored[scored["pg"].str.startswith("ENTRAP")].drop_duplicates(key)
+    accepted = side[side["pg_qval"] <= FDR_THRESHOLD]
+    n_t, n_d = int((accepted["decoy"] == 0).sum()), int((accepted["decoy"] == 1).sum())
+    assert n_t > 0 and n_d / n_t <= FDR_THRESHOLD
+    assert accepted["pg"].str.startswith("ENTRAP_DNV_").sum() >= 900
+
+
 def test_apply_library_pg_qval():
     """Test target and decoy groups take the library q-value of their own kind, groups not in the library get none."""
     # given

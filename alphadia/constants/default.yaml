@@ -395,6 +395,12 @@ fdr:
   # run without, 0.7-1.5 % with, at 94-97 % of the sample's own groups. Cost on replicates of one sample: 4-7 % of
   # the protein groups (entrapment estimate 0.83 -> 0.27 % at 250 ng), 20 % for single cells searched with larger runs.
   mbr_run_protein_fdr: false
+  # protein-name prefixes whose groups get a protein FDR SEPARATE from the proteome's (e.g. [ENTRAP_DNV, ENTRAP_DNT]
+  # for de novo sequences and their shuffled twins added to the FASTA): such groups among themselves, the others
+  # without them. Without it, the confident single-peptide de novo groups loosen the protein FDR of the proteome (HEK /
+  # HeLa, human + 30k de novo entries: human protein groups +1.8-3.3 % over the human-only search). Leaving the class
+  # out of any protein FDR instead let 13x more shuffled twins through (class error ~4.5 % instead of 0.4 %).
+  protein_fdr_exclude_prefixes: []
   # decoys of the MBR library: 0 = decoy sequences at the retention time of their target (alphaDIA's behaviour);
   # a number = the library targets themselves at a retention time shifted by that many elution peak FWHM of the first
   # pass, the null for a library entry that is absent from the searched run. Under evaluation.

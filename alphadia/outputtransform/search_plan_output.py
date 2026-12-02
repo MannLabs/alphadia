@@ -372,7 +372,11 @@ class SearchPlanOutput:
             psm_df = self._run_protein_fdr(psm_df)
         else:
             logger.info("Performing protein FDR")
-            psm_df = perform_protein_fdr(psm_df, self._figure_path)
+            psm_df = perform_protein_fdr(
+                psm_df,
+                self._figure_path,
+                self.config["fdr"].get("protein_fdr_exclude_prefixes", []),
+            )
         psm_df = psm_df[psm_df["pg_qval"] <= self.config["fdr"]["fdr"]]
 
         log_protein_fdr_summary(psm_df)
@@ -398,7 +402,11 @@ class SearchPlanOutput:
         for run, run_df in psm_df.groupby("run"):
             confident = run_df.loc[run_df["qval"] <= fdr, ["pg", "decoy", "proba", "qval"]]
             try:
-                scored = perform_protein_fdr(confident, None)
+                scored = perform_protein_fdr(
+                    confident,
+                    None,
+                    self.config["fdr"].get("protein_fdr_exclude_prefixes", []),
+                )
             except TooFewProteinsError:
                 logger.warning(
                     f"{run}: too few protein groups for a protein FDR of this run alone, all its groups are kept"

@@ -26,8 +26,45 @@ MIN_PROBA = 1e-300
 MAX_PROBA = 1 - 1e-16
 
 
-def perform_protein_fdr(psm_df: pd.DataFrame, figure_path: str) -> pd.DataFrame:
-    """Perform protein FDR on PSM dataframe"""
+def excluded_groups(pg: pd.Series, prefixes) -> np.ndarray:
+    """True for every protein group whose proteins ALL start with one of `prefixes` (fdr.protein_fdr_exclude_prefixes)"""
+    prefixes = tuple(prefixes or ())
+    if not prefixes:
+        return np.zeros(len(pg), dtype=bool)
+    names = pd.Series(pg.unique())
+    flag = names.map(lambda g: all(p.startswith(prefixes) for p in str(g).split(";")))
+    return pg.map(dict(zip(names, flag))).to_numpy(dtype=bool)
+
+
+def perform_protein_fdr(
+    psm_df: pd.DataFrame, figure_path: str, exclude_prefixes=()
+) -> pd.DataFrame:
+    """Perform protein FDR on PSM dataframe.
+
+    Groups made only of proteins named with one of `exclude_prefixes` get a protein FDR of their OWN (their targets
+    against their decoys, own classifier), and the other groups one without them. A class too small for that (no decoy
+    or no target group) gets the best precursor q-value of each group instead.
+    Why separate and not just left out: giving the class only its precursor q-values (2026-12-02, HEK / HeLa + 30k
+    de novo entries) let 13x more shuffled twins through (class error ~4.5% instead of 0.4%) - one 1% FDR over all
+    precursors does not control a small class, the class's own protein-level competition does.
+    """
+    out = excluded_groups(psm_df["pg"], exclude_prefixes)
+    if out.any():
+        rest = perform_protein_fdr(psm_df[~out], figure_path)
+        side = psm_df[out]
+        try:
+            side = perform_protein_fdr(side, None)
+            how = "a protein FDR of their own"
+        except TooFewProteinsError:
+            side = side.assign(
+                pg_qval=side.groupby(["pg", "decoy"])["qval"].transform("min").to_numpy()
+            )
+            how = "too few for their own protein FDR: precursor q-values"
+        logger.info(
+            f"Protein FDR: {side.loc[side['decoy'] == 0, 'pg'].nunique():,} target groups of "
+            f"{', '.join(exclude_prefixes)} kept apart, {how}"
+        )
+        return pd.concat([rest, side], ignore_index=True)
 
     confident = psm_df.loc[
         psm_df["qval"] <= MAX_PRECURSOR_QVAL_FOR_PROTEIN_SCORING,
