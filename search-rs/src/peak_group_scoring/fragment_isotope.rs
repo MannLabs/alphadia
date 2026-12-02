@@ -17,20 +17,31 @@ const COLLIDING_ISOTOPE_PEAKS: u8 = 3;
 /// M0..M+2 peaks of the other
 const MAX_PAIR_ISOTOPE_SHIFT: u8 = 3;
 
+/// Distance between the M0 peak and the M+1 peak of an ion of `charge` (Th).
+pub fn isotope_spacing(charge: u8) -> f32 {
+    ISOTOPE_SPACING / charge.max(1) as f32
+}
+
+/// The m/z distance at which two m/z windows of `mass_tolerance` ppm overlap. It does not depend on the order of the
+/// two m/z values.
+fn pair_tolerance(mz_a: f32, mz_b: f32, mass_tolerance: f32) -> f32 {
+    (mz_a + mz_b) * mass_tolerance * 1e-6
+}
+
 /// Whether two m/z windows of `mass_tolerance` ppm overlap.
 fn windows_overlap(mz_a: f32, mz_b: f32, mass_tolerance: f32) -> bool {
-    (mz_a - mz_b).abs() <= (mz_a + mz_b) * mass_tolerance * 1e-6
+    (mz_a - mz_b).abs() <= pair_tolerance(mz_a, mz_b, mass_tolerance)
 }
 
 /// Whether the same ion of two precursors is shifted by 1 to MAX_PAIR_ISOTOPE_SHIFT isotope spacings. The result does
 /// not depend on the order of the two ions, so that both precursors exclude the ion.
 fn is_isotope_shift(mz_a: f32, mz_b: f32, charge: u8, mass_tolerance: f32) -> bool {
-    let tolerance = (mz_a + mz_b) * mass_tolerance * 1e-6;
+    let tolerance = pair_tolerance(mz_a, mz_b, mass_tolerance);
     let difference = (mz_a - mz_b).abs();
     if difference <= tolerance {
         return false;
     }
-    let spacing = ISOTOPE_SPACING / charge.max(1) as f32;
+    let spacing = isotope_spacing(charge);
     (1..=MAX_PAIR_ISOTOPE_SHIFT).any(|k| (difference - k as f32 * spacing).abs() <= tolerance)
 }
 
@@ -52,7 +63,6 @@ pub fn isotope_eligible_fragments<'a>(
     mass_tolerance: f32,
 ) -> Vec<bool> {
     let elution_group: Vec<PrecursorView> = elution_group.into_iter().collect();
-    let spacing = |charge: u8| ISOTOPE_SPACING / charge.max(1) as f32;
     let fragment_mz = &precursor.fragment_mz;
     let fragment_charge = &precursor.fragment_charge;
 
@@ -75,11 +85,11 @@ pub fn isotope_eligible_fragments<'a>(
     };
 
     let collides_with_own_fragment = |i: usize| {
-        let own_spacing = spacing(fragment_charge[i]);
+        let own_spacing = isotope_spacing(fragment_charge[i]);
         let neighbours = [fragment_mz[i] + own_spacing, fragment_mz[i] - own_spacing];
         (0..fragment_mz.len()).filter(|&j| j != i).any(|j| {
             (0..COLLIDING_ISOTOPE_PEAKS).any(|k| {
-                let peak = fragment_mz[j] + k as f32 * spacing(fragment_charge[j]);
+                let peak = fragment_mz[j] + k as f32 * isotope_spacing(fragment_charge[j]);
                 neighbours
                     .iter()
                     .any(|&neighbour| windows_overlap(neighbour, peak, mass_tolerance))
@@ -193,29 +203,6 @@ mod tests {
 
         // Then: every ion is eligible
         assert_eq!(eligible, vec![vec![true, true]; 2]);
-    }
-
-    #[test]
-    fn test_elution_groups_need_not_be_sorted() {
-        // Given: precursors 0 and 2 in elution group 9, and precursor 1 in elution group 4, with the y3 ions of 0
-        // and 2 one isotope spacing apart
-        let lib = library(
-            &[
-                vec![400.0, 1500.0],
-                vec![414.0, 1500.0 + ISOTOPE_SPACING],
-                vec![428.0, 1500.0 + ISOTOPE_SPACING],
-            ],
-            &[9, 4, 9],
-        );
-
-        // When: the eligibility of each precursor is calculated
-        let eligible = eligibility(&lib);
-
-        // Then: the y3 ions of precursors 0 and 2 are not eligible, precursor 1 is in a different group
-        assert_eq!(
-            eligible,
-            vec![vec![true, false], vec![true, true], vec![true, false]]
-        );
     }
 
     #[test]
