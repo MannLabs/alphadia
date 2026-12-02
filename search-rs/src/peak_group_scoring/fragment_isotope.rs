@@ -7,7 +7,7 @@
 //! same for targets and decoys.
 
 use crate::precursor::Precursor;
-use crate::speclib_flat::PrecursorIons;
+use crate::speclib_flat::PrecursorView;
 
 /// Mass difference between the monoisotopic peak and the first 13C isotope peak (Da)
 pub const ISOTOPE_SPACING: f32 = 1.003_354_8;
@@ -48,25 +48,25 @@ fn is_isotope_shift(mz_a: f32, mz_b: f32, charge: u8, mass_tolerance: f32) -> bo
 ///   For a real peptide, such an XIC shows the peptide's own signal and not the isotope evidence of the fragment.
 pub fn isotope_eligible_fragments<'a>(
     precursor: &Precursor,
-    elution_group: impl IntoIterator<Item = PrecursorIons<'a>>,
+    elution_group: impl IntoIterator<Item = PrecursorView<'a>>,
     mass_tolerance: f32,
 ) -> Vec<bool> {
-    let elution_group: Vec<PrecursorIons> = elution_group.into_iter().collect();
+    let elution_group: Vec<PrecursorView> = elution_group.into_iter().collect();
     let spacing = |charge: u8| ISOTOPE_SPACING / charge.max(1) as f32;
     let fragment_mz = &precursor.fragment_mz;
     let fragment_charge = &precursor.fragment_charge;
 
     let shifted_in_group = |i: usize| {
         elution_group.iter().any(|other| {
-            (0..other.mz_library.len()).any(|j| {
-                other.intensity[j] > 0.0
-                    && other.number[j] == precursor.fragment_number[i]
+            (0..other.fragment_mz_library.len()).any(|j| {
+                other.fragment_intensity[j] > 0.0
+                    && other.fragment_number[j] == precursor.fragment_number[i]
                     && other.fragment_type[j] == precursor.fragment_type[i]
-                    && other.charge[j] == fragment_charge[i]
-                    && other.loss_type[j] == precursor.fragment_loss_type[i]
+                    && other.fragment_charge[j] == precursor.fragment_charge[i]
+                    && other.fragment_loss_type[j] == precursor.fragment_loss_type[i]
                     && is_isotope_shift(
                         precursor.fragment_mz_library[i],
-                        other.mz_library[j],
+                        other.fragment_mz_library[j],
                         fragment_charge[i],
                         mass_tolerance,
                     )
