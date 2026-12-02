@@ -17,6 +17,7 @@ fn test_precursor() -> Precursor {
         fragment_loss_type: vec![0, 0, 0, 0, 0],
         fragment_number: vec![1, 2, 3, 4, 5],
         fragment_position: vec![1, 2, 3, 4, 5],
+        isotopes: None,
         fragment_type: vec![1, 1, 1, 1, 1],
     }
 }
@@ -136,6 +137,7 @@ fn test_ordering_preservation() {
         fragment_loss_type: vec![0, 0, 0, 0, 0],
         fragment_number: vec![1, 2, 3, 4, 5],
         fragment_position: vec![1, 2, 3, 4, 5],
+        isotopes: None,
         fragment_type: vec![1, 1, 1, 1, 1],
     };
 
@@ -182,6 +184,7 @@ fn test_top_k_larger_than_available() {
         fragment_loss_type: vec![0, 0],
         fragment_number: vec![1, 2],
         fragment_position: vec![1, 2],
+        isotopes: None,
         fragment_type: vec![1, 1],
     };
 
@@ -221,6 +224,7 @@ fn test_all_zero_intensities_filtered() {
         fragment_loss_type: vec![0, 0],
         fragment_number: vec![1, 2],
         fragment_position: vec![1, 2],
+        isotopes: None,
         fragment_type: vec![1, 1],
     };
 
