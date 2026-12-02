@@ -12,12 +12,14 @@
 //!
 //! All values are finite, never NaN, because NaN rows are dropped before the classifier.
 
-use crate::window_groups::NO_WINDOW_GROUP;
+use crate::window_groups::{WindowGroups, NO_WINDOW_GROUP};
 use numpy::ndarray::Array2;
 use rayon::prelude::*;
 use std::collections::HashMap;
 
+use crate::peak_group_scoring::cross_candidate::CrossCandidateInput;
 use crate::peak_group_scoring::feature_block::feature_block;
+use crate::peak_group_scoring::features::CandidateFeature;
 use crate::peak_group_scoring::utils::finite_or_zero;
 use crate::quadrupole_observation::QuadrupoleObservation;
 
@@ -91,6 +93,31 @@ pub fn cycle_intensity_sums(quadrupole_observation: &QuadrupoleObservation) -> V
         }
     }
     sums
+}
+
+/// The whole-run inputs of the window-share block, computed once before the candidates are scored and only if the
+/// feature set has the block.
+pub struct WindowShareRunInputs {
+    /// summed MS2 intensity per quadrupole observation and cycle (`cycle_intensity_sums`)
+    pub cycle_intensities: Vec<Vec<f32>>,
+    /// window group of every precursor m/z
+    pub window_groups: WindowGroups,
+}
+
+impl WindowShareRunInputs {
+    pub fn new(quadrupole_observations: &[QuadrupoleObservation]) -> Self {
+        let windows: Vec<[f32; 2]> = quadrupole_observations
+            .iter()
+            .map(|observation| observation.isolation_window)
+            .collect();
+        Self {
+            cycle_intensities: quadrupole_observations
+                .par_iter()
+                .map(cycle_intensity_sums)
+                .collect(),
+            window_groups: WindowGroups::new(&windows),
+        }
+    }
 }
 
 /// Apex of the candidate (index into the XIC columns): the maximum of the median profile, or `fallback` if the
@@ -217,4 +244,18 @@ pub fn window_share_features(
             }
         })
         .collect()
+}
+
+/// The cross-candidate step of the block: compares each candidate's share with the candidates of the same window
+/// group whose apex lies within WINDOW_SHARE_CYCLE_RADIUS cycles and sets the whole block. `features` and `inputs`
+/// are in the same candidate order.
+pub fn set_cross_candidate_fields(
+    features: &mut [CandidateFeature],
+    inputs: &[CrossCandidateInput],
+) {
+    let entries: Vec<WindowShareEntry> = inputs.iter().map(|input| input.window_share).collect();
+    let blocks = window_share_features(&entries, WINDOW_SHARE_CYCLE_RADIUS);
+    for (feature, block) in features.iter_mut().zip(blocks) {
+        feature.window_share = Some(block);
+    }
 }

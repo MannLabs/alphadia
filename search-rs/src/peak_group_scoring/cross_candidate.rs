@@ -4,89 +4,59 @@
 //!
 //! Every such block follows one pattern:
 //! 1. `score_candidate_generic` computes the block's per-candidate fields, leaves the cross-candidate fields at 0,
-//!    and puts what the cross-candidate step needs into one field of `CandidateContext`. The field stays empty (or
+//!    and puts what the cross-candidate step needs into one field of `CrossCandidateInput`. The field stays empty (or
 //!    at its default) if the feature set has no such block.
-//! 2. `apply_cross_candidate_features` runs one step per block, in block order: it reads that field of all
-//!    candidates, writes the cross-candidate fields of the block, and frees the field before the next step.
+//! 2. The block's own file exposes `set_cross_candidate_fields`, which reads that field of all candidates and writes
+//!    the cross-candidate fields of the block.
+//! 3. `set_cross_candidate_features` calls these steps in block order and frees each input field after its step.
+//!    The inputs are only collected if `has_cross_candidate_blocks` is true.
 //!
-//! Context inputs are held for every candidate at once, so they dominate the memory of scoring: keep them as small
-//! as possible (indices and a few numbers, never XICs).
+//! The inputs are held for every candidate at once, so they dominate the memory of scoring: keep them as small as
+//! possible (indices and a few numbers, never XICs).
 
 use rayon::prelude::*;
 
 use crate::peak_group_scoring::feature_set::{FeatureBlockId, FeatureSet};
 use crate::peak_group_scoring::features::CandidateFeature;
-use crate::peak_group_scoring::ion_coverage::{num_ion_classes, IonEvidence, IonNoiseModel};
-use crate::peak_group_scoring::window_share::{
-    window_share_features, WindowShareEntry, WINDOW_SHARE_CYCLE_RADIUS,
-};
+use crate::peak_group_scoring::ion_coverage::{self, IonEvidence};
+use crate::peak_group_scoring::window_share::{self, WindowShareEntry};
 
-/// What one candidate hands to the cross-candidate step, one field per block. A field is empty (or at its default) if
-/// the feature set has no such block.
+/// What one candidate hands to the cross-candidate steps, one field per block. Held for all candidates at once, so
+/// keep it small. A field is empty (or at its default) if the feature set has no such block.
 #[derive(Debug, Default)]
-pub struct CandidateContext {
-    /// ion-coverage block: the fragment evidence for the noise model of `ion_fisher_lib`
+pub struct CrossCandidateInput {
+    /// ion-coverage block: the fragment evidence for the noise model of `ion_fisher_lib` (about 12 bytes per
+    /// fragment), freed after its step
     pub ion_evidence: Vec<IonEvidence>,
     /// window-share block: where the candidate's share is compared (12 bytes); unused (all 0) without the block
     pub window_share: WindowShareEntry,
 }
 
-/// Computes the cross-candidate fields of every block of `feature_set`. `features` and `contexts` are in the same
-/// candidate order.
-pub fn apply_cross_candidate_features(
+/// Whether `feature_set` has a block with cross-candidate fields. Must list the same blocks as
+/// `set_cross_candidate_features`.
+pub fn has_cross_candidate_blocks(feature_set: FeatureSet) -> bool {
+    feature_set.has_block(FeatureBlockId::IonCoverage)
+        || feature_set.has_block(FeatureBlockId::WindowShare)
+}
+
+/// Computes the cross-candidate fields of every block of `feature_set`, one block after the other. `features` and
+/// `inputs` are in the same candidate order.
+pub fn set_cross_candidate_features(
     feature_set: FeatureSet,
     top_k_fragments: usize,
     features: &mut [CandidateFeature],
-    mut contexts: Vec<CandidateContext>,
+    mut inputs: Vec<CrossCandidateInput>,
 ) {
-    debug_assert_eq!(features.len(), contexts.len());
+    debug_assert_eq!(features.len(), inputs.len());
 
     if feature_set.has_block(FeatureBlockId::IonCoverage) {
-        set_ion_fisher_lib(features, &contexts, top_k_fragments);
-        contexts
+        ion_coverage::set_cross_candidate_fields(features, &inputs, top_k_fragments);
+        inputs
             .par_iter_mut()
-            .for_each(|context| context.ion_evidence = Vec::new());
+            .for_each(|input| input.ion_evidence = Vec::new());
     }
 
     if feature_set.has_block(FeatureBlockId::WindowShare) {
-        set_window_share(features, &contexts);
-    }
-}
-
-/// The ion-class noise model is fitted on the candidates that are not the best of their precursor, targets and
-/// decoys alike, and then scores every candidate's fragments.
-fn set_ion_fisher_lib(
-    features: &mut [CandidateFeature],
-    contexts: &[CandidateContext],
-    top_k_fragments: usize,
-) {
-    let noise_model = IonNoiseModel::fit(
-        features
-            .par_iter()
-            .zip(contexts.par_iter())
-            .filter(|(feature, _)| feature.rank >= 1)
-            .map(|(_, context)| context.ion_evidence.as_slice()),
-        num_ion_classes(top_k_fragments),
-    );
-    features
-        .par_iter_mut()
-        .zip(contexts.par_iter())
-        .for_each(|(feature, context)| {
-            if let Some(ion_coverage) = &mut feature.ion_coverage {
-                ion_coverage.ion_fisher_lib = noise_model.fisher(&context.ion_evidence);
-            }
-        });
-}
-
-/// The window-share block compares each candidate's share with the candidates of the same window group
-/// whose apex lies within WINDOW_SHARE_CYCLE_RADIUS cycles.
-fn set_window_share(features: &mut [CandidateFeature], contexts: &[CandidateContext]) {
-    let entries: Vec<WindowShareEntry> = contexts
-        .iter()
-        .map(|context| context.window_share)
-        .collect();
-    let blocks = window_share_features(&entries, WINDOW_SHARE_CYCLE_RADIUS);
-    for (feature, block) in features.iter_mut().zip(blocks) {
-        feature.window_share = Some(block);
+        window_share::set_cross_candidate_fields(features, &inputs);
     }
 }

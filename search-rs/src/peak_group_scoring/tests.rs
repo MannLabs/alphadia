@@ -1639,8 +1639,16 @@ fn test_window_share_features_count_ties_half() {
 }
 
 #[test]
-fn test_apply_cross_candidate_features_sets_the_whole_window_share_block() {
-    use super::cross_candidate::{apply_cross_candidate_features, CandidateContext};
+fn test_only_the_full_feature_set_has_cross_candidate_blocks() {
+    use super::cross_candidate::has_cross_candidate_blocks;
+    use super::feature_set::FeatureSet;
+    assert!(has_cross_candidate_blocks(FeatureSet::Full));
+    assert!(!has_cross_candidate_blocks(FeatureSet::Calibration));
+}
+
+#[test]
+fn test_set_cross_candidate_features_sets_the_whole_window_share_block() {
+    use super::cross_candidate::{set_cross_candidate_features, CrossCandidateInput};
     use super::feature_set::FeatureSet;
     use super::features::CandidateFeature;
     use super::ion_coverage::IonCoverageFeatures;
@@ -1653,18 +1661,18 @@ fn test_apply_cross_candidate_features_sets_the_whole_window_share_block() {
         window_share: None,
     };
     let mut features = vec![candidate(), candidate()];
-    let contexts = vec![
-        CandidateContext {
+    let inputs = vec![
+        CrossCandidateInput {
             window_share: window_share_entry(1, 5, 0.1),
             ..Default::default()
         },
-        CandidateContext {
+        CrossCandidateInput {
             window_share: window_share_entry(1, 5, 0.3),
             ..Default::default()
         },
     ];
 
-    apply_cross_candidate_features(FeatureSet::Full, 12, &mut features, contexts);
+    set_cross_candidate_features(FeatureSet::Full, 12, &mut features, inputs);
 
     let low = features[0].window_share.unwrap();
     let high = features[1].window_share.unwrap();
@@ -1912,8 +1920,8 @@ mod feature_sets {
 }
 
 #[test]
-fn test_apply_cross_candidate_features_fits_noise_model_on_non_best_candidates() {
-    use super::cross_candidate::{apply_cross_candidate_features, CandidateContext};
+fn test_set_cross_candidate_features_fits_noise_model_on_non_best_candidates() {
+    use super::cross_candidate::{set_cross_candidate_features, CrossCandidateInput};
     use super::feature_set::FeatureSet;
     use super::features::CandidateFeature;
     use super::ion_coverage::{num_ion_classes, IonCoverageFeatures, IonEvidence, IonNoiseModel};
@@ -1939,15 +1947,15 @@ fn test_apply_cross_candidate_features_fits_noise_model_on_non_best_candidates()
         vec![fragment(90, true, true), fragment(0, false, false)],
     ];
     let mut features = vec![candidate(0), candidate(1), candidate(1)];
-    let contexts = evidence
+    let inputs = evidence
         .iter()
-        .map(|ion_evidence| CandidateContext {
+        .map(|ion_evidence| CrossCandidateInput {
             ion_evidence: ion_evidence.clone(),
             window_share: window_share_entry(1, 0, 0.0),
         })
         .collect();
 
-    apply_cross_candidate_features(FeatureSet::Full, 12, &mut features, contexts);
+    set_cross_candidate_features(FeatureSet::Full, 12, &mut features, inputs);
 
     // the best candidate (rank 0) is scored by the model but not part of its fit
     let model = IonNoiseModel::fit(
