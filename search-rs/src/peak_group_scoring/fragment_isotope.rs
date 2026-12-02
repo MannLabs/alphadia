@@ -7,7 +7,7 @@
 //! same for targets and decoys.
 
 use crate::precursor::Precursor;
-use crate::SpecLibFlat;
+use crate::speclib_flat::PrecursorIons;
 
 /// Mass difference between the monoisotopic peak and the first 13C isotope peak (Da)
 pub const ISOTOPE_SPACING: f32 = 1.003_354_8;
@@ -16,21 +16,6 @@ const COLLIDING_ISOTOPE_PEAKS: u8 = 3;
 /// Largest isotope shift between the same ion of two precursors at which the M-1..M+1 XICs of one ion overlap the
 /// M0..M+2 peaks of the other
 const MAX_PAIR_ISOTOPE_SHIFT: u8 = 3;
-
-/// Key of one library ion of one precursor: precursor index and ion annotation.
-pub fn ion_key(
-    precursor_idx: usize,
-    fragment_type: u8,
-    number: u8,
-    charge: u8,
-    loss_type: u8,
-) -> u64 {
-    ((precursor_idx as u64) << 32)
-        | ((fragment_type as u64) << 24)
-        | ((number as u64) << 16)
-        | ((charge as u64) << 8)
-        | loss_type as u64
-}
 
 /// Whether two m/z windows of `mass_tolerance` ppm overlap.
 fn windows_overlap(mz_a: f32, mz_b: f32, mass_tolerance: f32) -> bool {
@@ -49,100 +34,61 @@ fn is_isotope_shift(mz_a: f32, mz_b: f32, charge: u8, mass_tolerance: f32) -> bo
     (1..=MAX_PAIR_ISOTOPE_SHIFT).any(|k| (difference - k as f32 * spacing).abs() <= tolerance)
 }
 
-/// The keys (see `ion_key`) of the ions of the precursor at array index `index` whose isotope XICs can overlap the
-/// isotope peaks of the same ion of a different precursor of its elution group, sorted.
-///
-/// The precursors of an elution group elute together. A decoy is in the elution group of its target, so a decoy
-/// isotope XIC that overlaps a peak of its target picks up real signal. Such an ion is excluded from the isotope
-/// evidence of both precursors, because the relation is symmetric. The rule is the same for every precursor and does
-/// not use decoy labels.
-///
-/// The XICs of an ion cover its M-1, M0 and M+1 m/z. The other precursor's ion has real peaks at M0, M+1
-/// and M+2. So the XICs overlap if the two ions are 1 to MAX_PAIR_ISOTOPE_SHIFT isotope spacings apart. The same ion
-/// at the same m/z belongs to a different charge state of the same peptide and does not count.
-pub fn isotope_shifted_ions(lib: &SpecLibFlat, index: usize, mass_tolerance: f32) -> Vec<u64> {
-    let own = lib.precursor_ions(index);
-    let mut shifted = vec![false; own.mz_library.len()];
-    for &other in lib.elution_group_members(index) {
-        if other as usize == index {
-            continue;
-        }
-        let other = lib.precursor_ions(other as usize);
-        for i in 0..own.mz_library.len() {
-            if shifted[i] || own.intensity[i] <= 0.0 {
-                continue;
-            }
-            shifted[i] = (0..other.mz_library.len()).any(|j| {
-                other.intensity[j] > 0.0
-                    && other.number[j] == own.number[i]
-                    && other.fragment_type[j] == own.fragment_type[i]
-                    && other.charge[j] == own.charge[i]
-                    && other.loss_type[j] == own.loss_type[i]
-                    && is_isotope_shift(
-                        own.mz_library[i],
-                        other.mz_library[j],
-                        own.charge[i],
-                        mass_tolerance,
-                    )
-            });
-        }
-    }
-    let mut keys: Vec<u64> = (0..own.mz_library.len())
-        .filter(|&i| shifted[i])
-        .map(|i| {
-            ion_key(
-                own.precursor_idx,
-                own.fragment_type[i],
-                own.number[i],
-                own.charge[i],
-                own.loss_type[i],
-            )
-        })
-        .collect();
-    keys.sort_unstable();
-    keys
-}
-
 /// Whether each fragment of a precursor can give isotope evidence for its candidates.
 ///
-/// Two kinds of fragments are not eligible:
-/// - Ions in `isotope_shifted_ions` of the precursor, which overlap the isotope peaks of a different precursor of
-///   the elution group.
+/// `elution_group` holds the library ions of the precursors of the precursor's elution group. It can include the
+/// precursor itself: an ion at its own m/z is no isotope shift. Two kinds of fragments are not eligible:
+/// - Fragments whose isotope XICs can overlap the isotope peaks of the same ion of a different precursor of the
+///   elution group. A decoy is in the elution group of its target, so a decoy isotope XIC that overlaps a peak of its
+///   target picks up real signal. The XICs of an ion cover its M-1, M0 and M+1 m/z, and the other precursor's ion has
+///   real peaks at M0, M+1 and M+2, so the XICs overlap if the two ions are 1 to MAX_PAIR_ISOTOPE_SHIFT isotope
+///   spacings apart. The relation is symmetric, so both precursors exclude the ion, and it does not use decoy labels.
+///   The same ion at the same m/z belongs to a different charge state of the same peptide and does not count.
 /// - Fragments whose M+1 or M-1 XIC overlaps the M0, M+1 or M+2 peak of a different fragment of the same precursor.
 ///   For a real peptide, such an XIC shows the peptide's own signal and not the isotope evidence of the fragment.
-pub fn isotope_eligible_fragments(
+pub fn isotope_eligible_fragments<'a>(
     precursor: &Precursor,
+    elution_group: impl IntoIterator<Item = PrecursorIons<'a>>,
     mass_tolerance: f32,
-    isotope_shifted_ions: &[u64],
 ) -> Vec<bool> {
+    let elution_group: Vec<PrecursorIons> = elution_group.into_iter().collect();
     let spacing = |charge: u8| ISOTOPE_SPACING / charge.max(1) as f32;
     let fragment_mz = &precursor.fragment_mz;
     let fragment_charge = &precursor.fragment_charge;
 
-    (0..fragment_mz.len())
-        .map(|i| {
-            let key = ion_key(
-                precursor.precursor_idx,
-                precursor.fragment_type[i],
-                precursor.fragment_number[i],
-                fragment_charge[i],
-                precursor.fragment_loss_type[i],
-            );
-            if isotope_shifted_ions.binary_search(&key).is_ok() {
-                return false;
-            }
-            let own_spacing = spacing(fragment_charge[i]);
-            let neighbours = [fragment_mz[i] + own_spacing, fragment_mz[i] - own_spacing];
-            let collides = (0..fragment_mz.len()).filter(|&j| j != i).any(|j| {
-                (0..COLLIDING_ISOTOPE_PEAKS).any(|k| {
-                    let peak = fragment_mz[j] + k as f32 * spacing(fragment_charge[j]);
-                    neighbours
-                        .iter()
-                        .any(|&neighbour| windows_overlap(neighbour, peak, mass_tolerance))
-                })
-            });
-            !collides
+    let shifted_in_group = |i: usize| {
+        elution_group.iter().any(|other| {
+            (0..other.mz_library.len()).any(|j| {
+                other.intensity[j] > 0.0
+                    && other.number[j] == precursor.fragment_number[i]
+                    && other.fragment_type[j] == precursor.fragment_type[i]
+                    && other.charge[j] == fragment_charge[i]
+                    && other.loss_type[j] == precursor.fragment_loss_type[i]
+                    && is_isotope_shift(
+                        precursor.fragment_mz_library[i],
+                        other.mz_library[j],
+                        fragment_charge[i],
+                        mass_tolerance,
+                    )
+            })
         })
+    };
+
+    let collides_with_own_fragment = |i: usize| {
+        let own_spacing = spacing(fragment_charge[i]);
+        let neighbours = [fragment_mz[i] + own_spacing, fragment_mz[i] - own_spacing];
+        (0..fragment_mz.len()).filter(|&j| j != i).any(|j| {
+            (0..COLLIDING_ISOTOPE_PEAKS).any(|k| {
+                let peak = fragment_mz[j] + k as f32 * spacing(fragment_charge[j]);
+                neighbours
+                    .iter()
+                    .any(|&neighbour| windows_overlap(neighbour, peak, mass_tolerance))
+            })
+        })
+    };
+
+    (0..fragment_mz.len())
+        .map(|i| !shifted_in_group(i) && !collides_with_own_fragment(i))
         .collect()
 }
 
@@ -151,6 +97,7 @@ mod tests {
     use super::*;
 
     use crate::constants::{FragmentType, Loss};
+    use crate::SpecLibFlat;
 
     const PRECURSOR_IDX: usize = 3;
 
@@ -204,12 +151,17 @@ mod tests {
         )
     }
 
-    fn y_ion_key(precursor_idx: usize, number: u8) -> u64 {
-        ion_key(precursor_idx, FragmentType::Y, number, 1, Loss::NONE)
+    /// The eligibility of every precursor of `lib`, with its elution group
+    fn eligibility(lib: &SpecLibFlat) -> Vec<Vec<bool>> {
+        (0..lib.num_precursors())
+            .map(|i| {
+                isotope_eligible_fragments(&lib.get_precursor(i), lib.elution_group_members(i), 7.0)
+            })
+            .collect()
     }
 
     #[test]
-    fn test_ions_two_isotope_spacings_from_the_same_ion_in_the_elution_group_are_shifted() {
+    fn test_ions_two_isotope_spacings_from_the_same_ion_in_the_elution_group_are_not_eligible() {
         // Given: an elution group with a precursor, a second charge state with the same ions and a precursor whose y3
         // is two isotope spacings heavier
         let lib = library(
@@ -221,18 +173,11 @@ mod tests {
             &[7, 7, 7],
         );
 
-        // When: the isotope-shifted ions of each precursor are found
-        let shifted: Vec<Vec<u64>> = (0..3).map(|i| isotope_shifted_ions(&lib, i, 7.0)).collect();
+        // When: the eligibility of each precursor is calculated
+        let eligible = eligibility(&lib);
 
-        // Then: the y3 ion of every precursor is shifted, and the y2 ions and the identical ions are not
-        assert_eq!(
-            shifted,
-            vec![
-                vec![y_ion_key(0, 3)],
-                vec![y_ion_key(1, 3)],
-                vec![y_ion_key(2, 3)]
-            ]
-        );
+        // Then: the y3 ion of every precursor is not eligible, and the y2 ions and the identical ions are
+        assert_eq!(eligible, vec![vec![true, false]; 3]);
     }
 
     #[test]
@@ -243,11 +188,11 @@ mod tests {
             &[7, 8],
         );
 
-        // When: the isotope-shifted ions of each precursor are found
-        let shifted: Vec<Vec<u64>> = (0..2).map(|i| isotope_shifted_ions(&lib, i, 7.0)).collect();
+        // When: the eligibility of each precursor is calculated
+        let eligible = eligibility(&lib);
 
-        // Then: no ion is shifted
-        assert_eq!(shifted, vec![Vec::<u64>::new(), Vec::new()]);
+        // Then: every ion is eligible
+        assert_eq!(eligible, vec![vec![true, true]; 2]);
     }
 
     #[test]
@@ -263,28 +208,14 @@ mod tests {
             &[9, 4, 9],
         );
 
-        // When: the isotope-shifted ions of each precursor are found
-        let shifted: Vec<Vec<u64>> = (0..3).map(|i| isotope_shifted_ions(&lib, i, 7.0)).collect();
+        // When: the eligibility of each precursor is calculated
+        let eligible = eligibility(&lib);
 
-        // Then: the y3 ions of precursors 0 and 2 are shifted, precursor 1 is in a different group
+        // Then: the y3 ions of precursors 0 and 2 are not eligible, precursor 1 is in a different group
         assert_eq!(
-            shifted,
-            vec![vec![y_ion_key(0, 3)], Vec::new(), vec![y_ion_key(2, 3)]]
+            eligible,
+            vec![vec![true, false], vec![true, true], vec![true, false]]
         );
-        assert_eq!(lib.elution_group_members(1), &[1]);
-    }
-
-    #[test]
-    fn test_shifted_ions_are_not_eligible() {
-        // Given: a precursor whose y3 is an isotope-shifted ion
-        let precursor = precursor(&[400.0, 900.0], &[1, 1]);
-        let shifted = vec![y_ion_key(PRECURSOR_IDX, 3)];
-
-        // When: the eligibility is calculated
-        let eligible = isotope_eligible_fragments(&precursor, 7.0, &shifted);
-
-        // Then: y3 is not eligible
-        assert_eq!(eligible, vec![true, false]);
     }
 
     #[test]
@@ -303,7 +234,7 @@ mod tests {
         );
 
         // When: the eligibility is calculated
-        let eligible = isotope_eligible_fragments(&precursor, 7.0, &[]);
+        let eligible = isotope_eligible_fragments(&precursor, [], 7.0);
 
         // Then: the first two fragments overlap each other, the 800 fragment's M-1 overlaps the M+2 peak of the
         // doubly charged fragment, and the distant fragment is eligible
