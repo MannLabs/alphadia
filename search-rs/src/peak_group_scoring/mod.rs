@@ -16,7 +16,7 @@ pub mod library_agreement;
 pub mod observation;
 pub mod parameters;
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 pub mod utils;
 pub mod window_share;
 pub use feature_set::FeatureSet;

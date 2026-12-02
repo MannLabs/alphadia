@@ -49,6 +49,8 @@ jobs:
           args: --release --out dist --find-interpreter
           sccache: 'true'
           manylinux: auto
+          # The static HDF5 build needs CMake 3.26 or later. The aarch64 cross container has CMake 3.22.
+          before-script-linux: python3 -m pip install "cmake>=3.26,<4"
       - name: Upload wheels
         uses: actions/upload-artifact@v4
         with:

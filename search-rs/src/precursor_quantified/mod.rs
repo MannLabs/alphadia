@@ -12,9 +12,20 @@ pub struct PrecursorQuantified {
     pub naa: u8,
     pub rank: usize,
     pub rt_observed: f32,
+    /// Selection score of the candidate
+    pub score: f32,
+    /// First cycle of the candidate peak group
+    pub cycle_start: usize,
+    /// Apex cycle of the candidate peak group
+    pub cycle_center: usize,
+    /// Last cycle of the candidate peak group
+    pub cycle_stop: usize,
     pub fragment_mz_library: Vec<f32>,
     pub fragment_mz: Vec<f32>,
+    /// Observed fragment intensity
     pub fragment_intensity: Vec<f32>,
+    /// Fragment intensity of the spectral library
+    pub fragment_intensity_library: Vec<f32>,
     pub fragment_cardinality: Vec<u8>,
     pub fragment_charge: Vec<u8>,
     pub fragment_loss_type: Vec<u8>,
@@ -46,6 +57,7 @@ impl PrecursorQuantified {
         let mut fragment_mz_library = Vec::with_capacity(valid_count);
         let mut fragment_mz = Vec::with_capacity(valid_count);
         let mut fragment_intensity = Vec::with_capacity(valid_count);
+        let mut fragment_intensity_library = Vec::with_capacity(valid_count);
         let mut fragment_cardinality = Vec::with_capacity(valid_count);
         let mut fragment_charge = Vec::with_capacity(valid_count);
         let mut fragment_loss_type = Vec::with_capacity(valid_count);
@@ -62,6 +74,7 @@ impl PrecursorQuantified {
                 fragment_mz_library.push(self.fragment_mz_library[i]);
                 fragment_mz.push(self.fragment_mz[i]);
                 fragment_intensity.push(intensity);
+                fragment_intensity_library.push(self.fragment_intensity_library[i]);
                 fragment_cardinality.push(self.fragment_cardinality[i]);
                 fragment_charge.push(self.fragment_charge[i]);
                 fragment_loss_type.push(self.fragment_loss_type[i]);
@@ -83,9 +96,14 @@ impl PrecursorQuantified {
             naa: self.naa,
             rank: self.rank,
             rt_observed: self.rt_observed,
+            score: self.score,
+            cycle_start: self.cycle_start,
+            cycle_center: self.cycle_center,
+            cycle_stop: self.cycle_stop,
             fragment_mz_library,
             fragment_mz,
             fragment_intensity,
+            fragment_intensity_library,
             fragment_cardinality,
             fragment_charge,
             fragment_loss_type,

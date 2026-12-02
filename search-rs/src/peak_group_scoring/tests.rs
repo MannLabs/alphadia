@@ -1682,14 +1682,14 @@ fn test_set_cross_candidate_features_sets_the_whole_window_share_block() {
 }
 
 #[cfg(test)]
-mod feature_sets {
+pub(crate) mod feature_sets {
     use crate::candidate::{Candidate, CandidateCollection};
     use crate::constants::{FragmentType, Loss};
     use crate::dia_data::{AlphaRawView, DIAData};
     use crate::dia_data_builder::DIADataBuilder;
     use crate::peak_group_scoring::features::CandidateFeatureCollection;
     use crate::peak_group_scoring::{FeatureSet, PeakGroupScoring, ScoringParameters};
-    use crate::speclib_flat::SpecLibFlat;
+    use crate::speclib_flat::{LibraryColumns, SpecLibFlat};
     use numpy::ndarray::{Array1, Array4};
     use pyo3::prelude::*;
     use pyo3::types::PyDict;
@@ -1708,7 +1708,7 @@ mod feature_sets {
 
     /// One isolation window and one spectrum per cycle, in which the fragments of the library elute as a triangle
     /// around APEX_CYCLE.
-    fn dia_data() -> DIAData {
+    pub(crate) fn dia_data() -> DIAData {
         let mut peak_mz = Vec::new();
         let mut peak_intensity = Vec::new();
         let mut peak_start = Vec::new();
@@ -1751,28 +1751,30 @@ mod feature_sets {
         DIADataBuilder::from_alpha_raw(&view)
     }
 
-    fn library() -> SpecLibFlat {
+    pub(crate) fn library() -> SpecLibFlat {
         let n = FRAGMENTS.len();
         let fragment_mz: Vec<f32> = FRAGMENTS.iter().map(|&(mz, _)| mz).collect();
-        SpecLibFlat::from_vecs(
-            vec![0],
-            vec![PRECURSOR_MZ],
-            vec![PRECURSOR_MZ],
-            vec![20.0],
-            vec![20.0],
-            vec![10],
-            vec![0],
-            vec![n],
-            fragment_mz.clone(),
-            fragment_mz,
-            FRAGMENTS.iter().map(|&(_, intensity)| intensity).collect(),
-            vec![1; n],
-            vec![1; n],
-            vec![Loss::NONE; n],
-            (2..2 + n as u8).collect(),
-            (2..2 + n as u8).collect(),
-            vec![FragmentType::Y; n],
+        SpecLibFlat::new(
+            LibraryColumns {
+                precursor_idx: vec![0],
+                precursor_mz_library: vec![PRECURSOR_MZ],
+                precursor_rt_library: vec![20.0],
+                precursor_naa: vec![10],
+                flat_frag_start_idx: vec![0],
+                flat_frag_stop_idx: vec![n],
+                fragment_mz_library: fragment_mz,
+                fragment_intensity: FRAGMENTS.iter().map(|&(_, intensity)| intensity).collect(),
+                fragment_cardinality: vec![1; n],
+                fragment_charge: vec![1; n],
+                fragment_loss_type: vec![Loss::NONE; n],
+                fragment_number: (2..2 + n as u8).collect(),
+                fragment_position: (2..2 + n as u8).collect(),
+                fragment_type: vec![FragmentType::Y; n],
+                ..LibraryColumns::default()
+            }
+            .with_default_annotations(),
         )
+        .unwrap()
     }
 
     /// The precursor at its apex (rank 0) and off its apex (rank 1)
