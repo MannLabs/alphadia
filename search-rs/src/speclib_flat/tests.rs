@@ -803,18 +803,18 @@ fn test_precursor_ions_are_found_by_precursor_idx_after_sorting() {
         ],
     );
 
-    // When: the precursor with precursor_idx 20 is looked up
-    let index = lib.precursor_array_index(20).unwrap();
-    let ions = lib.precursor_ions(index);
+    // When: the elution group members of precursor 20 are looked up
+    let members: Vec<_> = lib.elution_group_members(20).collect();
+    let ions = members.iter().find(|m| m.precursor_idx == 20).unwrap();
 
-    // Then: its ions are the last two library ions, and an unknown precursor_idx has no array index
+    // Then: its ions are the last two library ions, and an unknown precursor_idx has no members
     assert_eq!(ions.precursor_idx, 20);
     assert_eq!(ions.mz_library, &[350.0, 450.0]);
     assert_eq!(ions.intensity, &[3.0, 4.0]);
     assert_eq!(ions.charge, &[1, 2]);
     assert_eq!(ions.number, &[4, 5]);
     assert_eq!(ions.fragment_type, &[FragmentType::Y, FragmentType::B]);
-    assert_eq!(lib.precursor_array_index(15), None);
+    assert_eq!(lib.elution_group_members(15).count(), 0);
 }
 
 #[test]
@@ -842,8 +842,14 @@ fn test_elution_group_members_need_not_be_sorted() {
     );
 
     // When: the elution group members of each precursor are looked up
-    let members: Vec<&[u32]> = (0..3).map(|i| lib.elution_group_members(i)).collect();
+    let members: Vec<Vec<usize>> = (0..3)
+        .map(|i| {
+            lib.elution_group_members(i)
+                .map(|m| m.precursor_idx)
+                .collect()
+        })
+        .collect();
 
     // Then: precursors 0 and 2 share a group, and precursor 1 is alone in its group
-    assert_eq!(members, vec![&[0u32, 2][..], &[1], &[0, 2]]);
+    assert_eq!(members, vec![vec![0, 2], vec![1], vec![0, 2]]);
 }
