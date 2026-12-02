@@ -1,5 +1,6 @@
 import numpy as np
 import pytest
+from scipy.stats import multivariate_normal as scipy_multivariate_normal
 
 from alphadia.search.python.selection.kernel import GaussianKernel, multivariate_normal
 
@@ -65,3 +66,42 @@ def test_gaussian_kernel(has_mobility, kernel_height, kernel_width, cycle_shape)
     assert np.all(~np.isnan(mat))
 
     assert mat.dtype == np.float32
+
+
+def test_multivariate_normal_matches_scipy_pdf():
+    """multivariate_normal must match scipy.stats.multivariate_normal.pdf for D=2 and D=3."""
+    rng = np.random.default_rng(0)
+    for dim in (2, 3):
+        x = rng.normal(size=(50, dim)).astype(np.float64)
+        mu = rng.normal(size=(1, dim)).astype(np.float64)
+        cov = np.diag(np.arange(1, dim + 1, dtype=np.float64) ** 2)
+
+        observed = multivariate_normal(x, mu, cov)
+        expected = scipy_multivariate_normal.pdf(x, mean=mu[0], cov=cov)
+
+        np.testing.assert_allclose(observed, expected, rtol=1e-6, atol=1e-8)
+
+
+def test_gaussian_kernel_2d_uses_standard_deviation_squared_as_variance():
+    """GaussianKernel.gaussian_kernel_2d must treat sigma_x and sigma_y as standard deviations, not variances."""
+    size_x, size_y = 30, 30
+    sigma_x, sigma_y = 4.0, 2.0
+
+    kernel = GaussianKernel.gaussian_kernel_2d(size_x, size_y, sigma_x, sigma_y)
+
+    x, y = np.meshgrid(
+        np.arange(-size_x // 2, size_x // 2), np.arange(-size_y // 2, size_y // 2)
+    )
+    xy = np.column_stack((x.flatten(), y.flatten())).astype(np.float64)
+    expected = scipy_multivariate_normal.pdf(
+        xy, mean=[0.0, 0.0], cov=np.diag([sigma_x**2, sigma_y**2])
+    ).reshape(size_y, size_x)
+
+    np.testing.assert_allclose(kernel, expected, rtol=1e-5, atol=1e-6)
+    # At x = sigma_x, y = 0, a 2D Gaussian decays by exp(-0.5) relative to the origin
+    center_y, center_x = size_y // 2, size_x // 2
+    np.testing.assert_allclose(
+        kernel[center_y, center_x + int(sigma_x)] / kernel[center_y, center_x],
+        np.exp(-0.5),
+        rtol=1e-5,
+    )

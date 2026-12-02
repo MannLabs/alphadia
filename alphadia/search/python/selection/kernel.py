@@ -35,7 +35,7 @@ def multivariate_normal(x: np.ndarray, mu: np.ndarray, sigma: np.ndarray):
         array of shape `(N,)` with the density at each point
 
     """
-    k = mu.shape[0]
+    k = mu.shape[1]
     dx = x - mu
 
     # implementation is not very efficient for large N as the N x N matrix will created only for storing the diagonal
@@ -211,8 +211,8 @@ class GaussianKernel:
         # mean is always zero
         mu = np.array([[0.0, 0.0]])
 
-        # sigma is set with no covariance
-        sigma_mat = np.array([[sigma_x, 0.0], [0.0, sigma_y]])
+        # sigma is set with no covariance (variances on the diagonal)
+        sigma_mat = np.array([[sigma_x**2, 0.0], [0.0, sigma_y**2]])
 
         weights = multivariate_normal(xy, mu, sigma_mat)
         return weights.reshape(size_y, size_x).astype(np.float32)
