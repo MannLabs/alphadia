@@ -75,13 +75,6 @@ feature_block! {
     }
 }
 
-impl Ms1Features {
-    /// Feature values for a candidate without MS1 data or without library isotopes.
-    pub fn missing() -> Self {
-        Self::default()
-    }
-}
-
 feature_block! {
     /// The apex view on the isotope XICs, the isotopes summed over the apex cycles of the fragment profile: what
     /// alphaDIA's MS1 calibration pre-pass (`PeakGroupScoring::score_ms1_calibration`) needs to pick confident
@@ -391,9 +384,9 @@ pub fn calculate_ms1_features(
     fwhm_rt: f32,
 ) -> Ms1Features {
     let Some(ms1) = &observation.ms1 else {
-        return Ms1Features::missing();
+        return Ms1Features::default();
     };
-    let mut features = Ms1Features::missing();
+    let mut features = Ms1Features::default();
     let fragment_profile = &observation.median_profile_filtered;
     let apex = apex_column(
         fragment_profile,

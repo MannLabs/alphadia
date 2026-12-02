@@ -103,7 +103,7 @@ mod apex {
 
     #[test]
     fn missing_values_are_all_zero() {
-        assert!(Ms1Features::missing().values().iter().all(|&v| v == 0.0));
+        assert!(Ms1Features::default().values().iter().all(|&v| v == 0.0));
         assert_eq!(Ms1Features::NAMES.len(), 10);
     }
 }
@@ -118,7 +118,7 @@ mod profile {
         profile: &[f32],
         apex: usize,
     ) -> Ms1Features {
-        let mut features = Ms1Features::missing();
+        let mut features = Ms1Features::default();
         set_profile_features(&mut features, xic, abundance, profile, apex);
         features
     }
@@ -194,7 +194,7 @@ mod profile {
     fn no_isotopes_mismatched_or_empty_traces_give_zero() {
         let xic = Array2::<f32>::zeros((1, 3));
         let profile = [1.0, 2.0, 1.0];
-        let zero = Ms1Features::missing();
+        let zero = Ms1Features::default();
         assert_eq!(profile_features(&xic, &[], &profile, 1), zero);
         assert_eq!(profile_features(&xic, &[1.0, 0.5], &profile, 1), zero);
         let empty = Array2::<f32>::zeros((3, 5));
@@ -206,7 +206,7 @@ mod accuracy {
     use super::*;
 
     fn accuracy_features(scan_xics: &[Array2<f32>], profile: &[f32]) -> Ms1Features {
-        let mut features = Ms1Features::missing();
+        let mut features = Ms1Features::default();
         set_accuracy_features(&mut features, scan_xics, profile);
         features
     }
@@ -226,7 +226,7 @@ mod accuracy {
 
     #[test]
     fn accurate_shares_without_scans_are_zero() {
-        assert_eq!(accuracy_features(&[], &[1.0, 2.0]), Ms1Features::missing());
+        assert_eq!(accuracy_features(&[], &[1.0, 2.0]), Ms1Features::default());
     }
 }
 
@@ -245,7 +245,7 @@ mod fine {
         profile: &[f32],
         fwhm: f32,
     ) -> Ms1Features {
-        let mut features = Ms1Features::missing();
+        let mut features = Ms1Features::default();
         set_fine_features(
             &mut features,
             m0,
@@ -301,12 +301,12 @@ mod fine {
         let empty = Array2::<f32>::zeros((3, 5));
         let profile = [0.0, 1.0, 3.0, 1.0, 0.0];
         let f = fine_features(&empty, &empty, &[0.0, 0.3, 0.6], &cycle_rt, &profile, 2.0);
-        assert_eq!(f, Ms1Features::missing());
+        assert_eq!(f, Ms1Features::default());
 
         let wrong = Array2::<f32>::zeros((2, 5));
         assert_eq!(
             fine_features(&wrong, &wrong, &[0.0, 0.3, 0.6], &cycle_rt, &profile, 2.0),
-            Ms1Features::missing()
+            Ms1Features::default()
         );
     }
 }

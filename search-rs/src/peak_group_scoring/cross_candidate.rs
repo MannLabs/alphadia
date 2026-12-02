@@ -34,8 +34,8 @@ pub struct CrossCandidateInput {
     /// window-share block: where the candidate's share is compared (12 bytes); unused (all 0) without the block
     pub window_share: WindowShareEntry,
     /// detection block: the fragments at the apex and in the flanks for the detection model (about 12 bytes per
-    /// fragment)
-    pub detection: Option<DetectionEvidence>,
+    /// fragment); no fragments without the block
+    pub detection: DetectionEvidence,
 }
 
 /// Whether `feature_set` has a block with cross-candidate fields. Must list the same blocks as

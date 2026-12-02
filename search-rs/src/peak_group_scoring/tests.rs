@@ -1666,12 +1666,12 @@ fn test_set_cross_candidate_features_sets_the_whole_window_share_block() {
     let inputs = vec![
         CrossCandidateInput {
             window_share: window_share_entry(1, 5, 0.1),
-            detection: Some(detection_evidence(0.0)),
+            detection: detection_evidence(0.0),
             ..Default::default()
         },
         CrossCandidateInput {
             window_share: window_share_entry(1, 5, 0.3),
-            detection: Some(detection_evidence(0.0)),
+            detection: detection_evidence(0.0),
             ..Default::default()
         },
     ];
@@ -1700,7 +1700,8 @@ fn detection_evidence(apex_intensity: f32) -> super::detection::DetectionEvidenc
             .collect(),
         flank_scans: 12,
         selection_score: apex_intensity,
-        flank_hit_intensities: Some(Vec::new()),
+        background_sample: true,
+        flank_hit_intensities: Vec::new(),
     }
 }
 
@@ -1730,7 +1731,7 @@ fn test_set_cross_candidate_features_fills_the_faint_terms_from_the_evidence() {
         .iter()
         .map(|evidence| CrossCandidateInput {
             window_share: window_share_entry(1, 0, 0.0),
-            detection: Some(evidence.clone()),
+            detection: evidence.clone(),
             ..Default::default()
         })
         .collect();
@@ -2139,7 +2140,7 @@ pub(crate) mod feature_sets {
 
         // then
         for feature in full.iter() {
-            assert_eq!(feature.ms1, Some(Ms1Features::missing()));
+            assert_eq!(feature.ms1, Some(Ms1Features::default()));
         }
     }
 
@@ -2158,7 +2159,7 @@ pub(crate) mod feature_sets {
 
         // then
         for feature in full.iter() {
-            assert_eq!(feature.ms1, Some(Ms1Features::missing()));
+            assert_eq!(feature.ms1, Some(Ms1Features::default()));
         }
     }
 
@@ -2434,7 +2435,7 @@ fn test_set_cross_candidate_features_fits_noise_model_on_non_best_candidates() {
         .map(|ion_evidence| CrossCandidateInput {
             ion_evidence: ion_evidence.clone(),
             window_share: window_share_entry(1, 0, 0.0),
-            detection: Some(detection_evidence(0.0)),
+            detection: detection_evidence(0.0),
         })
         .collect();
 

@@ -20,6 +20,7 @@ use crate::peak_group_scoring::ms1::{
     Ms1Scans,
 };
 use crate::peak_group_scoring::observation::PeakGroupObservation;
+use crate::peak_group_scoring::utils::calculate_fwhm_rt;
 use crate::peak_group_scoring::window_share::{window_share_entry, WindowShareRunInputs};
 use crate::precursor::Precursor;
 use crate::traits::DIADataTrait;
@@ -209,7 +210,19 @@ fn score_candidate_generic<T: DIADataTrait + Sync>(
         &run.ms1_scans,
     );
 
-    let core = calculate_core_features(&observation, precursor, candidate, &dia_data.rt_index().rt);
+    // read by the core and the MS1 block, so computed once before the blocks
+    let fwhm_rt = calculate_fwhm_rt(
+        &observation.median_profile_filtered,
+        candidate.cycle_start,
+        &dia_data.rt_index().rt,
+    );
+    let core = calculate_core_features(
+        &observation,
+        precursor,
+        candidate,
+        &dia_data.rt_index().rt,
+        fwhm_rt,
+    );
 
     let feature_set = params.feature_set;
 
@@ -259,17 +272,22 @@ fn score_candidate_generic<T: DIADataTrait + Sync>(
 
     let ms1 = feature_set
         .has_block(FeatureBlockId::Ms1)
-        .then(|| calculate_ms1_features(&observation, candidate, core.fwhm_rt));
+        .then(|| calculate_ms1_features(&observation, candidate, fwhm_rt));
 
     let detection = observation.detection.as_ref().map(|detection| {
         let (features, evidence) = calculate_detection_features(
-            detection,
-            &observation,
-            precursor,
-            candidate,
+            &detection.dense_xic,
+            detection.apex_col,
+            &detection.shadow_xic,
+            &observation.dense_xic,
+            &observation.median_profile_filtered,
+            &observation.correlations,
+            &precursor.fragment_intensity,
+            &precursor.fragment_mz,
+            candidate.score,
             background_sample,
         );
-        cross_candidate_input.detection = Some(evidence);
+        cross_candidate_input.detection = evidence;
         features
     });
 

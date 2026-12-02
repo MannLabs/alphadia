@@ -27,7 +27,6 @@ use crate::dense_xic_observation::DenseXICObservation;
 use crate::peak_group_scoring::cross_candidate::CrossCandidateInput;
 use crate::peak_group_scoring::feature_block::feature_block;
 use crate::peak_group_scoring::features::CandidateFeature;
-use crate::peak_group_scoring::observation::PeakGroupObservation;
 use crate::precursor::Precursor;
 use crate::traits::DIADataTrait;
 
@@ -63,13 +62,6 @@ feature_block! {
         pub det_faint_hits: f32,
         /// miss terms of the faint-detection likelihood ratio at its best abundance, <= 0 (`faint`)
         pub det_faint_miss: f32,
-    }
-}
-
-impl DetectionFeatures {
-    /// Feature values for a candidate whose traces do not fit.
-    pub fn missing() -> Self {
-        Self::default()
     }
 }
 
@@ -115,17 +107,19 @@ pub struct DetectionFragment {
 }
 
 /// What one candidate hands to the detection step of `set_cross_candidate_features`: its fragments at the apex and
-/// in the flanks, about 12 bytes per fragment.
-#[derive(Debug, Clone, PartialEq)]
+/// in the flanks, about 12 bytes per fragment. The default (no fragments) is the evidence of a candidate without the
+/// detection block.
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct DetectionEvidence {
     pub fragments: Vec<DetectionFragment>,
     /// number of flank scans of every fragment
     pub flank_scans: u8,
     /// selection score of the candidate: the curve is fitted on the FIT_CANDIDATES highest
     pub selection_score: f32,
-    /// intensities of all flank hits, only for the candidates sampled for the run-wide background
-    /// (`is_background_sample`), else `None`
-    pub flank_hit_intensities: Option<Vec<f32>>,
+    /// whether the candidate is sampled for the run-wide background (`is_background_sample`)
+    pub background_sample: bool,
+    /// intensities of all flank hits of a background sample, else empty
+    pub flank_hit_intensities: Vec<f32>,
 }
 
 /// Whether the candidate at `position` among `num_candidates` is one of the about DETECTION_PRIOR_SAMPLE candidates
@@ -134,30 +128,41 @@ pub fn is_background_sample(position: usize, num_candidates: usize) -> bool {
     position.is_multiple_of((num_candidates / DETECTION_PRIOR_SAMPLE).max(1))
 }
 
-/// The detection block of one candidate, from its detection observation: the shadow share, with the faint terms at
-/// 0 until the detection step fills them, and the evidence for that step. `background_sample` keeps the flank hit
-/// intensities for the run-wide background.
+/// The detection block of one candidate: the shadow share, with the faint terms at 0 until the detection step fills
+/// them, and the evidence for that step.
+///
+/// * `detection_xic` - fragment XICs over the detection window (`DetectionObservation::dense_xic`), apex at column
+///   `apex_col`
+/// * `shadow_xic` - XICs one isotope spacing below each fragment over the candidate's cycles
+/// * `dense_xic`, `median_profile`, `correlations` - the candidate's fragment XICs, profile and correlations
+/// * `fragment_intensity`, `fragment_mz` - the library intensities and the search m/z of the fragments
+/// * `selection_score` - the candidate's selection score, which picks the candidates the detection curve is fitted on
+/// * `background_sample` - keep the flank hit intensities for the run-wide background
+#[allow(clippy::too_many_arguments)]
 pub fn calculate_detection_features(
-    detection: &DetectionObservation,
-    observation: &PeakGroupObservation,
-    precursor: &Precursor,
-    candidate: &Candidate,
+    detection_xic: &Array2<f32>,
+    apex_col: usize,
+    shadow_xic: &Array2<f32>,
+    dense_xic: &Array2<f32>,
+    median_profile: &[f32],
+    correlations: &[f32],
+    fragment_intensity: &[f32],
+    fragment_mz: &[f32],
+    selection_score: f32,
     background_sample: bool,
 ) -> (DetectionFeatures, DetectionEvidence) {
     let shadow_lib_share = shadow_lib_share(
-        &observation.dense_xic,
-        &detection.shadow_xic,
-        &observation.median_profile_filtered,
-        &observation.correlations,
-        &precursor.fragment_intensity,
-        &precursor.fragment_mz,
+        dense_xic,
+        shadow_xic,
+        median_profile,
+        correlations,
+        fragment_intensity,
+        fragment_mz,
     );
 
-    let xic = &detection.dense_xic;
-    let apex_col = detection.apex_col;
+    let xic = detection_xic;
     let (flank_hits, flank_scans) = flank_counts(xic, apex_col);
-    let fragments = precursor
-        .fragment_intensity
+    let fragments = fragment_intensity
         .iter()
         .zip(&flank_hits)
         .enumerate()
@@ -170,8 +175,13 @@ pub fn calculate_detection_features(
     let evidence = DetectionEvidence {
         fragments,
         flank_scans: flank_scans as u8,
-        selection_score: candidate.score,
-        flank_hit_intensities: background_sample.then(|| flank_hit_intensities(xic, apex_col)),
+        selection_score,
+        background_sample,
+        flank_hit_intensities: if background_sample {
+            flank_hit_intensities(xic, apex_col)
+        } else {
+            Vec::new()
+        },
     };
     (
         DetectionFeatures {
@@ -196,7 +206,7 @@ impl DetectionModel {
         let sample: Vec<&DetectionEvidence> = evidence
             .iter()
             .copied()
-            .filter(|e| e.flank_hit_intensities.is_some())
+            .filter(|e| e.background_sample)
             .collect();
         let (hits, scans) = sample.iter().fold((0u64, 0u64), |acc, e| {
             (
@@ -211,12 +221,7 @@ impl DetectionModel {
         };
         let log2_hits: Vec<f64> = sample
             .iter()
-            .flat_map(|e| {
-                e.flank_hit_intensities
-                    .iter()
-                    .flatten()
-                    .map(|&v| (v as f64).log2())
-            })
+            .flat_map(|e| e.flank_hit_intensities.iter().map(|&v| (v as f64).log2()))
             .collect();
         let background = BackgroundDensity::from_log2(&log2_hits);
 
@@ -322,21 +327,13 @@ fn clamp(p: f32) -> f32 {
 }
 
 /// The cross-candidate step of the block (`det_faint_hits`, `det_faint_miss`): the detection model is fitted on the
-/// evidence of all candidates, then scores each candidate's evidence. Every candidate has evidence when the block is
-/// scored. `features` and `inputs` are in the same candidate order.
+/// evidence of all candidates, then scores each candidate's evidence. `features` and `inputs` are in the same candidate
+/// order.
 pub fn set_cross_candidate_fields(
     features: &mut [CandidateFeature],
     inputs: &[CrossCandidateInput],
 ) {
-    let evidence: Vec<&DetectionEvidence> = inputs
-        .iter()
-        .map(|input| {
-            input
-                .detection
-                .as_ref()
-                .expect("every candidate has detection evidence when the block is scored")
-        })
-        .collect();
+    let evidence: Vec<&DetectionEvidence> = inputs.iter().map(|input| &input.detection).collect();
     let model = DetectionModel::fit(&evidence);
     features
         .par_iter_mut()

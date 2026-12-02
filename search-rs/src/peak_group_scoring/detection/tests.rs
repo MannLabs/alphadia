@@ -43,7 +43,7 @@ mod flanks {
     #[test]
     fn missing_values_are_all_zero() {
         use crate::peak_group_scoring::feature_block::FeatureBlock;
-        assert!(DetectionFeatures::missing()
+        assert!(DetectionFeatures::default()
             .values()
             .iter()
             .all(|&v| v == 0.0));
