@@ -506,6 +506,16 @@ pub fn calculate_fwhm_rt(
 /// Correlation with the median profile above which a fragment co-elutes with the peak
 pub const COELUTION_MIN_CORRELATION: f32 = 0.5;
 
+/// `value` if it is finite, else 0, so that a feature is never NaN or infinite (NaN rows are dropped before the
+/// classifier).
+pub fn finite_or_zero(value: f32) -> f32 {
+    if value.is_finite() {
+        value
+    } else {
+        0.0
+    }
+}
+
 /// Each value's share of the sum; all 0 if the sum is not positive.
 pub fn shares(values: &[f64]) -> Vec<f64> {
     let total: f64 = values.iter().sum();

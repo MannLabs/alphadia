@@ -2,19 +2,44 @@ use rayon::prelude::*;
 use std::time::Instant;
 
 use crate::candidate::{Candidate, CandidateCollection};
+use crate::dia_data::DIAData;
 use crate::peak_group_scoring::core::calculate_core_features;
+use crate::peak_group_scoring::cross_candidate::{
+    has_cross_candidate_blocks, set_cross_candidate_features, CrossCandidateInput,
+};
 use crate::peak_group_scoring::feature_set::FeatureBlockId;
 use crate::peak_group_scoring::features::{CandidateFeature, CandidateFeatureCollection};
-use crate::peak_group_scoring::ion_coverage::{
-    calculate_ion_coverage_features, num_ion_classes, IonEvidence, IonNoiseModel,
-};
+use crate::peak_group_scoring::ion_coverage::calculate_ion_coverage_features;
 use crate::peak_group_scoring::library_agreement::calculate_library_agreement_features;
 use crate::peak_group_scoring::observation::PeakGroupObservation;
+use crate::peak_group_scoring::window_share::{window_share_entry, WindowShareRunInputs};
 use crate::precursor::Precursor;
 use crate::traits::DIADataTrait;
 use crate::SpecLibFlat;
 
 use super::ScoringParameters;
+
+/// Scores the candidates of `dia_data` with the blocks of `params.feature_set`, after computing the whole-run inputs
+/// of the blocks that need them.
+pub(super) fn score(
+    params: &ScoringParameters,
+    dia_data: &DIAData,
+    lib: &SpecLibFlat,
+    candidates: &CandidateCollection,
+) -> CandidateFeatureCollection {
+    // whole-run inputs of the window-share block, only if the feature set has it
+    let window_share_run_inputs = params
+        .feature_set
+        .has_block(FeatureBlockId::WindowShare)
+        .then(|| WindowShareRunInputs::new(dia_data.quadrupole_observations()));
+    score_generic(
+        params,
+        dia_data,
+        lib,
+        candidates,
+        window_share_run_inputs.as_ref(),
+    )
+}
 
 /// Generic scoring function that works with any type implementing DIADataTrait
 pub(super) fn score_generic<T: DIADataTrait + Sync>(
@@ -22,37 +47,53 @@ pub(super) fn score_generic<T: DIADataTrait + Sync>(
     dia_data: &T,
     lib: &SpecLibFlat,
     candidates: &CandidateCollection,
+    window_share_run_inputs: Option<&WindowShareRunInputs>,
 ) -> CandidateFeatureCollection {
     let start_time = Instant::now();
 
     // Parallel iteration over candidates to score each one
-    let (mut scored_candidates, ion_evidence): (Vec<_>, Vec<Vec<IonEvidence>>) = candidates
-        .par_iter()
-        .filter_map(|candidate| {
-            // Find precursor by idx (not array position)
-            match lib.get_precursor_by_idx_filtered(
-                candidate.precursor_idx,
-                true,  // Always filter non-zero intensities for scoring
-                true,  // Filter Y1 ions by default
-                false, // Scoring uses the short ions
-                params.top_k_fragments,
-            ) {
-                Some(precursor) => score_candidate_generic(params, dia_data, &precursor, candidate),
-                None => {
-                    eprintln!(
-                        "Warning: Candidate precursor_idx {} not found in library. Skipping.",
-                        candidate.precursor_idx
-                    );
-                    None
-                }
+    // each candidate's feature, with the cross-candidate fields at 0, and the input to fill them
+    let feature_input_pairs = candidates.par_iter().filter_map(|candidate| {
+        // Find precursor by idx (not array position)
+        match lib.get_precursor_by_idx_filtered(
+            candidate.precursor_idx,
+            true,  // Always filter non-zero intensities for scoring
+            true,  // Filter Y1 ions by default
+            false, // Scoring uses the short ions
+            params.top_k_fragments,
+        ) {
+            Some(precursor) => score_candidate_generic(
+                params,
+                dia_data,
+                &precursor,
+                candidate,
+                window_share_run_inputs,
+            ),
+            None => {
+                eprintln!(
+                    "Warning: Candidate precursor_idx {} not found in library. Skipping.",
+                    candidate.precursor_idx
+                );
+                None
             }
-        })
-        .unzip();
+        }
+    });
 
-    if params.feature_set.has_block(FeatureBlockId::IonCoverage) {
-        set_ion_fisher_lib(params, &mut scored_candidates, &ion_evidence);
-    }
-    drop(ion_evidence);
+    let scored_candidates: Vec<CandidateFeature> = if has_cross_candidate_blocks(params.feature_set)
+    {
+        // peak memory: one CrossCandidateInput per candidate
+        let (mut features, inputs): (Vec<_>, Vec<_>) = feature_input_pairs.unzip();
+        set_cross_candidate_features(
+            params.feature_set,
+            params.top_k_fragments,
+            &mut features,
+            inputs,
+        );
+        features
+    } else {
+        // no block reads the inputs (calibration rounds), so they are not held for all candidates
+        feature_input_pairs.map(|(feature, _)| feature).collect()
+    };
 
     let feature_collection =
         CandidateFeatureCollection::from_vec(params.feature_set, scored_candidates);
@@ -71,39 +112,16 @@ pub(super) fn score_generic<T: DIADataTrait + Sync>(
     feature_collection
 }
 
-/// The ion-class noise model needs all candidates: it is fitted on those that are not the best of their
-/// precursor, targets and decoys alike, and then scores every candidate's fragments.
-fn set_ion_fisher_lib(
-    params: &ScoringParameters,
-    scored_candidates: &mut [CandidateFeature],
-    ion_evidence: &[Vec<IonEvidence>],
-) {
-    let noise_model = IonNoiseModel::fit(
-        scored_candidates
-            .par_iter()
-            .zip(ion_evidence.par_iter())
-            .filter(|(feature, _)| feature.rank >= 1)
-            .map(|(_, evidence)| evidence.as_slice()),
-        num_ion_classes(params.top_k_fragments),
-    );
-    scored_candidates
-        .par_iter_mut()
-        .zip(ion_evidence.par_iter())
-        .for_each(|(feature, evidence)| {
-            if let Some(ion_coverage) = &mut feature.ion_coverage {
-                ion_coverage.ion_fisher_lib = noise_model.fisher(evidence);
-            }
-        });
-}
-
-/// Scores one candidate with the blocks of the feature set. The ion evidence feeds the noise model of
-/// `ion_fisher_lib` and is empty if the feature set has no ion-coverage block.
+/// Scores one candidate with the blocks of the feature set. The cross-candidate fields stay 0; the returned input
+/// holds what `set_cross_candidate_features` needs to fill them. `window_share_run_inputs` is None without the
+/// window-share block.
 fn score_candidate_generic<T: DIADataTrait + Sync>(
     params: &ScoringParameters,
     dia_data: &T,
     precursor: &Precursor,
     candidate: &Candidate,
-) -> Option<(CandidateFeature, Vec<IonEvidence>)> {
+    window_share_run_inputs: Option<&WindowShareRunInputs>,
+) -> Option<(CandidateFeature, CrossCandidateInput)> {
     let observation =
         PeakGroupObservation::new(dia_data, precursor, candidate, params.mass_tolerance);
 
@@ -111,7 +129,9 @@ fn score_candidate_generic<T: DIADataTrait + Sync>(
 
     let feature_set = params.feature_set;
 
-    let (ion_coverage, ion_evidence) = if feature_set.has_block(FeatureBlockId::IonCoverage) {
+    let mut cross_candidate_input = CrossCandidateInput::default();
+
+    let ion_coverage = if feature_set.has_block(FeatureBlockId::IonCoverage) {
         let (ion_coverage, ion_evidence) = calculate_ion_coverage_features(
             &precursor.fragment_intensity,
             &observation.observation_intensities,
@@ -122,9 +142,10 @@ fn score_candidate_generic<T: DIADataTrait + Sync>(
             precursor.naa,
             params.top_k_fragments,
         );
-        (Some(ion_coverage), ion_evidence)
+        cross_candidate_input.ion_evidence = ion_evidence;
+        Some(ion_coverage)
     } else {
-        (None, Vec::new())
+        None
     };
 
     let library_agreement = feature_set
@@ -140,12 +161,26 @@ fn score_candidate_generic<T: DIADataTrait + Sync>(
             )
         });
 
+    if let Some(run_inputs) = window_share_run_inputs {
+        cross_candidate_input.window_share = window_share_entry(
+            &observation.dense_xic,
+            &observation.median_profile_filtered,
+            candidate.cycle_start,
+            candidate.cycle_center,
+            &observation.quadrupole_observation_indices,
+            &run_inputs.cycle_intensities,
+            run_inputs.window_groups.group_of(precursor.mz),
+        );
+    }
+
     let feature = CandidateFeature {
         precursor_idx: candidate.precursor_idx,
         rank: candidate.rank,
         core,
         ion_coverage,
         library_agreement,
+        // set with the whole block by set_cross_candidate_features
+        window_share: None,
     };
-    Some((feature, ion_evidence))
+    Some((feature, cross_candidate_input))
 }

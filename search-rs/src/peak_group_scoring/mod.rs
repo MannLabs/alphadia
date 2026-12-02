@@ -7,6 +7,7 @@ use crate::SpecLibFlat;
 
 mod algorithm;
 pub mod core;
+pub mod cross_candidate;
 pub mod feature_block;
 pub mod feature_set;
 pub mod features;
@@ -17,6 +18,7 @@ pub mod parameters;
 #[cfg(test)]
 pub(crate) mod tests;
 pub mod utils;
+pub mod window_share;
 pub use feature_set::FeatureSet;
 pub use parameters::ScoringParameters;
 
@@ -38,6 +40,6 @@ impl PeakGroupScoring {
         lib: &SpecLibFlat,
         candidates: &CandidateCollection,
     ) -> CandidateFeatureCollection {
-        algorithm::score_generic(&self.params, dia_data, lib, candidates)
+        algorithm::score(&self.params, dia_data, lib, candidates)
     }
 }
