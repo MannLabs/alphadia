@@ -1559,11 +1559,7 @@ pub(crate) mod feature_sets {
     const SUMMED_INTO_TARGET_SHIFT: f32 = -0.9952;
 
     /// A target with the fragments of `library` and a long y ion, and its DIA-NN-like decoy in the same elution group.
-    fn target_decoy_library() -> SpecLibFlat {
-        target_decoy_library_with_long_ion_shift(DOUBLE_MUTATION_SHIFT)
-    }
-
-    /// The same target and decoy, with the decoy long y ion shifted by `long_ion_shift`.
+    /// The decoy long y ion is the target long y ion shifted by `long_ion_shift`.
     fn target_decoy_library_with_long_ion_shift(long_ion_shift: f32) -> SpecLibFlat {
         let (long_number, long_mz, long_intensity) = LONG_ION;
         let mut target_mz: Vec<f32> = FRAGMENTS.iter().map(|&(mz, _)| mz).collect();
@@ -1622,28 +1618,12 @@ pub(crate) mod feature_sets {
     fn test_a_decoy_gets_no_isotope_evidence_from_the_peaks_of_its_target() {
         // Given: a run with the target and its isotope peaks, and a decoy whose long y ion is the target's long y ion
         // plus about two isotope spacings
-        let run = target_run_with_isotopes();
-        let mut params = ScoringParameters::new();
-        params.feature_set = FeatureSet::Full;
-        params.mass_tolerance = 10.0;
-        let decoy_at_target_apex = CandidateCollection::from_vec(vec![Candidate::new(
-            1,
-            0,
-            1.0,
-            APEX_CYCLE - 3,
-            APEX_CYCLE,
-            APEX_CYCLE + 3,
-        )]);
+        let lib = target_decoy_library_with_long_ion_shift(DOUBLE_MUTATION_SHIFT);
 
         // When: the decoy is scored at the apex of its target
-        let scored = PeakGroupScoring::new(params).score(
-            &run,
-            &target_decoy_library(),
-            &decoy_at_target_apex,
-        );
+        let decoy = score_decoy_at_target_apex(&lib, FeatureSet::Full);
 
         // Then: the decoy has no M+1 or M-1 evidence
-        let decoy = scored.iter().next().unwrap();
         let fragment_isotope = decoy.fragment_isotope.unwrap();
         assert_eq!(fragment_isotope.mplus1_count, 0.0);
         assert_eq!(fragment_isotope.mminus1_count, 0.0);

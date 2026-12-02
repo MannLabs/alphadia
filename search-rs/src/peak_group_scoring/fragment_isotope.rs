@@ -13,6 +13,8 @@
 //! signal of its target give no isotope evidence. The rules use only the library and the elution groups and are the
 //! same for targets and decoys.
 
+use std::borrow::Cow;
+
 use numpy::ndarray::{ArrayView2, Axis};
 
 use crate::peak_group_scoring::feature_block::feature_block;
@@ -151,6 +153,15 @@ fn expected_mplus1_ratio(fragment_mz: f32, fragment_charge: u8) -> f32 {
     (MPLUS1_RATIO_PER_DA * fragment_mass).max(MIN_EXPECTED_MPLUS1_RATIO)
 }
 
+/// Row `i` of `xic`, borrowed if the row is contiguous.
+fn row_slice<'a>(xic: ArrayView2<'a, f32>, i: usize) -> Cow<'a, [f32]> {
+    let row = xic.index_axis_move(Axis(0), i);
+    match row.to_slice() {
+        Some(slice) => Cow::Borrowed(slice),
+        None => Cow::Owned(row.to_vec()),
+    }
+}
+
 /// The fragment-isotope features of one candidate.
 ///
 /// `dense_xic`, `mplus1_xic` and `mminus1_xic` hold the fragment XICs and their isotope XICs (fragments x cycles).
@@ -207,9 +218,9 @@ pub fn calculate_fragment_isotope_features(
         if !eligible[i] || correlations[i] <= COELUTION_MIN_CORRELATION || observed <= 0.0 {
             continue;
         }
-        let trace = dense_xic.row(i).to_vec();
-        let mplus1_correlation = calculate_correlation_safe(&trace, &mplus1_xic.row(i).to_vec());
-        let mminus1_correlation = calculate_correlation_safe(&trace, &mminus1_xic.row(i).to_vec());
+        let trace = row_slice(dense_xic, i);
+        let mplus1_correlation = calculate_correlation_safe(&trace, &row_slice(mplus1_xic, i));
+        let mminus1_correlation = calculate_correlation_safe(&trace, &row_slice(mminus1_xic, i));
 
         let mplus1_observed = mplus1_intensities[i];
         let mplus1_ratio_error = if mplus1_observed > 0.0 {

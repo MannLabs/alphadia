@@ -208,22 +208,23 @@ impl PeakGroupScoring {
                 )
             });
 
-        let fragment_isotope = isotope_eligible
+        let fragment_isotope = observation
+            .isotope_xics
+            .as_ref()
+            .zip(isotope_eligible)
             .filter(|_| feature_set.has_block(FeatureBlockId::FragmentIsotope))
-            .and_then(|eligible| {
-                observation.isotope_xics.as_ref().map(|isotopes| {
-                    calculate_fragment_isotope_features(
-                        isotopes.monoisotopic.view(),
-                        isotopes.mplus1.view(),
-                        isotopes.mminus1.view(),
-                        &precursor.fragment_mz,
-                        &precursor.fragment_charge,
-                        &precursor.fragment_intensity,
-                        &isotopes.monoisotopic_intensities,
-                        &observation.correlations,
-                        eligible,
-                    )
-                })
+            .map(|(isotopes, eligible)| {
+                calculate_fragment_isotope_features(
+                    isotopes.monoisotopic.view(),
+                    isotopes.mplus1.view(),
+                    isotopes.mminus1.view(),
+                    &precursor.fragment_mz,
+                    &precursor.fragment_charge,
+                    &precursor.fragment_intensity,
+                    &isotopes.monoisotopic_intensities,
+                    &observation.correlations,
+                    eligible,
+                )
             });
 
         let feature = CandidateFeature {
