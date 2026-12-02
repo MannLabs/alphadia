@@ -527,3 +527,44 @@ def test_perform_fdr_trains_on_the_best_candidate_if_asked(train_on_best_candida
     else:
         assert len(fitted_precursors) == len(idxs_train)
     assert set(result["precursor_idx"]) == set(psm_df["precursor_idx"])
+
+
+@pytest.mark.parametrize(
+    ("n_samples", "batch_size", "tuning"),
+    [
+        (200, 5000, True),  # n_train=199 < 2*128 (tuning min_batch=128)
+        (100, 5000, True),  # n_train=99 < 128
+        (
+            130,
+            128,
+            False,
+        ),  # n_train=129: trailing 1-sample remainder must not crash BatchNorm1d
+        (6000, 5000, False),  # n_train=5994 < 2*5000 (default untuned batch_size=5000)
+    ],
+)
+def test_classifier_trains_when_fewer_than_two_batches(
+    n_samples: int, batch_size: int, tuning: bool
+):
+    """BinaryClassifierLegacyNewBatching must execute training steps even when n_train < 2 * batch_size."""
+    rng = np.random.default_rng(42)
+    x = rng.normal(size=(n_samples, 6))
+    y = (x[:, 0] + x[:, 1] > 0).astype(int)
+    x[y == 1, 0] += 3.0
+    x[y == 0, 0] -= 3.0
+
+    classifier = BinaryClassifierLegacyNewBatching(
+        input_dim=6,
+        test_size=0.001,
+        batch_size=batch_size,
+        epochs=60,
+        learning_rate=0.01,
+        metric_interval=1,
+        experimental_hyperparameter_tuning=tuning,
+        random_state=42,
+    )
+    classifier.fit(x, y)
+
+    assert len(classifier.metrics["train_loss"]) >= classifier.epochs
+    assert classifier.metrics["train_loss"][-1] < classifier.metrics["train_loss"][0]
+    accuracy = float(np.mean(classifier.predict(x) == y))
+    assert accuracy > 0.95

@@ -472,9 +472,17 @@ class BinaryClassifierLegacyNewBatching(Classifier):
         y_train = torch.Tensor(y[indices_train])
         del x
 
-        num_batches = (x_train.shape[0] // self.batch_size) - 1
-        batch_start_list = np.arange(num_batches) * self.batch_size
-        batch_stop_list = np.arange(num_batches) * self.batch_size + self.batch_size
+        n_train = x_train.shape[0]
+        batch_start_list = np.arange(0, n_train, self.batch_size)
+        batch_stop_list = np.minimum(batch_start_list + self.batch_size, n_train)
+        # BatchNorm1d in training mode requires at least 2 samples per batch
+        if (
+            len(batch_start_list) > 1
+            and (batch_stop_list[-1] - batch_start_list[-1]) < 2
+        ):
+            batch_start_list = batch_start_list[:-1]
+            batch_stop_list = batch_stop_list[:-1]
+        num_batches = len(batch_start_list)
 
         batch_count = 0
 
