@@ -99,58 +99,89 @@ def test_add_columns_from_library_uses_the_search_columns_of_the_library():
     assert "score_library" not in requested_columns
 
 
+SEARCH_CONFIG = {
+    "search": {
+        "quant_window": 3,
+        "top_k_fragments_selection": 12,
+        "top_k_fragments_scoring": 50,
+    }
+}
+
+
+@patch("alphadia.workflow.peptidecentric.rust.extraction_handler.Search")
+def test_search_uses_the_data_the_library_and_the_optimization_context(mock_search):
+    # Given: a handler with search settings in its config
+    handler = _create_handler(SEARCH_CONFIG)
+
+    # When: the handler searches twice
+    handler.select_candidates(score_cutoff=None)
+    handler.select_candidates(score_cutoff=None)
+
+    # Then: one search is built from the DIA data, the library, the optimization context and the config
+    mock_search.assert_called_once_with(
+        handler._dia_data,
+        handler._spectral_library.speclib,
+        OPTIMIZATION_CONTEXT,
+        peak_length=3,
+        top_k_fragments_selection=12,
+        top_k_fragments_scoring=50,
+    )
+
+
+@pytest.mark.parametrize("score_cutoff", [1.5, None])
+@patch("alphadia.workflow.peptidecentric.rust.extraction_handler.Search")
+def test_select_candidates_passes_the_score_cutoff(mock_search, score_cutoff):
+    # Given: a handler
+    handler = _create_handler(SEARCH_CONFIG)
+
+    # When: the handler selects the candidates with or without a score cutoff
+    candidates = handler.select_candidates(score_cutoff=score_cutoff)
+
+    # Then: the search selects with the given cutoff
+    mock_search.return_value.select.assert_called_once_with(score_cutoff=score_cutoff)
+    assert candidates is mock_search.return_value.select.return_value
+
+
 @pytest.mark.parametrize("feature_set", [FeatureSet.Calibration, FeatureSet.Full])
 @patch("alphadia.workflow.peptidecentric.rust.extraction_handler.to_features_df")
-@patch("alphadia.workflow.peptidecentric.rust.extraction_handler.PeakGroupScoring")
+@patch("alphadia.workflow.peptidecentric.rust.extraction_handler.Search")
 def test_score_candidates_returns_the_scored_features(
-    mock_scoring, mock_to_features_df, feature_set
+    mock_search, mock_to_features_df, feature_set
 ):
-    # Given: a handler with a configured top k fragments value
-    config = {"search": {"top_k_fragments_scoring": 12}}
-    handler = _create_handler(config)
-
+    # Given: a handler and candidates
+    handler = _create_handler(SEARCH_CONFIG)
     candidates = MagicMock(name="candidates")
 
     # When: the handler scores the candidates with the feature set
     features_df = handler.score_candidates(candidates, feature_set)
 
-    # Then: the scoring parameters use the config, the feature set and the optimization context
-    scoring_params = mock_scoring.call_args.args[0]
-    assert scoring_params.top_k_fragments == 12
-    assert scoring_params.feature_set == feature_set
-    assert scoring_params.mass_tolerance == 7.5
-    mock_scoring.return_value.score.assert_called_once_with(
-        handler._dia_data,
-        handler._spectral_library.speclib,
-        candidates,
-    )
+    # Then: the search scores the candidates with the feature set, and the features become a DataFrame
+    mock_search.return_value.score.assert_called_once_with(candidates, feature_set)
     mock_to_features_df.assert_called_once_with(
-        mock_scoring.return_value.score.return_value, handler._spectral_library
+        mock_search.return_value.score.return_value, handler._spectral_library
     )
     assert features_df is mock_to_features_df.return_value
 
 
-@pytest.mark.parametrize("score_cutoff", [1.5, None])
-@patch("alphadia.workflow.peptidecentric.rust.extraction_handler.PeakGroupSelection")
-def test_select_candidates_passes_the_rt_prior_and_the_score_cutoff(
-    mock_selection, score_cutoff
+@pytest.mark.parametrize("top_k_fragments", [6, None])
+@patch("alphadia.workflow.peptidecentric.rust.extraction_handler.parse_quantification")
+@patch("alphadia.workflow.peptidecentric.rust.extraction_handler.Search")
+def test_quantify_candidates_passes_the_top_k_fragments(
+    mock_search, mock_parse_quantification, top_k_fragments
 ):
-    # Given: a handler whose optimization context has an RT prior
-    handler = _create_handler(
-        {"search": {"top_k_fragments_selection": 12, "quant_window": 3}},
-        optimization_context=OptimizationContext(
-            **OPTIMIZATION_CONTEXT_PARAMS, rt_prior=(20.0, 5.0)
-        ),
+    # Given: a handler that adds no library columns
+    handler = _create_handler(SEARCH_CONFIG)
+    mock_parse_quantification.return_value = (MagicMock(), MagicMock())
+    candidates = MagicMock(spec=CandidateCollection)
+
+    # When: the handler quantifies the candidates
+    with patch.object(handler, "add_columns_from_library"):
+        handler.quantify_candidates(candidates, None, top_k_fragments)
+
+    # Then: the search quantifies them with the given number of fragments
+    mock_search.return_value.quantify.assert_called_once_with(
+        candidates, top_k_fragments=top_k_fragments
     )
-
-    # When: the handler selects the candidates with or without a score cutoff
-    candidates = handler.select_candidates(score_cutoff=score_cutoff)
-
-    # Then: the selection uses the RT prior and the given cutoff
-    selection_params = mock_selection.call_args.args[0]
-    assert selection_params.rt_prior == (20.0, 5.0)
-    assert selection_params.score_cutoff == score_cutoff
-    assert candidates is mock_selection.return_value.search.return_value
 
 
 def _fdr_handler(fit_predict):

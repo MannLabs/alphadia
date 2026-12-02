@@ -1,16 +1,13 @@
 """Extraction handler of the Rust (alphadia-search-rs) backend."""
 
+from functools import cached_property
+
 import pandas as pd
 from alphadia_search_rs import (
     CandidateCollection,
     FeatureSet,
     OptimizationContext,
-    PeakGroupQuantification,
-    PeakGroupScoring,
-    PeakGroupSelection,
-    QuantificationParameters,
-    ScoringParameters,
-    SelectionParameters,
+    Search,
 )
 from alphadia_search_rs import DIAData as DiaDataRust
 
@@ -67,6 +64,20 @@ class RustExtractionHandler(ExtractionHandler):
         )
         self._spectral_library: RustSpectralLibrary = spectral_library
 
+    @cached_property
+    def _search(self) -> Search:
+        """The search of this handler's DIA data, library and optimization context."""
+        return Search(
+            self._dia_data,
+            self._spectral_library.speclib,
+            self._optimization_context,
+            peak_length=self._config["search"]["quant_window"],
+            top_k_fragments_selection=self._config["search"][
+                "top_k_fragments_selection"
+            ],
+            top_k_fragments_scoring=self._config["search"]["top_k_fragments_scoring"],
+        )
+
     def select_candidates(self, *, score_cutoff: float | None) -> CandidateCollection:
         """Select the candidates of the library.
 
@@ -81,23 +92,7 @@ class RustExtractionHandler(ExtractionHandler):
         )
         self._log_parameters()
 
-        selection_params = SelectionParameters()
-        selection_params.update(
-            {
-                "fwhm_rt": self._optimization_context.fwhm_rt,
-                "top_k_fragments": self._config["search"]["top_k_fragments_selection"],
-                "peak_length": self._config["search"]["quant_window"],
-                "mass_tolerance": self._optimization_context.ms2_error,
-                "rt_tolerance": self._optimization_context.rt_error,
-                "candidate_count": self._optimization_context.num_candidates,
-                "rt_prior": self._optimization_context.rt_prior,
-                "score_cutoff": score_cutoff,
-            }
-        )
-
-        candidates = PeakGroupSelection(selection_params).search(
-            self._dia_data, self._spectral_library.speclib
-        )
+        candidates = self._search.select(score_cutoff=score_cutoff)
         self._reporter.log_string(
             f"Selected {len(candidates):,} candidates"
             + ("" if score_cutoff is None else f" with a score above {score_cutoff}")
@@ -122,19 +117,7 @@ class RustExtractionHandler(ExtractionHandler):
         pd.DataFrame
             precursors dataframe with results from scoring (= features)
         """
-        scoring_params = ScoringParameters()
-        scoring_params.update(
-            {
-                "top_k_fragments": self._config["search"]["top_k_fragments_scoring"],
-                "mass_tolerance": self._optimization_context.ms2_error,
-                "feature_set": feature_set,
-            }
-        )
-
-        candidate_features = PeakGroupScoring(scoring_params).score(
-            self._dia_data, self._spectral_library.speclib, candidates
-        )
-
+        candidate_features = self._search.score(candidates, feature_set)
         return to_features_df(candidate_features, self._spectral_library)
 
     def quantify_candidates(
@@ -153,7 +136,7 @@ class RustExtractionHandler(ExtractionHandler):
         precursor_fdr_df : pd.DataFrame | None
             Post-FDR precursors. If given, the quantified precursors get their FDR columns.
         top_k_fragments : int, optional
-            Number of fragments to quantify per precursor. If None, the quantification uses its default.
+            Number of fragments to quantify per precursor. If None, all fragments are quantified.
 
         Returns
         -------
@@ -164,12 +147,8 @@ class RustExtractionHandler(ExtractionHandler):
         if isinstance(candidates, pd.DataFrame):
             candidates = candidates_to_rust(candidates, self._dia_data)
 
-        quant_params = QuantificationParameters()
-        if top_k_fragments is not None:
-            quant_params.update({"top_k_fragments": top_k_fragments})
-
-        quantified_lib = PeakGroupQuantification(quant_params).quantify(
-            self._dia_data, self._spectral_library.speclib, candidates
+        quantified_lib = self._search.quantify(
+            candidates, top_k_fragments=top_k_fragments
         )
         precursor_df, fragments_df = parse_quantification(
             quantified_lib, self._dia_data
