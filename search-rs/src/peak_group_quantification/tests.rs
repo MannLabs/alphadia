@@ -92,7 +92,7 @@ fn test_update_method_empty_dict() {
 mod fragment_isotopes {
     use super::{PeakGroupQuantification, QuantificationParameters};
     use crate::candidate::Candidate;
-    use crate::peak_group_scoring::fragment_isotope::isotope_eligible_fragments;
+    use crate::isotope::isotope_eligible_fragments;
     use crate::peak_group_scoring::tests::feature_sets::{
         dia_data, dia_data_with_isotopes, library, APEX_CYCLE, FRAGMENTS,
     };

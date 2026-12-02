@@ -12,6 +12,7 @@ pub mod dia_data;
 pub mod dia_data_builder;
 pub mod fragment_competition;
 pub mod intensity_drift;
+pub mod isotope;
 mod kernel;
 mod mz_index;
 pub mod optimization_context;

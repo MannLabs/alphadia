@@ -11,7 +11,7 @@ use std::time::Instant;
 use crate::candidate::{Candidate, CandidateCollection};
 use crate::dense_xic_observation::DenseXICMZObservation;
 use crate::dia_data::DIAData;
-use crate::peak_group_scoring::fragment_isotope::{isotope_eligible_fragments, isotope_spacing};
+use crate::isotope::{isotope_eligible_fragments, isotope_spacing};
 use crate::peak_group_scoring::utils::{
     correlation_axis_0, filter_non_zero, median_axis_0, normalize_profiles,
 };

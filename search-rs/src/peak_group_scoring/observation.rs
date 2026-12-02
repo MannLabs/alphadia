@@ -4,7 +4,7 @@ use numpy::ndarray::{Array2, Axis};
 
 use crate::candidate::Candidate;
 use crate::dense_xic_observation::{DenseXICMZObservation, DenseXICObservation};
-use crate::peak_group_scoring::fragment_isotope::isotope_spacing;
+use crate::isotope::isotope_spacing;
 use crate::peak_group_scoring::utils::{
     correlation_axis_0, filter_non_zero, median_axis_0, normalize_profiles,
     COELUTION_MIN_CORRELATION,
