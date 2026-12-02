@@ -114,14 +114,15 @@ impl ElutionGroupIndex {
     }
 }
 
-/// The library ions of one precursor.
-pub struct PrecursorIons<'a> {
+/// The library ions of one precursor, borrowed from `SpecLibFlat` and unfiltered. A subset of the fields of
+/// `Precursor`.
+pub struct PrecursorView<'a> {
     pub precursor_idx: usize,
-    pub mz_library: &'a [f32],
-    pub intensity: &'a [f32],
-    pub charge: &'a [u8],
-    pub loss_type: &'a [u8],
-    pub number: &'a [u8],
+    pub fragment_mz_library: &'a [f32],
+    pub fragment_intensity: &'a [f32],
+    pub fragment_charge: &'a [u8],
+    pub fragment_loss_type: &'a [u8],
+    pub fragment_number: &'a [u8],
     pub fragment_type: &'a [u8],
 }
 
@@ -448,7 +449,7 @@ impl SpecLibFlat {
     pub fn elution_group_members(
         &self,
         precursor_idx: usize,
-    ) -> impl Iterator<Item = PrecursorIons<'_>> {
+    ) -> impl Iterator<Item = PrecursorView<'_>> {
         let members = match self.precursor_idx.binary_search(&precursor_idx) {
             Ok(index) => self
                 .elution_group_index
@@ -456,19 +457,19 @@ impl SpecLibFlat {
                 .members(index),
             Err(_) => &[],
         };
-        members.iter().map(|&m| self.precursor_ions(m as usize))
+        members.iter().map(|&m| self.precursor_view(m as usize))
     }
 
     /// The library ions of the precursor at `index`, without filters.
-    fn precursor_ions(&self, index: usize) -> PrecursorIons<'_> {
+    fn precursor_view(&self, index: usize) -> PrecursorView<'_> {
         let fragments = self.flat_frag_start_idx[index]..self.flat_frag_stop_idx[index];
-        PrecursorIons {
+        PrecursorView {
             precursor_idx: self.precursor_idx[index],
-            mz_library: &self.fragment_mz_library[fragments.clone()],
-            intensity: &self.fragment_intensity[fragments.clone()],
-            charge: &self.fragment_charge[fragments.clone()],
-            loss_type: &self.fragment_loss_type[fragments.clone()],
-            number: &self.fragment_number[fragments.clone()],
+            fragment_mz_library: &self.fragment_mz_library[fragments.clone()],
+            fragment_intensity: &self.fragment_intensity[fragments.clone()],
+            fragment_charge: &self.fragment_charge[fragments.clone()],
+            fragment_loss_type: &self.fragment_loss_type[fragments.clone()],
+            fragment_number: &self.fragment_number[fragments.clone()],
             fragment_type: &self.fragment_type[fragments],
         }
     }
