@@ -1,3 +1,4 @@
+import os
 from abc import ABC, abstractmethod
 
 import pandas as pd
@@ -9,6 +10,14 @@ from alphadia.reporting.reporting import Pipeline
 from alphadia.workflow.config import Config
 from alphadia.workflow.managers.fdr_manager import FDRManager
 from alphadia.workflow.peptidecentric.column_name_handler import ColumnNameHandler
+
+# Library-intensity share of a candidate's fragments with signal within one cycle of its apex (rust selection). The
+# raw-score cutoff scales with intensity, so faint candidates with most fragments present fall below it; candidates
+# above this share are kept as well.
+SELECTION_DET_SHARE = "selection_det_share"
+DET_SHARE_GATE = 0.65
+# Experiment only: another share than DET_SHARE_GATE (1 admits nothing below the cutoff).
+DET_SHARE_GATE_ENV = "ALPHADIA_EXP_DET_SHARE_GATE"
 
 
 class ExtractionHandler(ABC):
@@ -105,13 +114,21 @@ class ExtractionHandler(ABC):
         """
         # This is filter 1
         num_before = len(candidates_df)
-        candidates_df = candidates_df[
+        above_cutoff = (
             candidates_df["score"] > self._optimization_context.score_cutoff
-        ]
+        ).to_numpy()
+        keep = above_cutoff
+        if SELECTION_DET_SHARE in candidates_df.columns:
+            det_share_gate = float(os.environ.get(DET_SHARE_GATE_ENV, DET_SHARE_GATE))
+            keep = (
+                keep | (candidates_df[SELECTION_DET_SHARE] > det_share_gate).to_numpy()
+            )
+        candidates_df = candidates_df[keep]
         num_after = len(candidates_df)
         num_removed = num_before - num_after
         self._reporter.log_string(
-            f"Removed {num_removed} precursors with score below cutoff {self._optimization_context.score_cutoff}",
+            f"Removed {num_removed} precursors with score below cutoff {self._optimization_context.score_cutoff}"
+            f" ({int((keep & ~above_cutoff).sum())} below it admitted by their apex detection share)",
         )
         return candidates_df
 

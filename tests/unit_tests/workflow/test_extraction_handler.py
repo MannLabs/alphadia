@@ -8,6 +8,9 @@ import pytest
 from alphadia_search_rs import FeatureSet, OptimizationContext
 
 from alphadia.fdr import riding
+from alphadia.workflow.peptidecentric import (
+    extraction_handler as base_extraction_handler,
+)
 from alphadia.workflow.peptidecentric.rust import extraction_handler
 from alphadia.workflow.peptidecentric.rust.extraction_handler import (
     RustExtractionHandler,
@@ -379,3 +382,58 @@ def test_riding_fragments_selects_top_library_fragments_and_fills_missing():
     np.testing.assert_allclose(library[0, :3], [0.9, 0.5, 0.2])
     assert observed[:, :3].tolist() == [[0.0, 40.0, 0.0], [90.0, 0.0, 0.0]]
     np.testing.assert_allclose(correlation[:, :3], [[0.0, 0.4, 0.0], [0.9, 0.0, 0.0]])
+
+
+def _cutoff_handler():
+    return _create_handler(
+        {"search": {}},
+        optimization_context=OptimizationContext(
+            **(OPTIMIZATION_CONTEXT_PARAMS | {"score_cutoff": 10.0})
+        ),
+    )
+
+
+def test_score_cutoff_also_admits_candidates_with_a_high_detection_share():
+    # Given: candidates above and below the cutoff of 10, with a low and a high apex detection share
+    candidates_df = pd.DataFrame(
+        {
+            "precursor_idx": [0, 1, 2, 3],
+            "score": [12.0, 8.0, 8.0, 12.0],
+            base_extraction_handler.SELECTION_DET_SHARE: [0.1, 0.9, 0.5, 0.9],
+        }
+    )
+
+    # When: the cutoff is applied
+    kept = _cutoff_handler()._apply_score_cutoff(candidates_df)
+
+    # Then: the candidate below the cutoff with the high detection share stays
+    assert kept["precursor_idx"].tolist() == [0, 1, 3]
+
+
+def test_score_cutoff_detection_share_gate_follows_the_experiment_variable(monkeypatch):
+    # Given: a gate of 1, which no detection share exceeds
+    monkeypatch.setenv(base_extraction_handler.DET_SHARE_GATE_ENV, "1")
+    candidates_df = pd.DataFrame(
+        {
+            "precursor_idx": [0, 1],
+            "score": [12.0, 8.0],
+            base_extraction_handler.SELECTION_DET_SHARE: [0.1, 1.0],
+        }
+    )
+
+    # When: the cutoff is applied
+    kept = _cutoff_handler()._apply_score_cutoff(candidates_df)
+
+    # Then: only the score decides
+    assert kept["precursor_idx"].tolist() == [0]
+
+
+def test_score_cutoff_alone_without_the_detection_share():
+    # Given: candidates of a backend that reports no detection share
+    candidates_df = pd.DataFrame({"precursor_idx": [0, 1], "score": [12.0, 8.0]})
+
+    # When: the cutoff is applied
+    kept = _cutoff_handler()._apply_score_cutoff(candidates_df)
+
+    # Then: only the score decides
+    assert kept["precursor_idx"].tolist() == [0]
