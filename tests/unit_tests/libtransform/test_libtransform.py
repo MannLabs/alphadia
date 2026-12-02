@@ -158,6 +158,71 @@ def test_multiplex_library():
         )
 
 
+def test_multiplex_library_recalculates_precursor_mz_and_empty_channel_mapping():
+    """MultiplexLibrary must recalculate precursor_mz for translated modifications and set channel even for empty mappings."""
+    precursor_df = pd.DataFrame(
+        {
+            "sequence": ["PEPTIDEK", "PEPTIDEK"],
+            "mods": ["mTRAQ@Any_N-term;mTRAQ@K", "mTRAQ@Any_N-term;mTRAQ@K"],
+            "mod_sites": ["0;8", "0;8"],
+            "charge": [2, 3],
+            "channel": [0, 0],
+        }
+    )
+    base_lib = SpecLibBase()
+    base_lib.precursor_df = precursor_df
+    base_lib.calc_precursor_mz()
+    base_lib.calc_fragment_mz_df()
+
+    mapping = [
+        {"channel_name": 0, "modifications": {}},
+        {
+            "channel_name": 4,
+            "modifications": {
+                "mTRAQ@K": "mTRAQ:13C(3)15N(1)@K",
+                "mTRAQ@Any_N-term": "mTRAQ:13C(3)15N(1)@Any_N-term",
+            },
+        },
+        {
+            "channel_name": 8,
+            "modifications": {
+                "mTRAQ@K": "mTRAQ:13C(6)15N(2)@K",
+                "mTRAQ@Any_N-term": "mTRAQ:13C(6)15N(2)@Any_N-term",
+            },
+        },
+        {"channel_name": 99, "modifications": {}},
+    ]
+
+    result_lib = MultiplexLibrary(mapping, input_channel=0)(base_lib.copy())
+
+    expected_lib = result_lib.copy()
+    expected_lib.calc_precursor_mz()
+
+    # Every channel's precursor_mz must match the mass of its translated modifications
+    np.testing.assert_allclose(
+        result_lib.precursor_df["precursor_mz"].to_numpy(),
+        expected_lib.precursor_df["precursor_mz"].to_numpy(),
+        rtol=0.0,
+        atol=1e-6,
+    )
+
+    # Channel 4 (+8.0142 Da across 2 labels) and channel 8 (+16.0284 Da) must shift m/z by delta_mass / charge
+    ch0_z2 = result_lib.precursor_df.query("channel == 0 and charge == 2")[
+        "precursor_mz"
+    ].iloc[0]
+    ch4_z2 = result_lib.precursor_df.query("channel == 4 and charge == 2")[
+        "precursor_mz"
+    ].iloc[0]
+    ch8_z2 = result_lib.precursor_df.query("channel == 8 and charge == 2")[
+        "precursor_mz"
+    ].iloc[0]
+    assert np.isclose(ch4_z2 - ch0_z2, 4.0071, atol=1e-3)
+    assert np.isclose(ch8_z2 - ch0_z2, 8.0142, atol=1e-3)
+
+    # Channel with empty modification mapping must still receive its channel label
+    assert set(result_lib.precursor_df["channel"].unique()) == {0, 4, 8, 99}
+
+
 def test_precursor_initializer_drop_decoys():
     """Test that PrecursorInitializer drops decoys when drop_decoys=True."""
     speclib = SpecLibBase()
