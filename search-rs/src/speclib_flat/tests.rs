@@ -770,7 +770,7 @@ fn test_filter_sort_fragments_keeps_short_ions_without_the_filter() {
 }
 
 #[test]
-fn test_precursor_ions_are_found_by_precursor_idx_after_sorting() {
+fn test_precursor_view_is_found_by_precursor_idx_after_sorting() {
     // Given: a library whose precursors are not in precursor_idx order, with two ions each
     let lib = SpecLibFlat::from_vecs(
         vec![20, 10],
@@ -799,14 +799,14 @@ fn test_precursor_ions_are_found_by_precursor_idx_after_sorting() {
 
     // When: the precursor with precursor_idx 20 is looked up
     let index = lib.precursor_array_index(20).unwrap();
-    let ions = lib.precursor_ions(index);
+    let view = lib.precursor_view(index);
 
     // Then: its ions are the last two library ions, and an unknown precursor_idx has no array index
-    assert_eq!(ions.precursor_idx, 20);
-    assert_eq!(ions.mz_library, &[350.0, 450.0]);
-    assert_eq!(ions.intensity, &[3.0, 4.0]);
-    assert_eq!(ions.charge, &[1, 2]);
-    assert_eq!(ions.number, &[4, 5]);
-    assert_eq!(ions.fragment_type, &[FragmentType::Y, FragmentType::B]);
+    assert_eq!(view.precursor_idx, 20);
+    assert_eq!(view.fragment_mz_library, &[350.0, 450.0]);
+    assert_eq!(view.fragment_intensity, &[3.0, 4.0]);
+    assert_eq!(view.fragment_charge, &[1, 2]);
+    assert_eq!(view.fragment_number, &[4, 5]);
+    assert_eq!(view.fragment_type, &[FragmentType::Y, FragmentType::B]);
     assert_eq!(lib.precursor_array_index(15), None);
 }
