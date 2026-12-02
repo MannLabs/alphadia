@@ -6,9 +6,10 @@ use numpy::ndarray::{s, Array2, Axis};
 
 use crate::candidate::Candidate;
 use crate::dense_xic_observation::DenseXICMZObservation;
+use crate::dia_data::Ms1Data;
 use crate::peak_group_scoring::detection::{window, DetectionObservation};
 use crate::peak_group_scoring::feature_set::FeatureBlockId;
-use crate::peak_group_scoring::ms1::{Ms1Observation, Ms1Scans};
+use crate::peak_group_scoring::ms1::Ms1Observation;
 use crate::peak_group_scoring::utils::{
     correlation_axis_0, filter_non_zero, median_axis_0, normalize_profiles,
 };
@@ -36,8 +37,8 @@ pub struct PeakGroupObservation {
     /// the quadrupole observations the XICs were extracted from: all whose isolation window contains the precursor
     /// m/z, so more than one where isolation windows overlap
     pub quadrupole_observation_indices: Vec<usize>,
-    /// MS1 slice: only with the MS1 block in the feature set (or for the MS1 calibration pre-pass), and `None` without
-    /// MS1 scans or library isotopes
+    /// MS1 slice: only with the MS1 block in the feature set (or for the MS1 calibration pre-pass); empty without MS1
+    /// scans or library isotopes
     pub ms1: Option<Ms1Observation>,
     /// detection slice: only with the detection block in the feature set
     pub detection: Option<DetectionObservation>,
@@ -65,13 +66,13 @@ impl PeakGroupObservation {
     /// What the blocks of `params.feature_set` read of the candidate. With the detection block, the fragment XICs are
     /// extracted once over the detection window (`detection::window`, which holds the candidate's cycles), and the
     /// candidate's cycles are copied out of it, so the other blocks see the same XICs as without it. With the MS1
-    /// block, the MS1 slice is extracted over the MS1 scans `ms1_scans`.
+    /// block, the MS1 slice is extracted from the MS1 scans `ms1` (None: the run has none, or the library no isotopes).
     pub fn for_feature_set<T: DIADataTrait>(
         dia_data: &T,
         precursor: &Precursor,
         candidate: &Candidate,
         params: &ScoringParameters,
-        ms1_scans: &Ms1Scans,
+        ms1: Option<&Ms1Data>,
     ) -> Self {
         let feature_set = params.feature_set;
         let mut observation = if feature_set.has_block(FeatureBlockId::Detection) {
@@ -112,21 +113,16 @@ impl PeakGroupObservation {
         };
 
         if feature_set.has_block(FeatureBlockId::Ms1) {
-            observation.ms1 = Ms1Observation::new(
-                dia_data,
-                precursor,
-                candidate,
-                ms1_scans,
-                params.ms1_mass_tolerance,
-            )
-            .map(|ms1| {
-                ms1.with_scan_traces(
-                    dia_data,
+            observation.ms1 = Some(match (ms1, &precursor.isotopes) {
+                (Some(ms1), Some(isotopes)) => Ms1Observation::new(
+                    ms1,
+                    isotopes,
                     candidate,
-                    ms1_scans,
+                    &dia_data.rt_index().rt,
                     params.ms1_mass_tolerance,
-                    &observation.quadrupole_observation_indices,
-                )
+                    true,
+                ),
+                _ => Ms1Observation::empty(),
             });
         }
         observation

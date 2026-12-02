@@ -300,10 +300,8 @@ fn test_cycle() {
 }
 
 #[test]
-fn test_ms1_observations_and_isotope_xic() {
-    use crate::dense_xic_observation::DenseXICMZObservation;
+fn test_ms1_scans_become_ms1_data_on_their_own_time_axis() {
     use crate::dia_data_builder::DIADataBuilder;
-    use crate::peak_group_scoring::ms1::Ms1Scans;
 
     // one MS1 survey scan (isolation [-1, -1]) and one MS2 window per cycle, two cycles
     let spectrum_delta_scan_idx = [0i64, 1, 0, 1];
@@ -328,15 +326,61 @@ fn test_ms1_observations_and_isotope_xic() {
         &peak_intensity,
         &cycle_data,
     );
+
     let dia_data = DIADataBuilder::from_alpha_raw(&alpha_raw_view);
 
-    let ms1 = Ms1Scans::new(&dia_data).observation_indices;
-    assert_eq!(ms1, vec![0]);
-    // the MS1 scan never serves as an MS2 window
-    assert_eq!(dia_data.get_valid_observations(500.0), vec![1]);
+    // the MS1 scans are not an MS2 window; the MS2 window keeps its slot of the cycle
+    assert_eq!(dia_data.quadrupole_observations.len(), 1);
+    assert_eq!(dia_data.observation_slots, vec![1]);
+    assert_eq!(dia_data.get_valid_observations(500.0), vec![0]);
+    // the cycle RT is that of the cycle's first spectrum, as without MS1 data
+    assert_eq!(dia_data.rt_index.rt.to_vec(), vec![1.0, 2.0]);
+    let ms1 = dia_data.ms1.as_ref().unwrap();
+    assert_eq!(ms1.rt_values.to_vec(), vec![1.0, 2.0]);
+    assert_eq!(ms1.scan_range(1.5, 10.0), (1, 2));
+    let mut m0 = numpy::ndarray::Array1::<f32>::zeros(2);
+    let mut m1 = numpy::ndarray::Array1::<f32>::zeros(2);
+    ms1.quadrupole_observation.fill_xic_slice(
+        crate::mz_index::MZIndex::global(),
+        &mut m0.view_mut(),
+        0,
+        2,
+        5.0,
+        500.0,
+    );
+    ms1.quadrupole_observation.fill_xic_slice(
+        crate::mz_index::MZIndex::global(),
+        &mut m1.view_mut(),
+        0,
+        2,
+        5.0,
+        500.5017,
+    );
+    assert_eq!(m0.to_vec(), vec![100.0, 200.0]);
+    assert_eq!(m1.to_vec(), vec![60.0, 120.0]);
+}
 
-    let xic =
-        DenseXICMZObservation::from_observations(&dia_data, ms1, 0, 2, 5.0, &[500.0, 500.5017]);
-    assert_eq!(xic.dense_xic.row(0).to_vec(), vec![100.0, 200.0]);
-    assert_eq!(xic.dense_xic.row(1).to_vec(), vec![60.0, 120.0]);
+#[test]
+fn test_ms1_data_needs_one_ascending_retention_time_per_scan() {
+    use crate::dia_data::Ms1Data;
+    use crate::dia_data_builder::DIADataBuilder;
+    use numpy::ndarray::Array1;
+
+    let peak_mz = Array1::from(vec![500.0f32, 500.0]);
+    let peak_intensity = Array1::from(vec![1.0f32, 2.0]);
+    let built = DIADataBuilder::build_ms1(
+        &[1.0, 2.0],
+        &[0, 1],
+        &[1, 2],
+        peak_mz.view(),
+        peak_intensity.view(),
+    )
+    .unwrap();
+    assert_eq!(built.rt_index.delta_t(), 1.0);
+    assert!(
+        DIADataBuilder::build_ms1(&[], &[], &[], peak_mz.view(), peak_intensity.view()).is_none()
+    );
+
+    let observation = built.quadrupole_observation;
+    assert!(Ms1Data::new(observation, Array1::from(vec![2.0f32, 1.0])).is_err());
 }

@@ -17,17 +17,16 @@
 //! A candidate without library isotopes (no `i_0`, `i_1`, ... columns in the library) or a run without MS1 scans gets 0
 //! in every feature. All values are finite, never NaN, because NaN rows are dropped before the classifier.
 
-use numpy::ndarray::{s, Array2};
+use numpy::ndarray::{Array1, Array2};
 
 use crate::candidate::Candidate;
-use crate::dense_xic_observation::DenseXICMZObservation;
-use crate::dia_data::DIAData;
+use crate::dia_data::Ms1Data;
+use crate::mz_index::MZIndex;
 use crate::peak_group_scoring::feature_block::feature_block;
-use crate::peak_group_scoring::observation::PeakGroupObservation;
 use crate::peak_group_scoring::utils::{apex_window, finite_or_zero};
 use crate::peak_group_scoring::window_share::apex_column;
-use crate::precursor::{Precursor, PrecursorIsotopes};
-use crate::traits::DIADataTrait;
+use crate::precursor::PrecursorIsotopes;
+use crate::traits::QuadrupoleObservationTrait;
 
 pub mod accuracy;
 pub mod fine;
@@ -173,257 +172,244 @@ pub fn calculate_ms1_apex_features(
     (apex, finite_or_zero(iso_m1_err))
 }
 
-/// The MS1 survey scans of a run, found once before the candidates are scored, with the position of every
-/// observation within the DIA cycle.
-#[derive(Debug, Default)]
-pub struct Ms1Scans {
-    /// the quadrupole observations of the MS1 scans, which carry no isolation window (alpharaw stores [-1, -1])
-    pub observation_indices: Vec<usize>,
-    /// position of every quadrupole observation within the DIA cycle as a fraction of the cycle (0..1)
-    cycle_positions: Vec<f32>,
-}
-
-impl Ms1Scans {
-    /// The MS1 scans of `dia_data`. The cycle positions are those of `DIAData::set_cycle_positions`, else each
-    /// observation's index over the number of observations per cycle.
-    pub fn new(dia_data: &DIAData) -> Self {
-        let observations = &dia_data.quadrupole_observations;
-        let observation_indices = observations
-            .iter()
-            .enumerate()
-            .filter(|(_, observation)| observation.isolation_window[1] < 0.0)
-            .map(|(idx, _)| idx)
-            .collect();
-        let cycle_positions = if dia_data.cycle_positions.len() == observations.len() {
-            dia_data.cycle_positions.clone()
-        } else {
-            (0..observations.len())
-                .map(|idx| idx as f32 / observations.len().max(1) as f32)
-                .collect()
-        };
-        Self {
-            observation_indices,
-            cycle_positions,
-        }
-    }
-
-    pub fn is_empty(&self) -> bool {
-        self.observation_indices.is_empty()
-    }
-
-    fn position(&self, observation_idx: usize) -> f32 {
-        self.cycle_positions
-            .get(observation_idx)
-            .copied()
-            .unwrap_or(0.0)
-    }
-}
-
-/// The MS1 slice of one candidate, extracted with its fragment XICs in `PeakGroupObservation` when the feature set has
-/// the MS1 block (and for the MS1 calibration pre-pass): the isotope XICs M-1 .. M+(n-1) of its precursor over the MS1
-/// scans and the candidate's cycles, at the precursor's MS1 m/z and the MS1 mass tolerance.
+/// The MS1 slice of one candidate: its isotope XICs over the MS1 scans within the candidate's RT range, from the
+/// start of its first cycle up to the start of the cycle after its last. The block reads the precursor's isotopes from
+/// the precursor, not from here.
 pub struct Ms1Observation {
-    pub isotopes: PrecursorIsotopes,
-    /// m/z of the traces M-1 .. M+(n-1)
-    pub traces: Vec<f32>,
-    /// isotope XICs summed over the MS1 scans of a cycle: [trace, cycle]
+    /// first MS1 scan, index into `DIAData.ms1.rt_values`
+    pub scan_start_idx: usize,
+    /// MS1 scan after the last one
+    pub scan_stop_idx: usize,
+    /// isotope XICs M-1 .. M+(n-1) (`isotope_mz`) at the MS1 mass tolerance: [isotope, scan]
     pub dense_xic: Array2<f32>,
-    /// observed m/z of `dense_xic`: [trace, cycle]
+    /// observed m/z of `dense_xic`: [isotope, scan]
     pub dense_mz: Array2<f32>,
-    /// the M0 / M+1 traces of each MS1 scan apart; `None` for the calibration pre-pass, which does not read them
-    pub scans: Option<Ms1ScanTraces>,
-}
-
-/// The M0 / M+1 traces of each MS1 scan apart, over the candidate's cycles.
-pub struct Ms1ScanTraces {
-    /// M0 and M+1 at `ACCURATE_PPM`, one [2, cycle] array per MS1 scan; empty with fewer than two library isotopes
-    pub accurate: Vec<Array2<f32>>,
-    /// M0 at the MS1 mass tolerance: [scan, cycle]
-    pub m0: Array2<f32>,
-    /// M+1 at the MS1 mass tolerance: [scan, cycle]
-    pub m1: Array2<f32>,
-    /// position of each MS1 scan within the DIA cycle
-    pub ms1_position: Vec<f32>,
-    /// mean position of the fragment XICs' quadrupole observations within the DIA cycle
-    pub fragment_position: f32,
-    /// retention time of the candidate's cycles
-    pub cycle_rt: Vec<f32>,
+    /// M0 and M+1 at ACCURATE_PPM: [2, scan]; empty with fewer than two library isotopes or for the calibration
+    /// pre-pass, which does not read it
+    pub dense_xic_accurate: Array2<f32>,
 }
 
 impl Ms1Observation {
-    /// The summed isotope XICs of `precursor` over the MS1 scans and the candidate's cycles; None without MS1 scans or
-    /// without library isotopes for the precursor.
-    pub fn new<T: DIADataTrait>(
-        dia_data: &T,
-        precursor: &Precursor,
-        candidate: &Candidate,
-        ms1_scans: &Ms1Scans,
-        ms1_mass_tolerance: f32,
-    ) -> Option<Self> {
-        if ms1_scans.is_empty() {
-            return None;
+    /// No MS1 scans: the slice of a candidate in a run without MS1 data or of a precursor without library isotopes.
+    pub fn empty() -> Self {
+        Self {
+            scan_start_idx: 0,
+            scan_stop_idx: 0,
+            dense_xic: Array2::zeros((0, 0)),
+            dense_mz: Array2::zeros((0, 0)),
+            dense_xic_accurate: Array2::zeros((0, 0)),
         }
-        let isotopes = precursor.isotopes.clone()?;
-        let traces = isotope_mz(isotopes.ms1_mz, isotopes.charge, isotopes.abundance.len());
-        let xic = DenseXICMZObservation::from_observations(
-            dia_data,
-            ms1_scans.observation_indices.clone(),
-            candidate.cycle_start,
-            candidate.cycle_stop,
-            ms1_mass_tolerance,
-            &traces,
-        );
-        Some(Self {
-            isotopes,
-            traces,
-            dense_xic: xic.dense_xic,
-            dense_mz: xic.dense_mz,
-            scans: None,
-        })
     }
 
-    /// Adds the M0 / M+1 traces of each MS1 scan apart, which the MS1 block reads besides the summed XICs.
-    /// `fragment_observations` are the quadrupole observations of the candidate's fragment XICs.
-    pub fn with_scan_traces<T: DIADataTrait>(
-        mut self,
-        dia_data: &T,
+    /// The isotope XICs of a precursor with `isotopes` over the MS1 scans of `candidate`'s cycles (`cycle_rt`: the RT
+    /// of every cycle of the run), at `ms1_mass_tolerance`; with `accurate`, also M0 and M+1 at ACCURATE_PPM.
+    pub fn new(
+        ms1: &Ms1Data,
+        isotopes: &PrecursorIsotopes,
         candidate: &Candidate,
-        ms1_scans: &Ms1Scans,
+        cycle_rt: &Array1<f32>,
         ms1_mass_tolerance: f32,
-        fragment_observations: &[usize],
+        accurate: bool,
     ) -> Self {
-        let scan_xic = |observation: usize, tolerance: f32, mz: &[f32]| {
-            DenseXICMZObservation::from_observations(
-                dia_data,
-                vec![observation],
-                candidate.cycle_start,
-                candidate.cycle_stop,
-                tolerance,
+        let rt_start = cycle_rt[candidate.cycle_start];
+        let rt_stop = cycle_rt
+            .get(candidate.cycle_stop)
+            .copied()
+            .unwrap_or(f32::INFINITY);
+        let (scan_start_idx, scan_stop_idx) = ms1.scan_range(rt_start, rt_stop);
+        let n_scans = scan_stop_idx - scan_start_idx;
+        let observation = &ms1.quadrupole_observation;
+        let mz_index = MZIndex::global();
+
+        let traces = isotope_mz(isotopes.ms1_mz, isotopes.charge, isotopes.abundance.len());
+        let mut dense_xic = Array2::zeros((traces.len(), n_scans));
+        let mut dense_mz = Array2::zeros((traces.len(), n_scans));
+        for (k, &mz) in traces.iter().enumerate() {
+            observation.fill_xic_and_mz_slice(
+                mz_index,
+                &mut dense_xic.row_mut(k),
+                &mut dense_mz.row_mut(k),
+                scan_start_idx,
+                scan_stop_idx,
+                ms1_mass_tolerance,
                 mz,
-            )
-            .dense_xic
-        };
-        let scans = &ms1_scans.observation_indices;
-
-        let accurate_mz = &self.traces[ISOTOPES_BELOW..(ISOTOPES_BELOW + 2).min(self.traces.len())];
-        let accurate = if accurate_mz.len() == 2 {
-            scans
-                .iter()
-                .map(|&observation| scan_xic(observation, ACCURATE_PPM, accurate_mz))
-                .collect()
-        } else {
-            Vec::new()
-        };
-
-        let ms1_mz = self.isotopes.ms1_mz;
-        let fine_mz = [
-            ms1_mz,
-            ms1_mz + C13_MASS_DELTA / self.isotopes.charge.max(1) as f32,
-        ];
-        let n_cycles = candidate.cycle_stop - candidate.cycle_start;
-        let mut m0 = Array2::<f32>::zeros((scans.len(), n_cycles));
-        let mut m1 = m0.clone();
-        for (row, &observation) in scans.iter().enumerate() {
-            let xic = scan_xic(observation, ms1_mass_tolerance, &fine_mz);
-            m0.row_mut(row).assign(&xic.row(0));
-            m1.row_mut(row).assign(&xic.row(1));
+            );
         }
 
-        let fragment_position = if fragment_observations.is_empty() {
-            0.0
-        } else {
-            fragment_observations
-                .iter()
-                .map(|&observation| ms1_scans.position(observation))
-                .sum::<f32>()
-                / fragment_observations.len() as f32
-        };
-        self.scans = Some(Ms1ScanTraces {
-            accurate,
-            m0,
-            m1,
-            ms1_position: scans
-                .iter()
-                .map(|&observation| ms1_scans.position(observation))
-                .collect(),
-            fragment_position,
-            cycle_rt: dia_data
-                .rt_index()
-                .rt
-                .slice(s![candidate.cycle_start..candidate.cycle_stop])
-                .to_vec(),
-        });
-        self
+        let accurate_mz = &traces[ISOTOPES_BELOW..(ISOTOPES_BELOW + 2).min(traces.len())];
+        let mut dense_xic_accurate = Array2::zeros((0, n_scans));
+        if accurate && accurate_mz.len() == 2 {
+            dense_xic_accurate = Array2::zeros((2, n_scans));
+            for (k, &mz) in accurate_mz.iter().enumerate() {
+                observation.fill_xic_slice(
+                    mz_index,
+                    &mut dense_xic_accurate.row_mut(k),
+                    scan_start_idx,
+                    scan_stop_idx,
+                    ACCURATE_PPM,
+                    mz,
+                );
+            }
+        }
+
+        Self {
+            scan_start_idx,
+            scan_stop_idx,
+            dense_xic,
+            dense_mz,
+            dense_xic_accurate,
+        }
     }
 }
 
-/// The apex features of one candidate for the MS1 calibration pre-pass; all 0 without its MS1 observation.
-pub fn calculate_ms1_apex_calibration(observation: &PeakGroupObservation) -> Ms1ApexFeatures {
-    observation
-        .ms1
-        .as_ref()
-        .map_or_else(Ms1ApexFeatures::default, |ms1| {
-            calculate_ms1_apex_features(
-                &ms1.dense_xic,
-                &ms1.dense_mz,
-                ms1.isotopes.ms1_mz,
-                &ms1.isotopes.abundance,
-                &observation.median_profile_filtered,
-            )
-            .0
-        })
+/// The cycle of each MS1 scan at `scan_rt` among the cycles starting at `cycle_rt` (ascending): the last cycle that
+/// starts at or before the scan, 0 for a scan before the first.
+pub fn scan_cycles(scan_rt: &[f32], cycle_rt: &[f32]) -> Vec<usize> {
+    scan_rt
+        .iter()
+        .map(|&t| cycle_rt.partition_point(|&c| c <= t).saturating_sub(1))
+        .collect()
 }
 
-/// The MS1 block of one candidate from its MS1 observation: the isotope XICs summed over the MS1 scans of a cycle,
-/// against the whole fragment profile (`profile`) and at its apex (`ms1_iso_m1_err`); the M0 / M+1 traces of each MS1
-/// scan apart at ACCURATE_PPM (`accuracy`) and at the MS1 mass tolerance, at the scans' own times (`fine`). Without
-/// an MS1 observation (no MS1 scans, or no library isotopes for the precursor) the block takes its missing values.
+/// The per-scan isotope XICs summed over the MS1 scans of each of `n_cycles` cycles (`scan_cycle`: the cycle of each
+/// scan), with the intensity-weighted mean of the observed m/z.
+pub fn sum_to_cycles(
+    dense_xic: &Array2<f32>,
+    dense_mz: &Array2<f32>,
+    scan_cycle: &[usize],
+    n_cycles: usize,
+) -> (Array2<f32>, Array2<f32>) {
+    let n_traces = dense_xic.nrows();
+    let mut cycle_xic = Array2::<f32>::zeros((n_traces, n_cycles));
+    let mut weighted_mz = Array2::<f32>::zeros((n_traces, n_cycles));
+    for (scan, &cycle) in scan_cycle.iter().enumerate() {
+        if cycle >= n_cycles {
+            continue;
+        }
+        for k in 0..n_traces {
+            let intensity = dense_xic[[k, scan]];
+            cycle_xic[[k, cycle]] += intensity;
+            weighted_mz[[k, cycle]] += intensity * dense_mz[[k, scan]];
+        }
+    }
+    let cycle_mz = Array2::from_shape_fn((n_traces, n_cycles), |(k, c)| {
+        if cycle_xic[[k, c]] > 0.0 {
+            weighted_mz[[k, c]] / cycle_xic[[k, c]]
+        } else {
+            0.0
+        }
+    });
+    (cycle_xic, cycle_mz)
+}
+
+/// The apex features for the MS1 calibration pre-pass from a candidate's isotope XICs (`dense_xic`, `dense_mz`:
+/// [isotope, scan] over the MS1 scans at `scan_rt`), summed over the scans of each of the candidate's cycles
+/// (`cycle_rt`). `ms1_mz` and `isotope_intensity` are the precursor's; `fragment_profile` its median fragment profile.
+/// All 0 without MS1 scans or library isotopes.
+pub fn calculate_ms1_apex_calibration(
+    dense_xic: &Array2<f32>,
+    dense_mz: &Array2<f32>,
+    scan_rt: &[f32],
+    cycle_rt: &[f32],
+    ms1_mz: f32,
+    isotope_intensity: &[f32],
+    fragment_profile: &[f32],
+) -> Ms1ApexFeatures {
+    let scan_cycle = scan_cycles(scan_rt, cycle_rt);
+    let (cycle_xic, cycle_mz) = sum_to_cycles(dense_xic, dense_mz, &scan_cycle, cycle_rt.len());
+    calculate_ms1_apex_features(
+        &cycle_xic,
+        &cycle_mz,
+        ms1_mz,
+        isotope_intensity,
+        fragment_profile,
+    )
+    .0
+}
+
+/// The MS1 block of one candidate from its MS1 observation's arrays, all over the MS1 scans at `scan_rt`.
+///
+/// * `dense_xic`, `dense_mz` - isotope XICs M-1 .. M+(n-1) at the MS1 mass tolerance: [isotope, scan]
+/// * `dense_xic_accurate` - M0 and M+1 at ACCURATE_PPM: [2, scan], or empty
+/// * `cycle_rt` - RT of the candidate's cycles; each scan belongs to the last cycle that starts at or before it
+/// * `isotopes` - the precursor's MS1 m/z, charge and library isotope abundances
+/// * `fragment_profile` - the median fragment profile over the candidate's cycles, `cycle_center` the fallback apex
+/// * `fragment_position` - position of the precursor's MS2 windows within the cycle (fraction of the cycle)
+/// * `fwhm_rt` - FWHM of the fragment profile in RT
+///
+/// The isotope XICs summed over the scans of each cycle are compared with the whole fragment profile (`profile`) and
+/// at its apex (`ms1_iso_m1_err`); the accurate-mass traces count the apex scans with M0 / M+1 close to the MS1 m/z
+/// (`accuracy`); M0 / M+1 of each scan are compared with the fragment peak at the scans' own times (`fine`). Without
+/// MS1 scans the features are 0.
+#[allow(clippy::too_many_arguments)]
 pub fn calculate_ms1_features(
-    observation: &PeakGroupObservation,
-    candidate: &Candidate,
+    dense_xic: &Array2<f32>,
+    dense_mz: &Array2<f32>,
+    dense_xic_accurate: &Array2<f32>,
+    scan_rt: &[f32],
+    cycle_rt: &[f32],
+    isotopes: &PrecursorIsotopes,
+    fragment_profile: &[f32],
+    cycle_center: usize,
+    fragment_position: f32,
     fwhm_rt: f32,
 ) -> Ms1Features {
-    let Some(ms1) = &observation.ms1 else {
-        return Ms1Features::default();
-    };
     let mut features = Ms1Features::default();
-    let fragment_profile = &observation.median_profile_filtered;
-    let apex = apex_column(
-        fragment_profile,
-        candidate.cycle_center.saturating_sub(candidate.cycle_start),
-    );
-    let isotope_intensity = &ms1.isotopes.abundance;
+    let isotope_intensity = &isotopes.abundance;
+    if scan_rt.is_empty() || dense_xic.nrows() != ISOTOPES_BELOW + isotope_intensity.len() {
+        return features;
+    }
+    let scan_cycle = scan_cycles(scan_rt, cycle_rt);
+    let (cycle_xic, cycle_mz) = sum_to_cycles(dense_xic, dense_mz, &scan_cycle, cycle_rt.len());
+    let apex = apex_column(fragment_profile, cycle_center);
     set_profile_features(
         &mut features,
-        &ms1.dense_xic,
+        &cycle_xic,
         isotope_intensity,
         fragment_profile,
         apex,
     );
     features.ms1_iso_m1_err = calculate_ms1_apex_features(
-        &ms1.dense_xic,
-        &ms1.dense_mz,
-        ms1.isotopes.ms1_mz,
+        &cycle_xic,
+        &cycle_mz,
+        isotopes.ms1_mz,
         isotope_intensity,
         fragment_profile,
     )
     .1;
 
-    if let Some(scans) = &ms1.scans {
-        if !scans.accurate.is_empty() {
-            set_accuracy_features(&mut features, &scans.accurate, fragment_profile);
-        }
+    set_accuracy_features(
+        &mut features,
+        dense_xic_accurate,
+        &scan_cycle,
+        fragment_profile,
+    );
+    if dense_xic.nrows() >= ISOTOPES_BELOW + 2 {
         set_fine_features(
             &mut features,
-            &scans.m0,
-            &scans.m1,
-            &scans.ms1_position,
-            &scans.cycle_rt,
-            scans.fragment_position,
+            &dense_xic.row(ISOTOPES_BELOW).to_vec(),
+            &dense_xic.row(ISOTOPES_BELOW + 1).to_vec(),
+            scan_rt,
+            cycle_rt,
+            fragment_position,
             fragment_profile,
             fwhm_rt,
         );
     }
 
     features
+}
+
+/// Mean position within the DIA cycle (`positions`, one per quadrupole observation) of the observations a candidate's
+/// fragment XICs were extracted from; 0 without them.
+pub fn fragment_position(observation_indices: &[usize], positions: &[f32]) -> f32 {
+    let known: Vec<f32> = observation_indices
+        .iter()
+        .filter_map(|&idx| positions.get(idx).copied())
+        .collect();
+    if known.is_empty() {
+        0.0
+    } else {
+        known.iter().sum::<f32>() / known.len() as f32
+    }
 }

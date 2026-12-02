@@ -205,9 +205,19 @@ mod profile {
 mod accuracy {
     use super::*;
 
-    fn accuracy_features(scan_xics: &[Array2<f32>], profile: &[f32]) -> Ms1Features {
+    /// Two MS1 scans per cycle, `scan_a` and `scan_b` ([2, cycle] each), as [2, scan] with the cycle of each scan.
+    fn per_scan(scan_a: &Array2<f32>, scan_b: &Array2<f32>) -> (Array2<f32>, Vec<usize>) {
+        let n_cycles = scan_a.ncols();
+        let xic = Array2::from_shape_fn((2, 2 * n_cycles), |(k, scan)| {
+            let source = if scan % 2 == 0 { scan_a } else { scan_b };
+            source[[k, scan / 2]]
+        });
+        (xic, (0..2 * n_cycles).map(|scan| scan / 2).collect())
+    }
+
+    fn accuracy_features(xic: &Array2<f32>, scan_cycle: &[usize], profile: &[f32]) -> Ms1Features {
         let mut features = Ms1Features::default();
-        set_accuracy_features(&mut features, scan_xics, profile);
+        set_accuracy_features(&mut features, xic, scan_cycle, profile);
         features
     }
 
@@ -216,8 +226,9 @@ mod accuracy {
         let profile = [0.0, 1.0, 3.0, 1.0, 0.0];
         let scan_a = arr2(&[[0.0, 5.0, 5.0, 0.0, 9.0], [0.0, 0.0, 2.0, 0.0, 0.0]]);
         let scan_b = arr2(&[[0.0, 0.0, 5.0, 5.0, 0.0], [0.0, 0.0, 0.0, 0.0, 0.0]]);
+        let (xic, scan_cycle) = per_scan(&scan_a, &scan_b);
 
-        let f = accuracy_features(&[scan_a, scan_b], &profile);
+        let f = accuracy_features(&xic, &scan_cycle, &profile);
 
         // apex cycle 2, apex window cycles 1..=3: M0 in 4 of 6 points, M+1 in 1 of 6; cycle 4 is outside
         assert!((f.ms1_m0_accurate_share - 4.0 / 6.0).abs() < 1e-6);
@@ -225,8 +236,12 @@ mod accuracy {
     }
 
     #[test]
-    fn accurate_shares_without_scans_are_zero() {
-        assert_eq!(accuracy_features(&[], &[1.0, 2.0]), Ms1Features::default());
+    fn accurate_shares_without_accurate_traces_are_zero() {
+        let empty = Array2::<f32>::zeros((0, 2));
+        assert_eq!(
+            accuracy_features(&empty, &[0, 1], &[1.0, 2.0]),
+            Ms1Features::default()
+        );
     }
 }
 
@@ -238,47 +253,42 @@ mod fine {
     }
 
     fn fine_features(
-        m0: &Array2<f32>,
-        m1: &Array2<f32>,
-        positions: &[f32],
+        m0: &[f32],
+        m1: &[f32],
+        scan_rt: &[f32],
         cycle_rt: &[f32],
         profile: &[f32],
         fwhm: f32,
     ) -> Ms1Features {
         let mut features = Ms1Features::default();
-        set_fine_features(
-            &mut features,
-            m0,
-            m1,
-            positions,
-            cycle_rt,
-            0.5,
-            profile,
-            fwhm,
-        );
+        set_fine_features(&mut features, m0, m1, scan_rt, cycle_rt, 0.5, profile, fwhm);
         features
     }
 
-    /// 3 MS1 scans per 1.5 s cycle at positions 0, 1/3, 2/3; the precursor's MS2 window at position 0.5.
-    fn traces(centre: f32, sigma: f32, cycle_rt: &[f32]) -> (Array2<f32>, Vec<f32>, Vec<f32>) {
-        let positions = vec![0.0, 1.0 / 3.0, 2.0 / 3.0];
-        let m0 = Array2::from_shape_fn((3, cycle_rt.len()), |(j, c)| {
-            100.0 * gaussian(cycle_rt[c] + positions[j] * 1.5, centre, sigma)
-        });
+    /// 3 MS1 scans per 1.5 s cycle at 0, 0.5 and 1 s into the cycle; the precursor's MS2 window at 0.75 s.
+    fn traces(centre: f32, sigma: f32, cycle_rt: &[f32]) -> (Vec<f32>, Vec<f32>, Vec<f32>) {
+        let scan_rt: Vec<f32> = cycle_rt
+            .iter()
+            .flat_map(|&t| [t, t + 0.5, t + 1.0])
+            .collect();
+        let m0 = scan_rt
+            .iter()
+            .map(|&t| 100.0 * gaussian(t, centre, sigma))
+            .collect();
         let profile = cycle_rt
             .iter()
             .map(|&t| gaussian(t + 0.75, centre, sigma))
             .collect();
-        (m0, positions, profile)
+        (m0, scan_rt, profile)
     }
 
     #[test]
     fn coeluting_ms1_peak_scores_well() {
         let cycle_rt: Vec<f32> = (0..7).map(|c| 100.0 + 1.5 * c as f32).collect();
-        let (m0, positions, profile) = traces(104.6, 1.3, &cycle_rt);
-        let m1 = m0.mapv(|v| 0.6 * v);
+        let (m0, scan_rt, profile) = traces(104.6, 1.3, &cycle_rt);
+        let m1: Vec<f32> = m0.iter().map(|v| 0.6 * v).collect();
 
-        let f = fine_features(&m0, &m1, &positions, &cycle_rt, &profile, 3.0);
+        let f = fine_features(&m0, &m1, &scan_rt, &cycle_rt, &profile, 3.0);
 
         assert!(f.ms1_fine_shape > 0.95);
         assert!(f.ms1_fine_iso_corr > 0.99);
@@ -287,26 +297,86 @@ mod fine {
     #[test]
     fn ms1_peak_off_the_fragment_apex_does_not_fit_the_shape() {
         let cycle_rt: Vec<f32> = (0..7).map(|c| 100.0 + 1.5 * c as f32).collect();
-        let (_, positions, profile) = traces(103.0, 1.0, &cycle_rt);
+        let (_, scan_rt, profile) = traces(103.0, 1.0, &cycle_rt);
         let (m0, _, _) = traces(109.0, 1.0, &cycle_rt);
 
-        let f = fine_features(&m0, &m0, &positions, &cycle_rt, &profile, 2.4);
+        let f = fine_features(&m0, &m0, &scan_rt, &cycle_rt, &profile, 2.4);
 
         assert!(f.ms1_fine_shape < 0.2);
     }
 
     #[test]
-    fn no_signal_or_mismatched_shapes_give_zero() {
+    fn no_signal_or_mismatched_lengths_give_zero() {
         let cycle_rt: Vec<f32> = (0..5).map(|c| 1.5 * c as f32).collect();
-        let empty = Array2::<f32>::zeros((3, 5));
+        let scan_rt: Vec<f32> = (0..15).map(|s| 0.5 * s as f32).collect();
         let profile = [0.0, 1.0, 3.0, 1.0, 0.0];
-        let f = fine_features(&empty, &empty, &[0.0, 0.3, 0.6], &cycle_rt, &profile, 2.0);
+        let empty = vec![0.0; 15];
+        let f = fine_features(&empty, &empty, &scan_rt, &cycle_rt, &profile, 2.0);
         assert_eq!(f, Ms1Features::default());
 
-        let wrong = Array2::<f32>::zeros((2, 5));
+        let wrong = vec![1.0; 14];
         assert_eq!(
-            fine_features(&wrong, &wrong, &[0.0, 0.3, 0.6], &cycle_rt, &profile, 2.0),
+            fine_features(&wrong, &wrong, &scan_rt, &cycle_rt, &profile, 2.0),
             Ms1Features::default()
         );
+    }
+}
+
+mod scans {
+    use super::*;
+
+    #[test]
+    fn each_scan_belongs_to_the_last_cycle_starting_at_or_before_it() {
+        let cycle_rt = [10.0, 11.5, 13.0];
+
+        let scan_cycle = scan_cycles(&[10.0, 10.5, 11.5, 12.9, 13.0, 20.0], &cycle_rt);
+
+        assert_eq!(scan_cycle, vec![0, 0, 1, 1, 2, 2]);
+    }
+
+    #[test]
+    fn sum_to_cycles_adds_the_scans_and_weights_the_mz() {
+        let xic = arr2(&[[1.0, 3.0, 2.0], [0.0, 0.0, 4.0]]);
+        let mz = arr2(&[[500.0, 500.004, 500.002], [0.0, 0.0, 501.0]]);
+
+        let (cycle_xic, cycle_mz) = sum_to_cycles(&xic, &mz, &[0, 0, 1], 2);
+
+        assert_eq!(cycle_xic, arr2(&[[4.0, 2.0], [0.0, 4.0]]));
+        assert!((cycle_mz[[0, 0]] - 500.003).abs() < 1e-4);
+        assert_eq!(cycle_mz[[1, 0]], 0.0);
+        assert!((cycle_mz[[1, 1]] - 501.0).abs() < 1e-4);
+    }
+
+    #[test]
+    fn fragment_position_is_the_mean_position_of_the_fragment_observations() {
+        let positions = [0.0, 0.25, 0.75];
+
+        assert_eq!(fragment_position(&[1, 2], &positions), 0.5);
+        assert_eq!(fragment_position(&[], &positions), 0.0);
+    }
+
+    #[test]
+    fn features_without_ms1_scans_are_zero() {
+        let isotopes = crate::precursor::PrecursorIsotopes {
+            charge: 2,
+            ms1_mz: 500.0,
+            abundance: vec![1.0, 0.5],
+        };
+        let empty = Ms1Observation::empty();
+
+        let features = calculate_ms1_features(
+            &empty.dense_xic,
+            &empty.dense_mz,
+            &empty.dense_xic_accurate,
+            &[],
+            &[0.0, 1.0],
+            &isotopes,
+            &[1.0, 2.0],
+            0,
+            0.5,
+            1.0,
+        );
+
+        assert_eq!(features, Ms1Features::default());
     }
 }

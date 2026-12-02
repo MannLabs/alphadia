@@ -2,11 +2,13 @@ use numpy::ndarray::{Array1, Array4};
 use numpy::{PyArray1, PyArray4, PyReadonlyArray1, PyReadonlyArray4};
 use pyo3::{prelude::*, Bound};
 mod alpha_raw_view;
+mod ms1_data;
 use crate::dia_data_builder::DIADataBuilder;
 use crate::mz_index::MZIndex;
 use crate::quadrupole_observation::QuadrupoleObservation;
 use crate::rt_index::RTIndex;
 pub use alpha_raw_view::AlphaRawView;
+pub use ms1_data::Ms1Data;
 
 /// DIAData structure using optimized memory layout for peptide-centric querying.
 ///
@@ -15,12 +17,18 @@ pub use alpha_raw_view::AlphaRawView;
 #[doc = include_str!("DOCS.md")]
 #[pyclass]
 pub struct DIAData {
+    /// retention time of each DIA cycle (of its first spectrum) and the mean cycle time
     pub rt_index: RTIndex,
+    /// one observation per MS2 isolation window (slot of the DIA cycle); peaks indexed by cycle
     pub quadrupole_observations: Vec<QuadrupoleObservation>,
+    /// slot of each quadrupole observation within the DIA cycle (its `spectrum_delta_scan_idx`)
+    pub observation_slots: Vec<usize>,
+    /// retention time of each spectrum in seconds, [n_spectra]
     pub rt_values: Array1<f32>,
+    /// isolation windows of the slots of the DIA cycle, (1, n_slots, n_scans, 2), as alphaDIA passes it
     pub cycle: Array4<f32>,
-    /// Position of each observation within the DIA cycle (fraction of the cycle); empty = index over cycle length
-    pub cycle_positions: Vec<f32>,
+    /// MS1 survey scans on their own time axis; None if the run has none
+    pub ms1: Option<Ms1Data>,
 }
 
 impl Default for DIAData {
@@ -36,24 +44,60 @@ impl DIAData {
         Self {
             rt_index: RTIndex::new(),
             quadrupole_observations: Vec::new(),
+            observation_slots: Vec::new(),
             rt_values: Array1::zeros((0,)),
             cycle: Array4::zeros((0, 0, 0, 0)),
-            cycle_positions: Vec::new(),
+            ms1: None,
         }
     }
 
-    /// Set the position of every observation within the DIA cycle as a fraction of the cycle (0..1), e.g. the
-    /// acquisition times of MS1 scans that alphaDIA aligned to fixed slots of the MS2 cycle. Without it, an
-    /// observation's position is its index over the number of observations per cycle.
-    pub fn set_cycle_positions(&mut self, positions: Vec<f32>) -> PyResult<()> {
-        if positions.len() != self.quadrupole_observations.len() {
-            return Err(pyo3::exceptions::PyValueError::new_err(format!(
-                "expected {} cycle positions, one per observation, got {}",
-                self.quadrupole_observations.len(),
-                positions.len()
-            )));
+    /// Replace the MS1 scans by MS1 scans acquired outside the DIA cycle, e.g. at a time-based interval that the
+    /// MS2 cycle does not follow. `spectrum_rt` (ascending) and the peak ranges `spectrum_peak_start_idx` ..
+    /// `spectrum_peak_stop_idx` into `peak_mz` / `peak_intensity` have one entry per MS1 scan.
+    pub fn set_ms1_scans<'py>(
+        &mut self,
+        spectrum_rt: PyReadonlyArray1<'py, f32>,
+        spectrum_peak_start_idx: PyReadonlyArray1<'py, i64>,
+        spectrum_peak_stop_idx: PyReadonlyArray1<'py, i64>,
+        peak_mz: PyReadonlyArray1<'py, f32>,
+        peak_intensity: PyReadonlyArray1<'py, f32>,
+    ) -> PyResult<()> {
+        let rt = spectrum_rt.as_array().to_vec();
+        let start: Vec<usize> = spectrum_peak_start_idx
+            .as_array()
+            .iter()
+            .map(|&i| i as usize)
+            .collect();
+        let stop: Vec<usize> = spectrum_peak_stop_idx
+            .as_array()
+            .iter()
+            .map(|&i| i as usize)
+            .collect();
+        let num_peaks = peak_mz.as_array().len();
+        if start.len() != rt.len()
+            || stop.len() != rt.len()
+            || peak_intensity.as_array().len() != num_peaks
+            || start
+                .iter()
+                .zip(&stop)
+                .any(|(&a, &b)| a > b || b > num_peaks)
+        {
+            return Err(pyo3::exceptions::PyValueError::new_err(
+                "expected one retention time and one peak range within the peaks per MS1 scan, and one intensity per peak",
+            ));
         }
-        self.cycle_positions = positions;
+        if rt.windows(2).any(|w| w[1] < w[0]) {
+            return Err(pyo3::exceptions::PyValueError::new_err(
+                "MS1 retention times must be ascending",
+            ));
+        }
+        self.ms1 = DIADataBuilder::build_ms1(
+            &rt,
+            &start,
+            &stop,
+            peak_mz.as_array(),
+            peak_intensity.as_array(),
+        );
         Ok(())
     }
 
@@ -120,6 +164,11 @@ impl DIAData {
             total_size += obs.memory_footprint_bytes();
         }
 
+        total_size += self
+            .ms1
+            .as_ref()
+            .map_or(0, |ms1| ms1.memory_footprint_bytes());
+
         total_size
     }
 
@@ -133,9 +182,17 @@ impl DIAData {
         false
     }
 
+    /// Always false: alphaDIA turns on its MS1 calibration and MS1 tolerance optimization when the DIA data reports
+    /// MS1, and neither runs on this backend. Whether the MS1 features have MS1 scans is `num_ms1_scans`.
     #[getter]
     pub fn has_ms1(&self) -> bool {
         false
+    }
+
+    /// Number of MS1 scans that the MS1 features read, 0 without MS1 data.
+    #[getter]
+    pub fn num_ms1_scans(&self) -> usize {
+        self.ms1.as_ref().map_or(0, |ms1| ms1.rt_values.len())
     }
 
     #[getter]

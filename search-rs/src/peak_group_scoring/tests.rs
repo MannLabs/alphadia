@@ -1777,7 +1777,7 @@ pub(crate) mod feature_sets {
     use crate::dia_data_builder::DIADataBuilder;
     use crate::peak_group_scoring::detection::window;
     use crate::peak_group_scoring::features::CandidateFeatureCollection;
-    use crate::peak_group_scoring::ms1::{Ms1Features, Ms1Scans};
+    use crate::peak_group_scoring::ms1::Ms1Features;
     use crate::peak_group_scoring::observation::PeakGroupObservation;
     use crate::peak_group_scoring::{FeatureSet, PeakGroupScoring, ScoringParameters};
     use crate::speclib_flat::{LibraryColumns, SpecLibFlat};
@@ -2163,24 +2163,55 @@ pub(crate) mod feature_sets {
         }
     }
 
+    /// The MS1 scans of `dia_data_with_ms1` on their own: one per cycle at the cycle's RT, with the precursor's
+    /// isotopes M0..M2.
+    fn ms1_scans() -> Option<crate::dia_data::Ms1Data> {
+        let mut rt = Vec::new();
+        let mut peak_mz = Vec::new();
+        let mut peak_intensity = Vec::new();
+        let mut peak_start = Vec::new();
+        let mut peak_stop = Vec::new();
+        for cycle in 0..NUM_CYCLES {
+            let elution = 5.0 - (cycle as f32 - APEX_CYCLE as f32).abs();
+            rt.push(cycle as f32 * 2.0);
+            peak_start.push(peak_mz.len());
+            if elution > 0.0 {
+                for (k, abundance) in ISOTOPE_ABUNDANCE.iter().enumerate() {
+                    peak_mz.push(
+                        PRECURSOR_MZ
+                            + k as f32 * crate::peak_group_scoring::ms1::C13_MASS_DELTA
+                                / PRECURSOR_CHARGE as f32,
+                    );
+                    peak_intensity.push(abundance * elution * 1000.0);
+                }
+            }
+            peak_stop.push(peak_mz.len());
+        }
+        DIADataBuilder::build_ms1(
+            &rt,
+            &peak_start,
+            &peak_stop,
+            Array1::from(peak_mz).view(),
+            Array1::from(peak_intensity).view(),
+        )
+    }
+
     #[test]
-    fn test_cycle_positions_move_the_fine_features_only() {
-        // given: by default the MS1 scan sits at 0 and the MS2 window at 0.5 of the cycle (index over 2 observations)
+    fn test_ms1_scans_apart_from_the_cycle_score_like_ms1_scans_in_the_cycle() {
+        // given: the MS2-only run with the same MS1 scans set apart from the DIA cycle
         let lib = library_with_isotopes();
         let mut params = ScoringParameters::new();
         params.feature_set = FeatureSet::Full;
         let scoring = PeakGroupScoring::new(params);
-        let default = scoring.score(&dia_data_with_ms1(), &lib, &candidates());
-        let mut same = dia_data_with_ms1();
-        same.set_cycle_positions(vec![0.0, 0.5]).unwrap();
-        let mut moved = dia_data_with_ms1();
-        moved.set_cycle_positions(vec![0.9, 0.0]).unwrap();
+        let mut apart = dia_data();
+        apart.ms1 = ms1_scans();
 
         // when
-        let same = scoring.score(&same, &lib, &candidates());
-        let moved = scoring.score(&moved, &lib, &candidates());
+        let in_cycle = scoring.score(&dia_data_with_ms1(), &lib, &candidates());
+        let apart = scoring.score(&apart, &lib, &candidates());
 
-        // then
+        // then: the same MS1 features, except the fine shape: the MS2 window sits at 0.5 of the cycle with the MS1
+        // scan in the cycle, at 0 without it
         let apex = |collection: &CandidateFeatureCollection| {
             collection
                 .iter()
@@ -2189,20 +2220,18 @@ pub(crate) mod feature_sets {
                 .ms1
                 .unwrap()
         };
-        assert_eq!(apex(&same), apex(&default));
-        let (default, moved) = (apex(&default), apex(&moved));
-        assert_ne!(default.ms1_fine_shape, moved.ms1_fine_shape);
+        let (in_cycle, apart) = (apex(&in_cycle), apex(&apart));
+        assert!(apart.ms1_isotope_cosine > 0.99);
         assert_eq!(
             Ms1Features {
                 ms1_fine_shape: 0.0,
-                ..default
+                ..in_cycle
             },
             Ms1Features {
                 ms1_fine_shape: 0.0,
-                ..moved
+                ..apart
             }
         );
-        assert!(dia_data_with_ms1().set_cycle_positions(vec![0.0]).is_err());
     }
 
     #[test]
@@ -2274,7 +2303,6 @@ pub(crate) mod feature_sets {
         let dia_data = dia_data_with_ms1();
         let lib = library_with_isotopes();
         let params = ScoringParameters::new();
-        let ms1_scans = Ms1Scans::new(&dia_data);
 
         for candidate in candidates().iter() {
             let precursor = lib
@@ -2285,7 +2313,11 @@ pub(crate) mod feature_sets {
             let plain =
                 PeakGroupObservation::new(&dia_data, &precursor, candidate, params.mass_tolerance);
             let full = PeakGroupObservation::for_feature_set(
-                &dia_data, &precursor, candidate, &params, &ms1_scans,
+                &dia_data,
+                &precursor,
+                candidate,
+                &params,
+                dia_data.ms1.as_ref(),
             );
 
             // then: the blocks see the same XICs over the candidate's cycles as without it
@@ -2308,7 +2340,7 @@ pub(crate) mod feature_sets {
                     .slice(numpy::ndarray::s![.., offset..offset + n]),
                 plain.dense_xic
             );
-            assert!(full.ms1.unwrap().scans.is_some());
+            assert_eq!(full.ms1.unwrap().dense_xic_accurate.nrows(), 2);
         }
     }
 
@@ -2330,7 +2362,7 @@ pub(crate) mod feature_sets {
             &precursor,
             candidates.iter().next().unwrap(),
             &params,
-            &Ms1Scans::new(&dia_data),
+            dia_data.ms1.as_ref(),
         );
 
         // then
