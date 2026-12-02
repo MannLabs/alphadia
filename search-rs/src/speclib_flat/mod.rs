@@ -443,20 +443,24 @@ impl SpecLibFlat {
         }
     }
 
-    /// The array indices of the precursors in the elution group of the precursor at `index`, including itself.
-    pub fn elution_group_members(&self, index: usize) -> &[u32] {
-        self.elution_group_index
-            .get_or_init(|| ElutionGroupIndex::new(&self.precursor_elution_group))
-            .members(index)
-    }
-
-    /// The array index of the precursor with `precursor_idx`.
-    pub fn precursor_array_index(&self, precursor_idx: usize) -> Option<usize> {
-        self.precursor_idx.binary_search(&precursor_idx).ok()
+    /// The library ions of the precursors in the elution group of `precursor_idx`, including itself. An unknown
+    /// `precursor_idx` has no members.
+    pub fn elution_group_members(
+        &self,
+        precursor_idx: usize,
+    ) -> impl Iterator<Item = PrecursorIons<'_>> {
+        let members = match self.precursor_idx.binary_search(&precursor_idx) {
+            Ok(index) => self
+                .elution_group_index
+                .get_or_init(|| ElutionGroupIndex::new(&self.precursor_elution_group))
+                .members(index),
+            Err(_) => &[],
+        };
+        members.iter().map(|&m| self.precursor_ions(m as usize))
     }
 
     /// The library ions of the precursor at `index`, without filters.
-    pub fn precursor_ions(&self, index: usize) -> PrecursorIons<'_> {
+    fn precursor_ions(&self, index: usize) -> PrecursorIons<'_> {
         let fragments = self.flat_frag_start_idx[index]..self.flat_frag_stop_idx[index];
         PrecursorIons {
             precursor_idx: self.precursor_idx[index],
