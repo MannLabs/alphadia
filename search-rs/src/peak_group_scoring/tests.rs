@@ -1269,8 +1269,8 @@ pub(crate) mod feature_sets {
     use crate::constants::{FragmentType, Loss};
     use crate::dia_data::{AlphaRawView, DIAData};
     use crate::dia_data_builder::DIADataBuilder;
+    use crate::isotope::ISOTOPE_SPACING;
     use crate::peak_group_scoring::features::CandidateFeatureCollection;
-    use crate::peak_group_scoring::fragment_isotope::ISOTOPE_SPACING;
     use crate::peak_group_scoring::{FeatureSet, PeakGroupScoring, ScoringParameters};
     use crate::speclib_flat::SpecLibFlat;
     use numpy::ndarray::{Array1, Array4};
