@@ -21,8 +21,6 @@ PRECURSOR_IDX_COLUMN = "precursor_idx"
 # directLFQ's name for the lowest quantified unit, fragments here
 ION_COLUMN = "ion"
 INTENSITY_LIBRARY_COLUMN = "intensity_library"
-# Isotope peak of a fragment row: 0 for M0, 1 for M+1. Fragment files without it hold M0 rows only.
-ISOTOPE_COLUMN = "isotope"
 # Run columns of the accumulated fragment matrices are everything not listed here
 FRAGMENT_METADATA_COLUMNS = [
     PRECURSOR_IDX_COLUMN,
@@ -40,8 +38,14 @@ DEFAULT_FEATURE_COLUMNS = ["intensity", "correlation"]
 # runs; with fewer runs there are no ratios to protect and the plain fit is used
 MIN_RUNS_FOR_FRAGMENT_CENSORING_CORRECTION = 2
 
-# fragment columns consumed by `_ion_hash`, in the order of its signature, before the optional `ISOTOPE_COLUMN`
+# fragment columns consumed by `_ion_hash`, in the order of its signature
 ION_HASH_COLUMNS = [PRECURSOR_IDX_COLUMN, "number", "type", "charge", "loss_type"]
+# isotope peak of a fragment row: 0 is the monoisotopic peak, 1 is the M+1 peak.
+# Fragment tables without this column hold monoisotopic peaks only.
+ISOTOPE_COLUMN = "isotope"
+MONOISOTOPIC = 0
+ISOTOPE_SHIFT = 52
+ISOTOPE_MASK = 0xF
 
 
 def get_run_columns(df: pd.DataFrame) -> list[str]:
@@ -81,9 +85,6 @@ class LFQOutputConfig:
 def _ion_hash(precursor_idx, number, type, charge, loss_type, isotope):
     """Create a 64-bit hash from fragment ion characteristics.
 
-    The isotope peaks of a fragment are different ions. The isotope uses the upper 4 bits of the charge byte,
-    so that the hash of a monoisotopic peak (isotope 0) does not change.
-
     The hash is only injective if every field stays within its bit range; a field
     exceeding it aliases into the next one. Ranges are not enforced.
 
@@ -97,10 +98,10 @@ def _ion_hash(precursor_idx, number, type, charge, loss_type, isotope):
         Fragment type (next 8 bits, < 256)
     charge : array-like
         Fragment charge (next 4 bits, < 16)
+    isotope : array-like
+        Isotope peak of the fragment (next 4 bits, < 16)
     loss_type : array-like
         Loss type (last 8 bits, < 256; >= 128 yields a negative hash)
-    isotope : array-like
-        Isotope peak, 0 for M0 and 1 for M+1 (the 4 bits after the charge, < 16)
 
     Returns
     -------
@@ -112,7 +113,7 @@ def _ion_hash(precursor_idx, number, type, charge, loss_type, isotope):
         + (number << 32)
         + (type << 40)
         + (charge << 48)
-        + (isotope << 52)
+        + (isotope << ISOTOPE_SHIFT)
         + (loss_type << 56)
     )
 
@@ -136,6 +137,11 @@ def precursor_idx_from_ion(ion: np.ndarray) -> np.ndarray:
     return (ion & PRECURSOR_IDX_MASK).astype(np.uint32)
 
 
+def isotope_from_ion(ion: np.ndarray) -> np.ndarray:
+    """Recover the isotope peak from the ion hash created by `_ion_hash`."""
+    return ((ion >> ISOTOPE_SHIFT) & ISOTOPE_MASK).astype(np.uint8)
+
+
 def prepare_df(
     df: pd.DataFrame, psm_df: pd.DataFrame, columns: list[str]
 ) -> pd.DataFrame:
@@ -156,18 +162,15 @@ def prepare_df(
         Filtered fragment dataframe with ion hash
     """
     df = df[df[PRECURSOR_IDX_COLUMN].isin(psm_df[PRECURSOR_IDX_COLUMN])].copy()
-    isotope = (
-        df[ISOTOPE_COLUMN].values.astype(np.int64)
-        if ISOTOPE_COLUMN in df.columns
-        else np.zeros(len(df), dtype=np.int64)
-    )
     df[ION_COLUMN] = _ion_hash(
         df[PRECURSOR_IDX_COLUMN].values.astype(np.int64),
         df["number"].values.astype(np.int64),
         df["type"].values.astype(np.int64),
         df["charge"].values.astype(np.int64),
         df["loss_type"].values.astype(np.int64),
-        isotope,
+        df[ISOTOPE_COLUMN].values.astype(np.int64)
+        if ISOTOPE_COLUMN in df.columns
+        else np.full(len(df), MONOISOTOPIC, dtype=np.int64),
     )
     return df[[PRECURSOR_IDX_COLUMN, ION_COLUMN] + columns]
 
@@ -183,8 +186,10 @@ def filter_frag_df(
     """Filter fragment intensities by cross-run correlation.
 
     Keeps fragments that meet either of these criteria:
-    - Among top N fragments per group (by mean correlation across runs)
+    - Among top N fragments per group and isotope peak (by mean correlation across runs)
     - Mean correlation above min_correlation threshold
+
+    The top N are counted per isotope peak, so that M+1 rows add to the monoisotopic rows of a group.
 
     Parameters
     ----------
@@ -195,7 +200,7 @@ def filter_frag_df(
     min_correlation : float
         Minimum mean correlation to keep fragment (if not in top N)
     top_n : int
-        Number of top fragments to keep per group
+        Number of top fragments to keep per group and isotope peak
     group_column : str
         Column to group fragments by (pg, mod_seq_hash, mod_seq_charge_hash)
 
@@ -212,7 +217,8 @@ def filter_frag_df(
         np.mean(correlation_df[run_columns].values, axis=1),
         index=correlation_df.index,
     )
-    rank = mean_correlation.groupby(correlation_df[group_column]).rank(
+    isotope = isotope_from_ion(correlation_df[ION_COLUMN].to_numpy())
+    rank = mean_correlation.groupby([correlation_df[group_column], isotope]).rank(
         ascending=False, method="first"
     )
     mask = (rank.values <= top_n) | (mean_correlation.values > min_correlation)

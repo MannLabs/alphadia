@@ -158,7 +158,7 @@ class RustExtractionHandler(ExtractionHandler):
             Number of fragments to quantify per precursor. If None, the quantification uses its default.
         fragment_isotopes : bool
             If True, each fragment whose M+1 peak cannot overlap a peak of a different ion gets one more fragment row
-            for its M+1 peak.
+            for its M+1 peak. The `isotope` column tells the rows apart.
 
         Returns
         -------
