@@ -4,6 +4,7 @@ import pytest
 
 from alphadia.outputtransform.quantification.quant_builder import (
     _ion_hash,
+    isotope_from_ion,
     precursor_idx_from_ion,
     prepare_df,
 )
@@ -24,6 +25,7 @@ def test_ion_hash_rejects_uint64_precursor_idx():
             _int64([0]),
             _int64([0]),
             _int64([0]),
+            _int64([0]),
         )
 
 
@@ -34,7 +36,7 @@ def test_ion_hash_exact_above_2_53():
     zeros = _int64([0, 0])
     loss_type = _int64([1, 1])
 
-    result = _ion_hash(precursor_idx, zeros, zeros, zeros, loss_type)
+    result = _ion_hash(precursor_idx, zeros, zeros, zeros, loss_type, zeros)
 
     assert result.dtype == np.int64
     assert result.tolist() == [(1 << LOSS_TYPE_SHIFT) + 1, (1 << LOSS_TYPE_SHIFT) + 2]
@@ -48,6 +50,7 @@ def test_prepare_df_ion_column_is_int64_for_uint64_precursor_idx():
             "type": np.array([0, 0], dtype=np.uint8),
             "charge": np.array([0, 0], dtype=np.uint8),
             "loss_type": np.array([1, 1], dtype=np.uint8),
+            "isotope": np.array([0, 0], dtype=np.int8),
             "intensity": [10.0, 20.0],
         }
     )
@@ -67,11 +70,13 @@ def test_precursor_idx_from_ion_roundtrip():
     precursor_idx = _int64([0, 1, 123456789, 2**32 - 1])
     number = _int64([1, 255, 7, 255])
     type_ = _int64([98, 121, 255, 98])
-    charge = _int64([1, 2, 3, 255])
+    charge = _int64([1, 2, 3, 15])
     loss_type = _int64([0, 1, 127, 127])
+    isotope = _int64([0, 1, 0, 15])
 
-    ion = _ion_hash(precursor_idx, number, type_, charge, loss_type)
+    ion = _ion_hash(precursor_idx, number, type_, charge, loss_type, isotope)
     result = precursor_idx_from_ion(ion)
 
     assert result.dtype == np.uint32
     assert result.tolist() == precursor_idx.tolist()
+    assert isotope_from_ion(ion).tolist() == isotope.tolist()
