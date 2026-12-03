@@ -38,6 +38,18 @@ CUTOFF_SHARE_ENV = "ALPHADIA_EXP_CUTOFF_SHARE"
 # a fifth of the precursors.
 CUTOFF_SOURCE_ENV = "ALPHADIA_EXP_CUTOFF_SOURCE"
 CUTOFF_SOURCE_TRUE_MATCHES = "true_matches"
+# Experiment only: write the selection score, the decoy flag and the selection evidence of every candidate of the
+# main search to this parquet file, before any candidate is removed.
+CANDIDATE_DUMP_ENV = "ALPHADIA_EXP_CANDIDATE_DUMP"
+CANDIDATE_DUMP_COLUMNS = [
+    "precursor_idx",
+    "rank",
+    "elution_group_idx",
+    "decoy",
+    "score",
+]
+# Experiment only: keep this number of the best candidates by selection score, whatever the cutoff.
+KEEP_ROWS_ENV = "ALPHADIA_EXP_KEEP_ROWS"
 # The clear true matches are counted above the score that this share of the decoy candidates exceeds.
 CLEAR_DECOY_SHARE = 0.005
 
@@ -210,8 +222,18 @@ class ExtractionHandler(ABC):
         is_linear = (
             len(evidence_columns) > 0 and os.environ.get(ADMISSION_ENV) != ADMISSION_RAW
         )
+        if CANDIDATE_DUMP_ENV in os.environ:
+            candidates_df[[*CANDIDATE_DUMP_COLUMNS, *evidence_columns]].to_parquet(
+                os.environ[CANDIDATE_DUMP_ENV]
+            )
         score = candidates_df["score"].to_numpy()
         score_cutoff = self._optimization_context.score_cutoff
+        if KEEP_ROWS_ENV in os.environ:
+            is_linear = False
+            rows = min(int(os.environ[KEEP_ROWS_ENV]), num_before)
+            score_cutoff = float(
+                np.partition(score, num_before - rows)[num_before - rows]
+            )
         if os.environ.get(CUTOFF_SOURCE_ENV) == CUTOFF_SOURCE_TRUE_MATCHES:
             true_match_cutoff = true_match_score_cutoff(
                 score, candidates_df["decoy"].to_numpy() == 1, share
