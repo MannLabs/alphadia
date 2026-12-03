@@ -29,6 +29,7 @@ from alphadia.workflow.peptidecentric.utils import (
 )
 
 if TYPE_CHECKING:
+    from alphadia_search_rs import CandidateCollection
     from alphadia_search_rs import DIAData as DiaDataRust
 
 
@@ -148,9 +149,9 @@ class PeptideCentricWorkflow(base.WorkflowBase, ABC):
     def _create_classifier_base(self) -> Classifier:
         """Create the FDR classifier of this backend. Each set of feature columns trains a copy of it."""
 
-    def _requantification_candidates(self, psm_df: pd.DataFrame) -> pd.DataFrame:
-        """The candidates of the PSMs in `psm_df` for the transfer library requantification: the PSMs themselves."""
-        return psm_df
+    def _requantification_candidates(self) -> "CandidateCollection | None":
+        """The candidates of the PSMs of `extraction` for the transfer library requantification. None quantifies the PSMs themselves."""
+        return None
 
     def _fragment_competition_dia_data(self) -> "DiaDataRust | None":
         """DIA data for fragment competition in the FDR. None, because only the Rust backend competes for fragments."""
@@ -266,7 +267,8 @@ class PeptideCentricWorkflow(base.WorkflowBase, ABC):
             self.config,
             self.reporter,
             self._create_requantification_extraction_handler,
-            self._requantification_candidates,
         )
 
-        return requantification_handler.requantify(psm_df)
+        return requantification_handler.requantify(
+            psm_df, self._requantification_candidates()
+        )

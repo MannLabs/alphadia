@@ -388,42 +388,20 @@ def test_rust_workflow_prepares_the_library_for_the_run(
     assert workflow.spectral_library is spectral_library.for_run.return_value
 
 
-def test_python_workflow_requantifies_the_psms_as_candidates(tmp_path):
-    # Given: a Python workflow and PSMs
-    workflow = _create_workflow(PythonPeptideCentricWorkflow, tmp_path)
-    psm_df = pd.DataFrame({"precursor_idx": [1], "rank": [0]})
+@pytest.mark.parametrize(
+    "workflow_class", [PythonPeptideCentricWorkflow, RustPeptideCentricWorkflow]
+)
+def test_requantification_candidates_are_the_candidates_of_the_extraction(
+    workflow_class, tmp_path
+):
+    # Given: a workflow after the extraction; only the Rust workflow keeps the candidates
+    workflow = _create_workflow(workflow_class, tmp_path)
+    candidates = MagicMock(name="candidates")
+    workflow._identified_candidates = candidates
 
-    # When: the workflow gives the candidates for the requantification
-    # Then: the candidates are the PSMs
-    assert workflow._requantification_candidates(psm_df) is psm_df
+    # When: the workflow gives the candidates for the transfer library requantification
+    requantification_candidates = workflow._requantification_candidates()
 
-
-def test_rust_workflow_requantifies_the_candidates_of_the_extraction(tmp_path):
-    from alphadia_search_rs import CandidateCollection
-
-    # Given: a Rust workflow with three identified candidates, and PSMs of two of them
-    workflow = _create_workflow(RustPeptideCentricWorkflow, tmp_path)
-    workflow._identified_candidates = CandidateCollection.from_arrays(
-        [1, 1, 2], [0, 1, 0], [3.0, 2.0, 1.0], *([[0, 0, 0]] * 3), *([[1, 1, 1]] * 3)
-    )
-    psm_df = pd.DataFrame({"precursor_idx": [2, 1], "rank": [0, 1]})
-
-    # When: the workflow gives the candidates for the requantification
-    candidates = workflow._requantification_candidates(psm_df)
-
-    # Then: the candidates are the identified candidates of the PSMs
-    precursor_idx, rank, *_ = candidates.to_arrays()
-    assert sorted(zip(precursor_idx.tolist(), rank.tolist(), strict=True)) == [
-        (1, 1),
-        (2, 0),
-    ]
-
-
-def test_rust_workflow_requantification_before_extraction_raises(tmp_path):
-    # Given: a Rust workflow without an extraction
-    workflow = _create_workflow(RustPeptideCentricWorkflow, tmp_path)
-
-    # When: the workflow gives the candidates for the requantification
-    # Then: it raises, because it has no candidates
-    with pytest.raises(ValueError, match="extraction"):
-        workflow._requantification_candidates(pd.DataFrame({"precursor_idx": [1]}))
+    # Then: the Rust workflow gives its candidates, the Python workflow None to quantify the PSMs themselves
+    expected = candidates if workflow_class is RustPeptideCentricWorkflow else None
+    assert requantification_candidates is expected

@@ -88,13 +88,9 @@ class RustPeptideCentricWorkflow(PeptideCentricWorkflow):
     def _classifier_feature_columns(self) -> list[str]:
         return get_feature_names(FeatureSet.Full)
 
-    def _requantification_candidates(self, psm_df: pd.DataFrame) -> CandidateCollection:
-        """The candidates of `extraction` with the keys of `psm_df`, see `candidates_of`."""
-        if self._identified_candidates is None:
-            raise ValueError(
-                "The transfer library requantification needs the candidates of extraction()"
-            )
-        return candidates_of(self._identified_candidates, psm_df)
+    def _requantification_candidates(self) -> CandidateCollection | None:
+        """The candidates of the PSMs of `extraction`. The transfer library requantification gets exactly these PSMs."""
+        return self._identified_candidates
 
     def _fragment_competition_dia_data(self) -> DiaDataRust:
         return self.dia_data
