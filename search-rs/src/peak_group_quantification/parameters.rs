@@ -27,7 +27,7 @@ impl QuantificationParameters {
             // maximum number of fragments to use for quantification per precursor. depends on the number of fragments in the precursor.
             // very large number to capture them all by default
             top_k_fragments: 10000,
-            fragment_isotopes: false,
+            fragment_isotopes: true,
         }
     }
 

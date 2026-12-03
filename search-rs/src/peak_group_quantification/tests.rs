@@ -18,6 +18,7 @@ fn test_parameter_defaults() {
     // Verify all default values
     assert_eq!(params.tolerance_ppm, 7.0);
     assert_eq!(params.top_k_fragments, 10000);
+    assert!(params.fragment_isotopes);
 }
 
 #[test]
