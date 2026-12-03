@@ -13,7 +13,7 @@ use crate::speclib_flat::PrecursorView;
 /// Mass difference between the monoisotopic peak and the first 13C isotope peak (Da)
 pub const ISOTOPE_SPACING: f32 = 1.003_354_8;
 /// Isotope peaks of a fragment, from M0, that can overlap the M+1 or M-1 XIC of a different fragment
-const COLLIDING_ISOTOPE_PEAKS: u8 = 3;
+const COLLIDING_ISOTOPE_PEAKS: i8 = 3;
 /// Largest isotope shift between the same ion of two precursors at which the M-1..M+1 XICs of one ion overlap the
 /// M0..M+2 peaks of the other
 const MAX_PAIR_ISOTOPE_SHIFT: u8 = 3;
@@ -27,6 +27,11 @@ const MIN_EXPECTED_MPLUS1_RATIO: f32 = 1e-3;
 /// Distance between the M0 peak and the M+1 peak of an ion of `charge` (Th).
 pub fn isotope_spacing(charge: u8) -> f32 {
     ISOTOPE_SPACING / charge.max(1) as f32
+}
+
+/// The m/z of the isotope peak `offset` of an ion at `mz` with `charge`: -1 for M-1, 0 for M0, 1 for M+1.
+pub fn isotope_mz(mz: f32, charge: u8, offset: i8) -> f32 {
+    mz + offset as f32 * isotope_spacing(charge)
 }
 
 /// The expected M+1 / M0 intensity ratio of a fragment.
@@ -99,11 +104,11 @@ pub fn isotope_eligible_fragments<'a>(
     };
 
     let collides_with_own_fragment = |i: usize| {
-        let own_spacing = isotope_spacing(fragment_charge[i]);
-        let neighbours = [fragment_mz[i] + own_spacing, fragment_mz[i] - own_spacing];
+        let neighbours =
+            [1, -1].map(|offset| isotope_mz(fragment_mz[i], fragment_charge[i], offset));
         (0..fragment_mz.len()).filter(|&j| j != i).any(|j| {
             (0..COLLIDING_ISOTOPE_PEAKS).any(|k| {
-                let peak = fragment_mz[j] + k as f32 * isotope_spacing(fragment_charge[j]);
+                let peak = isotope_mz(fragment_mz[j], fragment_charge[j], k);
                 neighbours
                     .iter()
                     .any(|&neighbour| windows_overlap(neighbour, peak, mass_tolerance))
@@ -241,6 +246,19 @@ mod tests {
         // Then: the first two fragments overlap each other, the 800 fragment's M-1 overlaps the M+2 peak of the
         // doubly charged fragment, and the distant fragment is eligible
         assert_eq!(eligible, vec![false, false, true, false, true]);
+    }
+
+    #[test]
+    fn test_isotope_mz_moves_by_one_spacing_per_isotope_peak() {
+        // Given: a doubly charged ion at 500 Th
+        let (mz, charge) = (500.0, 2);
+
+        // When: the m/z of its M-1, M0 and M+1 peaks are calculated
+        let peaks = [-1, 0, 1].map(|offset| isotope_mz(mz, charge, offset));
+
+        // Then: the peaks are half an isotope spacing apart, around the M0 m/z
+        let half_spacing = ISOTOPE_SPACING / 2.0;
+        assert_eq!(peaks, [mz - half_spacing, mz, mz + half_spacing]);
     }
 
     #[test]

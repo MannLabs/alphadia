@@ -3,7 +3,7 @@ use std::time::Instant;
 
 use crate::candidate::{Candidate, CandidateCollection};
 use crate::dense_xic_observation::DenseXICMZObservation;
-use crate::isotope::{expected_mplus1_ratio, isotope_eligible_fragments, isotope_spacing};
+use crate::isotope::{expected_mplus1_ratio, isotope_eligible_fragments, isotope_mz};
 use crate::peak_group_scoring::utils::{
     correlation_axis_0, filter_non_zero, median_axis_0, normalize_profiles,
 };
@@ -183,10 +183,9 @@ fn append_mplus1_fragments<T: DIADataTrait>(
     if eligible.is_empty() {
         return;
     }
-    let spacing = |i: usize| isotope_spacing(precursor.fragment_charge[i]);
     let mplus1_mz: Vec<f32> = eligible
         .iter()
-        .map(|&i| precursor.fragment_mz[i] + spacing(i))
+        .map(|&i| isotope_mz(precursor.fragment_mz[i], precursor.fragment_charge[i], 1))
         .collect();
 
     let mplus1 = DenseXICMZObservation::new(
@@ -203,9 +202,11 @@ fn append_mplus1_fragments<T: DIADataTrait>(
     let intensity = mplus1.dense_xic.sum_axis(Axis(1));
 
     for (row, &i) in eligible.iter().enumerate() {
-        quantified
-            .fragment_mz_library
-            .push(precursor.fragment_mz_library[i] + spacing(i));
+        quantified.fragment_mz_library.push(isotope_mz(
+            precursor.fragment_mz_library[i],
+            precursor.fragment_charge[i],
+            1,
+        ));
         quantified.fragment_mz.push(mplus1_mz[row]);
         quantified.fragment_intensity.push(intensity[row]);
         quantified.fragment_intensity_library.push(
