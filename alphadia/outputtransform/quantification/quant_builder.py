@@ -21,6 +21,8 @@ PRECURSOR_IDX_COLUMN = "precursor_idx"
 # directLFQ's name for the lowest quantified unit, fragments here
 ION_COLUMN = "ion"
 INTENSITY_LIBRARY_COLUMN = "intensity_library"
+# Isotope peak of a fragment row: 0 for M0, 1 for M+1. Fragment files without it hold M0 rows only.
+ISOTOPE_COLUMN = "isotope"
 # Run columns of the accumulated fragment matrices are everything not listed here
 FRAGMENT_METADATA_COLUMNS = [
     PRECURSOR_IDX_COLUMN,
@@ -38,7 +40,7 @@ DEFAULT_FEATURE_COLUMNS = ["intensity", "correlation"]
 # runs; with fewer runs there are no ratios to protect and the plain fit is used
 MIN_RUNS_FOR_FRAGMENT_CENSORING_CORRECTION = 2
 
-# fragment columns consumed by `_ion_hash`, in the order of its signature
+# fragment columns consumed by `_ion_hash`, in the order of its signature, before the optional `ISOTOPE_COLUMN`
 ION_HASH_COLUMNS = [PRECURSOR_IDX_COLUMN, "number", "type", "charge", "loss_type"]
 
 
@@ -73,11 +75,14 @@ class LFQOutputConfig:
 # explicit signature: a uint64 precursor_idx would make numba promote the hash
 # to float64, silently rounding away the lower bits for large hashes.
 @nb.njit(
-    "int64[:](int64[:], int64[:], int64[:], int64[:], int64[:])",
+    "int64[:](int64[:], int64[:], int64[:], int64[:], int64[:], int64[:])",
     cache=USE_NUMBA_CACHING,
 )
-def _ion_hash(precursor_idx, number, type, charge, loss_type):
+def _ion_hash(precursor_idx, number, type, charge, loss_type, isotope):
     """Create a 64-bit hash from fragment ion characteristics.
+
+    The isotope peaks of a fragment are different ions. The isotope uses the upper 4 bits of the charge byte,
+    so that the hash of a monoisotopic peak (isotope 0) does not change.
 
     The hash is only injective if every field stays within its bit range; a field
     exceeding it aliases into the next one. Ranges are not enforced.
@@ -91,9 +96,11 @@ def _ion_hash(precursor_idx, number, type, charge, loss_type):
     type : array-like
         Fragment type (next 8 bits, < 256)
     charge : array-like
-        Fragment charge (next 8 bits, < 256)
+        Fragment charge (next 4 bits, < 16)
     loss_type : array-like
         Loss type (last 8 bits, < 256; >= 128 yields a negative hash)
+    isotope : array-like
+        Isotope peak, 0 for M0 and 1 for M+1 (the 4 bits after the charge, < 16)
 
     Returns
     -------
@@ -105,6 +112,7 @@ def _ion_hash(precursor_idx, number, type, charge, loss_type):
         + (number << 32)
         + (type << 40)
         + (charge << 48)
+        + (isotope << 52)
         + (loss_type << 56)
     )
 
@@ -148,12 +156,18 @@ def prepare_df(
         Filtered fragment dataframe with ion hash
     """
     df = df[df[PRECURSOR_IDX_COLUMN].isin(psm_df[PRECURSOR_IDX_COLUMN])].copy()
+    isotope = (
+        df[ISOTOPE_COLUMN].values.astype(np.int64)
+        if ISOTOPE_COLUMN in df.columns
+        else np.zeros(len(df), dtype=np.int64)
+    )
     df[ION_COLUMN] = _ion_hash(
         df[PRECURSOR_IDX_COLUMN].values.astype(np.int64),
         df["number"].values.astype(np.int64),
         df["type"].values.astype(np.int64),
         df["charge"].values.astype(np.int64),
         df["loss_type"].values.astype(np.int64),
+        isotope,
     )
     return df[[PRECURSOR_IDX_COLUMN, ION_COLUMN] + columns]
 

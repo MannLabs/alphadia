@@ -10,6 +10,7 @@ from alphadia.outputtransform.quantification.quant_builder import (
     DEFAULT_FEATURE_COLUMNS,
     ION_COLUMN,
     ION_HASH_COLUMNS,
+    ISOTOPE_COLUMN,
     precursor_idx_from_ion,
     prepare_df,
 )
@@ -189,18 +190,25 @@ class FragmentQuantLoader:
             # file is an error and skipping the run would silently drop it from the quantities
             if not os.path.exists(frag_path):
                 raise FileNotFoundError(f"No fragment file found for {raw_name}")
-            self._check_read_columns(frag_path)
+            columns = self._columns_to_read(frag_path)
 
             logger.info(f"reading frag file for {raw_name}")
-            yield raw_name, pd.read_parquet(frag_path, columns=self._read_columns)
+            yield raw_name, pd.read_parquet(frag_path, columns=columns)
 
-    def _check_read_columns(self, frag_path: str) -> None:
-        """Raise if the fragment file does not contain all required columns."""
-        missing_columns = set(self._read_columns) - set(pq.read_schema(frag_path).names)
+    def _columns_to_read(self, frag_path: str) -> list[str]:
+        """The columns to read from the fragment file, with the isotope column if the file has it.
+
+        Raises if the fragment file does not contain all required columns.
+        """
+        file_columns = set(pq.read_schema(frag_path).names)
+        missing_columns = set(self._read_columns) - file_columns
         if missing_columns:
             raise ValueError(
                 f"Fragment file {frag_path} is missing required columns: {sorted(missing_columns)}"
             )
+        if ISOTOPE_COLUMN in file_columns:
+            return [*self._read_columns, ISOTOPE_COLUMN]
+        return self._read_columns
 
     @staticmethod
     def _add_precursor_idx(

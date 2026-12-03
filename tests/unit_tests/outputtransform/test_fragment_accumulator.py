@@ -95,6 +95,28 @@ class TestFragmentQuantLoaderAccumulate:
         assert "run2" in result["intensity"].columns
         assert result["intensity"].shape[0] == 3
 
+    def test_accumulate_keeps_the_isotope_peaks_of_a_fragment_as_separate_ions(
+        self, psm_df, fragment_df
+    ):
+        # Given: two runs in which the first fragment has its M0 and its M+1 peak
+        mplus1_row = fragment_df.iloc[[0]].assign(intensity=55.0, correlation=0.6)
+        run_df = pd.concat([fragment_df, mplus1_row], ignore_index=True)
+        run_df["isotope"] = np.array([0, 0, 0, 1], dtype=np.uint8)
+        run2_df = run_df.copy()
+        run2_df["intensity"] = run_df["intensity"] * 2
+        loader = FragmentQuantLoader(psm_df)
+
+        # When: the runs are accumulated
+        result = loader.accumulate(iter([("run1", run_df), ("run2", run2_df)]))
+
+        # Then: each peak is one ion with its own intensity in each run
+        intensity = result["intensity"].sort_values(["precursor_idx", "ion"])
+        assert intensity.shape[0] == 4
+        assert intensity["ion"].is_unique
+        assert intensity["precursor_idx"].tolist() == [0, 0, 1, 2]
+        assert intensity["run1"].tolist() == [110.0, 55.0, 220.0, 330.0]
+        assert intensity["run2"].tolist() == [220.0, 110.0, 440.0, 660.0]
+
     def test_accumulate_adds_a_constant_feature_to_every_matrix(
         self, psm_df, fragment_df
     ):
@@ -212,6 +234,28 @@ class TestFragmentQuantLoaderAccumulateFromFolders:
         assert "run1" in result["intensity"].columns
         assert "run2" in result["intensity"].columns
         assert result["intensity"].shape[0] == 3
+
+    @patch("pyarrow.parquet.read_schema")
+    @patch("os.path.exists")
+    @patch("pandas.read_parquet")
+    def test_accumulate_from_folders_reads_the_isotope_column_if_the_file_has_it(
+        self, mock_read_parquet, mock_exists, mock_read_schema, psm_df, fragment_df
+    ):
+        # Given: a fragment file with an isotope column
+        fragment_df["isotope"] = np.array([0, 0, 1], dtype=np.uint8)
+        mock_exists.return_value = True
+        mock_read_schema.return_value = Mock(names=list(fragment_df.columns))
+        mock_read_parquet.return_value = fragment_df[[*READ_COLUMNS, "isotope"]]
+        loader = FragmentQuantLoader(psm_df)
+
+        # When: the folder is read
+        loader.accumulate_from_folders(["/path/to/run1"])
+
+        # Then: the isotope column is read with the other columns
+        mock_read_parquet.assert_called_with(
+            os.path.join("/path/to/run1", "frag.parquet"),
+            columns=[*READ_COLUMNS, "isotope"],
+        )
 
     @patch("os.path.exists")
     def test_accumulate_from_folders_missing_file_raises(self, mock_exists, psm_df):
