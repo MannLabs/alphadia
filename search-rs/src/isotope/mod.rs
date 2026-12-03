@@ -7,6 +7,7 @@
 //! signal of its target give no isotope evidence. The rules use only the library and the elution groups and are the
 //! same for targets and decoys.
 
+use crate::constants::PPM;
 use crate::precursor::Precursor;
 use crate::speclib_flat::PrecursorView;
 
@@ -21,11 +22,18 @@ pub const MMINUS1: IsotopeOffset = -1;
 pub const MONOISOTOPIC: IsotopeOffset = 0;
 /// The first 13C isotope peak
 pub const MPLUS1: IsotopeOffset = 1;
-/// Isotope peaks of a fragment, from M0, that can overlap the M+1 or M-1 XIC of a different fragment
+/// Isotope peaks of an ion, from M0, that the rules treat as real peaks: M0, M+1 and M+2.
+///
+/// The value comes from the averagine model, not from a fit. For fragments up to 1500 Da, M+2 has up to a third of
+/// the M0 intensity and M+3 has less than 10 %. A value of 2 misses the M+2 peak. A value of 4 excludes fragments
+/// because of M+3 peaks that are too small to change an XIC.
 const COLLIDING_ISOTOPE_PEAKS: IsotopeOffset = 3;
-/// Largest isotope shift between the same ion of two precursors at which the M-1..M+1 XICs of one ion overlap the
-/// M0..M+2 peaks of the other
-const MAX_PAIR_ISOTOPE_SHIFT: u8 = 3;
+/// Largest isotope shift between the same ion of two precursors at which an isotope XIC of one ion overlaps a real
+/// peak of the other.
+///
+/// The XICs of an ion cover M-1 to M+1, and the real peaks of the other ion are M0 to M+2. Thus the largest shift
+/// is the distance from M-1 to M+2, which is 3.
+const MAX_PAIR_ISOTOPE_SHIFT: IsotopeOffset = (COLLIDING_ISOTOPE_PEAKS - 1) - MMINUS1;
 /// Proton mass (Da)
 const PROTON_MASS: f32 = 1.007_276;
 /// Expected M+1 / M0 intensity ratio per Da of fragment mass (averagine, Poisson approximation)
@@ -53,7 +61,7 @@ pub fn expected_mplus1_ratio(fragment_mz: f32, fragment_charge: u8) -> f32 {
 /// The m/z distance at which two m/z windows of `mass_tolerance` ppm overlap. It does not depend on the order of the
 /// two m/z values.
 fn pair_tolerance(mz_a: f32, mz_b: f32, mass_tolerance: f32) -> f32 {
-    (mz_a + mz_b) * mass_tolerance * 1e-6
+    (mz_a + mz_b) * mass_tolerance * PPM
 }
 
 /// Whether two m/z windows of `mass_tolerance` ppm overlap.
