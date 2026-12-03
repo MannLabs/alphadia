@@ -516,8 +516,8 @@ class OptimizationHandler(ABC, Generic[ExtractionHandlerT]):
         This MS1 calibration follows the calibration loop, see `CALIBRATES_MS1_AFTER_LOOP`. Each round scores the MS1
         of the identifications at the current MS1 tolerance and precursor m/z calibration, see `_score_ms1`. It fits
         the precursor m/z estimator on the identifications with an MS1 signal, see `_filter_ms1`, and proposes the MS1
-        tolerance as the calibration rounds do, see `_propose_tolerance`. The rounds stop when the tolerance converged,
-        see `_has_converged`, or after `calibration.max_steps` rounds.
+        tolerance from the true matches among them, see `_propose_ms1_tolerance`. The rounds stop when the tolerance
+        converged, see `_has_converged`, or after `calibration.max_steps` rounds.
 
         Returns the proposed tolerance of the last round, or the current tolerance when there are no identifications
         with an MS1 signal.
@@ -545,8 +545,8 @@ class OptimizationHandler(ABC, Generic[ExtractionHandlerT]):
                 figure_path=self._figure_path,
                 estimator_names=[CalibrationEstimators.MZ],
             )
-            tolerance = self._propose_tolerance(
-                name, ms1_identifications, ms1_identifications
+            tolerance = self._propose_ms1_tolerance(
+                ms1_identifications, current_tolerance
             )
             if tolerance is None:
                 log_string(
@@ -563,6 +563,50 @@ class OptimizationHandler(ABC, Generic[ExtractionHandlerT]):
                 break
             self._optimization_manager.update(ms1_error=tolerance)
         return tolerance
+
+    def _propose_ms1_tolerance(
+        self, ms1_identifications: pd.DataFrame, window: float
+    ) -> float | None:
+        """Propose the MS1 tolerance from the calibrated MS1 residuals of the identifications, searched at `window`.
+
+        A targeted MS1 tolerance takes its target. Otherwise the tolerance is `TOLERANCE_FACTOR` times the
+        `TOLERANCE_QUANTILE` interval of the true matches, see `TrueMatchDistribution.fit_with_background`. Unlike the
+        fragments of the MS2 calibration, the MS1 peaks of identified precursors hold a share of other precursors'
+        peaks, spread over the whole window. The interval of all residuals, as `_propose_tolerance` takes it, then
+        is the window itself and the tolerance cannot shrink. Returns None when the estimator or the distribution
+        could not be fitted.
+        """
+        name = SearchTolerance.MS1_ERROR
+        target = self._target_tolerance(name)
+        if target is not None:
+            return target
+        estimator = self._calibration_manager.get_estimator(
+            CalibrationGroups.PRECURSOR, CalibrationEstimators.MZ
+        )
+        if not estimator.is_fitted:
+            return None
+        residual_interval = estimator.ci(
+            ms1_identifications, CalibrationLoop.TOLERANCE_QUANTILE
+        )
+        fit = TrueMatchDistribution.fit_with_background(
+            estimator.calc_deviation(ms1_identifications)[:, 2], window
+        )
+        interval = (
+            None if fit is None else fit[0].interval(CalibrationLoop.TOLERANCE_QUANTILE)
+        )
+        self._reporter.log_string(
+            f"MS1 residuals at {window:.2f} ppm: interval of all residuals {residual_interval:.2f} ppm"
+            + (
+                ""
+                if fit is None
+                else f", true matches scale {fit[0].scale:.2f} ppm, df {fit[0].df:.1f}, background share {fit[1]:.2f}, "
+                f"interval {'-' if interval is None else f'{interval:.2f}'} ppm"
+            ),
+            verbosity="progress",
+        )
+        if interval is None:
+            return None
+        return CalibrationLoop.TOLERANCE_FACTOR[name] * interval
 
     def _score_ms1(
         self, search: LockSearch[ExtractionHandlerT], identifications: pd.DataFrame

@@ -6,6 +6,7 @@ import numpy as np
 import pandas as pd
 import pytest
 from alphadia_search_rs import FeatureSet
+from scipy import stats
 
 from alphadia.calibration.tolerance import TrueMatchDistribution
 from alphadia.constants.keys import SearchTolerance
@@ -15,6 +16,7 @@ from alphadia.workflow.managers.optimization_manager import OptimizationManager
 from alphadia.workflow.peptidecentric.optimization_handler import (
     CalibrationResult,
     LockSearch,
+    OptimizationHandler,
 )
 from alphadia.workflow.peptidecentric.rust.optimization_handler import (
     RustOptimizationHandler,
@@ -827,9 +829,9 @@ def test_rust_backend_calibrates_the_ms1_after_the_calibration_loop():
     assert result.tolerances[SearchTolerance.MS1_ERROR] == 3.0
 
 
-def _ms1_calibration_handler(ms1_intervals, *, target_ms1=0.0):
+def _ms1_calibration_handler(ms1_tolerances, *, target_ms1=0.0):
     """Make a handler whose MS1 calibration rounds find five identifications with an MS1 signal and one without, and
-    whose precursor m/z estimator gives one value of `ms1_intervals` per round."""
+    which proposes one automatic MS1 tolerance of `ms1_tolerances` per round."""
     handler, optimization_manager = _create_calibration_loop_handler(
         identifications_per_round=[], rt_residual_intervals=[]
     )
@@ -844,9 +846,12 @@ def _ms1_calibration_handler(ms1_intervals, *, target_ms1=0.0):
             }
         )
     )
-    remaining_intervals = iter(ms1_intervals)
-    handler._calibration_manager.get_estimator.return_value.ci.side_effect = (
-        lambda df, quantile: next(remaining_intervals)
+    remaining_tolerances = iter(ms1_tolerances)
+    propose = handler._propose_ms1_tolerance
+    handler._propose_ms1_tolerance = MagicMock(
+        side_effect=lambda df, window: (
+            propose(df, window) if target_ms1 > 0 else next(remaining_tolerances)
+        )
     )
     search = _lock_search(
         handler,
@@ -859,8 +864,8 @@ MS1_TOLERANCE_FACTOR = CalibrationLoop.TOLERANCE_FACTOR[SearchTolerance.MS1_ERRO
 
 
 def test_ms1_calibration_fits_the_precursor_mz_until_the_tolerance_converges():
-    # Given: MS1 residual intervals of 10, 4 and 3.9 ppm
-    handler, optimization_manager, search = _ms1_calibration_handler([10.0, 4.0, 3.9])
+    # Given: proposed MS1 tolerances of 12, 4.8 and 4.7 ppm
+    handler, optimization_manager, search = _ms1_calibration_handler([12.0, 4.8, 4.7])
 
     # When: the handler calibrates the MS1
     tolerance = handler._calibrate_ms1(search)
@@ -872,16 +877,16 @@ def test_ms1_calibration_fits_the_precursor_mz_until_the_tolerance_converges():
     fit = handler._calibration_manager.fit.call_args
     assert fit.args[0]["precursor_idx"].tolist() == list(range(5))
     assert fit.kwargs["estimator_names"] == ["mz"]
-    # and the third proposal changes by less than 10%, so the rounds stop
-    assert optimization_manager.ms1_error == pytest.approx(MS1_TOLERANCE_FACTOR * 4.0)
-    assert tolerance == pytest.approx(MS1_TOLERANCE_FACTOR * 3.9)
+    # and each round searches at the proposal before it, until the third changes by less than 10%
+    windows = [call.args[1] for call in handler._propose_ms1_tolerance.call_args_list]
+    assert windows == [30.0, 12.0, 4.8]
+    assert optimization_manager.ms1_error == 4.8
+    assert tolerance == 4.7
 
 
 def test_ms1_calibration_reaches_a_targeted_ms1_tolerance():
     # Given: a targeted MS1 tolerance of 5 ppm
-    handler, optimization_manager, search = _ms1_calibration_handler(
-        [10.0, 4.0], target_ms1=5.0
-    )
+    handler, optimization_manager, search = _ms1_calibration_handler([], target_ms1=5.0)
 
     # When: the handler calibrates the MS1
     tolerance = handler._calibrate_ms1(search)
@@ -940,3 +945,30 @@ def test_rust_ms1_scoring_scores_the_extracted_identifications():
         search.batch.candidates.select.return_value, FeatureSet.Ms1Calibration
     )
     assert features_df is score_candidates.return_value
+
+
+def test_ms1_tolerance_follows_the_true_matches_not_the_window():
+    """Test that the MS1 tolerance comes from the true matches, while the interval of all residuals, as the MS2
+    calibration takes it, stays at the window because of the other precursors' MS1 peaks in it."""
+    # Given: MS1 residuals at 30 ppm, 60% true matches with a spread of 1.5 ppm and 40% other peaks over the window
+    handler, _, _ = _ms1_calibration_handler([])
+    rng = np.random.default_rng(0)
+    residuals = np.concatenate([rng.normal(0, 1.5, 600), rng.uniform(-30, 30, 400)])
+    estimator = handler._calibration_manager.get_estimator.return_value
+    estimator.is_fitted = True
+    estimator.calc_deviation.return_value = np.stack(
+        [residuals, np.zeros_like(residuals), residuals], axis=1
+    )
+    q_low, q_high = np.percentile(residuals, [0.5, 99.5])
+    estimator.ci.side_effect = None
+    estimator.ci.return_value = (abs(q_low) + abs(q_high)) / 2
+
+    # When: the MS1 tolerance is proposed
+    tolerance = OptimizationHandler._propose_ms1_tolerance(
+        handler, pd.DataFrame(), 30.0
+    )
+
+    # Then: it covers the true matches, where the interval of all residuals is close to the window
+    assert estimator.ci.return_value > 25.0
+    true_interval = stats.norm.ppf(0.995) * 1.5
+    assert tolerance == pytest.approx(MS1_TOLERANCE_FACTOR * true_interval, rel=0.15)
