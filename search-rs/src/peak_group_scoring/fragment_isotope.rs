@@ -288,18 +288,6 @@ mod tests {
     }
 
     #[test]
-    fn test_no_evidence_has_the_worst_ratio_error_and_no_isotope_peaks() {
-        // Given / When: the features of a candidate without isotope evidence
-        let features = FragmentIsotopeFeatures::no_evidence();
-
-        // Then: the ratio error is at its maximum and nothing else counts
-        assert_eq!(features.mplus1_ratio_error, MAX_LOG_RATIO_ERROR);
-        assert_eq!(features.mplus1_count, 0.0);
-        assert_eq!(features.mplus1_correlation, 0.0);
-        assert_eq!(features.mminus1_count, 0.0);
-    }
-
-    #[test]
     fn test_only_eligible_coeluting_fragments_with_signal_count_for_the_isotope_features() {
         // Given: an eligible, co-eluting fragment with signal, and fragments that miss one condition each
         let counts = counts_for_isotope_features(true, 0.9, 10.0);

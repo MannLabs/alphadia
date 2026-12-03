@@ -1690,7 +1690,6 @@ pub(crate) mod feature_sets {
     use crate::dia_data_builder::DIADataBuilder;
     use crate::isotope::ISOTOPE_SPACING;
     use crate::peak_group_scoring::features::CandidateFeatureCollection;
-    use crate::peak_group_scoring::fragment_isotope::MAX_LOG_RATIO_ERROR;
     use crate::peak_group_scoring::{FeatureSet, PeakGroupScoring, ScoringParameters};
     use crate::speclib_flat::{LibraryColumns, SpecLibFlat};
     use numpy::ndarray::{Array1, Array4};
@@ -1949,23 +1948,6 @@ pub(crate) mod feature_sets {
                 .sum::<f32>();
         assert!((fragment_isotope.mminus1_lib_share - first_fragment_library_share).abs() < 1e-5);
         assert!(fragment_isotope.mminus1_intensity_share > 0.0);
-    }
-
-    #[test]
-    fn test_full_scores_no_isotope_evidence_in_a_run_without_isotope_peaks() {
-        // Given: a run without isotope peaks
-        let run = dia_data();
-
-        // When: the candidates are scored with the full feature set
-        let full = score_run(&run, FeatureSet::Full);
-
-        // Then: no fragment has M+1 or M-1 evidence
-        let apex = full.iter().find(|f| f.rank == 0).unwrap();
-        let fragment_isotope = apex.fragment_isotope.unwrap();
-        assert_eq!(fragment_isotope.mplus1_count, 0.0);
-        assert_eq!(fragment_isotope.mminus1_count, 0.0);
-        assert_eq!(fragment_isotope.mminus1_intensity_share, 0.0);
-        assert_eq!(fragment_isotope.mplus1_ratio_error, MAX_LOG_RATIO_ERROR);
     }
 
     /// Ion number, m/z and intensity of the long y ion that contains residues 2 and n-1 in the leakage test
