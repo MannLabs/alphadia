@@ -5,6 +5,9 @@ import numpy as np
 import pandas as pd
 from alphabase.spectral_library.flat import SpecLibFlat
 from alphadia_search_rs import OptimizationContext
+from sklearn.linear_model import LogisticRegression
+from sklearn.pipeline import make_pipeline
+from sklearn.preprocessing import StandardScaler
 
 from alphadia.raw_data import DiaData
 from alphadia.reporting.reporting import Pipeline
@@ -56,6 +59,34 @@ def excess_score_cutoff(
     if rows >= len(score):
         return float(score.min())
     return float(np.partition(score, len(score) - rows)[len(score) - rows])
+
+
+# Candidate selection reports evidence that does not scale with intensity in columns with this prefix.
+SELECTION_EVIDENCE_PREFIX = "selection_"
+# The linear admission ranks this multiple of the candidates to keep, the best by selection score.
+LINEAR_ADMISSION_POOL_FACTOR = 3
+LINEAR_ADMISSION_FOLDS = 2
+# Experiment only: "raw" keeps the best candidates by selection score although selection evidence is present.
+ADMISSION_ENV = "ALPHADIA_EXP_ADMISSION"
+ADMISSION_RAW = "raw"
+
+
+def linear_admission_score(
+    evidence: np.ndarray, is_decoy: np.ndarray, elution_group_idx: np.ndarray
+) -> np.ndarray:
+    """Return the log odds of a target for each candidate from a logistic regression on `evidence`.
+
+    The regression separates the target from the decoy candidates. A false target is as likely as a decoy at every
+    evidence, so the log odds rise only where true matches are. Each candidate is scored by a regression fitted
+    without its elution group, which holds its decoy or target.
+    """
+    fold = elution_group_idx % LINEAR_ADMISSION_FOLDS
+    score = np.empty(len(evidence))
+    for held_out in range(LINEAR_ADMISSION_FOLDS):
+        model = make_pipeline(StandardScaler(), LogisticRegression())
+        model.fit(evidence[fold != held_out], ~is_decoy[fold != held_out])
+        score[fold == held_out] = model.decision_function(evidence[fold == held_out])
+    return score
 
 
 class ExtractionHandler(ABC):
@@ -138,7 +169,10 @@ class ExtractionHandler(ABC):
         """
 
     def _apply_score_cutoff(self, candidates_df: pd.DataFrame) -> pd.DataFrame:
-        """Keep the best candidates by selection score, see `excess_score_cutoff`.
+        """Keep the best candidates, see `excess_score_cutoff` and `linear_admission_score`.
+
+        Without selection evidence the best by selection score are kept. With it, three times as many are ranked by a
+        linear model on the selection score and the evidence, and the best third is kept.
 
         Parameters
         ----------
@@ -160,21 +194,45 @@ class ExtractionHandler(ABC):
         rows_per_excess_target = float(
             os.environ.get(ROWS_PER_EXCESS_TARGET_ENV, ROWS_PER_EXCESS_TARGET)
         )
+        evidence_columns = [
+            column
+            for column in candidates_df.columns
+            if column.startswith(SELECTION_EVIDENCE_PREFIX)
+        ]
+        is_linear = (
+            len(evidence_columns) > 0 and os.environ.get(ADMISSION_ENV) != ADMISSION_RAW
+        )
         score_cutoff = excess_score_cutoff(
             candidates_df["score"].to_numpy(),
             candidates_df["decoy"].to_numpy() == 1,
-            rows_per_excess_target,
+            rows_per_excess_target * (LINEAR_ADMISSION_POOL_FACTOR if is_linear else 1),
         )
         if score_cutoff is None:
             # no excess of targets: the cutoff from the calibration identifications
+            is_linear = False
             score_cutoff = self._optimization_context.score_cutoff
         candidates_df = candidates_df[candidates_df["score"] >= score_cutoff]
+        if is_linear:
+            admission_score = linear_admission_score(
+                candidates_df[["score", *evidence_columns]].to_numpy(dtype=np.float64),
+                candidates_df["decoy"].to_numpy() == 1,
+                candidates_df["elution_group_idx"].to_numpy(),
+            )
+            rows = len(candidates_df) // LINEAR_ADMISSION_POOL_FACTOR
+            candidates_df = candidates_df.iloc[
+                np.sort(np.argsort(admission_score)[len(candidates_df) - rows :])
+            ]
         num_after = len(candidates_df)
         num_removed = num_before - num_after
         self._reporter.log_string(
             f"Removed {num_removed} precursors with score below cutoff {score_cutoff} "
             f"(from the calibration: {self._optimization_context.score_cutoff}, "
-            f"{rows_per_excess_target} candidates per excess target)",
+            f"{rows_per_excess_target} candidates per excess target"
+            + (
+                f", the best third by a linear model on {len(evidence_columns)} selection evidence columns)"
+                if is_linear
+                else ")"
+            ),
         )
         return candidates_df
 

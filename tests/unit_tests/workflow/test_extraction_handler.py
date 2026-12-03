@@ -422,3 +422,59 @@ def test_excess_score_cutoff_is_none_without_an_excess():
 
     # When / then
     assert base_extraction_handler.excess_score_cutoff(score, is_decoy, 5) is None
+
+
+def _admission_candidates(n_noise: int, n_true: int) -> pd.DataFrame:
+    """`n_noise` decoys and false targets with one random evidence column, and `n_true` true targets whose evidence
+    is 3 higher. The selection score is random for all, with 50 strong true targets that give the excess."""
+    rng = np.random.default_rng(0)
+    n = 2 * n_noise + n_true
+    is_true = np.arange(n) >= 2 * n_noise
+    score = rng.normal(size=n)
+    score[-50:] += 10
+    return pd.DataFrame(
+        {
+            "precursor_idx": np.arange(n),
+            "elution_group_idx": np.arange(n),
+            "decoy": (np.arange(n) < n_noise).astype(int),
+            "score": score,
+            "selection_apex_coincidence": rng.normal(size=n) + 3 * is_true,
+            "is_true": is_true,
+        }
+    )
+
+
+def test_linear_admission_score_ranks_the_true_targets_first():
+    # Given: 5000 decoys, 5000 false targets and 500 true targets with higher evidence
+    candidates = _admission_candidates(n_noise=5000, n_true=500)
+
+    # When
+    score = base_extraction_handler.linear_admission_score(
+        candidates[["score", "selection_apex_coincidence"]].to_numpy(),
+        candidates["decoy"].to_numpy() == 1,
+        candidates["elution_group_idx"].to_numpy(),
+    )
+
+    # Then: most of the 500 best candidates are true targets
+    best = np.argsort(score)[-500:]
+    assert candidates["is_true"].to_numpy()[best].mean() > 0.7
+
+
+def test_score_cutoff_keeps_the_best_third_of_the_pool_by_the_selection_evidence(
+    monkeypatch,
+):
+    # Given: an excess of about 50 targets, 20 candidates per excess target, and evidence that marks 500 true targets
+    monkeypatch.setenv(base_extraction_handler.ROWS_PER_EXCESS_TARGET_ENV, "20")
+    candidates = _admission_candidates(n_noise=5000, n_true=500)
+    handler = _create_handler({"search": {}})
+
+    # When: the cutoff is applied with and without the linear admission
+    linear = handler._apply_score_cutoff(candidates)
+    monkeypatch.setenv(
+        base_extraction_handler.ADMISSION_ENV, base_extraction_handler.ADMISSION_RAW
+    )
+    raw = handler._apply_score_cutoff(candidates)
+
+    # Then: both keep about the same number of candidates, the linear admission more of the true targets
+    assert abs(len(linear) - len(raw)) <= 2
+    assert linear["is_true"].sum() > 1.5 * raw["is_true"].sum()
