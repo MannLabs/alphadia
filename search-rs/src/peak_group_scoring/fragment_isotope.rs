@@ -45,6 +45,27 @@ feature_block! {
     }
 }
 
+impl FragmentIsotopeFeatures {
+    /// The features of a candidate without isotope evidence. The ratio error is at its maximum, because a missing
+    /// M+1 peak is the worst ratio.
+    pub fn no_evidence() -> Self {
+        Self {
+            mplus1_ratio_error: MAX_LOG_RATIO_ERROR,
+            ..Default::default()
+        }
+    }
+}
+
+/// Whether a fragment counts in the isotope features: it is isotope-eligible, it co-elutes with the median profile
+/// and its monoisotopic XIC has signal. Only these fragments get an M-1 XIC.
+pub fn counts_for_isotope_features(
+    eligible: bool,
+    correlation: f32,
+    monoisotopic_intensity: f32,
+) -> bool {
+    eligible && correlation > COELUTION_MIN_CORRELATION && monoisotopic_intensity > 0.0
+}
+
 /// Row `i` of `xic`, borrowed if the row is contiguous.
 fn row_slice<'a>(xic: ArrayView2<'a, f32>, i: usize) -> Cow<'a, [f32]> {
     let row = xic.index_axis_move(Axis(0), i);
@@ -73,10 +94,7 @@ pub fn calculate_fragment_isotope_features(
     eligible: &[bool],
 ) -> FragmentIsotopeFeatures {
     let n = fragment_mz.len();
-    let mut features = FragmentIsotopeFeatures {
-        mplus1_ratio_error: MAX_LOG_RATIO_ERROR,
-        ..Default::default()
-    };
+    let mut features = FragmentIsotopeFeatures::no_evidence();
     if n == 0
         || fragment_charge.len() != n
         || library_intensities.len() != n
@@ -107,7 +125,7 @@ pub fn calculate_fragment_isotope_features(
 
     for i in 0..n {
         let observed = observation_intensities[i];
-        if !eligible[i] || correlations[i] <= COELUTION_MIN_CORRELATION || observed <= 0.0 {
+        if !counts_for_isotope_features(eligible[i], correlations[i], observed) {
             continue;
         }
         let trace = row_slice(dense_xic, i);
@@ -248,10 +266,34 @@ mod tests {
         let features = calculate(&isotope_xic, &isotope_xic, &[0.1, 0.1]);
 
         // Then: the features are those of a candidate without isotope evidence
-        assert_eq!(features.mplus1_count, 0.0);
-        assert_eq!(features.mminus1_count, 0.0);
-        assert_eq!(features.mplus1_correlation, 0.0);
+        assert_eq!(features, FragmentIsotopeFeatures::no_evidence());
+    }
+
+    #[test]
+    fn test_no_evidence_has_the_worst_ratio_error_and_no_isotope_peaks() {
+        // Given / When: the features of a candidate without isotope evidence
+        let features = FragmentIsotopeFeatures::no_evidence();
+
+        // Then: the ratio error is at its maximum and nothing else counts
         assert_eq!(features.mplus1_ratio_error, MAX_LOG_RATIO_ERROR);
+        assert_eq!(features.mplus1_count, 0.0);
+        assert_eq!(features.mplus1_correlation, 0.0);
+        assert_eq!(features.mminus1_count, 0.0);
+    }
+
+    #[test]
+    fn test_only_eligible_coeluting_fragments_with_signal_count_for_the_isotope_features() {
+        // Given: an eligible, co-eluting fragment with signal, and fragments that miss one condition each
+        let counts = counts_for_isotope_features(true, 0.9, 10.0);
+        let ineligible = counts_for_isotope_features(false, 0.9, 10.0);
+        let not_coeluting = counts_for_isotope_features(true, 0.1, 10.0);
+        let without_signal = counts_for_isotope_features(true, 0.9, 0.0);
+
+        // When / Then: only the first fragment counts
+        assert!(counts);
+        assert!(!ineligible);
+        assert!(!not_coeluting);
+        assert!(!without_signal);
     }
 
     #[test]

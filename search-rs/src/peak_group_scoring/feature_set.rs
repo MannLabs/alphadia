@@ -42,10 +42,11 @@ impl FeatureSet {
         }
     }
 
-    /// Whether the M+1 XIC of each isotope-eligible fragment adds to its fragment XIC. The calibration rounds use
-    /// the monoisotopic XICs only.
+    /// Whether the M+1 XIC of each isotope-eligible fragment adds to its fragment XIC. The feature sets with the
+    /// fragment isotope block do this, because the block reads the same isotope XICs. The calibration rounds use the
+    /// monoisotopic XICs only.
     pub fn sums_fragment_isotopes(self) -> bool {
-        self == FeatureSet::Full
+        self.has_block(FeatureBlockId::FragmentIsotope)
     }
 
     pub fn has_block(self, block: FeatureBlockId) -> bool {

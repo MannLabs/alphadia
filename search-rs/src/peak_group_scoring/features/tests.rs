@@ -270,3 +270,18 @@ fn test_to_dict_arrays_rejects_a_candidate_missing_a_block_of_the_set() {
         assert!(result.is_err());
     });
 }
+
+#[test]
+fn test_a_feature_set_sums_the_fragment_isotopes_exactly_if_it_has_the_fragment_isotope_block() {
+    // Given: all feature sets
+    let feature_sets = [FeatureSet::Full, FeatureSet::Calibration];
+
+    // When: the summing and the block are checked
+    let agreements: Vec<bool> = feature_sets
+        .iter()
+        .map(|&set| set.sums_fragment_isotopes() == set.has_block(FeatureBlockId::FragmentIsotope))
+        .collect();
+
+    // Then: they agree for every feature set, so the block always has its isotope XICs
+    assert_eq!(agreements, vec![true; feature_sets.len()]);
+}
