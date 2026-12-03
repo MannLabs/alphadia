@@ -329,6 +329,7 @@ fn test_ms1_scans_become_ms1_data_on_their_own_time_axis() {
 
     let dia_data = DIADataBuilder::from_alpha_raw(&alpha_raw_view);
 
+    assert!(dia_data.has_ms1());
     // the MS1 scans are not an MS2 window; the MS2 window keeps its slot of the cycle
     assert_eq!(dia_data.quadrupole_observations.len(), 1);
     assert_eq!(dia_data.observation_slots, vec![1]);

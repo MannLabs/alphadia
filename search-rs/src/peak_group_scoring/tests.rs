@@ -1659,6 +1659,7 @@ fn test_set_cross_candidate_features_sets_the_whole_window_share_block() {
         ion_coverage: Some(IonCoverageFeatures::default()),
         library_agreement: None,
         window_share: None,
+        ms1_apex: None,
         ms1: None,
         detection: Some(Default::default()),
     };
@@ -1719,6 +1720,7 @@ fn test_set_cross_candidate_features_fills_the_faint_terms_from_the_evidence() {
         ion_coverage: Some(Default::default()),
         library_agreement: None,
         window_share: None,
+        ms1_apex: None,
         ms1: None,
         detection: Some(DetectionFeatures {
             shadow_lib_share: 0.25,
@@ -2371,64 +2373,33 @@ pub(crate) mod feature_sets {
     }
 
     #[test]
-    fn test_score_ms1_calibration_returns_the_apex_isotope_statistics() {
-        pyo3::Python::initialize();
-        Python::attach(|py| {
-            // given
-            let mut params = ScoringParameters::new();
-            params.ms1_mass_tolerance = 15.0;
-            let scoring = PeakGroupScoring::new(params);
+    fn test_ms1_calibration_scores_the_core_and_the_apex_isotope_statistics() {
+        // given
+        let mut params = ScoringParameters::new();
+        params.ms1_mass_tolerance = 15.0;
+        params.feature_set = FeatureSet::Ms1Calibration;
+        let scoring = PeakGroupScoring::new(params);
 
-            // when
-            let with = scoring
-                .score_ms1_calibration(
-                    py,
-                    &dia_data_with_ms1(),
-                    &library_with_isotopes(),
-                    &candidates(),
-                )
-                .unwrap();
-            let without = scoring
-                .score_ms1_calibration(py, &dia_data_with_ms1(), &library(), &candidates())
-                .unwrap();
+        // when
+        let with = scoring.score(
+            &dia_data_with_ms1(),
+            &library_with_isotopes(),
+            &candidates(),
+        );
+        let without = scoring.score(&dia_data_with_ms1(), &library(), &candidates());
 
-            // then
-            let column = |obj: &Py<PyAny>, name: &str| -> Vec<f32> {
-                obj.bind(py)
-                    .cast::<PyDict>()
-                    .unwrap()
-                    .get_item(name)
-                    .unwrap()
-                    .unwrap()
-                    .extract()
-                    .unwrap()
-            };
-            let rank: Vec<u64> = with
-                .bind(py)
-                .cast::<PyDict>()
-                .unwrap()
-                .get_item("rank")
-                .unwrap()
-                .unwrap()
-                .extract()
-                .unwrap();
-            let apex = rank.iter().position(|&r| r == 0).unwrap();
-            assert_eq!(
-                column(&with, "ms1_n_isotopes")[apex],
-                ISOTOPE_ABUNDANCE.len() as f32
-            );
-            assert!(column(&with, "ms1_iso_cosine")[apex] > 0.99);
-            assert!(column(&with, "ms1_log_m0_apex")[apex] > 3.0);
-            assert!(column(&with, "ms1_ppm_signed")[apex].abs() < 1.0);
-            for name in [
-                "ms1_iso_cosine",
-                "ms1_n_isotopes",
-                "ms1_log_m0_apex",
-                "ms1_ppm_signed",
-            ] {
-                assert!(column(&without, name).iter().all(|&v| v == 0.0), "{name}");
-            }
-        });
+        // then
+        let apex = with.iter().find(|f| f.rank == 0).unwrap();
+        assert_eq!(apex.ms1, None);
+        assert_eq!(apex.detection, None);
+        let ms1_apex = apex.ms1_apex.unwrap();
+        assert_eq!(ms1_apex.ms1_n_isotopes, ISOTOPE_ABUNDANCE.len() as f32);
+        assert!(ms1_apex.ms1_iso_cosine > 0.99);
+        assert!(ms1_apex.ms1_log_m0_apex > 3.0);
+        assert!(ms1_apex.ms1_ppm_signed.abs() < 1.0);
+        assert!(without.iter().all(
+            |f| f.ms1_apex == Some(crate::peak_group_scoring::ms1::Ms1ApexFeatures::default())
+        ));
     }
 }
 
@@ -2453,6 +2424,7 @@ fn test_set_cross_candidate_features_fits_noise_model_on_non_best_candidates() {
         ion_coverage: Some(IonCoverageFeatures::default()),
         library_agreement: None,
         window_share: None,
+        ms1_apex: None,
         ms1: None,
         detection: Some(Default::default()),
     };

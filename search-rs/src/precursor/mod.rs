@@ -22,7 +22,7 @@ pub struct Precursor {
 #[derive(Debug, Clone, PartialEq)]
 pub struct PrecursorIsotopes {
     pub charge: u8,
-    /// monoisotopic m/z at which the isotopes are extracted from the MS1 scans
+    /// monoisotopic m/z at which the isotopes are extracted from the MS1 scans: the search precursor m/z
     pub ms1_mz: f32,
     /// library isotope abundances M0..
     pub abundance: Vec<f32>,

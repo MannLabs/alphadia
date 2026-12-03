@@ -182,17 +182,10 @@ impl DIAData {
         false
     }
 
-    /// Always false: alphaDIA turns on its MS1 calibration and MS1 tolerance optimization when the DIA data reports
-    /// MS1, and neither runs on this backend. Whether the MS1 features have MS1 scans is `num_ms1_scans`.
+    /// Whether the run has MS1 survey scans.
     #[getter]
     pub fn has_ms1(&self) -> bool {
-        false
-    }
-
-    /// Number of MS1 scans that the MS1 features read, 0 without MS1 data.
-    #[getter]
-    pub fn num_ms1_scans(&self) -> usize {
-        self.ms1.as_ref().map_or(0, |ms1| ms1.rt_values.len())
+        self.ms1.is_some()
     }
 
     #[getter]

@@ -41,6 +41,7 @@ fn numbered_calibration_feature() -> CandidateFeature {
         window_share: None,
         ms1: None,
         detection: None,
+        ms1_apex: None,
     }
 }
 
@@ -50,6 +51,7 @@ fn numbered_full_feature() -> CandidateFeature {
         precursor_idx: 5,
         rank: 2,
         core: numbered_core(),
+        ms1_apex: None,
         ion_coverage: Some(IonCoverageFeatures {
             ion_position_mean: 21.0,
             short_ion_intensity_share: 22.0,

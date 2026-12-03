@@ -9,16 +9,13 @@ use crate::peak_group_scoring::cross_candidate::{
     has_cross_candidate_blocks, set_cross_candidate_features, CrossCandidateInput,
 };
 use crate::peak_group_scoring::detection::{calculate_detection_features, is_background_sample};
-use crate::peak_group_scoring::feature_block::FeatureBlock;
 use crate::peak_group_scoring::feature_set::FeatureBlockId;
-use crate::peak_group_scoring::features::{
-    CandidateFeature, CandidateFeatureCollection, FeatureColumns,
-};
+use crate::peak_group_scoring::features::{CandidateFeature, CandidateFeatureCollection};
 use crate::peak_group_scoring::ion_coverage::calculate_ion_coverage_features;
 use crate::peak_group_scoring::library_agreement::calculate_library_agreement_features;
 use crate::peak_group_scoring::ms1::{
     calculate_ms1_apex_calibration, calculate_ms1_features, fragment_position, Ms1ApexFeatures,
-    Ms1Features, Ms1Observation,
+    Ms1Features,
 };
 use crate::peak_group_scoring::observation::PeakGroupObservation;
 use crate::peak_group_scoring::utils::calculate_fwhm_rt;
@@ -34,8 +31,8 @@ use super::ScoringParameters;
 pub struct RunInputs<'a> {
     /// window-share block: None without the block
     pub window_share: Option<WindowShareRunInputs>,
-    /// MS1 block: the MS1 scans; None without the block, without MS1 scans or if the library has no isotopes, so that
-    /// the block costs nothing then and every candidate gets 0
+    /// MS1 and MS1 apex block: the MS1 scans; None without these blocks, without MS1 scans or if the library has no
+    /// isotopes, so that the blocks cost nothing then and every candidate gets 0
     pub ms1: Option<&'a Ms1Data>,
     /// MS1 block: position of each quadrupole observation within the DIA cycle (fraction of the cycle), where the
     /// fine features place the fragment profile; empty without the block
@@ -49,10 +46,11 @@ impl<'a> RunInputs<'a> {
             .has_block(FeatureBlockId::WindowShare)
             .then(|| WindowShareRunInputs::new(dia_data.quadrupole_observations()));
         let has_ms1_block = feature_set.has_block(FeatureBlockId::Ms1);
+        let reads_ms1 = has_ms1_block || feature_set.has_block(FeatureBlockId::Ms1Apex);
         let ms1 = dia_data
             .ms1
             .as_ref()
-            .filter(|_| has_ms1_block && lib.has_isotopes());
+            .filter(|_| reads_ms1 && lib.has_isotopes());
         let observation_positions = if has_ms1_block {
             observation_positions(dia_data)
         } else {
@@ -86,63 +84,6 @@ pub(super) fn score(
 ) -> CandidateFeatureCollection {
     let run = RunInputs::new(dia_data, lib, params);
     score_generic(params, dia_data, lib, candidates, &run)
-}
-
-/// The apex isotope statistics of each candidate for an MS1 mass calibration, from the same MS1 slice the MS1 block
-/// reads (`Ms1Observation`, without the per-scan traces): the columns of `Ms1ApexFeatures` with `precursor_idx` and
-/// `rank`. All 0 for a candidate without isotopes or a run without MS1 scans.
-pub(super) fn score_ms1_calibration(
-    params: &ScoringParameters,
-    dia_data: &DIAData,
-    lib: &SpecLibFlat,
-    candidates: &CandidateCollection,
-) -> FeatureColumns {
-    let ms1 = dia_data.ms1.as_ref().filter(|_| lib.has_isotopes());
-    let cycle_rt = rt_slice(&dia_data.rt_index().rt);
-    let scored: Vec<(usize, usize, Ms1ApexFeatures)> = candidates
-        .par_iter()
-        .filter_map(|candidate| {
-            let precursor = lib.get_precursor_by_idx_filtered(
-                candidate.precursor_idx,
-                true,
-                true,
-                false,
-                params.top_k_fragments,
-            )?;
-            let mut observation =
-                PeakGroupObservation::new(dia_data, &precursor, candidate, params.mass_tolerance);
-            let apex = match (ms1, &precursor.isotopes) {
-                (Some(ms1), Some(isotopes)) => {
-                    let ms1_observation = observation.ms1.insert(Ms1Observation::new(
-                        ms1,
-                        isotopes,
-                        candidate,
-                        &dia_data.rt_index().rt,
-                        params.ms1_mass_tolerance,
-                        false,
-                    ));
-                    calculate_ms1_apex_calibration(
-                        &ms1_observation.dense_xic,
-                        &ms1_observation.dense_mz,
-                        &rt_slice(&ms1.rt_values)
-                            [ms1_observation.scan_start_idx..ms1_observation.scan_stop_idx],
-                        &cycle_rt[candidate.cycle_start..candidate.cycle_stop],
-                        isotopes.ms1_mz,
-                        &isotopes.abundance,
-                        &observation.median_profile_filtered,
-                    )
-                }
-                _ => Ms1ApexFeatures::default(),
-            };
-            Some((candidate.precursor_idx, candidate.rank, apex))
-        })
-        .collect();
-
-    let mut columns = FeatureColumns::new(Ms1ApexFeatures::NAMES.to_vec(), scored.len());
-    for (i, (precursor_idx, rank, apex)) in scored.iter().enumerate() {
-        columns.set_row(i, *precursor_idx, *rank, apex.values());
-    }
-    columns
 }
 
 /// Generic scoring function that works with any type implementing DIADataTrait
@@ -302,7 +243,12 @@ fn score_candidate_generic<T: DIADataTrait + Sync>(
         );
     }
 
-    let ms1 = observation.ms1.as_ref().map(|ms1_observation| {
+    // the MS1 slice is shared with the MS1 apex block
+    let ms1_observation = observation
+        .ms1
+        .as_ref()
+        .filter(|_| feature_set.has_block(FeatureBlockId::Ms1));
+    let ms1 = ms1_observation.map(|ms1_observation| {
         match (run.ms1, &precursor.isotopes) {
             (Some(ms1), Some(isotopes)) => calculate_ms1_features(
                 &ms1_observation.dense_xic,
@@ -324,6 +270,25 @@ fn score_candidate_generic<T: DIADataTrait + Sync>(
             _ => Ms1Features::default(),
         }
     });
+
+    let ms1_apex = observation
+        .ms1
+        .as_ref()
+        .filter(|_| feature_set.has_block(FeatureBlockId::Ms1Apex))
+        .map(|ms1_observation| match (run.ms1, &precursor.isotopes) {
+            (Some(ms1), Some(isotopes)) => calculate_ms1_apex_calibration(
+                &ms1_observation.dense_xic,
+                &ms1_observation.dense_mz,
+                &rt_slice(&ms1.rt_values)
+                    [ms1_observation.scan_start_idx..ms1_observation.scan_stop_idx],
+                &rt_slice(&dia_data.rt_index().rt)[candidate.cycle_start..candidate.cycle_stop],
+                isotopes.ms1_mz,
+                &isotopes.abundance,
+                &observation.median_profile_filtered,
+            ),
+            // the observation is empty
+            _ => Ms1ApexFeatures::default(),
+        });
 
     let detection = observation.detection.as_ref().map(|detection| {
         let (features, evidence) = calculate_detection_features(
@@ -353,6 +318,7 @@ fn score_candidate_generic<T: DIADataTrait + Sync>(
         ms1,
         // faint terms set by set_cross_candidate_features
         detection,
+        ms1_apex,
     };
     Some((feature, cross_candidate_input))
 }

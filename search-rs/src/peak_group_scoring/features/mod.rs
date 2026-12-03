@@ -12,7 +12,7 @@ use crate::peak_group_scoring::feature_block::FeatureBlock;
 use crate::peak_group_scoring::feature_set::{FeatureBlockId, FeatureSet};
 use crate::peak_group_scoring::ion_coverage::IonCoverageFeatures;
 use crate::peak_group_scoring::library_agreement::LibraryAgreementFeatures;
-use crate::peak_group_scoring::ms1::Ms1Features;
+use crate::peak_group_scoring::ms1::{Ms1ApexFeatures, Ms1Features};
 use crate::peak_group_scoring::window_share::WindowShareFeatures;
 
 #[cfg(test)]
@@ -29,6 +29,7 @@ pub struct CandidateFeature {
     pub window_share: Option<WindowShareFeatures>,
     pub ms1: Option<Ms1Features>,
     pub detection: Option<DetectionFeatures>,
+    pub ms1_apex: Option<Ms1ApexFeatures>,
 }
 
 impl CandidateFeature {
@@ -52,6 +53,7 @@ impl CandidateFeature {
             FeatureBlockId::WindowShare => self.window_share.map(|features| features.values()),
             FeatureBlockId::Ms1 => self.ms1.map(|features| features.values()),
             FeatureBlockId::Detection => self.detection.map(|features| features.values()),
+            FeatureBlockId::Ms1Apex => self.ms1_apex.map(|features| features.values()),
         }
     }
 }

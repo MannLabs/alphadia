@@ -76,8 +76,8 @@ feature_block! {
 
 feature_block! {
     /// The apex view on the isotope XICs, the isotopes summed over the apex cycles of the fragment profile: what
-    /// alphaDIA's MS1 calibration pre-pass (`PeakGroupScoring::score_ms1_calibration`) needs to pick confident
-    /// precursors and their mass error. All 0 without MS1 data or without library isotopes.
+    /// alphaDIA's MS1 calibration (`FeatureSet::Ms1Calibration`) needs to pick precursors with an MS1 signal and their
+    /// mass error. All 0 without MS1 data or without library isotopes.
     pub struct Ms1ApexFeatures {
         /// cosine of the apex isotope intensities M0.. with the library isotope abundances
         pub ms1_iso_cosine: f32,
@@ -184,8 +184,8 @@ pub struct Ms1Observation {
     pub dense_xic: Array2<f32>,
     /// observed m/z of `dense_xic`: [isotope, scan]
     pub dense_mz: Array2<f32>,
-    /// M0 and M+1 at ACCURATE_PPM: [2, scan]; empty with fewer than two library isotopes or for the calibration
-    /// pre-pass, which does not read it
+    /// M0 and M+1 at ACCURATE_PPM: [2, scan]; empty with fewer than two library isotopes or without the MS1 block,
+    /// which alone reads it
     pub dense_xic_accurate: Array2<f32>,
 }
 
@@ -302,7 +302,7 @@ pub fn sum_to_cycles(
     (cycle_xic, cycle_mz)
 }
 
-/// The apex features for the MS1 calibration pre-pass from a candidate's isotope XICs (`dense_xic`, `dense_mz`:
+/// The apex features for the MS1 calibration from a candidate's isotope XICs (`dense_xic`, `dense_mz`:
 /// [isotope, scan] over the MS1 scans at `scan_rt`), summed over the scans of each of the candidate's cycles
 /// (`cycle_rt`). `ms1_mz` and `isotope_intensity` are the precursor's; `fragment_profile` its median fragment profile.
 /// All 0 without MS1 scans or library isotopes.

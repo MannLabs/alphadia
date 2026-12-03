@@ -118,16 +118,6 @@ impl CalibrationEstimator {
         self.inner.metrics()
     }
 
-    /// Robust standard deviation (1.4826 x median absolute deviation) of the residual
-    /// deviation, `None` if the estimator is not fitted.
-    ///
-    /// Raises `ValueError` for empty input or mismatched lengths.
-    fn robust_sd(&self, input: Vec<f32>, target: Vec<f32>) -> PyResult<Option<f32>> {
-        self.inner
-            .robust_sd(&input, &target)
-            .map_err(PyValueError::new_err)
-    }
-
     /// Residual deviation at the given confidence interval (e.g. `0.95`), `None` if
     /// the estimator is not fitted.
     ///

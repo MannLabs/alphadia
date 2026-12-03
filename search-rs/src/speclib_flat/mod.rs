@@ -3,8 +3,8 @@
 //! A library is built once from [`LibraryColumns`], which hold the library values. The columns do not
 //! change after that. A [`SpecLibFlat`] is a view of these columns that selects precursors. A view also
 //! holds the values that change for each raw file and calibration: the library RT scaled to the run,
-//! and the search RT and m/z, and the MS1 m/z. `for_run`, `subset`, `calibrated` and `ms1_calibrated`
-//! return a new view. All views share the library columns and do not copy them.
+//! and the search RT and m/z. `for_run`, `subset` and `calibrated` return a new view. All views share
+//! the library columns and do not copy them.
 
 use crate::calibration::CalibrationEstimator;
 use crate::precursor::{Precursor, PrecursorIsotopes};
@@ -96,10 +96,6 @@ pub struct SpecLibFlat {
 
     /// Whether `precursor_mz` is the calibrated m/z, see `calibrated`.
     precursor_mz_calibrated: bool,
-
-    /// MS1 m/z of the precursors in `rows`, at which their MS1 isotopes are extracted: the prediction of
-    /// the MS1 m/z estimator for `precursor_mz`, see `ms1_calibrated`. None if it is `precursor_mz`.
-    precursor_ms1_mz: Option<Vec<f32>>,
 }
 
 /// Names of the columns that `precursor_table` can return.
@@ -256,7 +252,6 @@ impl SpecLibFlat {
             fragment_mz: None,
             rt_calibrated: false,
             precursor_mz_calibrated: false,
-            precursor_ms1_mz: None,
             rows,
         }
     }
@@ -388,24 +383,6 @@ impl SpecLibFlat {
     #[getter]
     fn is_precursor_mz_calibrated(&self) -> bool {
         self.precursor_mz_calibrated
-    }
-
-    /// Returns a view with the MS1 m/z of an MS1 mass calibration.
-    ///
-    /// The MS1 m/z of a precursor is the prediction of `ms1_mz` for its search precursor m/z. Without it,
-    /// the MS1 m/z is the search precursor m/z. `for_run` and `calibrated` return views without it, so the
-    /// MS1 calibration must follow the calibration of the precursor m/z it was fitted on.
-    ///
-    /// Raises `ValueError` if the estimator is not fitted.
-    fn ms1_calibrated(&self, ms1_mz: PyRef<'_, CalibrationEstimator>) -> PyResult<Self> {
-        self.with_ms1_calibration(&ms1_mz)
-            .map_err(PyValueError::new_err)
-    }
-
-    /// Whether the MS1 m/z of this view comes from an MS1 calibration, see `ms1_calibrated`.
-    #[getter]
-    fn is_ms1_mz_calibrated(&self) -> bool {
-        self.precursor_ms1_mz.is_some()
     }
 
     /// Whether the library has isotope abundances, i.e. whether the MS1 features are extracted.
@@ -773,7 +750,6 @@ impl SpecLibFlat {
             fragment_mz: None,
             rt_calibrated: false,
             precursor_mz_calibrated: false,
-            precursor_ms1_mz: None,
             data: Arc::new(data),
         })
     }
@@ -860,25 +836,13 @@ impl SpecLibFlat {
             fragment_mz,
             rt_calibrated: rt.is_some(),
             precursor_mz_calibrated: precursor_mz_estimator_given,
-            // fitted on the precursor m/z of the previous calibration
-            precursor_ms1_mz: None,
             data: Arc::clone(&self.data),
             rows: self.rows.clone(),
             precursor_rt_library: self.precursor_rt_library.clone(),
         })
     }
 
-    /// Returns a view with the MS1 m/z of an MS1 calibration, see `ms1_calibrated`.
-    ///
-    /// Returns `Err` if the estimator is not fitted.
-    fn with_ms1_calibration(&self, ms1_mz: &CalibrationEstimator) -> Result<Self, String> {
-        Ok(Self {
-            precursor_ms1_mz: Some(ms1_mz.predict_values(&self.precursor_mz)?),
-            ..self.clone()
-        })
-    }
-
-    /// The MS1 isotopes of precursor `index` of this view at its MS1 m/z. None if the library has no
+    /// The MS1 isotopes of precursor `index` of this view at its search m/z. None if the library has no
     /// isotope abundances or the precursor no charge.
     fn isotopes_at(&self, index: usize) -> Option<PrecursorIsotopes> {
         let data = &self.data;
@@ -890,10 +854,7 @@ impl SpecLibFlat {
         let start = row * data.num_isotopes;
         Some(PrecursorIsotopes {
             charge,
-            ms1_mz: self
-                .precursor_ms1_mz
-                .as_ref()
-                .map_or(self.precursor_mz[index], |ms1_mz| ms1_mz[index]),
+            ms1_mz: self.precursor_mz[index],
             abundance: data.precursor_isotope_intensity[start..start + data.num_isotopes].to_vec(),
         })
     }
@@ -931,10 +892,6 @@ impl SpecLibFlat {
             fragment_mz,
             rt_calibrated: self.rt_calibrated,
             precursor_mz_calibrated: self.precursor_mz_calibrated,
-            precursor_ms1_mz: self
-                .precursor_ms1_mz
-                .as_ref()
-                .map(|ms1_mz| gather(indices, ms1_mz)),
         }
     }
 

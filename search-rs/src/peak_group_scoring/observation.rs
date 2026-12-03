@@ -37,8 +37,8 @@ pub struct PeakGroupObservation {
     /// the quadrupole observations the XICs were extracted from: all whose isolation window contains the precursor
     /// m/z, so more than one where isolation windows overlap
     pub quadrupole_observation_indices: Vec<usize>,
-    /// MS1 slice: only with the MS1 block in the feature set (or for the MS1 calibration pre-pass); empty without MS1
-    /// scans or library isotopes
+    /// MS1 slice: only with the MS1 or the MS1 apex block in the feature set; empty without MS1 scans or library
+    /// isotopes
     pub ms1: Option<Ms1Observation>,
     /// detection slice: only with the detection block in the feature set
     pub detection: Option<DetectionObservation>,
@@ -65,8 +65,9 @@ impl PeakGroupObservation {
 
     /// What the blocks of `params.feature_set` read of the candidate. With the detection block, the fragment XICs are
     /// extracted once over the detection window (`detection::window`, which holds the candidate's cycles), and the
-    /// candidate's cycles are copied out of it, so the other blocks see the same XICs as without it. With the MS1
-    /// block, the MS1 slice is extracted from the MS1 scans `ms1` (None: the run has none, or the library no isotopes).
+    /// candidate's cycles are copied out of it, so the other blocks see the same XICs as without it. With the MS1 or
+    /// the MS1 apex block, the MS1 slice is extracted from the MS1 scans `ms1` (None: the run has none, or the library
+    /// no isotopes); the accurate-mass traces only with the MS1 block.
     pub fn for_feature_set<T: DIADataTrait>(
         dia_data: &T,
         precursor: &Precursor,
@@ -112,7 +113,8 @@ impl PeakGroupObservation {
             Self::new(dia_data, precursor, candidate, params.mass_tolerance)
         };
 
-        if feature_set.has_block(FeatureBlockId::Ms1) {
+        let has_ms1_block = feature_set.has_block(FeatureBlockId::Ms1);
+        if has_ms1_block || feature_set.has_block(FeatureBlockId::Ms1Apex) {
             observation.ms1 = Some(match (ms1, &precursor.isotopes) {
                 (Some(ms1), Some(isotopes)) => Ms1Observation::new(
                     ms1,
@@ -120,7 +122,7 @@ impl PeakGroupObservation {
                     candidate,
                     &dia_data.rt_index().rt,
                     params.ms1_mass_tolerance,
-                    true,
+                    has_ms1_block,
                 ),
                 _ => Ms1Observation::empty(),
             });

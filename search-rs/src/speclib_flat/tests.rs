@@ -1068,33 +1068,26 @@ fn test_with_isotopes_with_a_short_column_is_an_error() {
 }
 
 #[test]
-fn test_ms1_calibration_predicts_the_ms1_mz_from_the_search_mz() {
-    // Given: a view whose search m/z is calibrated, and an MS1 estimator fitted on a shift of 1
+fn test_isotopes_are_extracted_at_the_calibrated_precursor_mz() {
+    // Given: an estimator fitted on a shift of 1
     let input: Vec<f32> = (0..200).map(|i| i as f32 * 5.0).collect();
     let target: Vec<f32> = input.iter().map(|&x| x + 1.0).collect();
     let estimator = crate::calibration::CalibrationEstimator::fitted(2, &input, &target);
-    let view = three_precursor_library_with_isotopes()
-        .with_calibration(None, Some(&estimator), None)
-        .unwrap();
+    let view = three_precursor_library_with_isotopes();
 
-    // When: the MS1 m/z is calibrated
-    let ms1_calibrated = view.with_ms1_calibration(&estimator).unwrap();
+    // When: the precursor m/z is calibrated
+    let calibrated = view.with_calibration(None, Some(&estimator), None).unwrap();
 
-    // Then: the MS1 m/z is the prediction for the search m/z; a subset keeps it, a new calibration drops it
-    let expected = estimator.predict_values(&view.precursor_mz).unwrap();
+    // Then: the MS1 isotopes follow the search m/z
     let ms1_mz =
         |library: &SpecLibFlat, index: usize| library.get_precursor(index).isotopes.unwrap().ms1_mz;
-    assert!(ms1_calibrated.is_ms1_mz_calibrated() && !view.is_ms1_mz_calibrated());
-    assert_eq!(ms1_mz(&ms1_calibrated, 1), expected[1]);
-    assert_relative_eq!(ms1_mz(&ms1_calibrated, 1), 502.0, epsilon = 0.2);
     assert_eq!(ms1_mz(&view, 1), view.precursor_mz[1]);
-    let subset = ms1_calibrated.subset_by_idx(&[20]).unwrap();
-    assert_eq!(ms1_mz(&subset, 0), expected[1]);
-    let recalibrated = ms1_calibrated
-        .with_calibration(None, Some(&estimator), None)
-        .unwrap();
-    assert!(!recalibrated.is_ms1_mz_calibrated());
-    assert_eq!(ms1_mz(&recalibrated, 1), recalibrated.precursor_mz[1]);
+    assert_eq!(ms1_mz(&calibrated, 1), calibrated.precursor_mz[1]);
+    assert_relative_eq!(
+        ms1_mz(&calibrated, 1),
+        view.precursor_mz[1] + 1.0,
+        epsilon = 0.2
+    );
 }
 
 /// Path in the temporary directory that is unique for this test process and `name`.

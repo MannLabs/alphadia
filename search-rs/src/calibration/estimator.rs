@@ -6,11 +6,9 @@
 //! (`n_kernels` and the deviation `transform`) directly from the caller — the
 //! per-property configuration lives on the Python side, not here.
 
-use crate::calibration::loess::{median, median_abs, percentiles, LoessRegression};
+use crate::calibration::loess::{median_abs, percentiles, LoessRegression};
 
 /// Shared LOESS hyper-parameters for all calibration estimators.
-/// Robust standard deviation per median absolute deviation, for a normal spread.
-const MAD_TO_SIGMA: f32 = 1.4826;
 const KERNEL_SIZE: f32 = 2.0;
 const POLYNOMIAL_DEGREE: usize = 2;
 
@@ -149,23 +147,6 @@ impl CalibrationEstimator {
         let hi = 100.0 * (1.0 + ci) / 2.0;
         let bounds = percentiles(&dev.residual, &[lo, hi]);
         Ok(Some((bounds[0].abs() + bounds[1].abs()) / 2.0))
-    }
-
-    /// Robust standard deviation of the residual deviation: `MAD_TO_SIGMA` times its median absolute deviation from
-    /// its median. Unlike `ci`, a share of wrong matches in the tails does not widen it.
-    ///
-    /// Returns `Ok(None)` when unfitted.
-    pub fn robust_sd(&self, input: &[f32], target: &[f32]) -> Result<Option<f32>, String> {
-        if !self.is_fitted {
-            return Ok(None);
-        }
-        if input.is_empty() {
-            return Err("cannot compute a robust sd on empty input".to_string());
-        }
-        let residual = self.deviation(input, target)?.residual;
-        let center = median(&residual);
-        let distance: Vec<f32> = residual.iter().map(|r| r - center).collect();
-        Ok(Some(MAD_TO_SIGMA * median_abs(&distance)))
     }
 
     fn require_fitted(&self) -> Result<(), String> {

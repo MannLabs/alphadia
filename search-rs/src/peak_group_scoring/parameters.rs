@@ -26,7 +26,7 @@ impl ScoringParameters {
             // maximum number of fragments to use for scoring per precursor. depends on the number of fragments in the precursor.
             top_k_fragments: 100,
             feature_set: FeatureSet::Full,
-            // maximum mass error for matching precursor isotopes in the MS1 scans, in ppm (MS1 block and `score_ms1_calibration` only)
+            // maximum mass error for matching precursor isotopes in the MS1 scans, in ppm (MS1 and MS1 apex block only)
             ms1_mass_tolerance: 10.0,
         }
     }
