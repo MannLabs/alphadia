@@ -46,12 +46,12 @@ def test_peak_parameters_take_the_median_widths_and_a_low_score_percentile(
 
 def test_low_score_percentile_from_the_core_of_a_log_normal_distribution(monkeypatch):
     """Test that the log-normal estimate recovers the first percentile from the 10th and the 50th percentile."""
-    # Given: 100,000 log-normal scores, and the 1 % lowest of them replaced by far lower scores
+    # Given: 100,000 log-normal scores, and the 2 % lowest of them replaced by far lower scores
     rng = np.random.default_rng(0)
     scores = np.exp(rng.normal(3.0, 0.4, 100_000))
     expected = np.exp(3.0 + norm.ppf(0.01) * 0.4)
     with_low_tail = np.sort(scores)
-    with_low_tail[:1000] *= 0.2
+    with_low_tail[:2000] *= 0.2
 
     # When: the first percentile is taken directly and from the core
     monkeypatch.setenv(
