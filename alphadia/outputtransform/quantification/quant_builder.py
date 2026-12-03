@@ -43,7 +43,10 @@ ION_HASH_COLUMNS = [PRECURSOR_IDX_COLUMN, "number", "type", "charge", "loss_type
 # isotope peak of a fragment row: 0 is the monoisotopic peak, 1 is the M+1 peak
 ISOTOPE_COLUMN = "isotope"
 MONOISOTOPIC = 0
+# The ion hash keeps the isotope peak in bits 52 to 55, the upper half of the charge byte (bits 48 to 55).
+# Fragment charges are below 16, so the lower half of the byte is enough for the charge.
 ISOTOPE_SHIFT = 52
+# the 4 bits of the isotope peak after the shift, for isotope peaks 0 to 15
 ISOTOPE_MASK = 0xF
 
 
