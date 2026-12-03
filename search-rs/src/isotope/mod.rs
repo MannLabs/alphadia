@@ -7,12 +7,11 @@
 //! signal of its target give no isotope evidence. The rules use only the library and the elution groups and are the
 //! same for targets and decoys.
 
-use crate::constants::PPM;
+use crate::constants::{AVERAGINE_MPLUS1_RATIO_PER_DA, PPM, PROTON_MASS};
 use crate::precursor::Precursor;
 use crate::speclib_flat::PrecursorView;
 
-/// Mass difference between the monoisotopic peak and the first 13C isotope peak (Da)
-pub const ISOTOPE_SPACING: f32 = 1.003_354_8;
+pub use crate::constants::ISOTOPE_SPACING;
 
 /// Isotope peak of an ion, counted from its monoisotopic peak in isotope spacings.
 pub type IsotopeOffset = i8;
@@ -34,11 +33,10 @@ const COLLIDING_ISOTOPE_PEAKS: IsotopeOffset = 3;
 /// The XICs of an ion cover M-1 to M+1, and the real peaks of the other ion are M0 to M+2. Thus the largest shift
 /// is the distance from M-1 to M+2, which is 3.
 const MAX_PAIR_ISOTOPE_SHIFT: IsotopeOffset = (COLLIDING_ISOTOPE_PEAKS - 1) - MMINUS1;
-/// Proton mass (Da)
-const PROTON_MASS: f32 = 1.007_276;
-/// Expected M+1 / M0 intensity ratio per Da of fragment mass (averagine, Poisson approximation)
-const MPLUS1_RATIO_PER_DA: f32 = 0.000_54;
-/// The expected M+1 / M0 ratio is at least this value, so that the log ratio of very light fragments stays finite
+/// Lower bound of the expected M+1 / M0 ratio, so that its logarithm stays finite.
+///
+/// The bound is not a fitted value. Only ions below 2 Da have a smaller expected ratio, so the bound does not change
+/// the ratio of a real fragment.
 const MIN_EXPECTED_MPLUS1_RATIO: f32 = 1e-3;
 
 /// Distance between the M0 peak and the M+1 peak of an ion of `charge` (Th).
@@ -55,7 +53,7 @@ pub fn isotope_mz(mz: f32, charge: u8, offset: IsotopeOffset) -> f32 {
 pub fn expected_mplus1_ratio(fragment_mz: f32, fragment_charge: u8) -> f32 {
     let charge = fragment_charge.max(1) as f32;
     let fragment_mass = (fragment_mz - PROTON_MASS) * charge;
-    (MPLUS1_RATIO_PER_DA * fragment_mass).max(MIN_EXPECTED_MPLUS1_RATIO)
+    (AVERAGINE_MPLUS1_RATIO_PER_DA * fragment_mass).max(MIN_EXPECTED_MPLUS1_RATIO)
 }
 
 /// The m/z distance at which two m/z windows of `mass_tolerance` ppm overlap. It does not depend on the order of the
