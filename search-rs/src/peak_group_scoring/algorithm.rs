@@ -10,6 +10,7 @@ use crate::peak_group_scoring::cross_candidate::{
 };
 use crate::peak_group_scoring::feature_set::FeatureBlockId;
 use crate::peak_group_scoring::features::{CandidateFeature, CandidateFeatureCollection};
+use crate::peak_group_scoring::fragment_isotope::calculate_fragment_isotope_features;
 use crate::peak_group_scoring::ion_coverage::calculate_ion_coverage_features;
 use crate::peak_group_scoring::library_agreement::calculate_library_agreement_features;
 use crate::peak_group_scoring::observation::PeakGroupObservation;
@@ -181,6 +182,10 @@ fn score_candidate_generic<T: DIADataTrait + Sync>(
             )
         });
 
+    let fragment_isotope = observation.isotope_xics.as_ref().map(|isotopes| {
+        calculate_fragment_isotope_features(isotopes, precursor, &observation.correlations)
+    });
+
     if let Some(run_inputs) = window_share_run_inputs {
         cross_candidate_input.window_share = window_share_entry(
             &observation.dense_xic,
@@ -201,6 +206,7 @@ fn score_candidate_generic<T: DIADataTrait + Sync>(
         library_agreement,
         // set with the whole block by set_cross_candidate_features
         window_share: None,
+        fragment_isotope,
     };
     Some((feature, cross_candidate_input))
 }

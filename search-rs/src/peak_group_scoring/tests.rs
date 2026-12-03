@@ -1659,6 +1659,7 @@ fn test_set_cross_candidate_features_sets_the_whole_window_share_block() {
         ion_coverage: Some(IonCoverageFeatures::default()),
         library_agreement: None,
         window_share: None,
+        fragment_isotope: None,
     };
     let mut features = vec![candidate(), candidate()];
     let inputs = vec![
@@ -1905,6 +1906,7 @@ pub(crate) mod feature_sets {
         assert_eq!(apex.ion_coverage, None);
         assert_eq!(apex.library_agreement, None);
         assert_eq!(apex.window_share, None);
+        assert_eq!(apex.fragment_isotope, None);
         assert_eq!(apex.core.num_over_80, FRAGMENTS.len() as f32);
     }
 
@@ -1923,8 +1925,36 @@ pub(crate) mod feature_sets {
         assert!(library_agreement.ent_sim > 0.99);
     }
 
+    #[test]
+    fn test_full_scores_the_fragment_isotopes_of_the_apex_candidate() {
+        // Given: a run in which every fragment has its M+1 peak and the first fragment has an M-1 peak
+        let run = dia_data_with_isotopes();
+
+        // When: the candidates are scored with the full feature set
+        let full = score_run(&run, FeatureSet::Full);
+
+        // Then: the M+1 features confirm every fragment and the M-1 features flag the first fragment only
+        let apex = full.iter().find(|f| f.rank == 0).unwrap();
+        let fragment_isotope = apex.fragment_isotope.unwrap();
+        assert_eq!(fragment_isotope.mplus1_count, FRAGMENTS.len() as f32);
+        assert!(fragment_isotope.mplus1_lib_share > 0.99);
+        assert!(fragment_isotope.mplus1_correlation > 0.99);
+        assert!(fragment_isotope.mplus1_ratio_error < 0.05);
+        assert_eq!(fragment_isotope.mminus1_count, 1.0);
+        let first_fragment_library_share = FRAGMENTS[0].1
+            / FRAGMENTS
+                .iter()
+                .map(|&(_, intensity)| intensity)
+                .sum::<f32>();
+        assert!((fragment_isotope.mminus1_lib_share - first_fragment_library_share).abs() < 1e-5);
+        assert!(fragment_isotope.mminus1_intensity_share > 0.0);
+    }
+
     /// Ion number, m/z and intensity of the long y ion that contains residues 2 and n-1 in the leakage test
     const LONG_ION: (u8, f32, f32) = (9, 1500.0, 2.0);
+    /// Mass shift of a DIA-NN decoy fragment that contains both mutated residues for P->L at residue 2 and L->V at
+    /// residue n-1: 16.031 - 14.016 Da, which is 9 mDa from two isotope spacings
+    const DOUBLE_MUTATION_SHIFT: f32 = 2.0156;
     /// Mass shift of a DIA-NN decoy fragment that contains one mutated residue (V->L)
     const SINGLE_MUTATION_SHIFT: f32 = 14.0157;
 
@@ -1932,8 +1962,8 @@ pub(crate) mod feature_sets {
     /// residue n-1: -15.011 + 14.016 Da, so that the decoy M+1 is 8 mDa from the target M0
     const SUMMED_INTO_TARGET_SHIFT: f32 = -0.9952;
 
-    /// A target with the fragments of `library` and a long y ion, and its DIA-NN-like decoy in the same elution group,
-    /// with the decoy long y ion shifted by `long_ion_shift`.
+    /// A target with the fragments of `library` and a long y ion, and its DIA-NN-like decoy in the same elution group.
+    /// The decoy long y ion is the target long y ion shifted by `long_ion_shift`.
     fn target_decoy_library_with_long_ion_shift(long_ion_shift: f32) -> SpecLibFlat {
         let (long_number, long_mz, long_intensity) = LONG_ION;
         let mut target_mz: Vec<f32> = FRAGMENTS.iter().map(|&(mz, _)| mz).collect();
@@ -1988,6 +2018,23 @@ pub(crate) mod feature_sets {
         }
         spectrum.sort_by(|a, b| a.0.total_cmp(&b.0));
         dia_data_from_spectrum(&spectrum)
+    }
+
+    #[test]
+    fn test_a_decoy_gets_no_isotope_evidence_from_the_peaks_of_its_target() {
+        // Given: a run with the target and its isotope peaks, and a decoy whose long y ion is the target's long y ion
+        // plus about two isotope spacings
+        let lib = target_decoy_library_with_long_ion_shift(DOUBLE_MUTATION_SHIFT);
+
+        // When: the decoy is scored at the apex of its target
+        let decoy = score_decoy_at_target_apex(&lib, FeatureSet::Full);
+
+        // Then: the decoy has no M+1 or M-1 evidence
+        let fragment_isotope = decoy.fragment_isotope.unwrap();
+        assert_eq!(fragment_isotope.mplus1_count, 0.0);
+        assert_eq!(fragment_isotope.mminus1_count, 0.0);
+        assert_eq!(fragment_isotope.mminus1_correlation, 0.0);
+        assert_eq!(fragment_isotope.mminus1_intensity_share, 0.0);
     }
 
     /// Scores the decoy of `target_decoy_library_with_long_ion_shift` at the apex of its target.
@@ -2094,6 +2141,7 @@ fn test_set_cross_candidate_features_fits_noise_model_on_non_best_candidates() {
         ion_coverage: Some(IonCoverageFeatures::default()),
         library_agreement: None,
         window_share: None,
+        fragment_isotope: None,
     };
     let evidence = vec![
         vec![fragment(90, true, true), fragment(0, false, false)],
