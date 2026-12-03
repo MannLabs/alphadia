@@ -7,7 +7,7 @@
 //! signal of its target give no isotope evidence. The rules use only the library and the elution groups and are the
 //! same for targets and decoys.
 
-use crate::constants::PPM;
+use crate::constants::{AVERAGINE_MPLUS1_RATIO_PER_DA, PPM, PROTON_MASS};
 use crate::precursor::Precursor;
 use crate::speclib_flat::PrecursorView;
 
@@ -33,6 +33,11 @@ const COLLIDING_ISOTOPE_PEAKS: IsotopeOffset = 3;
 /// The XICs of an ion cover M-1 to M+1, and the real peaks of the other ion are M0 to M+2. Thus the largest shift
 /// is the distance from M-1 to M+2, which is 3.
 const MAX_PAIR_ISOTOPE_SHIFT: IsotopeOffset = (COLLIDING_ISOTOPE_PEAKS - 1) - MMINUS1;
+/// Lower bound of the expected M+1 / M0 ratio, so that its logarithm stays finite.
+///
+/// The bound is not a fitted value. Only ions below 2 Da have a smaller expected ratio, so the bound does not change
+/// the ratio of a real fragment.
+const MIN_EXPECTED_MPLUS1_RATIO: f32 = 1e-3;
 
 /// Distance between the M0 peak and the M+1 peak of an ion of `charge` (Th).
 pub fn isotope_spacing(charge: u8) -> f32 {
@@ -42,6 +47,13 @@ pub fn isotope_spacing(charge: u8) -> f32 {
 /// The m/z of the isotope peak `offset` of an ion at `mz` with `charge`.
 pub fn isotope_mz(mz: f32, charge: u8, offset: IsotopeOffset) -> f32 {
     mz + offset as f32 * isotope_spacing(charge)
+}
+
+/// The expected M+1 / M0 intensity ratio of a fragment.
+pub fn expected_mplus1_ratio(fragment_mz: f32, fragment_charge: u8) -> f32 {
+    let charge = fragment_charge.max(1) as f32;
+    let fragment_mass = (fragment_mz - PROTON_MASS) * charge;
+    (AVERAGINE_MPLUS1_RATIO_PER_DA * fragment_mass).max(MIN_EXPECTED_MPLUS1_RATIO)
 }
 
 /// The m/z distance at which two m/z windows of `mass_tolerance` ppm overlap. It does not depend on the order of the

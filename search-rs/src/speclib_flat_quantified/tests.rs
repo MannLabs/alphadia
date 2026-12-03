@@ -25,6 +25,7 @@ fn test_precursor_quantified() -> PrecursorQuantified {
         fragment_number: vec![1, 2, 3],
         fragment_position: vec![1, 2, 3],
         fragment_type: vec![1, 1, 1],
+        fragment_isotope: vec![0; 3],
         fragment_mz_observed: vec![200.1, 299.9, 400.2],
         fragment_correlation_observed: vec![0.95, 0.87, 0.92],
         fragment_mass_error_observed: vec![0.1, -0.1, 0.2],
@@ -78,6 +79,7 @@ fn test_from_precursor_quantified_vec_multiple() {
     precursor2.fragment_number = vec![1, 2];
     precursor2.fragment_position = vec![1, 2];
     precursor2.fragment_type = vec![1, 1];
+    precursor2.fragment_isotope = vec![0; 2];
 
     let spec_lib =
         SpecLibFlatQuantified::from_precursor_quantified_vec(vec![precursor1, precursor2]);
@@ -136,6 +138,7 @@ fn test_fragment_precursor_columns() {
     precursor2.fragment_number = vec![1, 2];
     precursor2.fragment_position = vec![1, 2];
     precursor2.fragment_type = vec![1, 1];
+    precursor2.fragment_isotope = vec![0; 2];
 
     let spec_lib =
         SpecLibFlatQuantified::from_precursor_quantified_vec(vec![precursor1, precursor2]);
