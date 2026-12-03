@@ -19,3 +19,6 @@ impl Loss {
     pub const ADDH: u8 = 2; // there is no -1 so we use 2
     pub const NONE: u8 = 0;
 }
+
+/// One part per million: a mass tolerance in ppm times this factor times an m/z gives the tolerance in m/z
+pub const PPM: f32 = 1e-6;
