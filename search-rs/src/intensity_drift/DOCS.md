@@ -8,67 +8,13 @@ The drift can also differ between light and heavy peptides at the same RT.
 
 This module estimates the drift of every run and divides it out before label-free
 quantification. It removes only the shape of the drift: the mean log2 level of every run stays
-the same and is left to the LFQ normalization. There are two corrections:
+the same and is left to the LFQ normalization. `PrecursorDriftCorrection` corrects the
+precursor intensities along the RT and the neutral precursor mass.
 
-- `IntensityDriftCorrection` corrects the fragment intensities along the RT.
-- `PrecursorDriftCorrection` corrects the precursor intensities along the RT and the neutral
-  precursor mass.
-
-Neither uses the sample design: the reference of every ion or precursor is its mean over the
-runs, never the median. With a median, one run of every ion or precursor sits exactly on its
+It does not use the sample design: the reference of every precursor is its mean over the
+runs, never the median. With a median, one run of every precursor sits exactly on its
 reference, and the resulting spike of zero deviations pulls the location of every bin towards
 no correction.
-
-# IntensityDriftCorrection
-
-## Input
-
-The matrices are run-major and C-contiguous. They are borrowed, not copied.
-
-| array         | shape                  | content                                                  |
-|---------------|------------------------|----------------------------------------------------------|
-| `intensity`   | `(n_runs, n_ions)`     | linear fragment intensities, 0 marks a missing cell      |
-| `correlation` | `(n_runs, n_ions)`     | cross-run fragment correlation                           |
-| `rt`          | `(n_runs, n_precursors)` | observed precursor RT, NaN where the run has no identification |
-| `precursor`   | `(n_ions,)`            | column of `rt` for every ion                             |
-
-`intensity` is corrected in place.
-
-## Output
-
-A dict with one entry per run:
-
-- `corrected` — whether the run was corrected. A run with fewer than `min_ions_per_run`
-  usable ions, or with all of them in a single RT window, is left unchanged.
-- `max_abs_correction` — the largest absolute correction of the run, in log2; 0 for a run
-  that is not corrected.
-
-## Terms
-
-- *ion*: a fragment ion, one column of the intensity matrix.
-- *usable ion*: an ion observed in every run with a mean cross-run correlation of at least
-  `min_correlation`.
-- *reference level*: mean log2 intensity of a usable ion over the runs.
-- *deviation*: log2 intensity of a cell minus the reference level of its ion.
-- *RT window*: an RT interval of `window_seconds`, merged with its successors until it holds
-  `min_ions_per_window` usable ions observed in the run.
-- *curve*: per run, the location of the deviations in every RT window, smoothed over three RT windows and
-  centred to zero mean over the run's observed cells.
-- *correction*: the curve linearly interpolated at the RT of a cell, in log2.
-
-## Algorithm
-
-1. Compute the reference level of every usable ion.
-2. Per run, collect the deviations of its observed usable ions, place each at the RT of its
-   precursor in the run, and sort them by RT. An ion whose precursor has no identification in
-   the run is placed at the mean RT of the precursor over the other runs.
-3. Group the deviations into RT windows and take the location of every RT window: the mode of the
-   smoothed deviation histogram, which is robust to a subset of ions with a true abundance
-   change between the runs. An RT window whose deviations span too few histogram bins falls back to
-   the median.
-4. Smooth the locations into the curve, divide every observed cell by `2^correction`, and
-   centre the curve so that the run keeps its mean log2 level. The centring keeps the LFQ
-   normalization from being forced towards a ratio of 1 for the majority of ions.
 
 # PrecursorDriftCorrection
 
