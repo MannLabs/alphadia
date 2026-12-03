@@ -106,6 +106,43 @@ impl QuadrupoleObservation {
         }
     }
 
+    /// For each cycle in `cycle_start_idx..cycle_stop_idx`, the m/z of the peak closest to `mz` within
+    /// `mass_tolerance` (ppm), into `closest_mz`; 0 where the cycle has no peak. Unlike the intensity-weighted m/z of
+    /// `fill_xic_and_mz_slice`, another peak in the tolerance does not shift it. The m/z is that of the peak's
+    /// `mz_index` bin.
+    pub fn fill_closest_mz_slice(
+        &self,
+        mz_index: &MZIndex,
+        closest_mz: &mut ArrayViewMut1<f32>,
+        cycle_start_idx: usize,
+        cycle_stop_idx: usize,
+        mass_tolerance: f32,
+        mz: f32,
+    ) {
+        let delta_mz = mz * mass_tolerance * 1e-6;
+        for mz_idx in mz_index.mz_range_indices(mz - delta_mz, mz + delta_mz) {
+            let actual_mz = mz_index.mz[mz_idx];
+            let start = self.slice_starts[mz_idx] as usize;
+            let stop = self.slice_starts[mz_idx + 1] as usize;
+            let cycle_indices = &self.cycle_indices[start..stop];
+            let intensities = &self.intensities[start..stop];
+            let start_pos =
+                cycle_indices.partition_point(|&cycle| (cycle as usize) < cycle_start_idx);
+            for i in start_pos..cycle_indices.len() {
+                let cycle_idx = cycle_indices[i] as usize;
+                if cycle_idx >= cycle_stop_idx {
+                    break;
+                }
+                let current = &mut closest_mz[cycle_idx - cycle_start_idx];
+                if intensities[i] > 0.0
+                    && (*current == 0.0 || (actual_mz - mz).abs() < (*current - mz).abs())
+                {
+                    *current = actual_mz;
+                }
+            }
+        }
+    }
+
     /// Calculate memory footprint of this optimized observation
     pub fn memory_footprint_bytes(&self) -> usize {
         let mut total_size = 0;

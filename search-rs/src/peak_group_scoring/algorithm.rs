@@ -279,6 +279,7 @@ fn score_candidate_generic<T: DIADataTrait + Sync>(
             (Some(ms1), Some(isotopes)) => calculate_ms1_apex_calibration(
                 &ms1_observation.dense_xic,
                 &ms1_observation.dense_mz,
+                &ms1_observation.m0_closest_mz,
                 &rt_slice(&ms1.rt_values)
                     [ms1_observation.scan_start_idx..ms1_observation.scan_stop_idx],
                 &rt_slice(&dia_data.rt_index().rt)[candidate.cycle_start..candidate.cycle_stop],

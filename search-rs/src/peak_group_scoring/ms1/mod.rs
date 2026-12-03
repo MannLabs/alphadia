@@ -187,6 +187,9 @@ pub struct Ms1Observation {
     /// M0 and M+1 at ACCURATE_PPM: [2, scan]; empty with fewer than two library isotopes or without the MS1 block,
     /// which alone reads it
     pub dense_xic_accurate: Array2<f32>,
+    /// m/z of the peak closest to M0 at the MS1 mass tolerance in each scan, 0 without a peak: [scan]; empty without
+    /// the MS1 apex block, which alone reads it
+    pub m0_closest_mz: Vec<f32>,
 }
 
 impl Ms1Observation {
@@ -198,11 +201,13 @@ impl Ms1Observation {
             dense_xic: Array2::zeros((0, 0)),
             dense_mz: Array2::zeros((0, 0)),
             dense_xic_accurate: Array2::zeros((0, 0)),
+            m0_closest_mz: Vec::new(),
         }
     }
 
     /// The isotope XICs of a precursor with `isotopes` over the MS1 scans of `candidate`'s cycles (`cycle_rt`: the RT
-    /// of every cycle of the run), at `ms1_mass_tolerance`; with `accurate`, also M0 and M+1 at ACCURATE_PPM.
+    /// of every cycle of the run), at `ms1_mass_tolerance`; with `accurate`, also M0 and M+1 at ACCURATE_PPM; with
+    /// `closest`, also the m/z of the peak closest to M0 in each scan.
     pub fn new(
         ms1: &Ms1Data,
         isotopes: &PrecursorIsotopes,
@@ -210,6 +215,7 @@ impl Ms1Observation {
         cycle_rt: &Array1<f32>,
         ms1_mass_tolerance: f32,
         accurate: bool,
+        closest: bool,
     ) -> Self {
         let rt_start = cycle_rt[candidate.cycle_start];
         let rt_stop = cycle_rt
@@ -252,12 +258,27 @@ impl Ms1Observation {
             }
         }
 
+        let mut m0_closest_mz = Vec::new();
+        if closest {
+            let mut closest_mz = Array1::zeros(n_scans);
+            observation.fill_closest_mz_slice(
+                mz_index,
+                &mut closest_mz.view_mut(),
+                scan_start_idx,
+                scan_stop_idx,
+                ms1_mass_tolerance,
+                traces[ISOTOPES_BELOW],
+            );
+            m0_closest_mz = closest_mz.to_vec();
+        }
+
         Self {
             scan_start_idx,
             scan_stop_idx,
             dense_xic,
             dense_mz,
             dense_xic_accurate,
+            m0_closest_mz,
         }
     }
 }
@@ -305,10 +326,13 @@ pub fn sum_to_cycles(
 /// The apex features for the MS1 calibration from a candidate's isotope XICs (`dense_xic`, `dense_mz`:
 /// [isotope, scan] over the MS1 scans at `scan_rt`), summed over the scans of each of the candidate's cycles
 /// (`cycle_rt`). `ms1_mz` and `isotope_intensity` are the precursor's; `fragment_profile` its median fragment profile.
-/// All 0 without MS1 scans or library isotopes.
+/// The M0 m/z is that of the peak closest to M0 in each scan (`m0_closest_mz`), so that another peak in the MS1
+/// tolerance does not shift the mass error. All 0 without MS1 scans or library isotopes.
+#[allow(clippy::too_many_arguments)]
 pub fn calculate_ms1_apex_calibration(
     dense_xic: &Array2<f32>,
     dense_mz: &Array2<f32>,
+    m0_closest_mz: &[f32],
     scan_rt: &[f32],
     cycle_rt: &[f32],
     ms1_mz: f32,
@@ -316,7 +340,13 @@ pub fn calculate_ms1_apex_calibration(
     fragment_profile: &[f32],
 ) -> Ms1ApexFeatures {
     let scan_cycle = scan_cycles(scan_rt, cycle_rt);
-    let (cycle_xic, cycle_mz) = sum_to_cycles(dense_xic, dense_mz, &scan_cycle, cycle_rt.len());
+    let mut dense_mz = dense_mz.clone();
+    if dense_mz.nrows() > ISOTOPES_BELOW && m0_closest_mz.len() == dense_mz.ncols() {
+        dense_mz
+            .row_mut(ISOTOPES_BELOW)
+            .assign(&Array1::from_vec(m0_closest_mz.to_vec()));
+    }
+    let (cycle_xic, cycle_mz) = sum_to_cycles(dense_xic, &dense_mz, &scan_cycle, cycle_rt.len());
     calculate_ms1_apex_features(
         &cycle_xic,
         &cycle_mz,

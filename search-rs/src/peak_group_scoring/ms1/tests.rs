@@ -380,3 +380,51 @@ mod scans {
         assert_eq!(features, Ms1Features::default());
     }
 }
+
+#[test]
+fn test_apex_calibration_mass_error_ignores_another_peak_in_the_tolerance() {
+    // given: M0 at 500 in 3 scans of 3 cycles, whose intensity-weighted m/z is pulled 10 ppm up by another peak
+    let mono_mz = 500.0f32;
+    let isotope_intensity = [1.0f32, 0.5];
+    let n_traces = ISOTOPES_BELOW + isotope_intensity.len();
+    let dense_xic = Array2::from_elem((n_traces, 3), 100.0f32);
+    let mut dense_mz = Array2::zeros((n_traces, 3));
+    for (k, &mz) in isotope_mz(mono_mz, 2, isotope_intensity.len())
+        .iter()
+        .enumerate()
+    {
+        dense_mz.row_mut(k).fill(mz);
+    }
+    dense_mz
+        .row_mut(ISOTOPES_BELOW)
+        .fill(mono_mz * (1.0 + 10e-6));
+    let closest = vec![mono_mz * (1.0 + 1e-6); 3];
+    let scan_rt = [1.0f32, 2.0, 3.0];
+    let profile = [0.5f32, 1.0, 0.5];
+
+    // when
+    let weighted = calculate_ms1_apex_calibration(
+        &dense_xic,
+        &dense_mz,
+        &[],
+        &scan_rt,
+        &scan_rt,
+        mono_mz,
+        &isotope_intensity,
+        &profile,
+    );
+    let with_closest = calculate_ms1_apex_calibration(
+        &dense_xic,
+        &dense_mz,
+        &closest,
+        &scan_rt,
+        &scan_rt,
+        mono_mz,
+        &isotope_intensity,
+        &profile,
+    );
+
+    // then
+    assert!((weighted.ms1_ppm_signed - 10.0).abs() < 0.1);
+    assert!((with_closest.ms1_ppm_signed - 1.0).abs() < 0.1);
+}

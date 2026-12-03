@@ -123,6 +123,7 @@ impl PeakGroupObservation {
                     &dia_data.rt_index().rt,
                     params.ms1_mass_tolerance,
                     has_ms1_block,
+                    feature_set.has_block(FeatureBlockId::Ms1Apex),
                 ),
                 _ => Ms1Observation::empty(),
             });
