@@ -21,6 +21,12 @@ from alphadia.workflow.peptidecentric.column_name_handler import ColumnNameHandl
 CUTOFF_SHARE_OF_TRUE_MATCH_SCORE = 0.5
 # Experiment only: another share.
 CUTOFF_SHARE_ENV = "ALPHADIA_EXP_CUTOFF_SHARE"
+# Experiment only: "true_matches" takes the score cutoff from `true_match_score_cutoff` instead of the calibration
+# identifications. The share that reproduces the calibration cutoff is not the same for every sample: 0.5 for HeLa
+# 5 ng on a 2 min gradient, 0.39 for HeLa on a long gradient, 0.24 for plasma, where the fixed share of 0.5 removed
+# a fifth of the precursors.
+CUTOFF_SOURCE_ENV = "ALPHADIA_EXP_CUTOFF_SOURCE"
+CUTOFF_SOURCE_TRUE_MATCHES = "true_matches"
 # The clear true matches are counted above the score that this share of the decoy candidates exceeds.
 CLEAR_DECOY_SHARE = 0.005
 
@@ -159,7 +165,7 @@ class ExtractionHandler(ABC):
         """
 
     def _apply_score_cutoff(self, candidates_df: pd.DataFrame) -> pd.DataFrame:
-        """Keep the best candidates, see `true_match_score_cutoff` and `linear_admission_score`.
+        """Keep the best candidates above the score cutoff of the calibration, see `linear_admission_score`.
 
         Without selection evidence the candidates above the score cutoff are kept. With it, the candidates above
         `LINEAR_ADMISSION_POOL_SHARE` of the cutoff are ranked by a linear model on the selection score and the
@@ -189,13 +195,13 @@ class ExtractionHandler(ABC):
             len(evidence_columns) > 0 and os.environ.get(ADMISSION_ENV) != ADMISSION_RAW
         )
         score = candidates_df["score"].to_numpy()
-        score_cutoff = true_match_score_cutoff(
-            score, candidates_df["decoy"].to_numpy() == 1, share
-        )
-        if score_cutoff is None:
-            # no excess of targets: the cutoff from the calibration identifications
-            is_linear = False
-            score_cutoff = self._optimization_context.score_cutoff
+        score_cutoff = self._optimization_context.score_cutoff
+        if os.environ.get(CUTOFF_SOURCE_ENV) == CUTOFF_SOURCE_TRUE_MATCHES:
+            true_match_cutoff = true_match_score_cutoff(
+                score, candidates_df["decoy"].to_numpy() == 1, share
+            )
+            if true_match_cutoff is not None:
+                score_cutoff = true_match_cutoff
         if is_linear:
             rows = int((score >= score_cutoff).sum())
             candidates_df = candidates_df[
@@ -216,8 +222,7 @@ class ExtractionHandler(ABC):
         num_removed = num_before - num_after
         self._reporter.log_string(
             f"Removed {num_removed} precursors with score below cutoff {score_cutoff} "
-            f"(from the calibration: {self._optimization_context.score_cutoff}, "
-            f"{share} of the median score of the clear true matches"
+            f"(from the calibration: {self._optimization_context.score_cutoff}"
             + (
                 f"; kept the best {num_after} of {num_ranked} by a linear model on "
                 f"{len(evidence_columns)} selection evidence columns)"
