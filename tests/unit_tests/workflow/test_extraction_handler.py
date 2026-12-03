@@ -384,44 +384,52 @@ def test_riding_fragments_selects_top_library_fragments_and_fills_missing():
     np.testing.assert_allclose(correlation[:, :3], [[0.0, 0.4, 0.0], [0.9, 0.0, 0.0]])
 
 
-def _excess_candidates(n_true: int) -> tuple[np.ndarray, np.ndarray]:
-    """2000 decoys and 2000 false targets with scores 0 to 1999, and `n_true` true targets with score 5000."""
+def _scored_candidates(true_scores: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """2000 decoys and 2000 false targets with scores 0 to 1999, and true targets with `true_scores`."""
     noise = np.arange(2000, dtype=float)
-    score = np.concatenate([noise, noise, np.full(n_true, 5000.0)])
-    is_decoy = np.concatenate([np.ones(2000, bool), np.zeros(2000 + n_true, bool)])
+    score = np.concatenate([noise, noise, true_scores])
+    is_decoy = np.concatenate(
+        [np.ones(2000, bool), np.zeros(2000 + len(true_scores), bool)]
+    )
     return score, is_decoy
 
 
-def test_excess_score_cutoff_keeps_candidates_per_excess_target():
-    # Given: 10 decoys (0.5 %) score 1990 or more; 9 false targets and 100 true targets score above 1990
-    score, is_decoy = _excess_candidates(n_true=100)
+def test_true_match_score_cutoff_is_a_share_of_the_median_score_of_the_clear_true_matches():
+    # Given: 101 true targets with scores 3000 to 3100. Above the score of the 10th best decoy are 9 decoys and
+    # 9 false targets, so the excess is the 101 true targets.
+    score, is_decoy = _scored_candidates(np.arange(3000.0, 3101.0))
 
-    # When: 5 candidates are kept per excess target
-    cutoff = base_extraction_handler.excess_score_cutoff(score, is_decoy, 5)
+    # When
+    cutoff = base_extraction_handler.true_match_score_cutoff(score, is_decoy, 0.5)
 
-    # Then: the excess is 109 - 10 = 99, so the cutoff is the score of the 495th best candidate. After the 100 true
-    # targets come a decoy and a false target per score, so the 395th of them scores 1999 - 197.
-    assert cutoff == 1802.0
-    assert (score >= cutoff).sum() == 496
+    # Then: the 51st best true target is the first with half of the excess at or above it
+    assert cutoff == 0.5 * 3050.0
 
 
-def test_excess_score_cutoff_keeps_everything_when_the_candidates_are_few():
-    # Given: an excess of 100 targets among 4100 candidates
-    score, is_decoy = _excess_candidates(n_true=100)
+def test_true_match_score_cutoff_does_not_depend_on_the_size_of_the_library():
+    # Given: the same true targets among the noise of a library, and of a library twice as large
+    true_scores = np.arange(3000.0, 3101.0)
+    score, is_decoy = _scored_candidates(true_scores)
+    noise = score[:4000]
+    twice = np.concatenate([noise, score])
+    twice_is_decoy = np.concatenate([is_decoy[:4000], is_decoy])
 
-    # When: 50 candidates per excess target would be more than there are
-    cutoff = base_extraction_handler.excess_score_cutoff(score, is_decoy, 50)
+    # When
+    cutoff = base_extraction_handler.true_match_score_cutoff(score, is_decoy, 0.5)
+    cutoff_twice = base_extraction_handler.true_match_score_cutoff(
+        twice, twice_is_decoy, 0.5
+    )
 
     # Then
-    assert cutoff == 0.0
+    assert cutoff == cutoff_twice
 
 
-def test_excess_score_cutoff_is_none_without_an_excess():
+def test_true_match_score_cutoff_is_none_without_an_excess():
     # Given: targets that score like the decoys
-    score, is_decoy = _excess_candidates(n_true=0)
+    score, is_decoy = _scored_candidates(np.array([]))
 
     # When / then
-    assert base_extraction_handler.excess_score_cutoff(score, is_decoy, 5) is None
+    assert base_extraction_handler.true_match_score_cutoff(score, is_decoy, 0.5) is None
 
 
 def _admission_candidates(n_noise: int, n_true: int) -> pd.DataFrame:
@@ -460,11 +468,12 @@ def test_linear_admission_score_ranks_the_true_targets_first():
     assert candidates["is_true"].to_numpy()[best].mean() > 0.7
 
 
-def test_score_cutoff_keeps_the_best_third_of_the_pool_by_the_selection_evidence(
+def test_score_cutoff_keeps_the_best_of_the_pool_by_the_selection_evidence(
     monkeypatch,
 ):
-    # Given: an excess of about 50 targets, 20 candidates per excess target, and evidence that marks 500 true targets
-    monkeypatch.setenv(base_extraction_handler.ROWS_PER_EXCESS_TARGET_ENV, "20")
+    # Given: 50 clear true targets with a score near 10, a cutoff at a tenth of that, and evidence that marks 500
+    # true targets
+    monkeypatch.setenv(base_extraction_handler.CUTOFF_SHARE_ENV, "0.1")
     candidates = _admission_candidates(n_noise=5000, n_true=500)
     handler = _create_handler({"search": {}})
 
@@ -475,6 +484,6 @@ def test_score_cutoff_keeps_the_best_third_of_the_pool_by_the_selection_evidence
     )
     raw = handler._apply_score_cutoff(candidates)
 
-    # Then: both keep about the same number of candidates, the linear admission more of the true targets
-    assert abs(len(linear) - len(raw)) <= 2
-    assert linear["is_true"].sum() > 1.5 * raw["is_true"].sum()
+    # Then: both keep the same number of candidates, the linear admission more of the true targets
+    assert len(linear) == len(raw)
+    assert linear["is_true"].sum() > 1.2 * raw["is_true"].sum()

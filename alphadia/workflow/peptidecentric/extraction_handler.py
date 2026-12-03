@@ -26,45 +26,46 @@ CANDIDATE_ROW_STATISTICS = (
     3_000_000,
 )
 
-# The score cutoff of the main search keeps this number of the best candidates per excess target, see
-# `excess_score_cutoff`. 24 keeps as many candidates as the cutoff from the calibration identifications did on average
-# at 5 ng (HeLa, 2 min).
-ROWS_PER_EXCESS_TARGET = 24
-# Experiment only: another number of candidates per excess target.
-ROWS_PER_EXCESS_TARGET_ENV = "ALPHADIA_EXP_ROWS_PER_EXCESS_TARGET"
-# The excess targets are counted above the score that this share of the decoy candidates exceeds.
-EXCESS_DECOY_SHARE = 0.005
+# The score cutoff of the main search is this share of the median selection score of the clear true matches, see
+# `true_match_score_cutoff`. With 0.5 the cutoff is on average the one from the first percentile of the calibration
+# identifications (HeLa 5 ng on libraries of 1.8 to 4.7 million precursors: 0.49 to 0.51).
+CUTOFF_SHARE_OF_TRUE_MATCH_SCORE = 0.5
+# Experiment only: another share.
+CUTOFF_SHARE_ENV = "ALPHADIA_EXP_CUTOFF_SHARE"
+# The clear true matches are counted above the score that this share of the decoy candidates exceeds.
+CLEAR_DECOY_SHARE = 0.005
 
 
-def excess_score_cutoff(
-    score: np.ndarray, is_decoy: np.ndarray, rows_per_excess_target: float
+def true_match_score_cutoff(
+    score: np.ndarray, is_decoy: np.ndarray, share: float
 ) -> float | None:
-    """Return the score cutoff that keeps `rows_per_excess_target` of the best candidates per excess target.
+    """Return `share` times the median selection score of the clear true matches among the candidates.
 
-    The excess targets are the target candidates above the score that `EXCESS_DECOY_SHARE` of the decoy candidates
-    exceed, minus the decoys above it. A false target is as likely as a decoy to score that high, so the excess
-    estimates the true matches with a clear signal. It comes from all candidates of the search and from no classifier,
-    so it does not depend on how the calibration ran. Returns None when there is no excess, and the lowest score when
-    the candidates are fewer than the rows to keep.
+    The clear true matches are the excess of the target over the decoy candidates above the score that
+    `CLEAR_DECOY_SHARE` of the decoys exceed: a false target is as likely as a decoy to score that high. Their median
+    score is where half of this excess lies above. It measures how high the true matches of this run score, from all
+    candidates of the search and without a classifier, so it does not depend on how the calibration ran, and not on
+    the size of the library. Returns None when there is no excess.
     """
     decoy_score = np.sort(score[is_decoy])[::-1]
-    decoys_above = int(EXCESS_DECOY_SHARE * len(decoy_score))
+    decoys_above = int(CLEAR_DECOY_SHARE * len(decoy_score))
     if decoys_above == 0:
         return None
-    threshold = decoy_score[decoys_above - 1]
-    excess = int((score[~is_decoy] > threshold).sum()) - decoys_above
-    if excess <= 0:
+    clear = score > decoy_score[decoys_above - 1]
+    order = np.argsort(score[clear])[::-1]
+    # the excess above each clear candidate, from the best down
+    excess = np.cumsum(np.where(is_decoy[clear][order], -1, 1))
+    if excess[-1] <= 0:
         return None
-    rows = int(rows_per_excess_target * excess)
-    if rows >= len(score):
-        return float(score.min())
-    return float(np.partition(score, len(score) - rows)[len(score) - rows])
+    median = score[clear][order][np.argmax(excess >= excess[-1] / 2)]
+    return float(share * median)
 
 
 # Candidate selection reports evidence that does not scale with intensity in columns with this prefix.
 SELECTION_EVIDENCE_PREFIX = "selection_"
-# The linear admission ranks this multiple of the candidates to keep, the best by selection score.
-LINEAR_ADMISSION_POOL_FACTOR = 3
+# The linear admission ranks the candidates above this share of the score cutoff and keeps as many as are above the
+# cutoff. At 5 ng about three times as many candidates are above 0.68 times the cutoff as above the cutoff.
+LINEAR_ADMISSION_POOL_SHARE = 0.68
 LINEAR_ADMISSION_FOLDS = 2
 # Experiment only: "raw" keeps the best candidates by selection score although selection evidence is present.
 ADMISSION_ENV = "ALPHADIA_EXP_ADMISSION"
@@ -169,10 +170,11 @@ class ExtractionHandler(ABC):
         """
 
     def _apply_score_cutoff(self, candidates_df: pd.DataFrame) -> pd.DataFrame:
-        """Keep the best candidates, see `excess_score_cutoff` and `linear_admission_score`.
+        """Keep the best candidates, see `true_match_score_cutoff` and `linear_admission_score`.
 
-        Without selection evidence the best by selection score are kept. With it, three times as many are ranked by a
-        linear model on the selection score and the evidence, and the best third is kept.
+        Without selection evidence the candidates above the score cutoff are kept. With it, the candidates above
+        `LINEAR_ADMISSION_POOL_SHARE` of the cutoff are ranked by a linear model on the selection score and the
+        evidence, and as many of the best are kept as there are candidates above the cutoff.
 
         Parameters
         ----------
@@ -191,8 +193,8 @@ class ExtractionHandler(ABC):
             f"Experiment: score of the candidate at rows {CANDIDATE_ROW_STATISTICS} of {num_before}: "
             f"{[round(float(scores[min(row, num_before) - 1]), 3) for row in CANDIDATE_ROW_STATISTICS]}"
         )
-        rows_per_excess_target = float(
-            os.environ.get(ROWS_PER_EXCESS_TARGET_ENV, ROWS_PER_EXCESS_TARGET)
+        share = float(
+            os.environ.get(CUTOFF_SHARE_ENV, CUTOFF_SHARE_OF_TRUE_MATCH_SCORE)
         )
         evidence_columns = [
             column
@@ -202,34 +204,39 @@ class ExtractionHandler(ABC):
         is_linear = (
             len(evidence_columns) > 0 and os.environ.get(ADMISSION_ENV) != ADMISSION_RAW
         )
-        score_cutoff = excess_score_cutoff(
-            candidates_df["score"].to_numpy(),
-            candidates_df["decoy"].to_numpy() == 1,
-            rows_per_excess_target * (LINEAR_ADMISSION_POOL_FACTOR if is_linear else 1),
+        score = candidates_df["score"].to_numpy()
+        score_cutoff = true_match_score_cutoff(
+            score, candidates_df["decoy"].to_numpy() == 1, share
         )
         if score_cutoff is None:
             # no excess of targets: the cutoff from the calibration identifications
             is_linear = False
             score_cutoff = self._optimization_context.score_cutoff
-        candidates_df = candidates_df[candidates_df["score"] >= score_cutoff]
         if is_linear:
+            rows = int((score >= score_cutoff).sum())
+            candidates_df = candidates_df[
+                score >= LINEAR_ADMISSION_POOL_SHARE * score_cutoff
+            ]
             admission_score = linear_admission_score(
                 candidates_df[["score", *evidence_columns]].to_numpy(dtype=np.float64),
                 candidates_df["decoy"].to_numpy() == 1,
                 candidates_df["elution_group_idx"].to_numpy(),
             )
-            rows = len(candidates_df) // LINEAR_ADMISSION_POOL_FACTOR
+            num_ranked = len(candidates_df)
             candidates_df = candidates_df.iloc[
-                np.sort(np.argsort(admission_score)[len(candidates_df) - rows :])
+                np.sort(np.argsort(admission_score)[num_ranked - rows :])
             ]
+        else:
+            candidates_df = candidates_df[score >= score_cutoff]
         num_after = len(candidates_df)
         num_removed = num_before - num_after
         self._reporter.log_string(
             f"Removed {num_removed} precursors with score below cutoff {score_cutoff} "
             f"(from the calibration: {self._optimization_context.score_cutoff}, "
-            f"{rows_per_excess_target} candidates per excess target"
+            f"{share} of the median score of the clear true matches"
             + (
-                f", the best third by a linear model on {len(evidence_columns)} selection evidence columns)"
+                f"; kept the best {num_after} of {num_ranked} by a linear model on "
+                f"{len(evidence_columns)} selection evidence columns)"
                 if is_linear
                 else ")"
             ),
