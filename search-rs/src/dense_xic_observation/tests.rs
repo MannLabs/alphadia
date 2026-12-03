@@ -324,3 +324,40 @@ fn test_dense_xic_mz_exact_tolerance_boundary() {
     // Then: Should match both peaks within tolerance
     assert_eq!(obs.dense_xic[[0, 0]], 3000.0);
 }
+
+#[test]
+fn test_extractor_fills_only_the_given_rows() {
+    // Given: DIA data with peaks at 200.0 and 200.1 m/z, and an extractor for one cycle
+    let alpha_raw = create_simple_alpha_raw();
+    let dia_data = DIADataBuilder::from_alpha_raw(&alpha_raw);
+    let extractor = XicExtractor::new(&dia_data, 200.0, 10, 11, 20.0);
+    let mut xic = Array2::zeros((3, extractor.num_cycles()));
+
+    // When: the XIC at 200.1 is filled into row 2
+    extractor.fill_rows(&mut xic, [(2, 200.1)]);
+
+    // Then: only row 2 has signal, with the intensity of the 200.1 peak
+    assert_eq!(xic[[0, 0]], 0.0);
+    assert_eq!(xic[[1, 0]], 0.0);
+    assert_eq!(xic[[2, 0]], 2000.0);
+}
+
+#[test]
+fn test_extractor_gives_the_xics_and_mz_of_the_dense_observations() {
+    // Given: DIA data with peaks at 200.0 and 200.1 m/z and three fragment m/z
+    let alpha_raw = create_simple_alpha_raw();
+    let dia_data = DIADataBuilder::from_alpha_raw(&alpha_raw);
+    let fragment_mz = vec![200.0, 200.1, 300.0];
+    let extractor = XicExtractor::new(&dia_data, 200.0, 10, 11, 20.0);
+    let shape = (fragment_mz.len(), extractor.num_cycles());
+    let (mut xic, mut mz) = (Array2::zeros(shape), Array2::zeros(shape));
+
+    // When: the extractor fills all rows
+    extractor.fill_rows_with_mz(&mut xic, &mut mz, fragment_mz.iter().copied().enumerate());
+
+    // Then: the XICs, m/z and windows are those of the dense observation
+    let dense = DenseXICMZObservation::new(&dia_data, 200.0, 10, 11, 20.0, &fragment_mz);
+    assert_eq!(xic, dense.dense_xic);
+    assert_eq!(mz, dense.dense_mz);
+    assert_eq!(extractor.into_obs_indices(), dense.contributing_obs_indices);
+}
