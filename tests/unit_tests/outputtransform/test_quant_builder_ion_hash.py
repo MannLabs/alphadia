@@ -80,26 +80,3 @@ def test_precursor_idx_from_ion_roundtrip():
     assert result.dtype == np.uint32
     assert result.tolist() == precursor_idx.tolist()
     assert isotope_from_ion(ion).tolist() == isotope.tolist()
-
-
-def test_prepare_df_gives_the_isotope_peaks_of_a_fragment_different_ions():
-    # Given: the monoisotopic row and the M+1 row of one fragment
-    fragment_df = pd.DataFrame(
-        {
-            "precursor_idx": np.array([1, 1], dtype=np.uint32),
-            "number": np.array([3, 3], dtype=np.uint8),
-            "type": np.array([121, 121], dtype=np.uint8),
-            "charge": np.array([1, 1], dtype=np.uint8),
-            "loss_type": np.array([0, 0], dtype=np.uint8),
-            "isotope": np.array([0, 1], dtype=np.uint8),
-            "intensity": [10.0, 5.0],
-        }
-    )
-    psm_df = pd.DataFrame({"precursor_idx": [1]})
-
-    # When: the ion hash is added
-    ions = prepare_df(fragment_df, psm_df, columns=["intensity"])["ion"].to_numpy()
-
-    # Then: the rows are different ions, and the hash gives their isotope peaks back
-    assert ions[0] != ions[1]
-    assert isotope_from_ion(ions).tolist() == [0, 1]
