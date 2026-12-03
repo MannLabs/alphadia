@@ -3,6 +3,7 @@ from dataclasses import dataclass
 
 import numpy as np
 import pandas as pd
+from scipy.stats import norm
 
 from alphadia.constants.settings import PeakGroupScoreCutoff
 from alphadia.reporting.reporting import Pipeline
@@ -14,6 +15,13 @@ from alphadia.workflow.managers.calibration_manager import (
 
 # Experiment only: a fixed minimum peak group score instead of the one derived from the identifications.
 SCORE_CUTOFF_ENV = "ALPHADIA_EXP_SCORE_CUTOFF"
+# The low score percentile of the cutoff is estimated from the core of the score distribution, see
+# `low_score_percentile`.
+CORE_LOW_PERCENTILE = 10
+CORE_MEDIAN_PERCENTILE = 50
+# Experiment only: "percentile" takes the low score percentile of the scores directly.
+CUTOFF_ESTIMATE_ENV = "ALPHADIA_EXP_CUTOFF_ESTIMATE"
+CUTOFF_ESTIMATE_PERCENTILE = "percentile"
 
 
 @dataclass(frozen=True)
@@ -44,8 +52,21 @@ def peak_parameters(
         fwhm_mobility=identifications["fwhm_mobility"].median(),
         score_cutoff=float(os.environ[SCORE_CUTOFF_ENV])
         if SCORE_CUTOFF_ENV in os.environ
-        else factor * np.percentile(identifications["score"], percentile),
+        else factor * low_score_percentile(identifications["score"], percentile),
     )
+
+
+def low_score_percentile(scores: pd.Series, percentile: float) -> float:
+    """Return a low percentile of a log-normal distribution through the 10th and the 50th percentile of the scores.
+
+    The lowest scores of one to two thousand identifications differ between runs and fall with every calibration
+    round; the core of the distribution does so half as much.
+    """
+    if os.environ.get(CUTOFF_ESTIMATE_ENV) == CUTOFF_ESTIMATE_PERCENTILE:
+        return float(np.percentile(scores, percentile))
+    low, median = np.percentile(scores, [CORE_LOW_PERCENTILE, CORE_MEDIAN_PERCENTILE])
+    tail_exponent = norm.ppf(percentile / 100) / norm.ppf(CORE_LOW_PERCENTILE / 100)
+    return float(median * (low / median) ** tail_exponent)
 
 
 class RecalibrationHandler:
