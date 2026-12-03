@@ -202,7 +202,8 @@ class ExtractionHandler(ABC):
             if column.startswith(SELECTION_EVIDENCE_PREFIX)
         ]
         is_linear = (
-            len(evidence_columns) > 0 and os.environ.get(ADMISSION_ENV) != ADMISSION_RAW
+            len(evidence_columns) > 0
+            and os.environ.get(ADMISSION_ENV, ADMISSION_RAW) != ADMISSION_RAW
         )
         score = candidates_df["score"].to_numpy()
         score_cutoff = true_match_score_cutoff(
