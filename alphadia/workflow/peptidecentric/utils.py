@@ -7,13 +7,8 @@ from alphabase.spectral_library.flat import SpecLibFlat
 from alphadia.outputtransform.quantification.quant_builder import (
     INTENSITY_LIBRARY_COLUMN,
     ION_HASH_COLUMNS,
-    ISOTOPE_COLUMN,
-    MONOISOTOPIC,
 )
 from alphadia.reporting.reporting import Pipeline
-
-# intensity of the M+1 peak relative to the monoisotopic peak per dalton of an average peptide (averagine)
-AVERAGINE_MPLUS1_PER_DALTON = 5.4e-4
 
 
 def add_library_fragment_intensity(
@@ -62,12 +57,6 @@ def add_library_fragment_intensity(
     fragments_df[INTENSITY_LIBRARY_COLUMN] = (
         fragments_df[INTENSITY_LIBRARY_COLUMN].fillna(0).astype(np.float32)
     )
-    if ISOTOPE_COLUMN in fragments_df.columns:
-        is_mplus1 = fragments_df[ISOTOPE_COLUMN] != MONOISOTOPIC
-        fragment_mass = fragments_df["mz"] * fragments_df["charge"]
-        fragments_df.loc[is_mplus1, INTENSITY_LIBRARY_COLUMN] *= (
-            AVERAGINE_MPLUS1_PER_DALTON * fragment_mass[is_mplus1]
-        ).astype(np.float32)
     return fragments_df
 
 
