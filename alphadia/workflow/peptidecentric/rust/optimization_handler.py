@@ -52,14 +52,16 @@ class RustOptimizationHandler(OptimizationHandler[RustExtractionHandler]):
     def _perform_fdr(
         self, extraction_handler: RustExtractionHandler, batch: ExtractedBatch
     ) -> pd.DataFrame:
-        # Pruning the lock needs the q-values above the FDR threshold.
+        # Pruning the lock needs the q-values above the FDR threshold. Experiment: an unpruned search keeps every scored
+        # candidate for the dump of the calibration searches.
         prune_qval = self._optlock.prune_qval
         _, precursor_df = extraction_handler.perform_fdr_and_filter_candidates(
             self._optlock.features_df,
             batch.candidates_df,
             df_fragments=self._optlock.fragments_df,
-            max_qval=prune_qval,
+            max_qval=None if prune_qval is None else 1.0,
         )
+        self._scored_candidates = precursor_df
         if prune_qval is None:
             return precursor_df
         self._optlock.record_prune_candidates(precursor_df)

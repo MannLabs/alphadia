@@ -158,6 +158,8 @@ class OptimizationHandler(ABC, Generic[ExtractionHandlerT]):
         self._spectral_library = spectral_library
         self._dia_data: DiaData | DiaDataRust = dia_data  # noqa: F821
         self._figure_path = figure_path
+        # Experiment only: every candidate of the last FDR of a calibration search, before the q-value filter
+        self._scored_candidates: pd.DataFrame | None = None
         self._create_extraction_handler = create_extraction_handler
 
         self._optlock: OptimizationLock = OptimizationLock(
@@ -470,10 +472,10 @@ class OptimizationHandler(ABC, Generic[ExtractionHandlerT]):
         RT prior of the calibration before stays.
         """
         parameters = recalibration_handler.recalibrate(identifications, fragments)
-        if self._figure_path is not None:
+        if self._figure_path is not None and self._scored_candidates is not None:
             folder = Path(self._figure_path).parent / CALIBRATION_SEARCH_DUMP_FOLDER
             folder.mkdir(exist_ok=True)
-            search.precursor_df[CALIBRATION_SEARCH_DUMP_COLUMNS].to_parquet(
+            self._scored_candidates[CALIBRATION_SEARCH_DUMP_COLUMNS].to_parquet(
                 folder / f"calibration_{len(list(folder.iterdir())) + 1}.parquet"
             )
         self._optimization_manager.update(
