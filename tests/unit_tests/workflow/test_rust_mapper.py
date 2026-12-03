@@ -60,7 +60,7 @@ def test_parse_quantification_reports_the_peak_group_in_frames():
         },
         {"precursor_idx": np.array([7]), "correlation_observed": np.array([0.9])},
     )
-    dia_data = MagicMock(cycle=np.zeros((1, 4, 1, 2)))
+    dia_data = MagicMock(cycle_len=4)
 
     # When: the quantification is converted to DataFrames
     precursor_df, fragments_df = parse_quantification(quantified, dia_data)
