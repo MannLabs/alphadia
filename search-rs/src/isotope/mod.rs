@@ -11,8 +11,7 @@ use crate::constants::PPM;
 use crate::precursor::Precursor;
 use crate::speclib_flat::PrecursorView;
 
-/// Mass difference between the monoisotopic peak and the first 13C isotope peak (Da)
-pub const ISOTOPE_SPACING: f32 = 1.003_354_8;
+pub use crate::constants::ISOTOPE_SPACING;
 
 /// Isotope peak of an ion, counted from its monoisotopic peak in isotope spacings.
 pub type IsotopeOffset = i8;
