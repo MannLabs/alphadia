@@ -3,8 +3,8 @@
 use numpy::ndarray::{Array2, Axis};
 
 use crate::candidate::Candidate;
-use crate::dense_xic_observation::{DenseXICMZObservation, DenseXICObservation};
-use crate::isotope::isotope_mz;
+use crate::dense_xic_observation::XicExtractor;
+use crate::isotope::{isotope_mz, IsotopeOffset, MMINUS1, MPLUS1};
 use crate::peak_group_scoring::fragment_isotope::counts_for_isotope_features;
 use crate::peak_group_scoring::utils::{
     correlation_axis_0, filter_non_zero, median_axis_0, normalize_profiles,
@@ -65,28 +65,30 @@ impl PeakGroupObservation {
         mass_tolerance: f32,
         isotope_eligible: Option<&[bool]>,
     ) -> Self {
-        let dense_xic_mz_obs = DenseXICMZObservation::new(
+        let extractor = XicExtractor::new(
             dia_data,
             precursor.mz,
             candidate.cycle_start,
             candidate.cycle_stop,
             mass_tolerance,
-            &precursor.fragment_mz,
         );
-        let monoisotopic = dense_xic_mz_obs.dense_xic;
+        let shape = (precursor.fragment_mz.len(), extractor.num_cycles());
+        let mut monoisotopic = Array2::zeros(shape);
+        let mut dense_mz = Array2::zeros(shape);
+        extractor.fill_rows_with_mz(
+            &mut monoisotopic,
+            &mut dense_mz,
+            precursor.fragment_mz.iter().copied().enumerate(),
+        );
 
-        let extract_rows = |rows: &[usize], offset: i8| {
-            extract_isotope_rows(dia_data, precursor, candidate, mass_tolerance, rows, offset)
-        };
         let (dense_xic, isotopes) = match isotope_eligible {
             None => (monoisotopic, None),
             Some(eligible) => {
-                let eligible_rows: Vec<usize> =
-                    (0..eligible.len()).filter(|&i| eligible[i]).collect();
-                let mplus1 = extract_rows(&eligible_rows, 1);
+                let mut mplus1 = Array2::zeros(shape);
+                extractor.fill_rows(&mut mplus1, isotope_rows(precursor, eligible, MPLUS1));
                 (
                     &monoisotopic + &mplus1,
-                    Some((monoisotopic, mplus1, eligible.to_vec(), eligible_rows)),
+                    Some((monoisotopic, mplus1, eligible.to_vec())),
                 )
             }
         };
@@ -101,19 +103,23 @@ impl PeakGroupObservation {
         let observation_intensities = dense_xic.sum_axis(Axis(1)).to_vec();
         let matched_mask = observation_intensities.iter().map(|&x| x > 0.0).collect();
 
-        let isotope_xics = isotopes.map(|(monoisotopic, mplus1, eligible, eligible_rows)| {
+        let isotope_xics = isotopes.map(|(monoisotopic, mplus1, eligible)| {
             let monoisotopic_intensities = monoisotopic.sum_axis(Axis(1)).to_vec();
-            let coeluting_rows: Vec<usize> = eligible_rows
-                .iter()
-                .copied()
-                .filter(|&i| {
-                    counts_for_isotope_features(true, correlations[i], monoisotopic_intensities[i])
+            let counting: Vec<bool> = (0..eligible.len())
+                .map(|i| {
+                    counts_for_isotope_features(
+                        eligible[i],
+                        correlations[i],
+                        monoisotopic_intensities[i],
+                    )
                 })
                 .collect();
+            let mut mminus1 = Array2::zeros(shape);
+            extractor.fill_rows(&mut mminus1, isotope_rows(precursor, &counting, MMINUS1));
             IsotopeXics {
                 eligible,
                 mplus1,
-                mminus1: extract_rows(&coeluting_rows, -1),
+                mminus1,
                 monoisotopic,
                 monoisotopic_intensities,
             }
@@ -121,7 +127,7 @@ impl PeakGroupObservation {
 
         Self {
             dense_xic,
-            dense_mz: dense_xic_mz_obs.dense_mz,
+            dense_mz,
             median_profile,
             median_profile_filtered,
             num_profiles_filtered: filtered_xic.shape()[0],
@@ -129,7 +135,7 @@ impl PeakGroupObservation {
             observation_intensities,
             matched_mask,
             isotope_xics,
-            quadrupole_observation_indices: dense_xic_mz_obs.contributing_obs_indices,
+            quadrupole_observation_indices: extractor.into_obs_indices(),
         }
     }
 
@@ -141,41 +147,20 @@ impl PeakGroupObservation {
     }
 }
 
-/// The XICs of the isotope peak `offset` of the fragments in `rows`: fragments x cycles, zero in the other rows.
-fn extract_isotope_rows<T: DIADataTrait>(
-    dia_data: &T,
-    precursor: &Precursor,
-    candidate: &Candidate,
-    mass_tolerance: f32,
-    rows: &[usize],
-    offset: i8,
-) -> Array2<f32> {
-    let num_cycles = candidate.cycle_stop - candidate.cycle_start;
-    let mut xic = Array2::zeros((precursor.fragment_mz.len(), num_cycles));
-    if rows.is_empty() {
-        return xic;
-    }
-    let mz: Vec<f32> = rows
-        .iter()
-        .map(|&i| {
+/// The (row, m/z) pairs of the isotope peak `offset` of the fragments that `rows` marks.
+fn isotope_rows<'a>(
+    precursor: &'a Precursor,
+    rows: &'a [bool],
+    offset: IsotopeOffset,
+) -> impl Iterator<Item = (usize, f32)> + Clone + 'a {
+    (0..rows.len()).filter(move |&i| rows[i]).map(move |i| {
+        (
+            i,
             isotope_mz(
                 precursor.fragment_mz[i],
                 precursor.fragment_charge[i],
                 offset,
-            )
-        })
-        .collect();
-    let extracted = DenseXICObservation::new(
-        dia_data,
-        precursor.mz,
-        candidate.cycle_start,
-        candidate.cycle_stop,
-        mass_tolerance,
-        &mz,
-    )
-    .dense_xic;
-    for (k, &i) in rows.iter().enumerate() {
-        xic.row_mut(i).assign(&extracted.row(k));
-    }
-    xic
+            ),
+        )
+    })
 }

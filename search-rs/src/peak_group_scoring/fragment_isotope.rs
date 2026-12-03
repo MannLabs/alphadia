@@ -166,6 +166,7 @@ pub fn calculate_fragment_isotope_features(
 mod tests {
     use super::*;
     use crate::constants::{FragmentType, Loss};
+    use crate::isotope::MONOISOTOPIC;
     use numpy::ndarray::{array, Array2};
 
     const FRAGMENT_MZ: [f32; 2] = [1001.0, 1001.0];
@@ -195,6 +196,7 @@ mod tests {
             fragment_number: (2..2 + n as u8).collect(),
             fragment_position: (2..2 + n as u8).collect(),
             fragment_type: vec![FragmentType::Y; n],
+            fragment_isotope: vec![MONOISOTOPIC; n],
         }
     }
 

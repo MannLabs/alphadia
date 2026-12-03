@@ -3,10 +3,7 @@
 //! This module contains the `PrecursorQuantified` struct which represents
 //! precursor ions with their associated fragment data and quantification results.
 
-/// Value of `fragment_isotope` for the monoisotopic peak of a fragment
-pub const MONOISOTOPIC: u8 = 0;
-/// Value of `fragment_isotope` for the M+1 peak of a fragment
-pub const MPLUS1: u8 = 1;
+use crate::isotope::IsotopeOffset;
 
 pub struct PrecursorQuantified {
     pub precursor_idx: usize,
@@ -37,8 +34,8 @@ pub struct PrecursorQuantified {
     pub fragment_number: Vec<u8>,
     pub fragment_position: Vec<u8>,
     pub fragment_type: Vec<u8>,
-    /// Isotope of every fragment row: 0 is the monoisotopic peak, 1 is the M+1 peak
-    pub fragment_isotope: Vec<u8>,
+    /// Isotope peak of every fragment row
+    pub fragment_isotope: Vec<IsotopeOffset>,
     pub fragment_mz_observed: Vec<f32>,
     pub fragment_correlation_observed: Vec<f32>,
     pub fragment_mass_error_observed: Vec<f32>,

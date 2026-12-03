@@ -3,12 +3,12 @@ use std::time::Instant;
 
 use crate::candidate::{Candidate, CandidateCollection};
 use crate::dense_xic_observation::DenseXICMZObservation;
-use crate::isotope::{expected_mplus1_ratio, isotope_eligible_fragments, isotope_mz};
+use crate::isotope::{isotope_eligible_fragments, MONOISOTOPIC};
 use crate::peak_group_scoring::utils::{
     correlation_axis_0, filter_non_zero, median_axis_0, normalize_profiles,
 };
 use crate::precursor::Precursor;
-use crate::precursor_quantified::{PrecursorQuantified, MONOISOTOPIC, MPLUS1};
+use crate::precursor_quantified::PrecursorQuantified;
 use crate::traits::DIADataTrait;
 use crate::utils::calculate_fragment_mz_and_errors;
 use crate::{SpecLibFlat, SpecLibFlatQuantified};
@@ -35,20 +35,17 @@ pub(super) fn quantify_generic<T: DIADataTrait + Sync>(
                 params.top_k_fragments,
             ) {
                 Some(precursor) => {
-                    let isotope_eligible = params.fragment_isotopes.then(|| {
-                        isotope_eligible_fragments(
+                    let precursor = if params.fragment_isotopes {
+                        let eligible = isotope_eligible_fragments(
                             &precursor,
                             lib.elution_group_members(precursor.precursor_idx),
                             params.tolerance_ppm,
-                        )
-                    });
-                    quantify_precursor(
-                        params,
-                        dia_data,
-                        &precursor,
-                        candidate,
-                        isotope_eligible.as_deref(),
-                    )
+                        );
+                        precursor.with_mplus1_rows(&eligible)
+                    } else {
+                        precursor
+                    };
+                    quantify_precursor(params, dia_data, &precursor, candidate)
                 }
                 None => None,
             }
@@ -65,14 +62,15 @@ pub(super) fn quantify_generic<T: DIADataTrait + Sync>(
     SpecLibFlatQuantified::from_precursor_quantified_vec(quantified_precursors)
 }
 
-/// Quantifies one candidate. `isotope_eligible` holds one value per fragment (see `isotope_eligible_fragments`) if
-/// the quantification adds the M+1 rows.
+/// Quantifies one candidate, with a row for every fragment row of `precursor`.
+///
+/// The correlation of every row is against the median profile of the monoisotopic rows, so that M+1 rows do not
+/// change the reference profile.
 pub(super) fn quantify_precursor<T: DIADataTrait>(
     params: &QuantificationParameters,
     dia_data: &T,
     precursor: &Precursor,
     candidate: &Candidate,
-    isotope_eligible: Option<&[bool]>,
 ) -> Option<PrecursorQuantified> {
     let cycle_start = candidate.cycle_start;
     let cycle_stop = candidate.cycle_stop;
@@ -103,7 +101,10 @@ pub(super) fn quantify_precursor<T: DIADataTrait>(
     let normalized_xic = normalize_profiles(&dense_xic_mz_obs.dense_xic, 1);
 
     // Filter to only non-zero profiles for median calculation (same as in scoring)
-    let filtered_xic = filter_non_zero(&normalized_xic);
+    let monoisotopic_rows: Vec<usize> = (0..precursor.fragment_isotope.len())
+        .filter(|&i| precursor.fragment_isotope[i] == MONOISOTOPIC)
+        .collect();
+    let filtered_xic = filter_non_zero(&normalized_xic.select(Axis(0), &monoisotopic_rows));
     let median_profile = median_axis_0(&filtered_xic);
 
     let fragment_correlation_observed = correlation_axis_0(&median_profile, &normalized_xic);
@@ -113,7 +114,7 @@ pub(super) fn quantify_precursor<T: DIADataTrait>(
 
     let rt_observed = dia_data.rt_index().rt[cycle_center];
 
-    let mut precursor_quantified = PrecursorQuantified {
+    let precursor_quantified = PrecursorQuantified {
         precursor_idx: precursor.precursor_idx,
         mz_library: precursor.mz_library,
         mz: precursor.mz,
@@ -139,103 +140,11 @@ pub(super) fn quantify_precursor<T: DIADataTrait>(
         fragment_number: precursor.fragment_number.clone(),
         fragment_position: precursor.fragment_position.clone(),
         fragment_type: precursor.fragment_type.clone(),
-        fragment_isotope: vec![MONOISOTOPIC; precursor.fragment_mz.len()],
+        fragment_isotope: precursor.fragment_isotope.clone(),
         fragment_mz_observed,
         fragment_correlation_observed,
         fragment_mass_error_observed,
     };
 
-    if let Some(isotope_eligible) = isotope_eligible {
-        append_mplus1_fragments(
-            params,
-            dia_data,
-            precursor,
-            candidate,
-            isotope_eligible,
-            &median_profile,
-            &mut precursor_quantified,
-        );
-    }
-
     precursor_quantified.filter_fragments_by_intensity(0.0)
-}
-
-/// Adds one fragment row for the M+1 peak of each fragment that `isotope_eligible` (one value per fragment) marks.
-///
-/// An M+1 row has the ion annotation of its fragment, and its own m/z, intensity, mass error and correlation. Its
-/// library intensity is the library intensity of its fragment times the expected M+1 / M0 ratio, so that the
-/// library pattern of a precursor also predicts its M+1 rows. The correlation is against `median_profile`, the
-/// median profile of the monoisotopic fragments.
-fn append_mplus1_fragments<T: DIADataTrait>(
-    params: &QuantificationParameters,
-    dia_data: &T,
-    precursor: &Precursor,
-    candidate: &Candidate,
-    isotope_eligible: &[bool],
-    median_profile: &[f32],
-    quantified: &mut PrecursorQuantified,
-) {
-    let eligible: Vec<usize> = isotope_eligible
-        .iter()
-        .enumerate()
-        .filter_map(|(i, &is_eligible)| is_eligible.then_some(i))
-        .collect();
-    if eligible.is_empty() {
-        return;
-    }
-    let mplus1_mz: Vec<f32> = eligible
-        .iter()
-        .map(|&i| isotope_mz(precursor.fragment_mz[i], precursor.fragment_charge[i], 1))
-        .collect();
-
-    let mplus1 = DenseXICMZObservation::new(
-        dia_data,
-        precursor.mz,
-        candidate.cycle_start,
-        candidate.cycle_stop,
-        params.tolerance_ppm,
-        &mplus1_mz,
-    );
-    let (mz_observed, mass_error_observed) =
-        calculate_fragment_mz_and_errors(&mplus1.dense_mz, &mplus1.dense_xic, &mplus1_mz);
-    let correlation = correlation_axis_0(median_profile, &normalize_profiles(&mplus1.dense_xic, 1));
-    let intensity = mplus1.dense_xic.sum_axis(Axis(1));
-
-    for (row, &i) in eligible.iter().enumerate() {
-        quantified.fragment_mz_library.push(isotope_mz(
-            precursor.fragment_mz_library[i],
-            precursor.fragment_charge[i],
-            1,
-        ));
-        quantified.fragment_mz.push(mplus1_mz[row]);
-        quantified.fragment_intensity.push(intensity[row]);
-        quantified.fragment_intensity_library.push(
-            precursor.fragment_intensity[i]
-                * expected_mplus1_ratio(precursor.fragment_mz[i], precursor.fragment_charge[i]),
-        );
-        quantified
-            .fragment_cardinality
-            .push(precursor.fragment_cardinality[i]);
-        quantified
-            .fragment_charge
-            .push(precursor.fragment_charge[i]);
-        quantified
-            .fragment_loss_type
-            .push(precursor.fragment_loss_type[i]);
-        quantified
-            .fragment_number
-            .push(precursor.fragment_number[i]);
-        quantified
-            .fragment_position
-            .push(precursor.fragment_position[i]);
-        quantified.fragment_type.push(precursor.fragment_type[i]);
-        quantified.fragment_isotope.push(MPLUS1);
-        quantified.fragment_mz_observed.push(mz_observed[row]);
-        quantified
-            .fragment_correlation_observed
-            .push(correlation[row]);
-        quantified
-            .fragment_mass_error_observed
-            .push(mass_error_observed[row]);
-    }
 }
