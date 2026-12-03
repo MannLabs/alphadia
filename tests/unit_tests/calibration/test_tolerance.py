@@ -203,7 +203,8 @@ def test_fit_with_background_recovers_the_true_matches_and_the_background_share(
         residuals, 30.0
     )
 
-    # Then: the interval is that of the true matches and the background share is recovered
+    # Then: the true matches are normal with their interval, and the background share is recovered
+    assert distribution.df == np.inf
     assert distribution.interval(0.99) == pytest.approx(
         stats.norm.ppf(0.995) * 1.5, rel=0.1
     )

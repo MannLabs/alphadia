@@ -40,11 +40,13 @@ class CalibrationLoop:
     CONVERGENCE_THRESHOLD = 0.1
     # Stop when the identification rate of a round is more than this share below the best checkpoint.
     MAX_IDENTIFICATION_LOSS = 0.05
-    # MS1 calibration: an identification has an MS1 signal with at least this number of isotopes at its apex, whose
-    # intensities have at least this cosine with the library isotope abundances. As the fragments of the MS2
-    # calibration need a correlation, this keeps the identifications whose MS1 peak is in the MS1 tolerance.
-    MS1_MIN_ISOTOPES = 3
-    MS1_MIN_ISOTOPE_COSINE = 0.9
+    # MS1 calibration, see `OptimizationHandler._propose_ms1_tolerance`. The MS1 residuals of the identifications hold
+    # other precursors' peaks spread over the window, so the TOLERANCE_QUANTILE interval of all residuals is the window.
+    # "true_matches": TOLERANCE_FACTOR times the TOLERANCE_QUANTILE interval of the true matches among them.
+    # "quantile": MS1_TOLERANCE_FACTOR times the MS1_TOLERANCE_QUANTILE interval of all residuals.
+    MS1_TOLERANCE_METHOD = "true_matches"
+    MS1_TOLERANCE_QUANTILE = 0.90
+    MS1_TOLERANCE_FACTOR = 1.5
 
 
 class PeakGroupScoreCutoff:

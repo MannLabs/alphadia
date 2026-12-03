@@ -515,12 +515,12 @@ class OptimizationHandler(ABC, Generic[ExtractionHandlerT]):
 
         This MS1 calibration follows the calibration loop, see `CALIBRATES_MS1_AFTER_LOOP`. Each round scores the MS1
         of the identifications at the current MS1 tolerance and precursor m/z calibration, see `_score_ms1`. It fits
-        the precursor m/z estimator on the identifications with an MS1 signal, see `_filter_ms1`, and proposes the MS1
+        the precursor m/z estimator on the identifications with an M0 peak, see `_filter_ms1`, and proposes the MS1
         tolerance from the true matches among them, see `_propose_ms1_tolerance`. The rounds stop when the tolerance
         converged, see `_has_converged`, or after `calibration.max_steps` rounds.
 
         Returns the proposed tolerance of the last round, or the current tolerance when there are no identifications
-        with an MS1 signal.
+        with an M0 peak.
         """
         name = SearchTolerance.MS1_ERROR
         log_string = self._reporter.log_string
@@ -535,7 +535,7 @@ class OptimizationHandler(ABC, Generic[ExtractionHandlerT]):
             )
             if len(ms1_identifications) == 0:
                 log_string(
-                    f"MS1 calibration: no identification with an MS1 signal, keeping {name} {current_tolerance:.2f}.",
+                    f"MS1 calibration: no identification with an M0 peak, keeping {name} {current_tolerance:.2f}.",
                     verbosity="warning",
                 )
                 return current_tolerance
@@ -556,7 +556,7 @@ class OptimizationHandler(ABC, Generic[ExtractionHandlerT]):
                 return current_tolerance
             log_string(
                 f"MS1 calibration round {n_round}: {len(ms1_identifications)} of {len(identifications)} "
-                f"identifications with an MS1 signal; {name} {current_tolerance:.2f} -> {tolerance:.2f}",
+                f"identifications with an M0 peak; {name} {current_tolerance:.2f} -> {tolerance:.2f}",
                 verbosity="progress",
             )
             if self._has_converged(name, {name: current_tolerance}, {name: tolerance}):
@@ -569,12 +569,14 @@ class OptimizationHandler(ABC, Generic[ExtractionHandlerT]):
     ) -> float | None:
         """Propose the MS1 tolerance from the calibrated MS1 residuals of the identifications, searched at `window`.
 
-        A targeted MS1 tolerance takes its target. Otherwise the tolerance is `TOLERANCE_FACTOR` times the
-        `TOLERANCE_QUANTILE` interval of the true matches, see `TrueMatchDistribution.fit_with_background`. Unlike the
-        fragments of the MS2 calibration, the MS1 peaks of identified precursors hold a share of other precursors'
-        peaks, spread over the whole window. The interval of all residuals, as `_propose_tolerance` takes it, then
-        is the window itself and the tolerance cannot shrink. Returns None when the estimator or the distribution
-        could not be fitted.
+        A targeted MS1 tolerance takes its target. Unlike the fragments of the MS2 calibration, the MS1 residuals of
+        the identifications hold other precursors' peaks, spread over the whole window: the MS1 peak closest to an
+        identified precursor is another precursor's when its own is missing. The `TOLERANCE_QUANTILE` interval of all
+        residuals, which `_propose_tolerance` takes, then is the window itself and the tolerance cannot shrink. The
+        tolerance is therefore, see `CalibrationLoop.MS1_TOLERANCE_METHOD`, either `TOLERANCE_FACTOR` times the
+        `TOLERANCE_QUANTILE` interval of the true matches (`TrueMatchDistribution.fit_with_background`, as the RT
+        tolerance of the main search takes the interval of the true matches), or `MS1_TOLERANCE_FACTOR` times the
+        narrower `MS1_TOLERANCE_QUANTILE` interval of all residuals. Returns None when it could not be fitted.
         """
         name = SearchTolerance.MS1_ERROR
         target = self._target_tolerance(name)
@@ -585,28 +587,34 @@ class OptimizationHandler(ABC, Generic[ExtractionHandlerT]):
         )
         if not estimator.is_fitted:
             return None
-        residual_interval = estimator.ci(
+        all_interval = estimator.ci(
             ms1_identifications, CalibrationLoop.TOLERANCE_QUANTILE
+        )
+        narrow_interval = estimator.ci(
+            ms1_identifications, CalibrationLoop.MS1_TOLERANCE_QUANTILE
         )
         fit = TrueMatchDistribution.fit_with_background(
             estimator.calc_deviation(ms1_identifications)[:, 2], window
         )
-        interval = (
+        true_interval = (
             None if fit is None else fit[0].interval(CalibrationLoop.TOLERANCE_QUANTILE)
         )
         self._reporter.log_string(
-            f"MS1 residuals at {window:.2f} ppm: interval of all residuals {residual_interval:.2f} ppm"
+            f"MS1 residuals at {window:.2f} ppm: {CalibrationLoop.TOLERANCE_QUANTILE:.0%} interval of all residuals "
+            f"{all_interval:.2f} ppm, {CalibrationLoop.MS1_TOLERANCE_QUANTILE:.0%} interval {narrow_interval:.2f} ppm"
             + (
                 ""
                 if fit is None
-                else f", true matches scale {fit[0].scale:.2f} ppm, df {fit[0].df:.1f}, background share {fit[1]:.2f}, "
-                f"interval {'-' if interval is None else f'{interval:.2f}'} ppm"
+                else f", true matches scale {fit[0].scale:.2f} ppm, background share {fit[1]:.2f}, "
+                f"{CalibrationLoop.TOLERANCE_QUANTILE:.0%} interval {'-' if true_interval is None else f'{true_interval:.2f}'} ppm"
             ),
             verbosity="progress",
         )
-        if interval is None:
+        if CalibrationLoop.MS1_TOLERANCE_METHOD == "quantile":
+            return CalibrationLoop.MS1_TOLERANCE_FACTOR * narrow_interval
+        if true_interval is None:
             return None
-        return CalibrationLoop.TOLERANCE_FACTOR[name] * interval
+        return CalibrationLoop.TOLERANCE_FACTOR[name] * true_interval
 
     def _score_ms1(
         self, search: LockSearch[ExtractionHandlerT], identifications: pd.DataFrame
@@ -614,7 +622,7 @@ class OptimizationHandler(ABC, Generic[ExtractionHandlerT]):
         """Score the MS1 of the `identifications` of `search` with the current MS1 tolerance and calibration.
 
         Returns one row per identification that `search` extracted, with `mz_library`, the observed MS1 m/z
-        `mz_observed` and the apex isotope statistics `ms1_n_isotopes` and `ms1_iso_cosine`. Only the backends with
+        `mz_observed` and its mass error `ms1_ppm_signed`, 0 without an M0 peak at the apex. Only the backends with
         `CALIBRATES_MS1_AFTER_LOOP` implement it.
         """
         raise NotImplementedError(
@@ -623,11 +631,8 @@ class OptimizationHandler(ABC, Generic[ExtractionHandlerT]):
 
     @staticmethod
     def _filter_ms1(ms1_df: pd.DataFrame) -> pd.DataFrame:
-        """Keep the identifications with an MS1 signal, see `CalibrationLoop.MS1_MIN_ISOTOPES`."""
-        return ms1_df[
-            (ms1_df["ms1_n_isotopes"] >= CalibrationLoop.MS1_MIN_ISOTOPES)
-            & (ms1_df["ms1_iso_cosine"] >= CalibrationLoop.MS1_MIN_ISOTOPE_COSINE)
-        ]
+        """Keep the identifications with an M0 peak at their apex, the only ones with an observed MS1 m/z."""
+        return ms1_df[ms1_df["ms1_ppm_signed"] != 0]
 
     def _main_search_tolerances(
         self, checkpoint: CalibrationCheckpoint, search: LockSearch[ExtractionHandlerT]

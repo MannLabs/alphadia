@@ -14,8 +14,6 @@ PEP_MODEL_INVERSE_REGULARISATION = 1e6
 INITIAL_DEGREES_OF_FREEDOM = 5.0
 # Lower bound of the start of the scale, as a share of the window, so that its logarithm stays finite.
 MIN_INITIAL_SCALE_SHARE_OF_WINDOW = 1e-6
-# Upper bound of the degrees of freedom of the fit with a background share; above it the t distribution is normal.
-MAX_DEGREES_OF_FREEDOM = 100.0
 # Bounds the PEP away from 0 and 1, so that every candidate keeps a share of both the true and the false density.
 PEP_EPSILON = 1e-6
 # Added to the likelihood of each residual, so that its logarithm stays finite when both densities underflow to zero.
@@ -135,12 +133,13 @@ class TrueMatchDistribution:
     def fit_with_background(
         cls, residuals: np.ndarray, window: float
     ) -> "tuple[TrueMatchDistribution, float] | None":
-        """Fit the distribution and the share of false matches to the residuals of the identifications of a search.
+        """Fit normal true matches and the share of false matches to the residuals of the identifications of a search.
 
-        As `fit`, but each residual is a false match with the same probability, the background share, which is fitted
-        with the scale and the degrees of freedom. This is for a dimension whose false matches the classifier does not
-        see: the MS1 peak in the MS1 tolerance of an identified precursor can be another precursor's, which then spreads
-        uniformly over the window.
+        Each residual is a false match with the same probability, the background share, and then spreads uniformly over
+        the window, as in `fit`. Otherwise it follows a normal distribution centred on zero. The scale and the
+        background share are fitted by maximum likelihood. This is for a dimension whose false matches the classifier
+        does not see: the MS1 peak closest to an identified precursor in the MS1 tolerance can be another precursor's.
+        The true matches are normal, since a heavy tail could not be told apart from the background.
 
         Parameters
         ----------
@@ -152,8 +151,8 @@ class TrueMatchDistribution:
         Returns
         -------
         tuple[TrueMatchDistribution, float] | None
-            The fitted distribution and the background share, or None when there are too few residuals in the window
-            or the fit does not converge.
+            The fitted distribution, with infinite degrees of freedom, and the background share, or None when there are
+            too few residuals in the window or the fit does not converge.
 
         """
         residuals = np.abs(np.asarray(residuals, dtype=np.float64))
@@ -163,9 +162,8 @@ class TrueMatchDistribution:
 
         def negative_log_likelihood(params: np.ndarray) -> float:
             scale = np.exp(params[0])
-            df = np.exp(min(params[1], np.log(MAX_DEGREES_OF_FREEDOM)))
-            background_share = 1 / (1 + np.exp(-params[2]))
-            distribution = stats.t(df, scale=scale)
+            background_share = 1 / (1 + np.exp(-params[1]))
+            distribution = stats.norm(scale=scale)
             true_density = (
                 2 * distribution.pdf(residuals) / (2 * distribution.cdf(window) - 1)
             )
@@ -185,24 +183,15 @@ class TrueMatchDistribution:
                         window * MIN_INITIAL_SCALE_SHARE_OF_WINDOW,
                     )
                 ),
-                np.log(INITIAL_DEGREES_OF_FREEDOM),
                 0.0,
             ]
         )
-        fit = optimize.minimize(
-            negative_log_likelihood,
-            start,
-            method="Nelder-Mead",
-            options={"maxiter": 2000, "xatol": 1e-6, "fatol": 1e-8},
-        )
+        fit = optimize.minimize(negative_log_likelihood, start, method="Nelder-Mead")
         if not fit.success:
             return None
-        scale = np.exp(fit.x[0])
-        df = np.exp(min(fit.x[1], np.log(MAX_DEGREES_OF_FREEDOM)))
-        background_share = float(1 / (1 + np.exp(-fit.x[2])))
         return (
-            cls(scale=float(scale), df=float(df), window=float(window)),
-            background_share,
+            cls(scale=float(np.exp(fit.x[0])), df=np.inf, window=float(window)),
+            float(1 / (1 + np.exp(-fit.x[1]))),
         )
 
     def interval(self, quantile: float) -> float | None:

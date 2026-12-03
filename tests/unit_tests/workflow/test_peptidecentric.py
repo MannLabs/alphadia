@@ -830,7 +830,7 @@ def test_rust_backend_calibrates_the_ms1_after_the_calibration_loop():
 
 
 def _ms1_calibration_handler(ms1_tolerances, *, target_ms1=0.0):
-    """Make a handler whose MS1 calibration rounds find five identifications with an MS1 signal and one without, and
+    """Make a handler whose MS1 calibration rounds find five identifications with an M0 peak and one without, and
     which proposes one automatic MS1 tolerance of `ms1_tolerances` per round."""
     handler, optimization_manager = _create_calibration_loop_handler(
         identifications_per_round=[], rt_residual_intervals=[]
@@ -841,8 +841,7 @@ def _ms1_calibration_handler(ms1_tolerances, *, target_ms1=0.0):
         return_value=pd.DataFrame(
             {
                 "precursor_idx": range(6),
-                "ms1_n_isotopes": [3, 4, 3, 3, 3, 2],
-                "ms1_iso_cosine": [0.95, 0.99, 0.92, 0.9, 0.97, 0.99],
+                "ms1_ppm_signed": [1.0, -0.5, 2.0, 0.3, -1.2, 0.0],
             }
         )
     )
@@ -870,7 +869,7 @@ def test_ms1_calibration_fits_the_precursor_mz_until_the_tolerance_converges():
     # When: the handler calibrates the MS1
     tolerance = handler._calibrate_ms1(search)
 
-    # Then: each round scores the target identifications and fits the precursor m/z on those with an MS1 signal
+    # Then: each round scores the target identifications and fits the precursor m/z on those with an M0 peak
     assert handler._score_ms1.call_count == 3
     identifications = handler._score_ms1.call_args.args[1]
     assert identifications["precursor_idx"].tolist() == list(range(6))
@@ -897,11 +896,11 @@ def test_ms1_calibration_reaches_a_targeted_ms1_tolerance():
     assert handler._calibration_manager.fit.call_count == 2
 
 
-def test_ms1_calibration_keeps_the_tolerance_without_an_ms1_signal():
-    # Given: identifications without an MS1 signal
+def test_ms1_calibration_keeps_the_tolerance_without_an_m0_peak():
+    # Given: identifications without an M0 peak
     handler, optimization_manager, search = _ms1_calibration_handler([])
     handler._score_ms1.return_value = handler._score_ms1.return_value.assign(
-        ms1_n_isotopes=0
+        ms1_ppm_signed=0.0
     )
 
     # When: the handler calibrates the MS1
@@ -947,28 +946,40 @@ def test_rust_ms1_scoring_scores_the_extracted_identifications():
     assert features_df is score_candidates.return_value
 
 
-def test_ms1_tolerance_follows_the_true_matches_not_the_window():
-    """Test that the MS1 tolerance comes from the true matches, while the interval of all residuals, as the MS2
-    calibration takes it, stays at the window because of the other precursors' MS1 peaks in it."""
-    # Given: MS1 residuals at 30 ppm, 60% true matches with a spread of 1.5 ppm and 40% other peaks over the window
+def _interval(residuals: np.ndarray, quantile: float) -> float:
+    """Half width of the central `quantile` interval of `residuals`, as `CalibrationEstimator.ci`."""
+    low, high = np.percentile(residuals, [50 - 50 * quantile, 50 + 50 * quantile])
+    return (abs(low) + abs(high)) / 2
+
+
+@pytest.mark.parametrize("method", ["true_matches", "quantile"])
+def test_ms1_tolerance_shrinks_below_the_window(method, monkeypatch):
+    """Test that the MS1 tolerance shrinks with other precursors' MS1 peaks in the window, where the interval of all
+    residuals, as the MS2 calibration takes it, stays close to the window."""
+    # Given: MS1 residuals at 30 ppm, 85% true matches with a spread of 1.5 ppm and 15% other peaks over the window
+    monkeypatch.setattr(CalibrationLoop, "MS1_TOLERANCE_METHOD", method)
     handler, _, _ = _ms1_calibration_handler([])
     rng = np.random.default_rng(0)
-    residuals = np.concatenate([rng.normal(0, 1.5, 600), rng.uniform(-30, 30, 400)])
+    residuals = np.concatenate([rng.normal(0, 1.5, 850), rng.uniform(-30, 30, 150)])
     estimator = handler._calibration_manager.get_estimator.return_value
     estimator.is_fitted = True
     estimator.calc_deviation.return_value = np.stack(
         [residuals, np.zeros_like(residuals), residuals], axis=1
     )
-    q_low, q_high = np.percentile(residuals, [0.5, 99.5])
-    estimator.ci.side_effect = None
-    estimator.ci.return_value = (abs(q_low) + abs(q_high)) / 2
+    estimator.ci.side_effect = lambda df, quantile: _interval(residuals, quantile)
 
     # When: the MS1 tolerance is proposed
     tolerance = OptimizationHandler._propose_ms1_tolerance(
         handler, pd.DataFrame(), 30.0
     )
 
-    # Then: it covers the true matches, where the interval of all residuals is close to the window
-    assert estimator.ci.return_value > 25.0
-    true_interval = stats.norm.ppf(0.995) * 1.5
-    assert tolerance == pytest.approx(MS1_TOLERANCE_FACTOR * true_interval, rel=0.15)
+    # Then: the interval of all residuals is close to the window, the tolerance well below it
+    assert _interval(residuals, 0.99) > 20.0
+    if method == "true_matches":
+        expected = MS1_TOLERANCE_FACTOR * stats.norm.ppf(0.995) * 1.5
+        assert tolerance == pytest.approx(expected, rel=0.15)
+    else:
+        assert tolerance == pytest.approx(
+            CalibrationLoop.MS1_TOLERANCE_FACTOR * _interval(residuals, 0.9)
+        )
+        assert tolerance < 15.0
