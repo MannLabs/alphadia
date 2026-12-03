@@ -15,15 +15,10 @@ use std::borrow::Cow;
 
 use numpy::ndarray::{ArrayView2, Axis};
 
+use crate::isotope::expected_mplus1_ratio;
 use crate::peak_group_scoring::feature_block::feature_block;
 use crate::peak_group_scoring::utils::{calculate_correlation_safe, COELUTION_MIN_CORRELATION};
 
-/// Proton mass (Da)
-const PROTON_MASS: f32 = 1.007_276;
-/// Expected M+1 / M intensity ratio per Da of fragment mass (averagine, Poisson approximation)
-const MPLUS1_RATIO_PER_DA: f32 = 0.000_54;
-/// The expected M+1 / M ratio is at least this value, so that the log ratio of very light fragments stays finite
-const MIN_EXPECTED_MPLUS1_RATIO: f32 = 1e-3;
 /// Maximum log ratio error of one fragment, so that a missing M+1 peak counts as a bounded error
 pub const MAX_LOG_RATIO_ERROR: f32 = 3.0;
 
@@ -48,13 +43,6 @@ feature_block! {
         /// M-1 intensity as a share of the M-1 and M intensity, summed over the co-eluting fragments
         pub mminus1_intensity_share: f32,
     }
-}
-
-/// The expected M+1 / M intensity ratio of a fragment.
-fn expected_mplus1_ratio(fragment_mz: f32, fragment_charge: u8) -> f32 {
-    let charge = fragment_charge.max(1) as f32;
-    let fragment_mass = (fragment_mz - PROTON_MASS) * charge;
-    (MPLUS1_RATIO_PER_DA * fragment_mass).max(MIN_EXPECTED_MPLUS1_RATIO)
 }
 
 /// Row `i` of `xic`, borrowed if the row is contiguous.
