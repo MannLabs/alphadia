@@ -80,11 +80,12 @@ pub fn calculate_core_features(
         matched_mask,
     );
 
-    let (_fragment_mz_observed, fragment_mass_errors) = calculate_fragment_mz_and_errors(
+    let (fragment_mz_observed, fragment_mass_errors) = calculate_fragment_mz_and_errors(
         &observation.dense_mz,
         observation.monoisotopic_xic(),
         &precursor.fragment_mz,
     );
+    let has_mass_error: Vec<bool> = fragment_mz_observed.iter().map(|&mz| mz > 0.0).collect();
 
     let rt_observed = rt[candidate.cycle_center];
 
@@ -118,7 +119,7 @@ pub fn calculate_core_features(
         hyperscore_inverse_mass_error: calculate_hyperscore_inverse_mass_error(
             &precursor.fragment_type,
             observation_intensities,
-            &observation.monoisotopic_matched_mask,
+            &has_mass_error,
             &fragment_mass_errors,
         ),
         rt_observed,
