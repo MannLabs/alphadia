@@ -108,7 +108,7 @@ mod tests {
     use super::*;
 
     use crate::constants::{FragmentType, Loss};
-    use crate::SpecLibFlat;
+    use crate::speclib_flat::{LibraryColumns, SpecLibFlat};
 
     const PRECURSOR_IDX: usize = 3;
 
@@ -136,30 +136,31 @@ mod tests {
 
     /// A library with one precursor per entry of `fragment_mz`, each with the same y ions 2, 3, .. at its m/z values,
     /// in the given elution groups
-    fn library(fragment_mz: &[Vec<f32>], elution_groups: &[u64]) -> SpecLibFlat {
+    fn library(fragment_mz: &[Vec<f32>], elution_groups: &[usize]) -> SpecLibFlat {
         let num_precursors = fragment_mz.len();
         let n = fragment_mz[0].len();
-        let mz: Vec<f32> = fragment_mz.concat();
-        SpecLibFlat::from_vecs(
-            (0..num_precursors).collect(),
-            vec![500.0; num_precursors],
-            vec![500.0; num_precursors],
-            vec![10.0; num_precursors],
-            vec![10.0; num_precursors],
-            vec![20; num_precursors],
-            elution_groups.to_vec(),
-            (0..num_precursors).map(|p| p * n).collect(),
-            (0..num_precursors).map(|p| (p + 1) * n).collect(),
-            mz.clone(),
-            mz,
-            vec![1.0; num_precursors * n],
-            vec![1; num_precursors * n],
-            vec![1; num_precursors * n],
-            vec![Loss::NONE; num_precursors * n],
-            (0..num_precursors).flat_map(|_| 2..2 + n as u8).collect(),
-            (0..num_precursors).flat_map(|_| 2..2 + n as u8).collect(),
-            vec![FragmentType::Y; num_precursors * n],
+        SpecLibFlat::new(
+            LibraryColumns {
+                precursor_idx: (0..num_precursors).collect(),
+                precursor_mz_library: vec![500.0; num_precursors],
+                precursor_rt_library: vec![10.0; num_precursors],
+                precursor_naa: vec![20; num_precursors],
+                precursor_elution_group_idx: elution_groups.to_vec(),
+                flat_frag_start_idx: (0..num_precursors).map(|p| p * n).collect(),
+                flat_frag_stop_idx: (0..num_precursors).map(|p| (p + 1) * n).collect(),
+                fragment_mz_library: fragment_mz.concat(),
+                fragment_intensity: vec![1.0; num_precursors * n],
+                fragment_cardinality: vec![1; num_precursors * n],
+                fragment_charge: vec![1; num_precursors * n],
+                fragment_loss_type: vec![Loss::NONE; num_precursors * n],
+                fragment_number: (0..num_precursors).flat_map(|_| 2..2 + n as u8).collect(),
+                fragment_position: (0..num_precursors).flat_map(|_| 2..2 + n as u8).collect(),
+                fragment_type: vec![FragmentType::Y; num_precursors * n],
+                ..LibraryColumns::default()
+            }
+            .with_default_annotations(),
         )
+        .unwrap()
     }
 
     /// The eligibility of every precursor of `lib`, with its elution group
