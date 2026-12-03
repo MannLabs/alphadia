@@ -8,8 +8,7 @@ mod algorithm;
 #[cfg(test)]
 mod tests;
 
-use algorithm::window_groups_from_cycle;
-use numpy::{IntoPyArray, PyArray1, PyReadonlyArray1, PyReadonlyArray4};
+use numpy::{IntoPyArray, PyArray1, PyReadonlyArray1};
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 
@@ -69,67 +68,6 @@ impl FragmentCompetition {
         fragment_mz: PyReadonlyArray1<'_, f32>,
         dia_data: PyRef<'_, DIAData>,
     ) -> PyResult<Bound<'py, PyArray1<bool>>> {
-        let window_groups = WindowGroups::of_observations(&dia_data.quadrupole_observations);
-        self.compete_in_groups(
-            py,
-            precursor_mz,
-            precursor_idx,
-            proba,
-            rt_observed,
-            frag_start_idx,
-            frag_stop_idx,
-            fragment_mz,
-            &window_groups,
-        )
-    }
-
-    /// `compete` with the window groups of `cycle`, for the Python backend. `cycle` has the
-    /// shape `(1, n_windows, n_scans, 2)`.
-    ///
-    /// Raises `ValueError` also if `cycle` contains NaN.
-    #[allow(clippy::too_many_arguments)]
-    fn compete_with_cycle<'py>(
-        &self,
-        py: Python<'py>,
-        precursor_mz: PyReadonlyArray1<'_, f32>,
-        precursor_idx: PyReadonlyArray1<'_, i64>,
-        proba: PyReadonlyArray1<'_, f64>,
-        rt_observed: PyReadonlyArray1<'_, f32>,
-        frag_start_idx: PyReadonlyArray1<'_, i64>,
-        frag_stop_idx: PyReadonlyArray1<'_, i64>,
-        fragment_mz: PyReadonlyArray1<'_, f32>,
-        cycle: PyReadonlyArray4<'_, f32>,
-    ) -> PyResult<Bound<'py, PyArray1<bool>>> {
-        let window_groups =
-            window_groups_from_cycle(cycle.as_array()).map_err(PyValueError::new_err)?;
-        self.compete_in_groups(
-            py,
-            precursor_mz,
-            precursor_idx,
-            proba,
-            rt_observed,
-            frag_start_idx,
-            frag_stop_idx,
-            fragment_mz,
-            &window_groups,
-        )
-    }
-}
-
-impl FragmentCompetition {
-    #[allow(clippy::too_many_arguments)]
-    fn compete_in_groups<'py>(
-        &self,
-        py: Python<'py>,
-        precursor_mz: PyReadonlyArray1<'_, f32>,
-        precursor_idx: PyReadonlyArray1<'_, i64>,
-        proba: PyReadonlyArray1<'_, f64>,
-        rt_observed: PyReadonlyArray1<'_, f32>,
-        frag_start_idx: PyReadonlyArray1<'_, i64>,
-        frag_stop_idx: PyReadonlyArray1<'_, i64>,
-        fragment_mz: PyReadonlyArray1<'_, f32>,
-        window_groups: &WindowGroups,
-    ) -> PyResult<Bound<'py, PyArray1<bool>>> {
         let valid = algorithm::compete_for_fragments(
             precursor_mz.as_slice()?,
             precursor_idx.as_slice()?,
@@ -138,7 +76,7 @@ impl FragmentCompetition {
             frag_start_idx.as_slice()?,
             frag_stop_idx.as_slice()?,
             fragment_mz.as_slice()?,
-            window_groups,
+            &WindowGroups::of_observations(&dia_data.quadrupole_observations),
             self.rt_tol_seconds,
             self.mass_tol_ppm,
         )

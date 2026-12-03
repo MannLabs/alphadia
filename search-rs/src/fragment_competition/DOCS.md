@@ -49,7 +49,7 @@ Two more inputs are common to all candidates:
 | array | dtype | meaning |
 |---|---|---|
 | `fragment_mz` | f32 | the fragment m/z of all candidates, in one flat array |
-| `dia_data` | `DIAData` | the run; it gives the isolation windows. `compete_with_cycle` takes the `cycle` array of shape `(1, n_windows, n_scans, 2)` instead |
+| `dia_data` | `DIAData` | the run; it gives the isolation windows |
 
 # Output
 
@@ -59,8 +59,8 @@ result. If you give the same candidates in a different order, the same candidate
 
 # Algorithm
 
-**1. Assign each candidate to a window group.** `dia_data` (or `cycle`) gives the m/z range
-of each window. The window group of a candidate is the set of windows that contain its
+**1. Assign each candidate to a window group.** `dia_data` gives the m/z range of each
+window. The window group of a candidate is the set of windows that contain its
 `precursor_mz` (`crate::window_groups`). Without overlap, this is one window; the overlap of
 two windows is a group of its own. Candidates in different groups never compete.
 
