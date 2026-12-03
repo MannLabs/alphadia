@@ -14,6 +14,8 @@ from alphadia.workflow.managers.calibration_manager import (
 
 # Experiment only: a fixed minimum peak group score instead of the one derived from the identifications.
 SCORE_CUTOFF_ENV = "ALPHADIA_EXP_SCORE_CUTOFF"
+# Experiment only: percentiles of the identification scores that every recalibration logs.
+SCORE_STATISTICS_PERCENTILES = (1, 3, 5, 10, 25, 50, 75)
 
 
 @dataclass(frozen=True)
@@ -91,4 +93,11 @@ class RecalibrationHandler:
             identifications, self._config["search"]["optimized_peak_group_score"]
         )
         self._reporter.log_string(f"Using score_cutoff {parameters.score_cutoff}")
+        quantiles = np.percentile(
+            identifications["score"], SCORE_STATISTICS_PERCENTILES
+        )
+        self._reporter.log_string(
+            f"Experiment: scores of {len(identifications)} identifications at percentiles "
+            f"{SCORE_STATISTICS_PERCENTILES}: {np.round(quantiles, 3).tolist()}"
+        )
         return parameters
