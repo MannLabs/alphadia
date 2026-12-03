@@ -952,12 +952,10 @@ def _interval(residuals: np.ndarray, quantile: float) -> float:
     return (abs(low) + abs(high)) / 2
 
 
-@pytest.mark.parametrize("method", ["true_matches", "quantile"])
-def test_ms1_tolerance_shrinks_below_the_window(method, monkeypatch):
+def test_ms1_tolerance_shrinks_below_the_window():
     """Test that the MS1 tolerance shrinks with other precursors' MS1 peaks in the window, where the interval of all
     residuals, as the MS2 calibration takes it, stays close to the window."""
     # Given: MS1 residuals at 30 ppm, 85% true matches with a spread of 1.5 ppm and 15% other peaks over the window
-    monkeypatch.setattr(CalibrationLoop, "MS1_TOLERANCE_METHOD", method)
     handler, _, _ = _ms1_calibration_handler([])
     rng = np.random.default_rng(0)
     residuals = np.concatenate([rng.normal(0, 1.5, 850), rng.uniform(-30, 30, 150)])
@@ -975,11 +973,5 @@ def test_ms1_tolerance_shrinks_below_the_window(method, monkeypatch):
 
     # Then: the interval of all residuals is close to the window, the tolerance well below it
     assert _interval(residuals, 0.99) > 20.0
-    if method == "true_matches":
-        expected = MS1_TOLERANCE_FACTOR * stats.norm.ppf(0.995) * 1.5
-        assert tolerance == pytest.approx(expected, rel=0.15)
-    else:
-        assert tolerance == pytest.approx(
-            CalibrationLoop.MS1_TOLERANCE_FACTOR * _interval(residuals, 0.9)
-        )
-        assert tolerance < 15.0
+    expected = MS1_TOLERANCE_FACTOR * stats.norm.ppf(0.995) * 1.5
+    assert tolerance == pytest.approx(expected, rel=0.15)

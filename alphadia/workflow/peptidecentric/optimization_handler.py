@@ -573,10 +573,9 @@ class OptimizationHandler(ABC, Generic[ExtractionHandlerT]):
         the identifications hold other precursors' peaks, spread over the whole window: the MS1 peak closest to an
         identified precursor is another precursor's when its own is missing. The `TOLERANCE_QUANTILE` interval of all
         residuals, which `_propose_tolerance` takes, then is the window itself and the tolerance cannot shrink. The
-        tolerance is therefore, see `CalibrationLoop.MS1_TOLERANCE_METHOD`, either `TOLERANCE_FACTOR` times the
-        `TOLERANCE_QUANTILE` interval of the true matches (`TrueMatchDistribution.fit_with_background`, as the RT
-        tolerance of the main search takes the interval of the true matches), or `MS1_TOLERANCE_FACTOR` times the
-        narrower `MS1_TOLERANCE_QUANTILE` interval of all residuals. Returns None when it could not be fitted.
+        tolerance is therefore `TOLERANCE_FACTOR` times the `TOLERANCE_QUANTILE` interval of the true matches
+        (`TrueMatchDistribution.fit_with_background`, as the RT tolerance of the main search takes the interval of the
+        true matches). Returns None when it could not be fitted.
         """
         name = SearchTolerance.MS1_ERROR
         target = self._target_tolerance(name)
@@ -590,9 +589,6 @@ class OptimizationHandler(ABC, Generic[ExtractionHandlerT]):
         all_interval = estimator.ci(
             ms1_identifications, CalibrationLoop.TOLERANCE_QUANTILE
         )
-        narrow_interval = estimator.ci(
-            ms1_identifications, CalibrationLoop.MS1_TOLERANCE_QUANTILE
-        )
         fit = TrueMatchDistribution.fit_with_background(
             estimator.calc_deviation(ms1_identifications)[:, 2], window
         )
@@ -601,7 +597,7 @@ class OptimizationHandler(ABC, Generic[ExtractionHandlerT]):
         )
         self._reporter.log_string(
             f"MS1 residuals at {window:.2f} ppm: {CalibrationLoop.TOLERANCE_QUANTILE:.0%} interval of all residuals "
-            f"{all_interval:.2f} ppm, {CalibrationLoop.MS1_TOLERANCE_QUANTILE:.0%} interval {narrow_interval:.2f} ppm"
+            f"{all_interval:.2f} ppm"
             + (
                 ""
                 if fit is None
@@ -610,8 +606,6 @@ class OptimizationHandler(ABC, Generic[ExtractionHandlerT]):
             ),
             verbosity="progress",
         )
-        if CalibrationLoop.MS1_TOLERANCE_METHOD == "quantile":
-            return CalibrationLoop.MS1_TOLERANCE_FACTOR * narrow_interval
         if true_interval is None:
             return None
         return CalibrationLoop.TOLERANCE_FACTOR[name] * true_interval
