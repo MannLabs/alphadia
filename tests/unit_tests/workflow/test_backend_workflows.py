@@ -9,6 +9,8 @@ from alphadia_search_rs import FeatureSet
 
 from alphadia.constants.keys import SearchTolerance
 from alphadia.exceptions import GenericUserError
+from alphadia.fdr.classifiers import BinaryClassifierLegacyNewBatching
+from alphadia.fdr.rust_classifier import RustMLPClassifier
 from alphadia.raw_data.bruker import TimsTOFTranspose
 from alphadia.workflow.managers.optimization_manager import OptimizationManager
 from alphadia.workflow.peptidecentric.optimization_handler import CalibrationResult
@@ -57,6 +59,9 @@ def _create_workflow(workflow_class, tmp_path):
             "quant_all": True,
             "experimental_xic": False,
         },
+        "fdr": {
+            "enable_nn_hyperparameter_tuning": True,
+        },
     }
     workflow = workflow_class("raw1", config)
     workflow.reporter = MagicMock()
@@ -87,15 +92,34 @@ def test_classifier_feature_columns_match_backend(
 
 
 @pytest.mark.parametrize(
+    ("workflow_class", "classifier_class"),
+    [
+        (PythonPeptideCentricWorkflow, BinaryClassifierLegacyNewBatching),
+        (RustPeptideCentricWorkflow, RustMLPClassifier),
+    ],
+)
+def test_workflow_creates_classifier_of_its_backend(
+    workflow_class, classifier_class, tmp_path
+):
+    # Given: a workflow of a backend
+    workflow = _create_workflow(workflow_class, tmp_path)
+
+    # When: the FDR classifier is created
+    classifier = workflow._create_classifier_base()
+
+    # Then: it is the classifier of the backend
+    assert isinstance(classifier, classifier_class)
+
+
+@pytest.mark.parametrize(
     ("workflow_class", "extraction_handler_class"),
     [
         (PythonPeptideCentricWorkflow, PythonExtractionHandler),
         (RustPeptideCentricWorkflow, RustExtractionHandler),
     ],
 )
-@patch("alphadia.workflow.peptidecentric.rust.extraction_handler.speclib_to_rust")
 def test_workflow_creates_extraction_handler_of_its_backend(
-    _, workflow_class, extraction_handler_class, tmp_path
+    workflow_class, extraction_handler_class, tmp_path
 ):
     # Given: a workflow of a backend and a spectral library
     workflow = _create_workflow(workflow_class, tmp_path)
@@ -107,7 +131,12 @@ def test_workflow_creates_extraction_handler_of_its_backend(
     # Then: the handler is of the backend and works on the DIA data, the library and the current optimization context
     assert type(extraction_handler) is extraction_handler_class
     assert extraction_handler._dia_data is workflow.dia_data
-    assert extraction_handler._spectral_library is spectral_library
+    expected_library = (
+        spectral_library.calibrated.return_value
+        if workflow_class is RustPeptideCentricWorkflow
+        else spectral_library
+    )
+    assert extraction_handler._spectral_library is expected_library
     assert (
         extraction_handler._optimization_context
         == workflow.optimization_manager.get_optimization_context()
@@ -115,13 +144,14 @@ def test_workflow_creates_extraction_handler_of_its_backend(
 
 
 @patch("alphadia.workflow.peptidecentric.optimization_handler.log_precursor_df")
-@patch("alphadia.workflow.peptidecentric.optimization_handler.OptimizationLock")
+@patch(
+    "alphadia.workflow.peptidecentric.rust.optimization_handler.RustOptimizationLock"
+)
 def test_process_batch_collects_extraction_before_fdr(mock_optlock_cls, _):
-    """Test that a batch is passed to the optimization lock before FDR runs on everything collected so far."""
-    # given
-    candidates_df = pd.DataFrame({"precursor_idx": [1], "rank": [0]})
+    # Given: an optimization handler whose extraction handler selects candidates for one batch
+    candidates = MagicMock(name="candidates")
     extraction_handler = MagicMock()
-    extraction_handler.select_candidates.return_value = candidates_df
+    extraction_handler.select_candidates.return_value = candidates
     extraction_handler.score_candidates.return_value = pd.DataFrame(
         {"precursor_idx": [1], "rank": [0], "feature": [0.5]}
     )
@@ -131,19 +161,14 @@ def test_process_batch_collects_extraction_before_fdr(mock_optlock_cls, _):
         fragments_df,
     )
     precursor_fdr_df = pd.DataFrame({"precursor_idx": [1], "qval": [0.0]})
-    extraction_handler.perform_fdr_and_filter_candidates.return_value = (
-        None,
-        precursor_fdr_df,
-    )
+    extraction_handler.perform_fdr.return_value = precursor_fdr_df
     optlock = mock_optlock_cls.return_value
     optlock.features_df = pd.DataFrame({"precursor_idx": [1]})
     optlock.fragments_df = fragments_df
     optlock.prune_qval = None
     calls = MagicMock()
     calls.attach_mock(optlock.update_with_extraction, "update_with_extraction")
-    calls.attach_mock(
-        extraction_handler.perform_fdr_and_filter_candidates, "perform_fdr"
-    )
+    calls.attach_mock(extraction_handler.perform_fdr, "perform_fdr")
     create_extraction_handler = MagicMock(return_value=extraction_handler)
     handler = RustOptimizationHandler(
         {},
@@ -156,10 +181,10 @@ def test_process_batch_collects_extraction_before_fdr(mock_optlock_cls, _):
         create_extraction_handler=create_extraction_handler,
     )
 
-    # when
+    # When: the handler processes a batch
     search = handler._process_batch()
 
-    # then
+    # Then: the lock gets the batch before FDR runs on all batches so far, and each step uses the candidates
     create_extraction_handler.assert_called_once_with(optlock.batch_library)
     assert [c[0] for c in calls.mock_calls] == ["update_with_extraction", "perform_fdr"]
     precursors_with_features_df = optlock.update_with_extraction.call_args.args[0]
@@ -169,9 +194,10 @@ def test_process_batch_collects_extraction_before_fdr(mock_optlock_cls, _):
         "intensity",
         "feature",
     ]
-    assert extraction_handler.perform_fdr_and_filter_candidates.call_args.args[1] is (
-        candidates_df
-    )
+    extraction_handler.select_candidates.assert_called_once_with(score_cutoff=None)
+    assert extraction_handler.score_candidates.call_args.args[0] is candidates
+    assert extraction_handler.quantify_candidates.call_args.args[0] is candidates
+    assert search.batch.candidates is candidates
     optlock.update_with_fdr.assert_called_once_with(precursor_fdr_df)
     pd.testing.assert_frame_equal(search.precursor_df, precursor_fdr_df)
 
@@ -251,21 +277,18 @@ def test_search_parameter_optimization_applies_the_calibration_result(tmp_path):
     assert workflow.optimization_manager.ms2_error == 9.0
 
 
-@patch("alphadia.workflow.peptidecentric.optimization_handler.OptimizationLock")
+@patch(
+    "alphadia.workflow.peptidecentric.rust.optimization_handler.RustOptimizationLock"
+)
 def test_rust_fdr_records_prune_candidates_and_returns_identifications(
     mock_optlock_cls,
 ):
-    """Test that with a pending pruning the rust FDR asks for q-values up to the prune q-value, gives them to the lock
-    and returns only the precursors up to fdr.fdr."""
-    # given
+    # Given: an optimization lock with a pending pruning at the prune q-value 0.1
     optlock = mock_optlock_cls.return_value
     optlock.prune_qval = 0.1
     extraction_handler = MagicMock()
     precursor_df = pd.DataFrame({"precursor_idx": [1, 2, 3], "qval": [0.0, 0.05, 0.09]})
-    extraction_handler.perform_fdr_and_filter_candidates.return_value = (
-        None,
-        precursor_df,
-    )
+    extraction_handler.perform_fdr.return_value = precursor_df
     handler = RustOptimizationHandler(
         {"fdr": {"fdr": 0.01}},
         MagicMock(),
@@ -277,11 +300,89 @@ def test_rust_fdr_records_prune_candidates_and_returns_identifications(
         create_extraction_handler=MagicMock(),
     )
 
-    # when
+    # When: the handler performs FDR
     result = handler._perform_fdr(extraction_handler, MagicMock())
 
-    # then
-    call = extraction_handler.perform_fdr_and_filter_candidates.call_args
+    # Then: the FDR gives q-values up to the prune q-value to the lock and returns only the precursors up to fdr.fdr
+    call = extraction_handler.perform_fdr.call_args
     assert call.kwargs["max_qval"] == 0.1
     optlock.record_prune_candidates.assert_called_once_with(precursor_df)
     assert result["precursor_idx"].tolist() == [1]
+
+
+def test_rust_workflow_calibrates_the_extraction_library(tmp_path):
+    # Given: a Rust workflow and a view of the library of its raw file
+    workflow = _create_workflow(RustPeptideCentricWorkflow, tmp_path)
+    spectral_library = MagicMock(name="spectral_library")
+
+    # When: the workflow creates an extraction handler for the view
+    extraction_handler = workflow._create_extraction_handler(spectral_library)
+
+    # Then: the handler searches the view with the current calibration
+    calibration_manager, column_name_handler = (
+        spectral_library.calibrated.call_args.args
+    )
+    assert calibration_manager is workflow.calibration_manager
+    assert column_name_handler is extraction_handler._column_name_handler
+    assert (
+        extraction_handler._spectral_library is spectral_library.calibrated.return_value
+    )
+
+
+@patch("alphadia.workflow.peptidecentric.rust.workflow.RustSpectralLibrary")
+def test_rust_workflow_converts_and_calibrates_the_requantification_library(
+    mock_library_cls, tmp_path
+):
+    # Given: a Rust workflow and an alphabase library that is not a part of the searched library
+    workflow = _create_workflow(RustPeptideCentricWorkflow, tmp_path)
+    spectral_library = MagicMock(name="transfer_candidates")
+
+    # When: the workflow creates the extraction handler for the requantification
+    extraction_handler = workflow._create_requantification_extraction_handler(
+        spectral_library
+    )
+
+    # Then: the handler searches the converted library with the current calibration
+    mock_library_cls.from_speclib.assert_called_once_with(spectral_library)
+    converted = mock_library_cls.from_speclib.return_value
+    assert converted.calibrated.call_args.args[0] is workflow.calibration_manager
+    assert extraction_handler._spectral_library is converted.calibrated.return_value
+    workflow.calibration_manager.predict.assert_not_called()
+
+
+def test_python_workflow_calibrates_the_requantification_library(tmp_path):
+    # Given: a Python workflow and an alphabase library that is not a part of the searched library
+    workflow = _create_workflow(PythonPeptideCentricWorkflow, tmp_path)
+    spectral_library = MagicMock(name="transfer_candidates")
+
+    # When: the workflow creates the extraction handler for the requantification
+    workflow._create_requantification_extraction_handler(spectral_library)
+
+    # Then: the library gets the calibrated precursor and fragment columns first
+    predicted = [c.args[0] for c in workflow.calibration_manager.predict.call_args_list]
+    assert predicted == [spectral_library.precursor_df, spectral_library.fragment_df]
+
+
+@pytest.mark.parametrize(
+    ("channel_filter", "expected_channels"), [("", None), ("1,2", [1, 2])]
+)
+def test_rust_workflow_prepares_the_library_for_the_run(
+    channel_filter, expected_channels, tmp_path
+):
+    # Given: a Rust workflow with the library of the search step
+    workflow = _create_workflow(RustPeptideCentricWorkflow, tmp_path)
+    workflow.config["search"]["channel_filter"] = channel_filter
+    spectral_library = MagicMock(name="spectral_library", num_targets=10)
+    spectral_library.for_run.return_value.num_targets = 8
+    spectral_library.for_run.return_value.num_precursors = 16
+
+    # When: the workflow stores and prepares the library
+    workflow._set_spectral_library(spectral_library)
+    workflow._init_spectral_library()
+
+    # Then: the library is not copied, and the workflow keeps the view for its DIA data and channels
+    spectral_library.copy.assert_not_called()
+    spectral_library.for_run.assert_called_once_with(
+        workflow.dia_data, expected_channels
+    )
+    assert workflow.spectral_library is spectral_library.for_run.return_value

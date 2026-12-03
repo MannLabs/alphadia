@@ -168,6 +168,8 @@ class Config(UserDict):
 # keys that have been removed from the config but are still tolerated
 # Note: if multiple levels have been removed, multiple entries are needed, e.g. ["removed_key_level1, removed_key_level1.removed_key_level2"]
 TOLERATED_KEYS = [
+    # supported until 2.6.0:
+    "fdr.feature_transform",
     # supported until 2.4.0:
     "general.reuse_calibration",
     "search.use_idf_features",

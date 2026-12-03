@@ -175,4 +175,9 @@ output (`peptide_level_lfq`) through a custom `--config-dict`:
 alphadia -o ./output_dir --quant-dir ./previous_run/quant --config ./previous_run/frozen_config.yaml --config-dict '{"general": {"reuse_quant": "True"}, "search_output": {"peptide_level_lfq": "True"}}'
 ```
 
+To search the raw files without the consensus step, set `search_output.enabled` to `False`.
+The search then writes only the per-run results to the quant directory.
+A later run can combine them with `general.reuse_quant`, for example in a distributed search.
+Multistep search does not support this setting.
+
 Cf. also the documentation on [distributed search](./dist_search_setup.md).

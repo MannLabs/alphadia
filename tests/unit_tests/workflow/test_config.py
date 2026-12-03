@@ -460,7 +460,7 @@ def test_default_config_tolerates_removed_keys(section, removed_key, value):
 
 
 def test_default_config_quantifies_with_the_fragment_isotopes():
-    """Test that the main search quantification adds the M+1 isotope peak of each fragment by default."""
+    """Test that the main search quantifies the M+1 isotope peak of each fragment by default."""
     # given
     default_config = Config(name="default")
 

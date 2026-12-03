@@ -11,7 +11,7 @@ from alphadia_search_rs import OptimizationContext
 
 import alphadia
 from alphadia.calibration.estimator import CalibrationEstimator
-from alphadia.constants.keys import FeatureTransform, SearchTolerance
+from alphadia.constants.keys import SearchTolerance
 from alphadia.fdr.classifiers import BinaryClassifierLegacyNewBatching
 from alphadia.workflow.managers.base import BaseManager
 from alphadia.workflow.managers.calibration_manager import (
@@ -22,7 +22,6 @@ from alphadia.workflow.managers.optimization_manager import (
     OptimizationManager,
     rt_tolerance_in_seconds,
 )
-from alphadia.workflow.peptidecentric.peptidecentric import _get_classifier_base
 
 
 def test_base_manager():
@@ -399,11 +398,3 @@ def test_fdr_manager_continues_one_classifier_per_feature_columns(perform_fdr):
     assert third is not first
     assert third is not FDR_TEST_BASE_CLASSIFIER
     assert first is not FDR_TEST_BASE_CLASSIFIER
-
-
-def test_get_classifier_base_passes_feature_transform():
-    # When: the base classifier is created with the quantile feature transform
-    classifier = _get_classifier_base(feature_transform=FeatureTransform.QUANTILE)
-
-    # Then: the classifier applies the transform
-    assert classifier.feature_transform == FeatureTransform.QUANTILE

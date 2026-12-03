@@ -15,6 +15,8 @@ from alphadia.workflow.config import Config
 from alphadia.workflow.peptidecentric.python.workflow import (
     PythonPeptideCentricWorkflow,
 )
+from alphadia.workflow.peptidecentric.rust.library import RustSpectralLibrary
+from alphadia.workflow.peptidecentric.rust.workflow import RustPeptideCentricWorkflow
 
 QUANT_FILE_NAMES = ("psm.parquet", "frag.parquet")
 RAW_PATHS = ["/raw_files/raw1.raw"]
@@ -593,3 +595,110 @@ def test_is_rust_backend(backend, expected):
 
     # when / then
     assert SearchStep._is_rust_backend(config, []) is expected
+
+
+@patch("alphadia.search_step.SearchPlanOutput")
+def test_run_passes_the_rust_library_to_the_rust_workflow(mock_output_cls, tmp_path):
+    # Given: a step with the Rust backend and a Rust library
+    step = SearchStep(
+        str(tmp_path / "output"),
+        config={
+            "raw_paths": ["/raw_files/raw1.raw", "/raw_files/raw2.raw"],
+            "search": {"extraction_backend": "rust"},
+            "general": {"save_mbr_library": False},
+        },
+    )
+    step.spectral_library = MagicMock(spec=RustSpectralLibrary)
+    step.spectral_library.columns = ["proteins", "decoy", "pg_qval"]
+    mock_workflow = MagicMock(spec=RustPeptideCentricWorkflow)
+    mock_workflow.path = str(tmp_path / "output" / "quant" / "raw")
+    mock_workflow.instance_name = "raw"
+    mock_workflow.reporter = MagicMock()
+    mock_workflow.extraction.return_value = (MagicMock(), MagicMock())
+
+    # When: the step runs its Rust workflows
+    with patch.dict(
+        "alphadia.search_step.WORKFLOW_CLASSES",
+        {ExtractionBackend.RUST: MagicMock(return_value=mock_workflow)},
+    ):
+        step.run()
+
+    # Then: each workflow loads the Rust library, and the output gets only the library columns that it uses
+    assert mock_workflow.load.call_count == 2
+    for load_call in mock_workflow.load.call_args_list:
+        assert load_call.args[1] is step.spectral_library
+    step.spectral_library.get_precursor_df.assert_called_once_with(
+        columns=["proteins", "decoy", "pg_qval"]
+    )
+    assert (
+        mock_output_cls.return_value.build.call_args.args[2]
+        is step.spectral_library.get_precursor_df.return_value
+    )
+
+
+@pytest.mark.parametrize("backend", ["rust", "python"])
+@patch("alphadia.search_step.LogFlatLibraryStats")
+@patch("alphadia.search_step.SpecLibFlat")
+@patch("alphadia.search_step.RustSpectralLibrary")
+def test_load_library_reads_a_flat_library_for_the_backend(
+    mock_rust_library_cls, mock_speclib_cls, _, backend, tmp_path
+):
+    # Given: a step with a flat input library
+    step = SearchStep(
+        str(tmp_path / "output"),
+        config={
+            "library_path": "/libraries/speclib_flat.hdf",
+            "search": {"extraction_backend": backend},
+            "general": {"input_library_type": "flat", "save_mbr_library": False},
+        },
+    )
+
+    # When: the step loads the library
+    step.load_library()
+
+    # Then: the Rust backend reads the flat library file only into the Rust library
+    if backend == "rust":
+        mock_rust_library_cls.from_hdf.assert_called_once_with(
+            "/libraries/speclib_flat.hdf"
+        )
+        assert step.spectral_library is mock_rust_library_cls.from_hdf.return_value
+        mock_speclib_cls.assert_not_called()
+    else:
+        mock_rust_library_cls.from_hdf.assert_not_called()
+        assert step.spectral_library is mock_speclib_cls.return_value
+
+
+@patch("alphadia.search_step.SearchPlanOutput")
+def test_run_skips_search_output_if_disabled(mock_output_cls, tmp_path):
+    # Given: a search step with the search output disabled
+    step = SearchStep(
+        str(tmp_path / "output"),
+        config={
+            "raw_paths": ["/raw_files/raw1.raw"],
+            "search_output": {"enabled": False},
+        },
+    )
+    step.spectral_library = MagicMock()
+
+    # When: the search step runs
+    with patch.object(step, "_process_raw_file") as mock_process_raw_file:
+        raw_files_with_errors = step.run()
+
+    # Then: the step searches the raw file and builds no search output
+    mock_process_raw_file.assert_called_once()
+    mock_output_cls.assert_not_called()
+    assert raw_files_with_errors == []
+
+
+@pytest.mark.parametrize("multistep_key", ["transfer_step_enabled", "mbr_step_enabled"])
+def test_raises_if_search_output_is_disabled_with_multistep(multistep_key, tmp_path):
+    # Given: a multistep config with the search output disabled
+    multistep_config = {
+        "search_output": {"enabled": False},
+        "general": {multistep_key: True},
+    }
+
+    # When: a search step starts with this config
+    # Then: the config validation raises a config error
+    with pytest.raises(ConfigError, match="CONFIG_ERROR"):
+        SearchStep(str(tmp_path / "output"), config=multistep_config)

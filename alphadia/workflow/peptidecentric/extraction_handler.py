@@ -54,67 +54,6 @@ class ExtractionHandler(ABC):
         self._dia_data = dia_data
         self._spectral_library: SpecLibFlat = spectral_library
 
-    def select_candidates(self, apply_cutoff: bool = False) -> pd.DataFrame:
-        """Select candidates from the DIA data based on the spectral library and apply cutoff if requested.
-
-        Parameters
-        ----------
-        apply_cutoff : bool
-            Whether to apply score cutoff filtering
-
-        Returns
-        -------
-        pd.DataFrame
-            Candidates dataframe
-        """
-        self._reporter.log_string(
-            f"Extracting batch of {len(self._spectral_library.precursor_df)} precursors",
-            verbosity="progress",
-        )
-        candidates_df = self._select_candidates()
-
-        # plt.hist(candidates_df["score"], bins=100)
-
-        if apply_cutoff:
-            candidates_df = self._apply_score_cutoff(candidates_df)
-
-        return candidates_df
-
-    @abstractmethod
-    def _select_candidates(self) -> pd.DataFrame:
-        """Select candidates from the DIA data based on the spectral library.
-
-        Returns
-        -------
-        pd.DataFrame
-            DataFrame with selected candidates
-        """
-
-    def _apply_score_cutoff(self, candidates_df: pd.DataFrame) -> pd.DataFrame:
-        """Apply the score cutoff of the optimization context to the candidates dataframe.
-
-        Parameters
-        ----------
-        candidates_df : pd.DataFrame
-            DataFrame containing candidate matches
-
-        Returns
-        -------
-        pd.DataFrame
-            Filtered DataFrame with only candidates above score cutoff
-        """
-        # This is filter 1
-        num_before = len(candidates_df)
-        candidates_df = candidates_df[
-            candidates_df["score"] > self._optimization_context.score_cutoff
-        ]
-        num_after = len(candidates_df)
-        num_removed = num_before - num_after
-        self._reporter.log_string(
-            f"Removed {num_removed} precursors with score below cutoff {self._optimization_context.score_cutoff}",
-        )
-        return candidates_df
-
     def _log_parameters(self) -> None:
         """Log current extraction parameters."""
         for log_line in [
