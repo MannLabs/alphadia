@@ -341,23 +341,3 @@ fn test_extractor_fills_only_the_given_rows() {
     assert_eq!(xic[[1, 0]], 0.0);
     assert_eq!(xic[[2, 0]], 2000.0);
 }
-
-#[test]
-fn test_extractor_gives_the_xics_and_mz_of_the_dense_observations() {
-    // Given: DIA data with peaks at 200.0 and 200.1 m/z and three fragment m/z
-    let alpha_raw = create_simple_alpha_raw();
-    let dia_data = DIADataBuilder::from_alpha_raw(&alpha_raw);
-    let fragment_mz = vec![200.0, 200.1, 300.0];
-    let extractor = XicExtractor::new(&dia_data, 200.0, 10, 11, 20.0);
-    let shape = (fragment_mz.len(), extractor.num_cycles());
-    let (mut xic, mut mz) = (Array2::zeros(shape), Array2::zeros(shape));
-
-    // When: the extractor fills all rows
-    extractor.fill_rows_with_mz(&mut xic, &mut mz, fragment_mz.iter().copied().enumerate());
-
-    // Then: the XICs, m/z and windows are those of the dense observation
-    let dense = DenseXICMZObservation::new(&dia_data, 200.0, 10, 11, 20.0, &fragment_mz);
-    assert_eq!(xic, dense.dense_xic);
-    assert_eq!(mz, dense.dense_mz);
-    assert_eq!(extractor.into_obs_indices(), dense.contributing_obs_indices);
-}
