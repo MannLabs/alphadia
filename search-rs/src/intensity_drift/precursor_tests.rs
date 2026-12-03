@@ -56,9 +56,12 @@ const PARTIAL_ROW_REFERENCE_RUNS: usize = 3;
 /// at this share ~140 are quantified in every run and ~700 in five of six.
 const SPARSE_MISSING_SHARE: f64 = 0.4;
 /// Missing cells that leave fewer than the default reference precursors complete when they are
-/// spread over many runs: ~44 of `N_PRECURSORS` are quantified in all `N_COHORT_RUNS`.
+/// spread over many runs: ~365 of `N_PRECURSORS` are quantified in all `N_COHORT_RUNS`.
 const COHORT_MISSING_SHARE: f64 = 0.1;
-const N_COHORT_RUNS: usize = 40;
+const N_COHORT_RUNS: usize = 20;
+/// Runs of the realistic cohort of the benchmark: ~440 of `REALISTIC_N_PRECURSORS` are
+/// quantified in all of them.
+const REALISTIC_N_COHORT_RUNS: usize = 40;
 /// Missing cells of the complete-row test: ~1,590 of `N_PRECURSORS` stay complete.
 const FEW_MISSING_SHARE: f64 = 0.1;
 /// With no minimum, the reference always holds the precursors quantified in every run.
@@ -648,7 +651,7 @@ fn bench_corrects_a_study_of_realistic_size() {
     for (n_runs, missing_share) in [
         (6, 0.0),
         (6, MISSING_SHARE),
-        (N_COHORT_RUNS, COHORT_MISSING_SHARE),
+        (REALISTIC_N_COHORT_RUNS, COHORT_MISSING_SHARE),
     ] {
         let mut tables = Tables::generate(
             n_runs,

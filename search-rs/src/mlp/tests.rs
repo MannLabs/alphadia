@@ -232,7 +232,8 @@ fn test_kernels_match_reference_at_any_buffer_offset() {
         // Given operands that start 0-3 floats past an allocation (cache-line splits, staging),
         // including a weight gradient longer than one staging block
         let mut rng = StdRng::seed_from_u64(7);
-        for (rows, k, n) in [(37, 40, 128), (700, 24, 48), (10, 3, 20)] {
+        // 350 rows of 48 columns are more than one x86 staging block (16384 / 48 = 341 rows)
+        for (rows, k, n) in [(37, 40, 128), (350, 9, 48), (10, 3, 20)] {
             for offset in 0..4 {
                 let x = random(&mut rng, rows * k + offset);
                 let wt = random(&mut rng, k * n + offset);

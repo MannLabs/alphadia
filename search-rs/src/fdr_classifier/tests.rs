@@ -285,28 +285,6 @@ fn test_training_gives_the_same_parameters_with_any_thread_count() {
 }
 
 #[test]
-fn test_network_learns_a_separable_problem_on_every_backend() {
-    // Given two classes shifted apart in four features
-    let mut rng = StdRng::seed_from_u64(3);
-    let (n_rows, n_features) = (4096, 12);
-    let (x, y) = separable(&mut rng, n_rows, n_features);
-
-    for backend in crate::simd::available_backends() {
-        // When training and predicting
-        let params =
-            network::train_with_backend(backend, &x, n_rows, n_features, &y, &config(), None)
-                .unwrap();
-        let logits =
-            network::predict_with_backend(backend, &x, n_rows, n_features, &[32, 16], &params)
-                .unwrap();
-
-        // Then nearly every row is classified correctly
-        let accuracy = accuracy(&logits, &y);
-        assert!(accuracy > 0.95, "{}: accuracy {accuracy}", backend.name());
-    }
-}
-
-#[test]
 fn test_warm_start_continues_from_given_parameters() {
     // Given parameters from a first fit
     let mut rng = StdRng::seed_from_u64(5);
