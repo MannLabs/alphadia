@@ -92,12 +92,12 @@ fn test_update_method_empty_dict() {
 mod fragment_isotopes {
     use super::QuantificationParameters;
     use crate::candidate::Candidate;
-    use crate::isotope::{expected_mplus1_ratio, isotope_eligible_fragments};
+    use crate::isotope::{expected_mplus1_ratio, isotope_eligible_fragments, MONOISOTOPIC, MPLUS1};
     use crate::peak_group_quantification::algorithm::quantify_precursor;
     use crate::peak_group_scoring::tests::feature_sets::{
         dia_data, dia_data_with_isotopes, library, APEX_CYCLE, FRAGMENTS,
     };
-    use crate::precursor_quantified::{PrecursorQuantified, MONOISOTOPIC, MPLUS1};
+    use crate::precursor_quantified::PrecursorQuantified;
 
     /// Quantifies the library precursor at its apex in `run`, with or without the M+1 rows.
     fn quantify(run: &crate::dia_data::DIAData, fragment_isotopes: bool) -> PrecursorQuantified {
@@ -107,15 +107,18 @@ mod fragment_isotopes {
         let precursor = lib
             .get_precursor_by_idx_filtered(0, true, true, false, params.top_k_fragments)
             .unwrap();
-        let isotope_eligible = fragment_isotopes.then(|| {
-            isotope_eligible_fragments(
+        let precursor = if fragment_isotopes {
+            let eligible = isotope_eligible_fragments(
                 &precursor,
                 lib.elution_group_members(0),
                 params.tolerance_ppm,
-            )
-        });
+            );
+            precursor.with_mplus1_rows(&eligible)
+        } else {
+            precursor
+        };
         let apex = Candidate::new(0, 0, 1.0, APEX_CYCLE - 3, APEX_CYCLE, APEX_CYCLE + 3);
-        quantify_precursor(&params, run, &precursor, &apex, isotope_eligible.as_deref()).unwrap()
+        quantify_precursor(&params, run, &precursor, &apex).unwrap()
     }
 
     #[test]

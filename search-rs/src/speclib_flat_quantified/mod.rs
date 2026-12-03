@@ -14,6 +14,7 @@
 //! `fragment_isotope` is the isotope peak of the fragment row. An M+1 row has the ion annotation of its fragment and its own m/z, intensity, correlation and mass error.
 //!
 
+use crate::isotope::IsotopeOffset;
 use crate::precursor_quantified::PrecursorQuantified;
 use pyo3::prelude::*;
 
@@ -82,7 +83,7 @@ pub struct SpecLibFlatQuantified {
     /// Fragment type values
     fragment_type: Vec<u8>,
     /// Isotope of every fragment row: 0 is the monoisotopic peak, 1 is the M+1 peak
-    fragment_isotope: Vec<u8>,
+    fragment_isotope: Vec<IsotopeOffset>,
     /// Observed fragment m/z values
     fragment_mz_observed: Vec<f32>,
     /// Observed fragment correlation values

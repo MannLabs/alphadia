@@ -7,6 +7,7 @@
 //! the library columns and do not copy them.
 
 use crate::calibration::CalibrationEstimator;
+use crate::isotope::MONOISOTOPIC;
 use crate::precursor::Precursor;
 use numpy::{Element, IntoPyArray, PyReadonlyArray1};
 use pyo3::exceptions::PyValueError;
@@ -922,7 +923,8 @@ impl SpecLibFlat {
             fragment_loss_type: data.fragment_loss_type[range.clone()].to_vec(),
             fragment_number: data.fragment_number[range.clone()].to_vec(),
             fragment_position: data.fragment_position[range.clone()].to_vec(),
-            fragment_type: data.fragment_type[range].to_vec(),
+            fragment_type: data.fragment_type[range.clone()].to_vec(),
+            fragment_isotope: vec![MONOISOTOPIC; range.len()],
         }
     }
 
@@ -979,6 +981,7 @@ impl SpecLibFlat {
             fragment_loss_type,
             fragment_number,
             fragment_position,
+            fragment_isotope: vec![MONOISOTOPIC; fragment_type.len()],
             fragment_type,
         }
     }
