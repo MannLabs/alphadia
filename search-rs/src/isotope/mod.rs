@@ -12,8 +12,17 @@ use crate::speclib_flat::PrecursorView;
 
 /// Mass difference between the monoisotopic peak and the first 13C isotope peak (Da)
 pub const ISOTOPE_SPACING: f32 = 1.003_354_8;
+
+/// Isotope peak of an ion, counted from its monoisotopic peak in isotope spacings.
+pub type IsotopeOffset = i8;
+/// The isotope peak one spacing below the monoisotopic peak
+pub const MMINUS1: IsotopeOffset = -1;
+/// The monoisotopic peak
+pub const MONOISOTOPIC: IsotopeOffset = 0;
+/// The first 13C isotope peak
+pub const MPLUS1: IsotopeOffset = 1;
 /// Isotope peaks of a fragment, from M0, that can overlap the M+1 or M-1 XIC of a different fragment
-const COLLIDING_ISOTOPE_PEAKS: i8 = 3;
+const COLLIDING_ISOTOPE_PEAKS: IsotopeOffset = 3;
 /// Largest isotope shift between the same ion of two precursors at which the M-1..M+1 XICs of one ion overlap the
 /// M0..M+2 peaks of the other
 const MAX_PAIR_ISOTOPE_SHIFT: u8 = 3;
@@ -23,8 +32,8 @@ pub fn isotope_spacing(charge: u8) -> f32 {
     ISOTOPE_SPACING / charge.max(1) as f32
 }
 
-/// The m/z of the isotope peak `offset` of an ion at `mz` with `charge`: -1 for M-1, 0 for M0, 1 for M+1.
-pub fn isotope_mz(mz: f32, charge: u8, offset: i8) -> f32 {
+/// The m/z of the isotope peak `offset` of an ion at `mz` with `charge`.
+pub fn isotope_mz(mz: f32, charge: u8, offset: IsotopeOffset) -> f32 {
     mz + offset as f32 * isotope_spacing(charge)
 }
 
@@ -92,7 +101,7 @@ pub fn isotope_eligible_fragments<'a>(
 
     let collides_with_own_fragment = |i: usize| {
         let neighbours =
-            [1, -1].map(|offset| isotope_mz(fragment_mz[i], fragment_charge[i], offset));
+            [MPLUS1, MMINUS1].map(|offset| isotope_mz(fragment_mz[i], fragment_charge[i], offset));
         (0..fragment_mz.len()).filter(|&j| j != i).any(|j| {
             (0..COLLIDING_ISOTOPE_PEAKS).any(|k| {
                 let peak = isotope_mz(fragment_mz[j], fragment_charge[j], k);
@@ -241,7 +250,7 @@ mod tests {
         let (mz, charge) = (500.0, 2);
 
         // When: the m/z of its M-1, M0 and M+1 peaks are calculated
-        let peaks = [-1, 0, 1].map(|offset| isotope_mz(mz, charge, offset));
+        let peaks = [MMINUS1, MONOISOTOPIC, MPLUS1].map(|offset| isotope_mz(mz, charge, offset));
 
         // Then: the peaks are half an isotope spacing apart, around the M0 m/z
         let half_spacing = ISOTOPE_SPACING / 2.0;
