@@ -1,5 +1,5 @@
+use super::algorithm::{add_rt_log_prior, candidate_cycle_limits, find_local_maxima};
 use super::parameters::SelectionParameters;
-use super::*;
 use numpy::ndarray::arr1;
 use pyo3::types::{PyDict, PyDictMethods};
 use pyo3::Python;
@@ -128,6 +128,25 @@ fn test_candidate_cycle_limits_interior() {
 }
 
 #[test]
+fn test_score_cutoff_defaults_to_off_and_can_be_unset() {
+    // Given: the default parameters without a score cutoff, then with the score cutoff 1.5
+    let mut params = SelectionParameters::new();
+    assert_eq!(params.score_cutoff, None);
+    params.score_cutoff = Some(1.5);
+
+    Python::initialize();
+    Python::attach(|py| {
+        // When: the parameters are updated from a config with the score cutoff None
+        let config = PyDict::new(py);
+        config.set_item("score_cutoff", py.None()).unwrap();
+        params.update(&config).unwrap();
+
+        // Then: the parameters have no score cutoff
+        assert_eq!(params.score_cutoff, None);
+    });
+}
+
+#[test]
 fn test_rt_prior_defaults_to_off() {
     let params = SelectionParameters::new();
     assert_eq!(params.rt_prior, None);
@@ -181,4 +200,33 @@ fn test_rt_log_prior_moves_the_best_peak_towards_the_predicted_rt() {
 
     let (indices, _) = find_local_maxima(&score, 0);
     assert_eq!(indices[0], 5);
+}
+
+#[test]
+fn test_search_keeps_only_candidates_above_the_score_cutoff() {
+    use crate::peak_group_scoring::tests::feature_sets::{dia_data, library};
+    use crate::peak_group_selection::PeakGroupSelection;
+
+    // Given: the candidates that selection finds without a cutoff
+    let (dia_data, library) = (dia_data(), library());
+    let all = PeakGroupSelection::new(SelectionParameters::new()).search(&dia_data, &library);
+    let best_score = all
+        .iter()
+        .map(|c| c.score)
+        .fold(f32::NEG_INFINITY, f32::max);
+    assert!(all.len() >= 1);
+
+    // When: the cutoff is the best score, or a value just below the best score
+    let search_with_cutoff = |score_cutoff: f32| {
+        let mut params = SelectionParameters::new();
+        params.score_cutoff = Some(score_cutoff);
+        PeakGroupSelection::new(params).search(&dia_data, &library)
+    };
+    let at_best = search_with_cutoff(best_score);
+    let below_best = search_with_cutoff(best_score - 1e-3 * best_score.abs().max(1.0));
+
+    // Then: a candidate with a score equal to the cutoff is removed. The best candidate above the cutoff keeps rank 0.
+    assert!(at_best.is_empty());
+    let ranks: Vec<usize> = below_best.iter().map(|c| c.rank).collect();
+    assert_eq!(ranks, vec![0]);
 }
