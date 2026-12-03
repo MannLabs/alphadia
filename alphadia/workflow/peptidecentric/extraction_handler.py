@@ -15,17 +15,6 @@ from alphadia.workflow.config import Config
 from alphadia.workflow.managers.fdr_manager import FDRManager
 from alphadia.workflow.peptidecentric.column_name_handler import ColumnNameHandler
 
-# Experiment only: the scores at these numbers of best candidates are logged before the score cutoff.
-CANDIDATE_ROW_STATISTICS = (
-    250_000,
-    500_000,
-    750_000,
-    1_000_000,
-    1_500_000,
-    2_000_000,
-    3_000_000,
-)
-
 # The score cutoff of the main search is this share of the median selection score of the clear true matches, see
 # `true_match_score_cutoff`. With 0.5 the cutoff is on average the one from the first percentile of the calibration
 # identifications (HeLa 5 ng on libraries of 1.8 to 4.7 million precursors: 0.49 to 0.51).
@@ -188,11 +177,6 @@ class ExtractionHandler(ABC):
         """
         # This is filter 1
         num_before = len(candidates_df)
-        scores = np.sort(candidates_df["score"].to_numpy())[::-1]
-        self._reporter.log_string(
-            f"Experiment: score of the candidate at rows {CANDIDATE_ROW_STATISTICS} of {num_before}: "
-            f"{[round(float(scores[min(row, num_before) - 1]), 3) for row in CANDIDATE_ROW_STATISTICS]}"
-        )
         share = float(
             os.environ.get(CUTOFF_SHARE_ENV, CUTOFF_SHARE_OF_TRUE_MATCH_SCORE)
         )
