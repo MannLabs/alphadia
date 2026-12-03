@@ -12,6 +12,7 @@ pub mod dia_data;
 mod fdr_classifier;
 pub mod fragment_competition;
 pub mod intensity_drift;
+pub mod isotope;
 mod kernel;
 mod mlp;
 mod mz_index;
