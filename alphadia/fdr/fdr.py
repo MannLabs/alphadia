@@ -18,8 +18,10 @@ from alphadia.fragcomp.fragcomp import compete_for_fragments
 
 if TYPE_CHECKING:
     import pandas as pd
+    from alphadia_search_rs import DIAData as DiaDataRust
 
     from alphadia.fdr.classifiers import Classifier
+    from alphadia.raw_data import DiaData
 
 max_dia_cycle_shape = 2
 
@@ -80,7 +82,7 @@ def perform_fdr(  # noqa: C901, PLR0912, PLR0913, PLR0915 # too complex, too man
     figure_path: str | None = None,
     df_fragments: pd.DataFrame | None = None,
     fragment_provider: Callable[[pd.DataFrame], pd.DataFrame] | None = None,
-    dia_cycle: np.ndarray | None = None,
+    dia_data: DiaData | DiaDataRust | None = None,
     train_on_best_candidate: bool = False,
     fdr_heuristic: float = 0.1,
     random_state: int | None = None,
@@ -121,8 +123,8 @@ def perform_fdr(  # noqa: C901, PLR0912, PLR0913, PLR0915 # too complex, too man
         `df_fragments` when the fragments are only quantified on demand; it is called
         with the PSMs that enter fragment competition.
 
-    dia_cycle : np.ndarray, default=None
-        The DIA cycle. Required if df_fragments is provided.
+    dia_data : DiaData | DiaDataRust, default=None
+        The DIA data of the run. Fragment competition needs it.
 
     train_on_best_candidate : bool, default=False
         Train the classifier only on the most target-like candidate of each precursor, as picked by a logistic
@@ -240,7 +242,7 @@ def perform_fdr(  # noqa: C901, PLR0912, PLR0913, PLR0915 # too complex, too man
 
     psm_df = get_q_values(psm_df, "proba", "_decoy")
 
-    if dia_cycle is not None and dia_cycle.shape[2] <= max_dia_cycle_shape:
+    if dia_data is not None and dia_data.cycle.shape[2] <= max_dia_cycle_shape:
         # use a FDR of 10% as starting point
         # if there are no PSMs with a FDR < 10% use all PSMs
         start_idx = psm_df["qval"].searchsorted(fdr_heuristic, side="left")
@@ -252,12 +254,8 @@ def perform_fdr(  # noqa: C901, PLR0912, PLR0913, PLR0915 # too complex, too man
 
         # make sure fragments are not reused
         if df_fragments is not None:
-            if dia_cycle is None:
-                raise ValueError(
-                    "dia_cycle must be provided if df_fragments is provided"
-                )
             psm_df = compete_for_fragments(
-                psm_df.iloc[:start_idx], df_fragments, dia_cycle
+                psm_df.iloc[:start_idx], df_fragments, dia_data
             )
 
     psm_df = keep_best(psm_df, group_columns=group_columns)

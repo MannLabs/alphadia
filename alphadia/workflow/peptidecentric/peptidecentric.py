@@ -118,7 +118,7 @@ class PeptideCentricWorkflow(base.WorkflowBase, ABC):
         self._fdr_manager = FDRManager(
             feature_columns=self._classifier_feature_columns(),
             classifier_base=self._create_classifier_base(),
-            dia_cycle=self.dia_data.cycle,
+            dia_data=self.dia_data,
             config=self.config,
             figure_path=self._figure_path,
             random_state=self._random_state_fdr_manager,

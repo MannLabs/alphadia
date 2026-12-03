@@ -1,7 +1,7 @@
 import logging
 from collections.abc import Callable, Collection
 from copy import deepcopy
-from typing import Literal
+from typing import TYPE_CHECKING, Literal
 
 import numpy as np
 import pandas as pd
@@ -11,6 +11,11 @@ from alphadia.fdr import fdr
 from alphadia.fdr.classifiers import Classifier
 from alphadia.workflow.config import Config
 from alphadia.workflow.managers.base import BaseManager
+
+if TYPE_CHECKING:
+    from alphadia_search_rs import DIAData as DiaDataRust
+
+    from alphadia.raw_data import DiaData
 
 logger = logging.getLogger()
 
@@ -54,7 +59,7 @@ class FDRManager(BaseManager):
         feature_columns: list,
         classifier_base: Classifier,
         config: Config,
-        dia_cycle: None | np.ndarray = None,
+        dia_data: "DiaData | DiaDataRust | None" = None,
         random_state: int | None = None,
         **kwargs,
     ):
@@ -72,8 +77,8 @@ class FDRManager(BaseManager):
             Base classifier object to use for the FDR estimation
         config: Config
             The workflow configuration object
-        dia_cycle: None | np.ndarray
-            DIA cycle information, if applicable. If None, no DIA cycle information is used.
+        dia_data: DiaData | DiaDataRust | None
+            The DIA data of the run, for fragment competition. If None, there is no fragment competition.
         random_state: int, optional
             Random state for reproducibility.
         """
@@ -86,7 +91,7 @@ class FDRManager(BaseManager):
 
         self._compete_for_fragments = config["search"]["compete_for_fragments"]
 
-        self._dia_cycle = dia_cycle
+        self._dia_data = dia_data
 
         self._np_rng = (
             None if random_state is None else np.random.default_rng(random_state)
@@ -175,7 +180,7 @@ class FDRManager(BaseManager):
                 fragment_provider=fragment_provider
                 if self._compete_for_fragments
                 else None,
-                dia_cycle=self._dia_cycle,
+                dia_data=self._dia_data,
                 train_on_best_candidate=train_on_best_candidate,
                 figure_path=self.figure_path,
                 random_state=random_state,
@@ -200,7 +205,7 @@ class FDRManager(BaseManager):
                         df_fragments=df_fragments
                         if self._compete_for_fragments
                         else None,
-                        dia_cycle=self._dia_cycle,
+                        dia_data=self._dia_data,
                         figure_path=self.figure_path,
                         random_state=random_state,
                     )
