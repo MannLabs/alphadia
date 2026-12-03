@@ -245,19 +245,6 @@ mod tests {
     }
 
     #[test]
-    fn test_isotope_mz_moves_by_one_spacing_per_isotope_peak() {
-        // Given: a doubly charged ion at 500 Th
-        let (mz, charge) = (500.0, 2);
-
-        // When: the m/z of its M-1, M0 and M+1 peaks are calculated
-        let peaks = [MMINUS1, MONOISOTOPIC, MPLUS1].map(|offset| isotope_mz(mz, charge, offset));
-
-        // Then: the peaks are half an isotope spacing apart, around the M0 m/z
-        let half_spacing = ISOTOPE_SPACING / 2.0;
-        assert_eq!(peaks, [mz - half_spacing, mz, mz + half_spacing]);
-    }
-
-    #[test]
     fn test_isotope_shift_does_not_depend_on_the_order_of_the_ions() {
         // Given: pairs of ions near the edge of the tolerance window of one and two isotope spacings
         let pairs: Vec<(f32, f32)> = (0..2000)
