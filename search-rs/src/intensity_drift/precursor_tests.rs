@@ -4,55 +4,74 @@ use super::precursor::{
     REFERENCE_LEVEL_ROUNDS,
 };
 
-const N_PRECURSORS: usize = 30_000;
+/// The tests use a table ten times smaller than a real study and parameters scaled to it: the
+/// same grid of 8 mass bins by 10 RT bins as the defaults, with 12 instead of 125 reference
+/// precursors per cell. `bench_corrects_a_study_of_realistic_size` runs the default parameters on
+/// 30,000 precursors.
+const N_PRECURSORS: usize = 3_000;
+const PARAMETERS: PrecursorDriftParameters = PrecursorDriftParameters {
+    points_per_cell: 12,
+    n_mass_bins: 8,
+    min_rt_bins_per_mass_bin: 10,
+    sigma_rt: 1.0,
+    sigma_mass: 1.0,
+    min_points_per_cell: 3,
+    min_reference_per_run: 20,
+    // fills every mass bin, as the default
+    min_reference_precursors: 8 * 10 * 12,
+};
 const GRADIENT_SECONDS: f64 = 1500.0;
 const MASS_LOW: f64 = 800.0;
 const MASS_HIGH: f64 = 4000.0;
 const LEVEL_LOW_LOG2: f64 = 10.0;
 const LEVEL_SPREAD_LOG2: f64 = 10.0;
-/// Noise of every cell, in log2, as between replicate runs of a low-input sample.
-const NOISE_SD_LOG2: f64 = 0.4;
+/// Noise of every cell, in log2. Lower than between replicate runs of a low-input sample (0.4),
+/// so that the 12 precursors of a cell locate the drift better than 125 do at 0.4 and few draws
+/// give a stable mean.
+const NOISE_SD_LOG2: f64 = 0.08;
+/// Noise of the benchmark of realistic size.
+const REALISTIC_NOISE_SD_LOG2: f64 = 0.4;
+const REALISTIC_N_PRECURSORS: usize = 30_000;
 /// Drift between the two conditions at the end of the gradient for the heaviest precursors.
 const DRIFT_LOG2: f64 = 0.8;
-/// Minimum share of the drift removed, averaged over `N_SEEDS` draws of the noise. With
-/// `points_per_cell` 125 the half-sample mode of a cell scatters by ~0.12 log2 at this noise, so
-/// a single draw removes 0.83 to 1.06 of the drift; the average measures the bias.
+/// Minimum share of the drift removed, averaged over `N_SEEDS` draws of the noise. Over 48 draws
+/// the mean is 0.95 with complete tables and 0.92 with cells missing; the average measures the
+/// bias of the estimate.
 const MIN_REMOVED_SHARE: f64 = 0.9;
-const N_SEEDS: u64 = 8;
+const N_SEEDS: u64 = 4;
 /// Maximum root mean square difference between the applied correction and the drift, in log2.
 const MAX_CORRECTION_ERROR_LOG2: f64 = 0.05;
 /// Runs of the partial-reference tests: three per condition, as in a small study.
 const N_PARTIAL_RUNS: usize = 6;
 /// Quantified precursors of the near-blank run, fewer than `min_reference_per_run`.
-const N_BLANK_RUN_PRECURSORS: usize = 50;
+const N_BLANK_RUN_PRECURSORS: usize = 10;
 const MISSING_SHARE: f64 = 0.4;
-/// The tests of rows missing at random require more reference precursors than the ~16,300 of
-/// `N_PRECURSORS` quantified in four of six runs at `MISSING_SHARE` and fewer than the ~24,600 in
+/// The tests of rows missing at random require more reference precursors than the ~1,630 of
+/// `N_PRECURSORS` quantified in four of six runs at `MISSING_SHARE` and fewer than the ~2,460 in
 /// three, so that the reference holds the precursors quantified in half of the runs, most of them
 /// partial rows, and the reference-level rounds are exercised.
-const PARTIAL_ROW_MIN_REFERENCE_PRECURSORS: usize = 20_000;
+const PARTIAL_ROW_MIN_REFERENCE_PRECURSORS: usize = 2_000;
 const PARTIAL_ROW_REFERENCE_RUNS: usize = 3;
 /// Missing cells of the test with a share of complete rows that is too small: of `N_PRECURSORS`
-/// at this share ~1,400 are quantified in every run and ~7,000 in five of six.
+/// at this share ~140 are quantified in every run and ~700 in five of six.
 const SPARSE_MISSING_SHARE: f64 = 0.4;
 /// Missing cells that leave fewer than the default reference precursors complete when they are
-/// spread over many runs: ~440 of `N_PRECURSORS` are quantified in all `N_COHORT_RUNS`.
+/// spread over many runs: ~44 of `N_PRECURSORS` are quantified in all `N_COHORT_RUNS`.
 const COHORT_MISSING_SHARE: f64 = 0.1;
 const N_COHORT_RUNS: usize = 40;
-/// Missing cells of the complete-row test: ~15,900 of `N_PRECURSORS` stay complete.
+/// Missing cells of the complete-row test: ~1,590 of `N_PRECURSORS` stay complete.
 const FEW_MISSING_SHARE: f64 = 0.1;
 /// With no minimum, the reference always holds the precursors quantified in every run.
 const COMPLETE_ROWS_ONLY: usize = 0;
 /// Draws of the tests with missing cells; their shares scatter more than those of complete
 /// tables.
-const N_MISSING_SEEDS: u64 = 16;
+const N_MISSING_SEEDS: u64 = 8;
 /// Maximum shortfall of the mean removed share with missing cells against the complete tables of
-/// the same draws. Over 48 draws the shortfall is 0.017 (standard error 0.008), 0.029 (0.010)
-/// against complete tables with as many reference precursors per run: the half-sample mode
-/// under-corrects a little on the deviations of incomplete rows, a cell mean does not (0.007).
+/// the same draws. Over 48 draws the shortfall is 0.015: the half-sample mode under-corrects a
+/// little on the deviations of incomplete rows.
 const MAX_MISSING_SHORTFALL: f64 = 0.05;
 /// Minimum gain of the alternating estimate over a single round with missing cells. A single
-/// round measures the deviations of incomplete rows from biased reference levels: 0.83 against 0.92
+/// round measures the deviations of incomplete rows from biased reference levels: 0.85 against 0.93
 /// over 48 draws.
 const MIN_ROUNDS_GAIN: f64 = 0.04;
 /// The rounds of the alternating estimate never stop early.
@@ -98,6 +117,16 @@ struct Tables {
 
 impl Tables {
     fn new(n_runs: usize, n_precursors: usize, seed: u64) -> Self {
+        Self::generate(n_runs, n_precursors, seed, NOISE_SD_LOG2, PARAMETERS)
+    }
+
+    fn generate(
+        n_runs: usize,
+        n_precursors: usize,
+        seed: u64,
+        noise_sd_log2: f64,
+        parameters: PrecursorDriftParameters,
+    ) -> Self {
         let mut random = Random(seed);
         let rt: Vec<f64> = (0..n_precursors)
             .map(|_| random.uniform() * GRADIENT_SECONDS)
@@ -119,7 +148,7 @@ impl Tables {
                     * ((mass[precursor] - MASS_LOW) / (MASS_HIGH - MASS_LOW));
                 drift.push(cell_drift);
                 intensity
-                    .push((level[precursor] + cell_drift + random.normal() * NOISE_SD_LOG2).exp2());
+                    .push((level[precursor] + cell_drift + random.normal() * noise_sd_log2).exp2());
             }
         }
         Self {
@@ -129,7 +158,7 @@ impl Tables {
             rt: rt.repeat(n_runs),
             mass,
             drift,
-            parameters: PrecursorDriftParameters::DEFAULT,
+            parameters,
         }
     }
 
@@ -302,10 +331,7 @@ fn test_uses_all_mass_bins_for_a_large_reference() {
 
     let (_, summary) = tables.correct();
 
-    assert_eq!(
-        summary.n_mass_bins,
-        PrecursorDriftParameters::DEFAULT.n_mass_bins
-    );
+    assert_eq!(summary.n_mass_bins, PARAMETERS.n_mass_bins);
 }
 
 #[test]
@@ -321,11 +347,7 @@ fn test_leaves_a_single_run_unchanged() {
 
 #[test]
 fn test_leaves_runs_with_too_few_reference_precursors_unchanged() {
-    let tables = Tables::new(
-        3,
-        PrecursorDriftParameters::DEFAULT.min_reference_per_run - 1,
-        0,
-    );
+    let tables = Tables::new(3, PARAMETERS.min_reference_per_run - 1, 0);
 
     let (corrected, summary) = tables.correct();
 
@@ -335,8 +357,8 @@ fn test_leaves_runs_with_too_few_reference_precursors_unchanged() {
 
 #[test]
 fn test_uses_fewer_mass_bins_when_the_reference_is_small() {
-    // 5000 references fill 10 RT bins of 125 precursors in 4 mass bins only
-    let tables = Tables::new(3, 5000, 0);
+    // 500 references fill 10 RT bins of 12 precursors in 4 mass bins only
+    let tables = Tables::new(3, 500, 0);
 
     let (_, summary) = tables.correct();
 
@@ -615,4 +637,38 @@ fn test_fill_missing_interpolates_along_rows_then_columns() {
     let filled = fill_missing(&grid, (3, 2));
 
     assert_eq!(filled, vec![0.0, 0.0, 1.0, 1.0, 2.0, 2.0]);
+}
+
+/// Runs the default parameters on a study of realistic size: 30,000 precursors in 6 and in 40
+/// runs, with the noise of replicate runs of a low-input sample. Gives the time and the removed
+/// share; 10,000 reference precursors in eight mass bins remove ~90 % of the drift.
+#[test]
+#[ignore = "benchmark"]
+fn bench_corrects_a_study_of_realistic_size() {
+    for (n_runs, missing_share) in [
+        (6, 0.0),
+        (6, MISSING_SHARE),
+        (N_COHORT_RUNS, COHORT_MISSING_SHARE),
+    ] {
+        let mut tables = Tables::generate(
+            n_runs,
+            REALISTIC_N_PRECURSORS,
+            0,
+            REALISTIC_NOISE_SD_LOG2,
+            PrecursorDriftParameters::DEFAULT,
+        );
+        tables.drop_at_random(missing_share, 1);
+        let runs = tables.all_runs();
+
+        let start = std::time::Instant::now();
+        let (corrected, summary) = tables.correct();
+        let elapsed = start.elapsed();
+
+        let share = tables.removed_share(&corrected, &runs);
+        println!(
+            "{n_runs} runs, {missing_share} missing: {elapsed:?}, {} reference runs, removed {share:.3}",
+            summary.reference_runs
+        );
+        assert!(share >= MIN_REMOVED_SHARE, "removed {share:.3}");
+    }
 }

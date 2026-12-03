@@ -7,6 +7,7 @@
 //! their gradients are summed in a fixed order.
 
 use crate::mlp::{AlignedBuf, Network, TrainWorkspace, TRAIN_ROW_BLOCK};
+use crate::simd::SimdBackend;
 use rand::rngs::StdRng;
 use rand::seq::SliceRandom;
 use rand::{Rng, SeedableRng};
@@ -156,7 +157,14 @@ impl Chunks {
     }
 
     /// The gradient of the mean loss over the batch `x`, `y` into `grad`.
-    fn gradient(&mut self, net: &Network, x: &[f32], y: &[f32], grad: &mut [f32]) {
+    fn gradient(
+        &mut self,
+        backend: &dyn SimdBackend,
+        net: &Network,
+        x: &[f32],
+        y: &[f32],
+        grad: &mut [f32],
+    ) {
         let (inputs, loss_scale) = (net.dims()[0], 1.0 / y.len() as f32);
         let workspaces = &self.workspaces;
         let grads = &mut self.grads[..y.len().div_ceil(UNIT_ROWS)];
@@ -169,14 +177,7 @@ impl Chunks {
                 let thread = rayon::current_thread_index().unwrap_or(0) % workspaces.len();
                 let mut ws = workspaces[thread].lock().unwrap();
                 unit_grad.fill(0.0);
-                net.train_chunk(
-                    crate::simd::get_backend(),
-                    x,
-                    y,
-                    loss_scale,
-                    &mut ws,
-                    unit_grad,
-                );
+                net.train_chunk(backend, x, y, loss_scale, &mut ws, unit_grad);
             });
         let grads = &*grads;
         grad.par_chunks_mut(REDUCE_PARAMS)
@@ -236,6 +237,27 @@ pub fn train(
     config: &TrainConfig,
     init: Option<Vec<f32>>,
 ) -> Result<Vec<f32>, String> {
+    train_with_backend(
+        crate::simd::get_backend(),
+        x,
+        n_rows,
+        n_features,
+        y,
+        config,
+        init,
+    )
+}
+
+/// `train` with the kernels of `backend` instead of the selected SIMD backend.
+pub(crate) fn train_with_backend(
+    backend: &dyn SimdBackend,
+    x: &[f32],
+    n_rows: usize,
+    n_features: usize,
+    y: &[f32],
+    config: &TrainConfig,
+    init: Option<Vec<f32>>,
+) -> Result<Vec<f32>, String> {
     let layout = Layout::new(n_features, &config.hidden_layers)?;
     if x.len() != n_rows * n_features || y.len() != n_rows {
         return Err(format!(
@@ -281,7 +303,7 @@ pub fn train(
         for &start in &batch_starts {
             let rows = start..start + batch_size;
             let x_batch = &x[rows.start * n_features..rows.end * n_features];
-            chunks.gradient(&net, x_batch, &y[rows], &mut grad);
+            chunks.gradient(backend, &net, x_batch, &y[rows], &mut grad);
             let learning_rate = learning_rate(config, step, steps);
             step += 1;
             net.update(|params| adam.step(learning_rate, params, &grad));
@@ -295,6 +317,25 @@ pub fn train(
 
 /// The output logit of every row of `x`.
 pub fn predict(
+    x: &[f32],
+    n_rows: usize,
+    n_features: usize,
+    hidden_layers: &[usize],
+    params: &[f32],
+) -> Result<Vec<f32>, String> {
+    predict_with_backend(
+        crate::simd::get_backend(),
+        x,
+        n_rows,
+        n_features,
+        hidden_layers,
+        params,
+    )
+}
+
+/// `predict` with the kernels of `backend` instead of the selected SIMD backend.
+pub(crate) fn predict_with_backend(
+    backend: &dyn SimdBackend,
     x: &[f32],
     n_rows: usize,
     n_features: usize,
@@ -317,6 +358,6 @@ pub fn predict(
     }
     let net = Network::new(&layout.dims, params);
     let mut logits = vec![0.0f32; n_rows];
-    net.logits(crate::simd::get_backend(), x, &mut logits);
+    net.logits(backend, x, &mut logits);
     Ok(logits)
 }
