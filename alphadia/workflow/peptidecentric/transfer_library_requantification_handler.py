@@ -1,6 +1,7 @@
 """Handles the requantification of fragments for transfer library building."""
 
 from collections.abc import Callable
+from typing import Any
 
 import pandas as pd
 from alphabase.peptide.fragment import get_charged_frag_types
@@ -27,15 +28,18 @@ class TransferLibraryRequantificationHandler:
         config: Config,
         reporter: Pipeline,
         create_extraction_handler: Callable[[SpecLibFlat], ExtractionHandler],
+        candidates_of: Callable[[pd.DataFrame], Any],
     ):
         """Initialize the handler.
 
         `create_extraction_handler` creates the extraction handler for the candidate library with the current
-        calibration.
+        calibration. `candidates_of` gives the candidates of the PSMs in a DataFrame, in the format of the
+        extraction handler.
         """
         self._config = config
         self._reporter = reporter
         self._create_extraction_handler = create_extraction_handler
+        self._candidates_of = candidates_of
 
     def requantify(self, psm_df: pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFrame]:
         """Requantify confident precursor identifications for transfer learning.
@@ -81,7 +85,7 @@ class TransferLibraryRequantificationHandler:
         # this works fine as there is no index pointing from the precursors to the fragments
         # only the fragments are indexed by precursor_idx and rank
         _, frag_df = extraction_handler.quantify_candidates(
-            scored_candidates,
+            self._candidates_of(scored_candidates),
             None,
             # Use all fragments ever expected, needs to be larger than charged_frag_types(8)*max_sequence_len(100?)
             top_k_fragments=9999,

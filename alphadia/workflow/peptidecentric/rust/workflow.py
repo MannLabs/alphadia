@@ -4,8 +4,8 @@ import time
 
 import pandas as pd
 from alphabase.spectral_library.flat import SpecLibFlat
+from alphadia_search_rs import CandidateCollection, FeatureSet
 from alphadia_search_rs import DIAData as DiaDataRust
-from alphadia_search_rs import FeatureSet
 
 from alphadia.exceptions import GenericUserError
 from alphadia.fdr.rust_classifier import RustMLPClassifier
@@ -42,6 +42,9 @@ class RustPeptideCentricWorkflow(PeptideCentricWorkflow):
     """
 
     OPTIMIZATION_HANDLER_CLASS = RustOptimizationHandler
+
+    # The candidates of the precursors that `extraction` returns. The transfer library requantification uses them.
+    _identified_candidates: CandidateCollection | None = None
 
     @property
     def spectral_library(self) -> RustSpectralLibrary | None:
@@ -84,6 +87,14 @@ class RustPeptideCentricWorkflow(PeptideCentricWorkflow):
 
     def _classifier_feature_columns(self) -> list[str]:
         return get_feature_names(FeatureSet.Full)
+
+    def _requantification_candidates(self, psm_df: pd.DataFrame) -> CandidateCollection:
+        """The candidates of `extraction` with the keys of `psm_df`, see `candidates_of`."""
+        if self._identified_candidates is None:
+            raise ValueError(
+                "The transfer library requantification needs the candidates of extraction()"
+            )
+        return candidates_of(self._identified_candidates, psm_df)
 
     def _fragment_competition_dia_data(self) -> DiaDataRust:
         return self.dia_data
@@ -179,8 +190,9 @@ class RustPeptideCentricWorkflow(PeptideCentricWorkflow):
             train_on_best_candidate=True,
         )
 
+        self._identified_candidates = candidates_of(candidates, precursor_fdr_df)
         precursor_df, fragments_df = extraction_handler.quantify_candidates(
-            candidates_of(candidates, precursor_fdr_df), precursor_fdr_df
+            self._identified_candidates, precursor_fdr_df
         )
 
         log_precursor_df(self.reporter, precursor_df)
