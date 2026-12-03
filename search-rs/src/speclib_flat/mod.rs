@@ -8,6 +8,7 @@
 
 use crate::calibration::CalibrationEstimator;
 use crate::precursor::Precursor;
+use crate::utils::dict_array;
 use numpy::{Element, IntoPyArray, PyReadonlyArray1};
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
@@ -108,22 +109,13 @@ const PRECURSOR_TABLE_COLUMNS: [&str; 12] = [
     "flat_frag_stop_idx",
 ];
 
-/// Returns the column `name` of `dict`. `group` is the name of the column group in the error messages.
+/// Returns a copy of the column `name` of `dict`, see `dict_array`. A contiguous column is one memcpy.
 fn dict_column<T: Element + Copy>(
     dict: &Bound<'_, PyDict>,
     group: &str,
     name: &str,
 ) -> PyResult<Vec<T>> {
-    let array = dict
-        .get_item(name)?
-        .ok_or_else(|| PyValueError::new_err(format!("The {group} column '{name}' is missing")))?;
-    let array: PyReadonlyArray1<'_, T> = array.extract().map_err(|e| {
-        PyValueError::new_err(format!(
-            "The {group} column '{name}' must be a 1-dimensional {} array: {e}",
-            std::any::type_name::<T>()
-        ))
-    })?;
-    Ok(array.as_array().iter().copied().collect())
+    Ok(dict_array::<T>(dict, group, name)?.as_array().to_vec())
 }
 
 #[pymethods]

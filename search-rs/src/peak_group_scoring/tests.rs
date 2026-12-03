@@ -1685,8 +1685,7 @@ fn test_set_cross_candidate_features_sets_the_whole_window_share_block() {
 pub(crate) mod feature_sets {
     use crate::candidate::{Candidate, CandidateCollection};
     use crate::constants::{FragmentType, Loss};
-    use crate::dia_data::{AlphaRawView, DIAData};
-    use crate::dia_data_builder::DIADataBuilder;
+    use crate::dia_data::DIAData;
     use crate::peak_group_scoring::features::CandidateFeatureCollection;
     use crate::peak_group_scoring::{FeatureSet, PeakGroupScoring, ScoringParameters};
     use crate::speclib_flat::{LibraryColumns, SpecLibFlat};
@@ -1724,31 +1723,19 @@ pub(crate) mod feature_sets {
             }
             peak_stop.push(peak_mz.len() as i64);
         }
-        let delta_scan_idx = Array1::<i64>::zeros(NUM_CYCLES);
-        let lower = Array1::<f32>::from_elem(NUM_CYCLES, 400.0);
-        let upper = Array1::<f32>::from_elem(NUM_CYCLES, 600.0);
-        let peak_start = Array1::from(peak_start);
-        let peak_stop = Array1::from(peak_stop);
-        let cycle_idx = Array1::from_iter(0..NUM_CYCLES as i64);
-        let rt = Array1::from_iter((0..NUM_CYCLES).map(|c| c as f32 * 2.0));
-        let peak_mz = Array1::from(peak_mz);
-        let peak_intensity = Array1::from(peak_intensity);
         let mut cycle = Array4::<f32>::zeros((1, 1, 1, 2));
         cycle[[0, 0, 0, 0]] = 400.0;
         cycle[[0, 0, 0, 1]] = 600.0;
-        let view = AlphaRawView::new(
-            delta_scan_idx.view(),
-            lower.view(),
-            upper.view(),
-            peak_start.view(),
-            peak_stop.view(),
-            cycle_idx.view(),
-            rt.view(),
-            peak_mz.view(),
-            peak_intensity.view(),
-            cycle.view(),
-        );
-        DIADataBuilder::from_alpha_raw(&view)
+        let rt = Array1::from_iter((0..NUM_CYCLES).map(|c| c as f32 * 2.0));
+        DIAData::build(
+            cycle,
+            rt,
+            &peak_start,
+            &peak_stop,
+            &peak_mz,
+            &peak_intensity,
+        )
+        .unwrap()
     }
 
     pub(crate) fn library() -> SpecLibFlat {

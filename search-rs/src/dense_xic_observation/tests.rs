@@ -1,39 +1,28 @@
 use super::*;
-use crate::dia_data::AlphaRawView;
-use crate::dia_data_builder::DIADataBuilder;
-use numpy::ndarray::{ArrayView1, ArrayView4};
+use crate::dia_data::DIAData;
 
-fn create_simple_alpha_raw() -> AlphaRawView<'static> {
-    static SPECTRUM_DELTA_SCAN_IDX: [i64; 1] = [0];
-    static ISOLATION_LOWER_MZ: [f32; 1] = [199.0];
-    static ISOLATION_UPPER_MZ: [f32; 1] = [201.0];
-    static SPECTRUM_PEAK_START_IDX: [i64; 1] = [0];
-    static SPECTRUM_PEAK_STOP_IDX: [i64; 1] = [2];
-    static SPECTRUM_CYCLE_IDX: [i64; 1] = [10];
-    static SPECTRUM_RT: [f32; 1] = [100.0];
-    static PEAK_MZ: [f32; 2] = [200.0, 200.1];
-    static PEAK_INTENSITY: [f32; 2] = [1000.0, 2000.0];
-    static CYCLE_DATA: [f32; 1] = [5.0];
+/// One isolation window, 199-201, and 11 cycles. Only cycle 10 has peaks: 200.0 and 200.1.
+fn simple_dia_data() -> DIAData {
+    single_peak_cycle_dia_data([199.0, 201.0], 10, vec![(200.0, 1000.0), (200.1, 2000.0)])
+}
 
-    AlphaRawView {
-        spectrum_delta_scan_idx: ArrayView1::from(&SPECTRUM_DELTA_SCAN_IDX),
-        isolation_lower_mz: ArrayView1::from(&ISOLATION_LOWER_MZ),
-        isolation_upper_mz: ArrayView1::from(&ISOLATION_UPPER_MZ),
-        spectrum_peak_start_idx: ArrayView1::from(&SPECTRUM_PEAK_START_IDX),
-        spectrum_peak_stop_idx: ArrayView1::from(&SPECTRUM_PEAK_STOP_IDX),
-        spectrum_cycle_idx: ArrayView1::from(&SPECTRUM_CYCLE_IDX),
-        spectrum_rt: ArrayView1::from(&SPECTRUM_RT),
-        peak_mz: ArrayView1::from(&PEAK_MZ),
-        peak_intensity: ArrayView1::from(&PEAK_INTENSITY),
-        cycle: ArrayView4::from_shape([1, 1, 1, 1], &CYCLE_DATA).unwrap(),
-    }
+/// One isolation window and cycles 0 to `cycle`, of which only `cycle` has peaks.
+fn single_peak_cycle_dia_data(window: [f32; 2], cycle: usize, peaks: Vec<(f32, f32)>) -> DIAData {
+    let spectra: Vec<(f32, Vec<(f32, f32)>)> = (0..=cycle)
+        .map(|c| {
+            (
+                c as f32 * 10.0,
+                if c == cycle { peaks.clone() } else { vec![] },
+            )
+        })
+        .collect();
+    DIAData::from_spectra(&[window], &spectra)
 }
 
 #[test]
 fn test_basic_creation() {
     // Given: DIA data with a single spectrum and one fragment m/z
-    let alpha_raw = create_simple_alpha_raw();
-    let dia_data = DIADataBuilder::from_alpha_raw(&alpha_raw);
+    let dia_data = simple_dia_data();
     let fragment_mz = vec![200.0];
 
     // When: Creating a DenseXICObservation for cycles 10-12
@@ -47,8 +36,7 @@ fn test_basic_creation() {
 #[test]
 fn test_optimized_data_creation() {
     // Given: DIA data with a single spectrum and one fragment m/z
-    let alpha_raw = create_simple_alpha_raw();
-    let dia_data = DIADataBuilder::from_alpha_raw(&alpha_raw);
+    let dia_data = simple_dia_data();
     let fragment_mz = vec![200.0];
 
     // When: Creating a DenseXICObservation for a single cycle (10-11)
@@ -62,8 +50,7 @@ fn test_optimized_data_creation() {
 #[test]
 fn test_empty_fragments() {
     // Given: DIA data with a single spectrum and an empty fragment list
-    let alpha_raw = create_simple_alpha_raw();
-    let dia_data = DIADataBuilder::from_alpha_raw(&alpha_raw);
+    let dia_data = simple_dia_data();
     let fragment_mz: Vec<f32> = vec![];
 
     // When: Creating a DenseXICObservation with no fragments
@@ -77,8 +64,7 @@ fn test_empty_fragments() {
 #[test]
 fn test_metadata_storage() {
     // Given: DIA data and specific extraction parameters
-    let alpha_raw = create_simple_alpha_raw();
-    let dia_data = DIADataBuilder::from_alpha_raw(&alpha_raw);
+    let dia_data = simple_dia_data();
     let fragment_mz = vec![200.0];
 
     // When: Creating a DenseXICObservation with specific parameters
@@ -94,8 +80,7 @@ fn test_metadata_storage() {
 #[test]
 fn test_multiple_fragments() {
     // Given: DIA data and multiple fragment m/z values
-    let alpha_raw = create_simple_alpha_raw();
-    let dia_data = DIADataBuilder::from_alpha_raw(&alpha_raw);
+    let dia_data = simple_dia_data();
     let fragment_mz = vec![200.0, 200.1, 205.0];
 
     // When: Creating a DenseXICObservation with 3 fragments
@@ -109,8 +94,7 @@ fn test_multiple_fragments() {
 #[test]
 fn test_dense_xic_mz_basic_creation() {
     // Given: DIA data with a single spectrum and one fragment m/z
-    let alpha_raw = create_simple_alpha_raw();
-    let dia_data = DIADataBuilder::from_alpha_raw(&alpha_raw);
+    let dia_data = simple_dia_data();
     let fragment_mz = vec![200.0];
 
     // When: Creating a DenseXICMZObservation for cycles 10-12
@@ -127,8 +111,7 @@ fn test_dense_xic_mz_basic_creation() {
 fn test_dense_xic_mz_intensity_values() {
     // Given: DIA data with two peaks at 200.0 and 200.1 m/z
     // and a fragment m/z of 200.05 that should match both peaks
-    let alpha_raw = create_simple_alpha_raw();
-    let dia_data = DIADataBuilder::from_alpha_raw(&alpha_raw);
+    let dia_data = simple_dia_data();
     let fragment_mz = vec![200.05]; // Target m/z between the two peaks
 
     // When: Creating a DenseXICMZObservation with high tolerance (1000 ppm)
@@ -145,31 +128,11 @@ fn test_dense_xic_mz_intensity_values() {
 #[test]
 fn test_dense_xic_mz_weighted_average() {
     // Given: DIA data with three peaks of different intensities
-    static SPECTRUM_DELTA_SCAN_IDX: [i64; 1] = [0];
-    static ISOLATION_LOWER_MZ: [f32; 1] = [249.0];
-    static ISOLATION_UPPER_MZ: [f32; 1] = [251.0];
-    static SPECTRUM_PEAK_START_IDX: [i64; 1] = [0];
-    static SPECTRUM_PEAK_STOP_IDX: [i64; 1] = [3];
-    static SPECTRUM_CYCLE_IDX: [i64; 1] = [5];
-    static SPECTRUM_RT: [f32; 1] = [50.0];
-    static PEAK_MZ: [f32; 3] = [249.9, 250.0, 250.1];
-    static PEAK_INTENSITY: [f32; 3] = [500.0, 1000.0, 1500.0];
-    static CYCLE_DATA: [f32; 1] = [6.0];
-
-    let alpha_raw = AlphaRawView {
-        spectrum_delta_scan_idx: ArrayView1::from(&SPECTRUM_DELTA_SCAN_IDX),
-        isolation_lower_mz: ArrayView1::from(&ISOLATION_LOWER_MZ),
-        isolation_upper_mz: ArrayView1::from(&ISOLATION_UPPER_MZ),
-        spectrum_peak_start_idx: ArrayView1::from(&SPECTRUM_PEAK_START_IDX),
-        spectrum_peak_stop_idx: ArrayView1::from(&SPECTRUM_PEAK_STOP_IDX),
-        spectrum_cycle_idx: ArrayView1::from(&SPECTRUM_CYCLE_IDX),
-        spectrum_rt: ArrayView1::from(&SPECTRUM_RT),
-        peak_mz: ArrayView1::from(&PEAK_MZ),
-        peak_intensity: ArrayView1::from(&PEAK_INTENSITY),
-        cycle: ArrayView4::from_shape([1, 1, 1, 1], &CYCLE_DATA).unwrap(),
-    };
-
-    let dia_data = DIADataBuilder::from_alpha_raw(&alpha_raw);
+    let dia_data = single_peak_cycle_dia_data(
+        [249.0, 251.0],
+        5,
+        vec![(249.9, 500.0), (250.0, 1000.0), (250.1, 1500.0)],
+    );
     let fragment_mz = vec![250.0];
 
     // When: Creating a DenseXICMZObservation that matches all three peaks
@@ -186,31 +149,13 @@ fn test_dense_xic_mz_weighted_average() {
 #[test]
 fn test_dense_xic_mz_zero_intensity_handling() {
     // Given: DIA data with peaks that have zero intensities mixed with non-zero
-    static SPECTRUM_DELTA_SCAN_IDX: [i64; 2] = [0, 1];
-    static ISOLATION_LOWER_MZ: [f32; 2] = [299.0, 299.0];
-    static ISOLATION_UPPER_MZ: [f32; 2] = [301.0, 301.0];
-    static SPECTRUM_PEAK_START_IDX: [i64; 2] = [0, 2];
-    static SPECTRUM_PEAK_STOP_IDX: [i64; 2] = [2, 4];
-    static SPECTRUM_CYCLE_IDX: [i64; 2] = [0, 1];
-    static SPECTRUM_RT: [f32; 2] = [10.0, 20.0];
-    static PEAK_MZ: [f32; 4] = [300.0, 300.1, 300.0, 300.1];
-    static PEAK_INTENSITY: [f32; 4] = [1000.0, 0.0, 0.0, 2000.0]; // Zero intensities
-    static CYCLE_DATA: [f32; 1] = [7.0];
-
-    let alpha_raw = AlphaRawView {
-        spectrum_delta_scan_idx: ArrayView1::from(&SPECTRUM_DELTA_SCAN_IDX),
-        isolation_lower_mz: ArrayView1::from(&ISOLATION_LOWER_MZ),
-        isolation_upper_mz: ArrayView1::from(&ISOLATION_UPPER_MZ),
-        spectrum_peak_start_idx: ArrayView1::from(&SPECTRUM_PEAK_START_IDX),
-        spectrum_peak_stop_idx: ArrayView1::from(&SPECTRUM_PEAK_STOP_IDX),
-        spectrum_cycle_idx: ArrayView1::from(&SPECTRUM_CYCLE_IDX),
-        spectrum_rt: ArrayView1::from(&SPECTRUM_RT),
-        peak_mz: ArrayView1::from(&PEAK_MZ),
-        peak_intensity: ArrayView1::from(&PEAK_INTENSITY),
-        cycle: ArrayView4::from_shape([1, 1, 1, 1], &CYCLE_DATA).unwrap(),
-    };
-
-    let dia_data = DIADataBuilder::from_alpha_raw(&alpha_raw);
+    let dia_data = DIAData::from_spectra(
+        &[[299.0, 301.0]],
+        &[
+            (10.0, vec![(300.0, 1000.0), (300.1, 0.0)]),
+            (20.0, vec![(300.0, 0.0), (300.1, 2000.0)]),
+        ],
+    );
     let fragment_mz = vec![300.05];
 
     // When: Creating a DenseXICMZObservation for both cycles
@@ -229,8 +174,7 @@ fn test_dense_xic_mz_zero_intensity_handling() {
 #[test]
 fn test_dense_xic_mz_no_matching_fragments() {
     // Given: DIA data with peaks around 200 m/z and a fragment far away
-    let alpha_raw = create_simple_alpha_raw();
-    let dia_data = DIADataBuilder::from_alpha_raw(&alpha_raw);
+    let dia_data = simple_dia_data();
     let fragment_mz = vec![300.0]; // Fragment m/z far from any peaks
 
     // When: Creating a DenseXICMZObservation with non-matching fragment
@@ -247,8 +191,7 @@ fn test_dense_xic_mz_no_matching_fragments() {
 fn test_dense_xic_mz_multiple_fragments() {
     // Given: DIA data with peaks at 200.0 and 200.1 m/z
     // and three fragments: two matching and one non-matching
-    let alpha_raw = create_simple_alpha_raw();
-    let dia_data = DIADataBuilder::from_alpha_raw(&alpha_raw);
+    let dia_data = simple_dia_data();
     let fragment_mz = vec![200.0, 200.1, 300.0]; // Two matching, one not
 
     // When: Creating a DenseXICMZObservation with low tolerance (20 ppm)
@@ -271,8 +214,7 @@ fn test_dense_xic_mz_multiple_fragments() {
 #[test]
 fn test_dense_xic_mz_single_cycle_single_fragment() {
     // Given: Minimal setup with one fragment and one cycle
-    let alpha_raw = create_simple_alpha_raw();
-    let dia_data = DIADataBuilder::from_alpha_raw(&alpha_raw);
+    let dia_data = simple_dia_data();
 
     // When: Extracting a single cycle with a single fragment
     let obs = DenseXICMZObservation::new(&dia_data, 200.0, 10, 11, 20.0, &[200.0]);
@@ -286,8 +228,7 @@ fn test_dense_xic_mz_single_cycle_single_fragment() {
 #[test]
 fn test_dense_xic_mz_overlapping_tolerance_windows() {
     // Given: Two fragments with overlapping tolerance windows
-    let alpha_raw = create_simple_alpha_raw();
-    let dia_data = DIADataBuilder::from_alpha_raw(&alpha_raw);
+    let dia_data = simple_dia_data();
 
     // When: Using high tolerance that causes both fragments to see both peaks
     let obs = DenseXICMZObservation::new(&dia_data, 200.0, 10, 11, 1000.0, &[200.0, 200.05]);
@@ -300,8 +241,7 @@ fn test_dense_xic_mz_overlapping_tolerance_windows() {
 #[test]
 fn test_dense_xic_mz_out_of_mz_index_range() {
     // Given: Fragment m/z below the MZIndex start (150.0)
-    let alpha_raw = create_simple_alpha_raw();
-    let dia_data = DIADataBuilder::from_alpha_raw(&alpha_raw);
+    let dia_data = simple_dia_data();
 
     // When: Requesting a fragment below m/z 150
     let obs = DenseXICMZObservation::new(&dia_data, 200.0, 10, 11, 20.0, &[100.0]);
@@ -314,8 +254,7 @@ fn test_dense_xic_mz_out_of_mz_index_range() {
 #[test]
 fn test_dense_xic_mz_exact_tolerance_boundary() {
     // Given: Fragment at exact midpoint between two peaks
-    let alpha_raw = create_simple_alpha_raw();
-    let dia_data = DIADataBuilder::from_alpha_raw(&alpha_raw);
+    let dia_data = simple_dia_data();
 
     // When: Using 400 ppm tolerance to match 200.0 but not 200.1
     // 200.05 ± 400ppm = 200.05 ± 0.08 = [199.97, 200.13]

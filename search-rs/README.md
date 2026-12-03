@@ -75,53 +75,8 @@ Omit the `--release` extension for a developer build.
 
 5. **Run tests:**
    ```bash
-   cargo test                    # Rust tests
-   python ./scripts/test_search.py  # Python integration test
+   cargo test
    ```
-
-## Testing
-
-### Integration Test
-
-The `scripts/test_search.py` script provides a comprehensive integration test.
-```bash
-# Run the integration test
-python ./scripts/test_search.py --path ./test_data
-```
-
-The script will automatically:
-1. Use existing test data in `./test_data` if available (using a temporary directory if `--path` not specified).
-2. Otherwise download required files:
-   - `spectrum_df.parquet` - Mass spectrometry spectra data
-   - `peak_df.parquet` - Peak detection results
-   - `precursor_df.parquet` - Precursor ion information
-   - `fragment_df.parquet` - Fragment ion data
-
-**Expected output:**
-- Processing speed: ~200k+ precursors per second
-- Results: ~11M candidates found
-
-## Scripts
-
-The `scripts/` directory contains analysis pipelines for processing DIA-MS data:
-
-
-### Key Scripts
-
-
-1. **Candidate Selection**: Takes a calibrated speclib as an input and an AlphaRaw hdf. Performs candidate selection and saves the candidates.
-   ```bash
-   python scripts/candidate_selection.py --ms_data_path data.hdf --spec_lib_path lib.hdf --output_folder ./output
-   ```
-
-2. **Candidate Scoring**: Performs scoring following selection. Takes input from previous step and save precursor at 1% FDR.
-   ```bash
-   python scripts/candidate_scoring.py --ms_data_path data.hdf --spec_lib_path lib.hdf --candidates_path candidates.parquet --fdr --quantify
-   ```
-   - option to perform quantification with `--quantify`
-   - option to perform FDR adn filter @1% with `--fdr`
-   - option to add diagnosis plot for all features with `--diagnosis`
-
 
 ## CLI Benchmarking
 

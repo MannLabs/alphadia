@@ -1,300 +1,187 @@
 use super::*;
-use crate::dia_data::AlphaRawView;
-use numpy::ndarray::{ArrayView1, ArrayView4};
+use numpy::ndarray::{array, Array4};
 use numpy::{PyArrayMethods, PyUntypedArrayMethods};
 use pyo3::Python;
 
-fn create_mock_alpha_raw_view<'a>(
-    spectrum_delta_scan_idx: &'a [i64],
-    isolation_lower_mz: &'a [f32],
-    isolation_upper_mz: &'a [f32],
-    spectrum_peak_start_idx: &'a [i64],
-    spectrum_peak_stop_idx: &'a [i64],
-    spectrum_cycle_idx: &'a [i64],
-    spectrum_rt: &'a [f32],
-    peak_mz: &'a [f32],
-    peak_intensity: &'a [f32],
-    cycle: &'a [f32],
-) -> AlphaRawView<'a> {
-    AlphaRawView {
-        spectrum_delta_scan_idx: ArrayView1::from(spectrum_delta_scan_idx),
-        isolation_lower_mz: ArrayView1::from(isolation_lower_mz),
-        isolation_upper_mz: ArrayView1::from(isolation_upper_mz),
-        spectrum_peak_start_idx: ArrayView1::from(spectrum_peak_start_idx),
-        spectrum_peak_stop_idx: ArrayView1::from(spectrum_peak_stop_idx),
-        spectrum_cycle_idx: ArrayView1::from(spectrum_cycle_idx),
-        spectrum_rt: ArrayView1::from(spectrum_rt),
-        peak_mz: ArrayView1::from(peak_mz),
-        peak_intensity: ArrayView1::from(peak_intensity),
-        cycle: ArrayView4::from_shape([1, 1, 1, 1], cycle).unwrap(),
+const WINDOWS: [[f32; 2]; 3] = [[400.0, 425.0], [500.0, 525.0], [600.0, 625.0]];
+
+/// Two cycles of the three WINDOWS. Spectrum `i` has the peaks `base + 10` and `base + 15` with the
+/// intensity `1000 * (i + 1)`, where `base` is the lower limit of its window.
+fn two_cycles() -> DIAData {
+    let spectra: Vec<(f32, Vec<(f32, f32)>)> = (0..6)
+        .map(|i| {
+            let base = WINDOWS[i % 3][0];
+            let intensity = 1000.0 * (i + 1) as f32;
+            (
+                i as f32,
+                vec![(base + 10.0, intensity), (base + 15.0, intensity)],
+            )
+        })
+        .collect();
+    DIAData::from_spectra(&WINDOWS, &spectra)
+}
+
+#[test]
+fn test_new_is_empty() {
+    let dia_data = DIAData::new();
+    assert_eq!(dia_data.num_observations(), 0);
+    assert!(dia_data.rt_index.is_empty());
+    assert_eq!(dia_data.get_valid_observations(100.0), Vec::<usize>::new());
+    assert_eq!(dia_data.rt_range(), (0.0, 0.0));
+    assert_eq!(dia_data.mz_range(), (0.0, 0.0));
+}
+
+#[test]
+fn test_build_makes_one_observation_per_scan_with_the_window_of_the_cycle() {
+    let dia_data = two_cycles();
+
+    assert_eq!(dia_data.num_observations(), 3);
+    for (observation, window) in dia_data.quadrupole_observations.iter().zip(WINDOWS) {
+        assert_eq!(observation.isolation_window, window);
+        assert_eq!(observation.num_cycles, 2);
     }
 }
 
 #[test]
-fn test_dia_data_creation() {
+fn test_build_assigns_spectrum_i_to_scan_i_mod_cycle_len_and_cycle_i_div_cycle_len() {
+    let dia_data = two_cycles();
+
+    // Spectrum 4 is scan 1 of cycle 1: the window 500-525, intensity 5000.
+    let bin = MZIndex::global().find_closest_index(510.0);
+    let (cycles, intensities) = dia_data.quadrupole_observations[1].get_slice_data(bin);
+    assert_eq!(cycles, [0, 1]);
+    assert_eq!(intensities, [2000.0, 5000.0]);
+}
+
+#[test]
+fn test_build_sorts_the_peaks_of_a_bin_by_cycle() {
+    let spectra: Vec<(f32, Vec<(f32, f32)>)> = (0..3)
+        .map(|i| {
+            (
+                i as f32,
+                vec![(520.0, 1000.0 * (i + 1) as f32), (510.0, 1.0)],
+            )
+        })
+        .collect();
+    let dia_data = DIAData::from_spectra(&[[500.0, 550.0]], &spectra);
+
+    let bin = MZIndex::global().find_closest_index(520.0);
+    let (cycles, intensities) = dia_data.quadrupole_observations[0].get_slice_data(bin);
+    assert_eq!(cycles, [0, 1, 2]);
+    assert_eq!(intensities, [1000.0, 2000.0, 3000.0]);
+}
+
+#[test]
+fn test_build_counts_the_spectra_of_an_incomplete_last_cycle() {
+    let spectra: Vec<(f32, Vec<(f32, f32)>)> = (0..5).map(|i| (i as f32, vec![])).collect();
+    let dia_data = DIAData::from_spectra(&WINDOWS, &spectra);
+
+    let num_cycles: Vec<usize> = dia_data
+        .quadrupole_observations
+        .iter()
+        .map(|observation| observation.num_cycles)
+        .collect();
+    assert_eq!(num_cycles, [2, 2, 1]);
+}
+
+#[test]
+fn test_build_keeps_the_rt_of_the_first_spectrum_of_each_cycle() {
+    let dia_data = two_cycles();
+
+    assert_eq!(dia_data.rt_values.to_vec(), [0.0, 1.0, 2.0, 3.0, 4.0, 5.0]);
+    assert_eq!(dia_data.rt_index.rt.to_vec(), [0.0, 3.0]);
+}
+
+#[test]
+fn test_build_is_deterministic() {
+    let (first, second) = (two_cycles(), two_cycles());
+
+    for (a, b) in first
+        .quadrupole_observations
+        .iter()
+        .zip(&second.quadrupole_observations)
+    {
+        assert_eq!(a.slice_starts, b.slice_starts);
+        assert_eq!(a.cycle_indices, b.cycle_indices);
+        assert_eq!(a.intensities, b.intensities);
+    }
+}
+
+#[test]
+fn test_build_rejects_invalid_input() {
+    let cycle = || Array4::from_elem((1, 1, 1, 2), 100.0f32);
+    let rt = || array![1.0f32, 2.0];
+    let mz = [110.0f32, 120.0];
+
+    let empty_cycle = DIAData::build(
+        Array4::zeros((1, 0, 1, 2)),
+        rt(),
+        &[0, 1],
+        &[1, 2],
+        &mz,
+        &mz,
+    );
+    let no_limits = DIAData::build(
+        Array4::zeros((1, 1, 1, 1)),
+        rt(),
+        &[0, 1],
+        &[1, 2],
+        &mz,
+        &mz,
+    );
+    let spectrum_lengths = DIAData::build(cycle(), rt(), &[0], &[1], &mz, &mz);
+    let peak_lengths = DIAData::build(cycle(), rt(), &[0, 1], &[1, 2], &mz, &mz[..1]);
+    let peak_range = DIAData::build(cycle(), rt(), &[0, 1], &[1, 3], &mz, &mz);
+
+    for result in [
+        empty_cycle,
+        no_limits,
+        spectrum_lengths,
+        peak_lengths,
+        peak_range,
+    ] {
+        assert!(result.is_err());
+    }
+}
+
+#[test]
+fn test_get_valid_observations_has_an_inclusive_lower_and_exclusive_upper_limit() {
+    let dia_data = two_cycles();
+
+    assert_eq!(dia_data.get_valid_observations(412.0), vec![0]);
+    assert_eq!(dia_data.get_valid_observations(512.0), vec![1]);
+    assert_eq!(dia_data.get_valid_observations(612.0), vec![2]);
+    assert_eq!(dia_data.get_valid_observations(400.0), vec![0]);
+    assert_eq!(dia_data.get_valid_observations(425.0), Vec::<usize>::new());
+    assert_eq!(dia_data.get_valid_observations(475.0), Vec::<usize>::new());
+}
+
+#[test]
+fn test_geometry_getters() {
+    let dia_data = two_cycles();
+
+    assert_eq!(dia_data.cycle_len(), 3);
+    assert_eq!(dia_data.rt_range(), (0.0, 5.0));
+    assert_eq!(dia_data.mz_range(), (400.0, 625.0));
+}
+
+#[test]
+fn test_constant_getters() {
     let dia_data = DIAData::new();
-    assert_eq!(dia_data.num_observations(), 0);
-    assert!(MZIndex::global().len() > 0); // Should have some default mz index
+    assert!(!dia_data.has_mobility());
+    assert!(!dia_data.has_ms1());
+    assert_eq!(dia_data.mobility_values(), vec![1e-6, 0.0]);
 }
 
 #[test]
-fn test_default_implementation() {
-    let dia_data = DIAData::default();
-    assert_eq!(dia_data.num_observations(), 0);
-    assert!(MZIndex::global().len() > 0);
-    assert!(dia_data.rt_index.rt.len() == 0); // RT index should be empty for new instance
-}
-
-#[test]
-fn test_from_alpha_raw_view() {
-    // Test data with 2 observations
-    let spectrum_delta_scan_idx = [0i64, 0, 1, 1];
-    let isolation_lower_mz = [100.0f32, 100.0, 200.0, 200.0];
-    let isolation_upper_mz = [125.0f32, 125.0, 225.0, 225.0];
-    let spectrum_peak_start_idx = [0i64, 2, 4, 6];
-    let spectrum_peak_stop_idx = [2i64, 4, 6, 8];
-    let spectrum_cycle_idx = [0i64, 1, 0, 1];
-    let spectrum_rt = [1.0f32, 1.1, 2.0, 2.1];
-
-    let peak_mz = [110.0f32, 115.0, 111.0, 116.0, 210.0, 215.0, 211.0, 216.0];
-    let peak_intensity = [
-        1000.0f32, 1100.0, 1200.0, 1300.0, 2000.0, 2100.0, 2200.0, 2300.0,
-    ];
-
-    let cycle_data = [1.0f32];
-    let alpha_raw_view = create_mock_alpha_raw_view(
-        &spectrum_delta_scan_idx,
-        &isolation_lower_mz,
-        &isolation_upper_mz,
-        &spectrum_peak_start_idx,
-        &spectrum_peak_stop_idx,
-        &spectrum_cycle_idx,
-        &spectrum_rt,
-        &peak_mz,
-        &peak_intensity,
-        &cycle_data,
-    );
-
-    // Test that we can build DIAData from AlphaRawView directly
-    use crate::dia_data_builder::DIADataBuilder;
-    let dia_data = DIADataBuilder::from_alpha_raw(&alpha_raw_view);
-
-    assert_eq!(dia_data.num_observations(), 2);
-    assert!(MZIndex::global().len() > 0);
-    assert!(dia_data.rt_index.rt.len() > 0);
-}
-
-#[test]
-fn test_get_valid_observations() {
-    // Test data with 3 observations with different isolation windows
-    let spectrum_delta_scan_idx = [0i64, 0, 1, 1, 2, 2];
-    let isolation_lower_mz = [100.0f32, 100.0, 200.0, 200.0, 300.0, 300.0];
-    let isolation_upper_mz = [125.0f32, 125.0, 225.0, 225.0, 325.0, 325.0];
-    let spectrum_peak_start_idx = [0i64, 2, 4, 6, 8, 10];
-    let spectrum_peak_stop_idx = [2i64, 4, 6, 8, 10, 12];
-    let spectrum_cycle_idx = [0i64, 1, 0, 1, 0, 1];
-    let spectrum_rt = [1.0f32, 1.1, 2.0, 2.1, 3.0, 3.1];
-
-    let peak_mz = [
-        110.0f32, 115.0, 111.0, 116.0, 210.0, 215.0, 211.0, 216.0, 310.0, 315.0, 311.0, 316.0,
-    ];
-    let peak_intensity = [
-        1000.0f32, 1100.0, 1200.0, 1300.0, 2000.0, 2100.0, 2200.0, 2300.0, 3000.0, 3100.0, 3200.0,
-        3300.0,
-    ];
-
-    let cycle_data = [2.0f32];
-    let alpha_raw_view = create_mock_alpha_raw_view(
-        &spectrum_delta_scan_idx,
-        &isolation_lower_mz,
-        &isolation_upper_mz,
-        &spectrum_peak_start_idx,
-        &spectrum_peak_stop_idx,
-        &spectrum_cycle_idx,
-        &spectrum_rt,
-        &peak_mz,
-        &peak_intensity,
-        &cycle_data,
-    );
-
-    use crate::dia_data_builder::DIADataBuilder;
-    let dia_data = DIADataBuilder::from_alpha_raw(&alpha_raw_view);
-
-    // Test valid observations for different m/z values
-    let valid_for_112 = dia_data.get_valid_observations(112.0);
-    assert_eq!(valid_for_112, vec![0]); // Should match observation 0 (100-125)
-
-    let valid_for_212 = dia_data.get_valid_observations(212.0);
-    assert_eq!(valid_for_212, vec![1]); // Should match observation 1 (200-225)
-
-    let valid_for_312 = dia_data.get_valid_observations(312.0);
-    assert_eq!(valid_for_312, vec![2]); // Should match observation 2 (300-325)
-
-    // Test edge cases
-    let valid_for_100 = dia_data.get_valid_observations(100.0);
-    assert_eq!(valid_for_100, vec![0]); // Lower boundary inclusive
-
-    let valid_for_125 = dia_data.get_valid_observations(125.0);
-    assert_eq!(valid_for_125, Vec::<usize>::new()); // Upper boundary exclusive
-
-    // Test no matches
-    let valid_for_50 = dia_data.get_valid_observations(50.0);
-    assert_eq!(valid_for_50, Vec::<usize>::new()); // Should match no observations
-
-    let valid_for_175 = dia_data.get_valid_observations(175.0);
-    assert_eq!(valid_for_175, Vec::<usize>::new()); // Between windows
-}
-
-#[test]
-fn test_observation_consistency() {
-    let spectrum_delta_scan_idx = [0i64, 0, 1, 1, 2, 2];
-    let isolation_lower_mz = [100.0f32, 100.0, 200.0, 200.0, 300.0, 300.0];
-    let isolation_upper_mz = [125.0f32, 125.0, 225.0, 225.0, 325.0, 325.0];
-    let spectrum_peak_start_idx = [0i64, 2, 4, 6, 8, 10];
-    let spectrum_peak_stop_idx = [2i64, 4, 6, 8, 10, 12];
-    let spectrum_cycle_idx = [0i64, 1, 0, 1, 0, 1];
-    let spectrum_rt = [1.0f32, 1.1, 2.0, 2.1, 3.0, 3.1];
-    let peak_mz = [
-        110.0f32, 115.0, 111.0, 116.0, 210.0, 215.0, 211.0, 216.0, 310.0, 315.0, 311.0, 316.0,
-    ];
-    let peak_intensity = [
-        1000.0f32, 1100.0, 1200.0, 1300.0, 2000.0, 2100.0, 2200.0, 2300.0, 3000.0, 3100.0, 3200.0,
-        3300.0,
-    ];
-
-    let cycle_data = [3.0f32];
-    let alpha_raw_view = create_mock_alpha_raw_view(
-        &spectrum_delta_scan_idx,
-        &isolation_lower_mz,
-        &isolation_upper_mz,
-        &spectrum_peak_start_idx,
-        &spectrum_peak_stop_idx,
-        &spectrum_cycle_idx,
-        &spectrum_rt,
-        &peak_mz,
-        &peak_intensity,
-        &cycle_data,
-    );
-
-    use crate::dia_data_builder::DIADataBuilder;
-    let dia_data = DIADataBuilder::from_alpha_raw(&alpha_raw_view);
-
-    // Verify the number of observations matches expected
-    assert_eq!(dia_data.num_observations(), 3);
-
-    // Verify isolation windows are correctly set
-    assert_eq!(
-        dia_data.quadrupole_observations[0].isolation_window[0],
-        100.0
-    );
-    assert_eq!(
-        dia_data.quadrupole_observations[0].isolation_window[1],
-        125.0
-    );
-
-    assert_eq!(
-        dia_data.quadrupole_observations[1].isolation_window[0],
-        200.0
-    );
-    assert_eq!(
-        dia_data.quadrupole_observations[1].isolation_window[1],
-        225.0
-    );
-
-    assert_eq!(
-        dia_data.quadrupole_observations[2].isolation_window[0],
-        300.0
-    );
-    assert_eq!(
-        dia_data.quadrupole_observations[2].isolation_window[1],
-        325.0
-    );
-}
-
-#[test]
-fn test_empty_data_handling() {
-    let dia_data = DIAData::new();
-
-    // Test empty data behavior
-    assert_eq!(dia_data.num_observations(), 0);
-    assert_eq!(dia_data.get_valid_observations(100.0), Vec::<usize>::new());
-}
-
-#[test]
-fn test_has_mobility() {
-    let dia_data = DIAData::new();
-    assert_eq!(dia_data.has_mobility(), false);
-}
-
-#[test]
-fn test_has_ms1() {
-    let dia_data = DIAData::new();
-    assert_eq!(dia_data.has_ms1(), false);
-}
-
-#[test]
-fn test_mobility_values() {
-    let dia_data = DIAData::new();
-    let expected_mobility_values = vec![1e-6, 0.0];
-    assert_eq!(dia_data.mobility_values(), expected_mobility_values);
-}
-
-#[test]
-fn test_rt_values() {
-    pyo3::Python::initialize();
+fn test_array_getters() {
+    let dia_data = two_cycles();
+    Python::initialize();
     Python::attach(|py| {
-        let dia_data = DIAData::new();
-        let rt_values = dia_data.rt_values(py);
-        // New DIAData should have empty RT values
-        assert_eq!(rt_values.len(), 0);
-    });
-}
-
-#[test]
-fn test_rt_values_with_data() {
-    // Create DIAData with some data to test RT values extraction
-    let spectrum_delta_scan_idx = [0i64, 0];
-    let isolation_lower_mz = [100.0f32, 100.0];
-    let isolation_upper_mz = [125.0f32, 125.0];
-    let spectrum_peak_start_idx = [0i64, 2];
-    let spectrum_peak_stop_idx = [2i64, 4];
-    let spectrum_cycle_idx = [0i64, 1];
-    let spectrum_rt = [1.0f32, 1.1];
-    let peak_mz = [110.0f32, 115.0, 111.0, 116.0];
-    let peak_intensity = [1000.0f32, 1100.0, 1200.0, 1300.0];
-
-    let cycle_data = [4.0f32];
-    let alpha_raw_view = create_mock_alpha_raw_view(
-        &spectrum_delta_scan_idx,
-        &isolation_lower_mz,
-        &isolation_upper_mz,
-        &spectrum_peak_start_idx,
-        &spectrum_peak_stop_idx,
-        &spectrum_cycle_idx,
-        &spectrum_rt,
-        &peak_mz,
-        &peak_intensity,
-        &cycle_data,
-    );
-
-    use crate::dia_data_builder::DIADataBuilder;
-    let dia_data = DIADataBuilder::from_alpha_raw(&alpha_raw_view);
-
-    pyo3::Python::initialize();
-    Python::attach(|py| {
-        let rt_values = dia_data.rt_values(py);
-        let rt_vec: Vec<f32> = rt_values.to_vec().unwrap();
-        assert_eq!(rt_vec, vec![1.0f32, 1.1]);
-    });
-}
-
-#[test]
-fn test_cycle() {
-    pyo3::Python::initialize();
-    Python::attach(|py| {
-        let dia_data = DIAData::new();
-        let cycle_array = dia_data.cycle(py);
-        // Should return a PyArray4 with shape (0, 0, 0, 0)
-        assert_eq!(cycle_array.shape(), [0, 0, 0, 0]);
+        assert_eq!(
+            dia_data.rt_values(py).to_vec().unwrap(),
+            [0.0, 1.0, 2.0, 3.0, 4.0, 5.0]
+        );
+        assert_eq!(dia_data.cycle(py).shape(), [1, 3, 1, 2]);
     });
 }
