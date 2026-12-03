@@ -1,6 +1,7 @@
 from abc import ABC, abstractmethod
 from collections.abc import Callable
 from dataclasses import dataclass, replace
+from pathlib import Path
 from typing import Generic, TypeVar
 
 import numpy as np
@@ -36,6 +37,18 @@ from alphadia.workflow.optimizers.optimization_lock import OptimizationLock
 from alphadia.workflow.peptidecentric.extraction_handler import ExtractionHandler
 from alphadia.workflow.peptidecentric.recalibration_handler import RecalibrationHandler
 from alphadia.workflow.peptidecentric.utils import log_precursor_df
+
+# Experiment only: every calibration writes the candidates of its search with these columns to this folder next to
+# the figures.
+CALIBRATION_SEARCH_DUMP_FOLDER = "calibration_searches"
+CALIBRATION_SEARCH_DUMP_COLUMNS = [
+    "precursor_idx",
+    "rank",
+    "score",
+    "proba",
+    "qval",
+    "decoy",
+]
 
 ExtractionHandlerT = TypeVar("ExtractionHandlerT", bound=ExtractionHandler)
 
@@ -457,6 +470,12 @@ class OptimizationHandler(ABC, Generic[ExtractionHandlerT]):
         RT prior of the calibration before stays.
         """
         parameters = recalibration_handler.recalibrate(identifications, fragments)
+        if self._figure_path is not None:
+            folder = Path(self._figure_path).parent / CALIBRATION_SEARCH_DUMP_FOLDER
+            folder.mkdir(exist_ok=True)
+            search.precursor_df[CALIBRATION_SEARCH_DUMP_COLUMNS].to_parquet(
+                folder / f"calibration_{len(list(folder.iterdir())) + 1}.parquet"
+            )
         self._optimization_manager.update(
             fwhm_rt=parameters.fwhm_rt,
             fwhm_mobility=parameters.fwhm_mobility,
