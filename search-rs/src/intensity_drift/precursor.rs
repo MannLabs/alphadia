@@ -5,8 +5,6 @@
 
 use rayon::prelude::*;
 
-use super::algorithm::{interpolate, percentile_of_sorted};
-
 pub const DEFAULT_POINTS_PER_CELL: usize = 125;
 pub const DEFAULT_N_MASS_BINS: usize = 8;
 pub const DEFAULT_MIN_RT_BINS_PER_MASS_BIN: usize = 10;
@@ -773,4 +771,28 @@ pub(super) fn fill_missing(grid: &[f64], shape: (usize, usize)) -> Vec<f64> {
         }
     }
     out
+}
+
+/// Linear interpolated percentile of sorted values, as `numpy.percentile` computes it.
+fn percentile_of_sorted(sorted: &[f64], percentile: f64) -> f64 {
+    let rank = percentile / 100.0 * (sorted.len() - 1) as f64;
+    let lower = rank.floor() as usize;
+    let upper = (lower + 1).min(sorted.len() - 1);
+    sorted[lower] + (rank - lower as f64) * (sorted[upper] - sorted[lower])
+}
+
+/// Linear interpolation of `ys` at `x`, constant outside the range of the ascending `xs`.
+fn interpolate(x: f64, xs: &[f64], ys: &[f64]) -> f64 {
+    let upper = xs.partition_point(|&value| value < x);
+    if upper == 0 {
+        return ys[0];
+    }
+    if upper == xs.len() {
+        return ys[ys.len() - 1];
+    }
+    let span = xs[upper] - xs[upper - 1];
+    if span <= 0.0 {
+        return ys[upper];
+    }
+    ys[upper - 1] + (x - xs[upper - 1]) / span * (ys[upper] - ys[upper - 1])
 }

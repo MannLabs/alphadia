@@ -1,13 +1,9 @@
-#[allow(unused_imports)]
 use super::utils::{
-    calculate_fwhm_rt, calculate_hyperscore, calculate_hyperscore_weighted,
-    calculate_longest_ion_series, correlation, correlation_axis_0, intensity_ion_series,
-    median_axis_0, normalize_profiles,
+    calculate_fwhm_rt, calculate_hyperscore, calculate_longest_ion_series, correlation,
+    correlation_axis_0, intensity_ion_series, median_axis_0, normalize_profiles,
 };
-#[allow(unused_imports)]
 use crate::constants::FragmentType;
-#[allow(unused_imports)]
-use numpy::ndarray::{arr1, arr2, Array1, Array2};
+use numpy::ndarray::{arr1, arr2, Array2};
 
 #[test]
 fn test_median_axis_0_basic() {
@@ -1264,6 +1260,428 @@ fn test_calculate_library_agreement_features_entropy_similarity() {
 }
 
 #[cfg(test)]
+fn assert_close(actual: f32, expected: f32) {
+    assert!(
+        (actual - expected).abs() < 1e-5,
+        "expected {expected}, got {actual}"
+    );
+}
+
+#[test]
+fn test_fit_to_profile_explains_a_scaled_profile() {
+    use super::library_agreement::fit_to_profile;
+    let profile = [1.0, 2.0, 1.0];
+    let xic = arr2(&[[2.0, 4.0, 2.0], [0.0, 0.0, 0.0]]);
+
+    let fitted = fit_to_profile(&xic, &profile);
+
+    assert_close(fitted[0], 8.0);
+    assert_close(fitted[1], 0.0);
+}
+
+#[test]
+fn test_fit_to_profile_ignores_signal_off_the_profile() {
+    use super::library_agreement::fit_to_profile;
+    // the first cycle carries an interfering peak the profile does not have
+    let profile = [0.0, 1.0, 0.0];
+    let xic = arr2(&[[5.0, 2.0, 0.0]]);
+
+    assert_close(fit_to_profile(&xic, &profile)[0], 2.0);
+}
+
+#[test]
+fn test_fit_to_profile_without_profile_is_zero() {
+    use super::library_agreement::fit_to_profile;
+    let xic = arr2(&[[1.0, 3.0]]);
+
+    assert_eq!(fit_to_profile(&xic, &[0.0, 0.0]), vec![0.0]);
+}
+
+#[test]
+fn test_intensity_abs_diff_stats_is_zero_for_a_perfect_match() {
+    use super::library_agreement::intensity_abs_diff_stats;
+    let (mean, std, max) = intensity_abs_diff_stats(&[2.0, 4.0, 6.0], &[1.0, 2.0, 3.0], None);
+
+    assert_close(mean, 0.0);
+    assert_close(std, 0.0);
+    assert_close(max, 0.0);
+}
+
+#[test]
+fn test_intensity_abs_diff_stats_uses_the_per_fragment_library_value() {
+    use super::library_agreement::intensity_abs_diff_stats;
+    use crate::utils::calculate_std;
+    // observed (0.5, 0.5, 0) vs library (0.25, 0.25, 0.5): diffs 0.25, 0.25, 0.5
+    let (mean, std, max) = intensity_abs_diff_stats(&[1.0, 1.0, 0.0], &[1.0, 1.0, 2.0], None);
+
+    assert_close(mean, 1.0 / 3.0);
+    assert_close(max, 0.5);
+    assert_close(std, calculate_std(&[0.25, 0.25, 0.5]));
+}
+
+#[test]
+fn test_intensity_abs_diff_stats_masks_after_normalizing_over_all_fragments() {
+    use super::library_agreement::intensity_abs_diff_stats;
+    let mask = [true, false, true];
+
+    let (mean, _, max) = intensity_abs_diff_stats(&[1.0, 1.0, 0.0], &[1.0, 1.0, 2.0], Some(&mask));
+
+    assert_close(mean, 0.375);
+    assert_close(max, 0.5);
+}
+
+#[test]
+fn test_intensity_abs_diff_stats_is_zero_if_the_lengths_differ() {
+    use super::library_agreement::intensity_abs_diff_stats;
+    assert_eq!(
+        intensity_abs_diff_stats(&[1.0, 2.0], &[1.0, 2.0, 3.0], None),
+        (0.0, 0.0, 0.0)
+    );
+    assert_eq!(
+        intensity_abs_diff_stats(&[1.0, 2.0], &[2.0, 1.0], Some(&[true])),
+        (0.0, 0.0, 0.0)
+    );
+}
+
+#[test]
+fn test_intensity_abs_diff_stats_without_signal_compares_to_zero() {
+    use super::library_agreement::intensity_abs_diff_stats;
+    let (mean, _, max) = intensity_abs_diff_stats(&[0.0, 0.0], &[1.0, 3.0], None);
+
+    assert_close(mean, 0.5);
+    assert_close(max, 0.75);
+}
+
+#[test]
+fn test_fitted_spread_is_zero_for_a_clean_candidate() {
+    use super::library_agreement::calculate_library_agreement_features;
+    let profile = [1.0, 2.0, 1.0];
+    let xic = arr2(&[[3.0, 6.0, 3.0], [2.0, 4.0, 2.0], [1.0, 2.0, 1.0]]);
+    let library = [3.0f32, 2.0, 1.0];
+    let observed: Vec<f32> = (0..3).map(|i| xic.row(i).sum()).collect();
+    let types = [FragmentType::Y, FragmentType::Y, FragmentType::B];
+
+    let features = calculate_library_agreement_features(
+        &xic,
+        &profile,
+        &library,
+        &observed,
+        &[1.0, 1.0, 1.0],
+        &types,
+    );
+
+    assert_close(features.fit_intensity_abs_diff_mean, 0.0);
+    assert_close(features.fit_intensity_abs_diff_max, 0.0);
+    assert_close(features.fit_y_intensity_abs_diff_std, 0.0);
+}
+
+#[test]
+fn test_fitted_spread_drops_a_borrowed_peak() {
+    use super::library_agreement::calculate_library_agreement_features;
+    // fragment 1 sits on another precursor's peak two cycles earlier and has no co-eluting signal
+    let profile = [0.0, 0.0, 1.0, 2.0, 1.0];
+    let xic = arr2(&[
+        [0.0, 0.0, 2.0, 4.0, 2.0],
+        [9.0, 20.0, 0.0, 0.0, 0.0],
+        [0.0, 0.0, 2.0, 4.0, 2.0],
+    ]);
+    let library = [1.0f32, 0.0, 1.0];
+    let observed: Vec<f32> = (0..3).map(|i| xic.row(i).sum()).collect();
+
+    let features = calculate_library_agreement_features(
+        &xic,
+        &profile,
+        &library,
+        &observed,
+        &[1.0, -0.5, 1.0],
+        &[FragmentType::Y; 3],
+    );
+
+    assert_close(features.fit_intensity_abs_diff_max, 0.0);
+}
+
+#[test]
+fn test_fitted_spread_without_signal_is_finite() {
+    use super::feature_block::FeatureBlock;
+    use super::library_agreement::calculate_library_agreement_features;
+    let xic = Array2::<f32>::zeros((2, 2));
+
+    let features = calculate_library_agreement_features(
+        &xic,
+        &[0.0, 0.0],
+        &[1.0, 1.0],
+        &[0.0, 0.0],
+        &[0.0, 0.0],
+        &[FragmentType::Y, FragmentType::B],
+    );
+
+    for value in features.values() {
+        assert!(value.is_finite());
+    }
+    assert_close(features.fit_intensity_abs_diff_max, 0.5);
+}
+
+#[test]
+fn test_fitted_spread_is_zero_if_the_xic_rows_do_not_match_the_fragments() {
+    use super::library_agreement::calculate_library_agreement_features;
+    let xic = arr2(&[[1.0, 1.0]]);
+
+    let features = calculate_library_agreement_features(
+        &xic,
+        &[1.0, 1.0],
+        &[1.0, 2.0],
+        &[1.0, 2.0],
+        &[1.0, 1.0],
+        &[FragmentType::Y; 2],
+    );
+
+    assert_eq!(features.fit_intensity_abs_diff_mean, 0.0);
+    assert_eq!(features.fit_intensity_abs_diff_max, 0.0);
+}
+
+#[cfg(test)]
+fn window_share_entry(
+    window_group: u32,
+    apex_cycle: u32,
+    frac: f32,
+) -> super::window_share::WindowShareEntry {
+    super::window_share::WindowShareEntry {
+        window_group,
+        apex_cycle,
+        frac,
+    }
+}
+
+#[test]
+fn test_window_share_feature_names() {
+    use super::feature_block::FeatureBlock;
+    use super::window_share::WindowShareFeatures;
+    assert_eq!(
+        WindowShareFeatures::NAMES,
+        [
+            "apex_window_signal_frac",
+            "apex_window_signal_frac_rank",
+            "apex_window_signal_frac_zscore",
+        ]
+    );
+}
+
+#[test]
+fn test_apex_column_takes_the_profile_maximum() {
+    use super::window_share::apex_column;
+    assert_eq!(apex_column(&[0.1, 0.5, 0.2], 0), 1);
+}
+
+#[test]
+fn test_apex_column_without_signal_falls_back() {
+    use super::window_share::apex_column;
+    assert_eq!(apex_column(&[0.0, 0.0, 0.0], 2), 2);
+    assert_eq!(apex_column(&[], 4), 4);
+}
+
+#[test]
+fn test_apex_window_signal_frac_uses_the_apex_column() {
+    use super::window_share::apex_window_signal_frac;
+    let xic = arr2(&[[1.0, 4.0], [0.0, 6.0]]);
+
+    assert_close(apex_window_signal_frac(&xic, 1, 40.0), 0.25);
+    assert_close(apex_window_signal_frac(&xic, 0, 0.0), 0.0);
+    assert_close(apex_window_signal_frac(&xic, 5, 40.0), 0.0);
+}
+
+#[test]
+fn test_apex_window_signal_frac_is_capped_at_one() {
+    use super::window_share::apex_window_signal_frac;
+    // a raw peak matched by two fragments is counted twice in the XICs but once in the window intensity
+    let xic = arr2(&[[6.0], [6.0]]);
+
+    assert_close(apex_window_signal_frac(&xic, 0, 6.0), 1.0);
+}
+
+#[test]
+fn test_cycle_intensity_sums_adds_all_slices_per_cycle() {
+    use super::window_share::cycle_intensity_sums;
+    use crate::quadrupole_observation::QuadrupoleObservation;
+
+    let mut quadrupole_observation =
+        QuadrupoleObservation::new_with_capacity([100.0, 150.0], 3, 2, 4);
+    quadrupole_observation.add_peak_data(0, 1.0);
+    quadrupole_observation.add_peak_data(2, 2.0);
+    quadrupole_observation.finalize_slice();
+    quadrupole_observation.add_peak_data(0, 3.0);
+    quadrupole_observation.add_peak_data(1, 4.0);
+    quadrupole_observation.finalize_slice();
+
+    assert_eq!(
+        cycle_intensity_sums(&quadrupole_observation),
+        vec![4.0, 4.0, 2.0]
+    );
+}
+
+#[test]
+fn test_window_share_entry_reads_the_quadrupole_observations_at_the_apex_cycle() {
+    use super::window_share::window_share_entry;
+    // XIC columns are cycles 10..13, apex at cycle 11; quadrupole observations 0 and 1 contribute
+    let profile = [0.2, 1.0, 0.3];
+    let xic = arr2(&[[1.0, 4.0, 1.0], [0.0, 6.0, 0.0]]);
+    let mut cycle_intensities = vec![vec![0.0; 20]; 3];
+    cycle_intensities[0][11] = 30.0;
+    cycle_intensities[1][11] = 10.0;
+    cycle_intensities[2][11] = 1000.0;
+
+    let entry = window_share_entry(&xic, &profile, 10, 12, &[0, 1], &cycle_intensities, 7);
+
+    assert_eq!(entry.window_group, 7);
+    assert_eq!(entry.apex_cycle, 11);
+    assert_close(entry.frac, 0.25);
+}
+
+#[test]
+fn test_window_share_entry_without_signal_uses_the_cycle_center() {
+    use super::window_share::window_share_entry;
+    let xic = arr2(&[[0.0, 0.0, 0.0]]);
+
+    let entry = window_share_entry(&xic, &[0.0, 0.0, 0.0], 10, 12, &[], &[], 0);
+
+    assert_eq!(entry.apex_cycle, 12);
+    assert_eq!(entry.window_group, 0);
+    assert_eq!(entry.frac, 0.0);
+}
+
+#[test]
+fn test_window_share_features_compare_within_window_group_and_cycle_radius() {
+    use super::window_share::window_share_features;
+    let entries = [
+        window_share_entry(1, 10, 0.1),
+        window_share_entry(1, 11, 0.3),
+        window_share_entry(1, 12, 0.2),
+        // too far in cycles from the first
+        window_share_entry(1, 20, 0.9),
+        // other window group
+        window_share_entry(2, 10, 0.5),
+    ];
+
+    let features = window_share_features(&entries, 1);
+
+    for (feature, entry) in features.iter().zip(&entries) {
+        assert_eq!(feature.apex_window_signal_frac, entry.frac);
+    }
+    // first: one neighbour (0.3 at cycle 11), which is higher
+    assert_close(features[0].apex_window_signal_frac_rank, 0.0);
+    // second: neighbours 0.1 and 0.2, both lower
+    assert_close(features[1].apex_window_signal_frac_rank, 1.0);
+    // leave-one-out: the others have mean 0.15 and std 0.05
+    assert_close(features[1].apex_window_signal_frac_zscore, 3.0);
+    // alone in its window group or cycle range
+    assert_close(features[3].apex_window_signal_frac_rank, 0.5);
+    assert_close(features[3].apex_window_signal_frac_zscore, 0.0);
+    assert_close(features[4].apex_window_signal_frac_rank, 0.5);
+}
+
+#[test]
+fn test_window_share_features_do_not_compare_candidates_outside_every_window() {
+    use super::window_share::window_share_features;
+    use crate::window_groups::NO_WINDOW_GROUP;
+    let features = window_share_features(
+        &[
+            window_share_entry(NO_WINDOW_GROUP, 5, 0.0),
+            window_share_entry(NO_WINDOW_GROUP, 5, 0.0),
+            window_share_entry(NO_WINDOW_GROUP, 5, 0.0),
+            window_share_entry(1, 5, 0.4),
+        ],
+        2,
+    );
+
+    for feature in &features[..3] {
+        assert_close(feature.apex_window_signal_frac_rank, 0.5);
+        assert_close(feature.apex_window_signal_frac_zscore, 0.0);
+    }
+    assert_close(features[3].apex_window_signal_frac_rank, 0.5);
+}
+
+#[test]
+fn test_window_share_zscore_leaves_the_candidate_out() {
+    use super::window_share::window_share_features;
+    let features = window_share_features(
+        &[
+            window_share_entry(1, 5, 0.1),
+            window_share_entry(1, 5, 0.2),
+            window_share_entry(1, 5, 0.9),
+            // two candidates: one other has no spread, so no z-score
+            window_share_entry(2, 5, 0.01),
+            window_share_entry(2, 5, 0.9),
+        ],
+        0,
+    );
+
+    // others 0.1 and 0.2: mean 0.15, std 0.05; with the candidate included it would be bounded by sqrt(2)
+    assert_close(features[2].apex_window_signal_frac_zscore, 15.0);
+    assert_close(features[0].apex_window_signal_frac_zscore, -0.45 / 0.35);
+    assert_close(features[3].apex_window_signal_frac_zscore, 0.0);
+    assert_close(features[4].apex_window_signal_frac_zscore, 0.0);
+    assert_close(features[4].apex_window_signal_frac_rank, 1.0);
+}
+
+#[test]
+fn test_window_share_features_count_ties_half() {
+    use super::window_share::window_share_features;
+    let features = window_share_features(
+        &[
+            window_share_entry(1, 5, 0.2),
+            window_share_entry(1, 5, 0.2),
+            window_share_entry(1, 5, 0.1),
+        ],
+        0,
+    );
+
+    assert_close(features[0].apex_window_signal_frac_rank, 0.75);
+    assert_close(features[2].apex_window_signal_frac_rank, 0.0);
+}
+
+#[test]
+fn test_only_the_full_feature_set_has_cross_candidate_blocks() {
+    use super::cross_candidate::has_cross_candidate_blocks;
+    use super::feature_set::FeatureSet;
+    assert!(has_cross_candidate_blocks(FeatureSet::Full));
+    assert!(!has_cross_candidate_blocks(FeatureSet::Calibration));
+}
+
+#[test]
+fn test_set_cross_candidate_features_sets_the_whole_window_share_block() {
+    use super::cross_candidate::{set_cross_candidate_features, CrossCandidateInput};
+    use super::feature_set::FeatureSet;
+    use super::features::CandidateFeature;
+    use super::ion_coverage::IonCoverageFeatures;
+    let candidate = || CandidateFeature {
+        precursor_idx: 0,
+        rank: 0,
+        core: Default::default(),
+        ion_coverage: Some(IonCoverageFeatures::default()),
+        library_agreement: None,
+        window_share: None,
+    };
+    let mut features = vec![candidate(), candidate()];
+    let inputs = vec![
+        CrossCandidateInput {
+            window_share: window_share_entry(1, 5, 0.1),
+            ..Default::default()
+        },
+        CrossCandidateInput {
+            window_share: window_share_entry(1, 5, 0.3),
+            ..Default::default()
+        },
+    ];
+
+    set_cross_candidate_features(FeatureSet::Full, 12, &mut features, inputs);
+
+    let low = features[0].window_share.unwrap();
+    let high = features[1].window_share.unwrap();
+    assert_close(low.apex_window_signal_frac, 0.1);
+    assert_close(low.apex_window_signal_frac_rank, 0.0);
+    assert_close(high.apex_window_signal_frac_rank, 1.0);
+}
+
+#[cfg(test)]
 pub(crate) mod feature_sets {
     use crate::candidate::{Candidate, CandidateCollection};
     use crate::constants::{FragmentType, Loss};
@@ -1272,7 +1690,7 @@ pub(crate) mod feature_sets {
     use crate::isotope::ISOTOPE_SPACING;
     use crate::peak_group_scoring::features::CandidateFeatureCollection;
     use crate::peak_group_scoring::{FeatureSet, PeakGroupScoring, ScoringParameters};
-    use crate::speclib_flat::SpecLibFlat;
+    use crate::speclib_flat::{LibraryColumns, SpecLibFlat};
     use numpy::ndarray::{Array1, Array4};
     use pyo3::prelude::*;
     use pyo3::types::PyDict;
@@ -1356,26 +1774,27 @@ pub(crate) mod feature_sets {
     pub(crate) fn library() -> SpecLibFlat {
         let n = FRAGMENTS.len();
         let fragment_mz: Vec<f32> = FRAGMENTS.iter().map(|&(mz, _)| mz).collect();
-        SpecLibFlat::from_vecs(
-            vec![0],
-            vec![PRECURSOR_MZ],
-            vec![PRECURSOR_MZ],
-            vec![20.0],
-            vec![20.0],
-            vec![10],
-            vec![0],
-            vec![0],
-            vec![n],
-            fragment_mz.clone(),
-            fragment_mz,
-            FRAGMENTS.iter().map(|&(_, intensity)| intensity).collect(),
-            vec![1; n],
-            vec![1; n],
-            vec![Loss::NONE; n],
-            (2..2 + n as u8).collect(),
-            (2..2 + n as u8).collect(),
-            vec![FragmentType::Y; n],
+        SpecLibFlat::new(
+            LibraryColumns {
+                precursor_idx: vec![0],
+                precursor_mz_library: vec![PRECURSOR_MZ],
+                precursor_rt_library: vec![20.0],
+                precursor_naa: vec![10],
+                flat_frag_start_idx: vec![0],
+                flat_frag_stop_idx: vec![n],
+                fragment_mz_library: fragment_mz,
+                fragment_intensity: FRAGMENTS.iter().map(|&(_, intensity)| intensity).collect(),
+                fragment_cardinality: vec![1; n],
+                fragment_charge: vec![1; n],
+                fragment_loss_type: vec![Loss::NONE; n],
+                fragment_number: (2..2 + n as u8).collect(),
+                fragment_position: (2..2 + n as u8).collect(),
+                fragment_type: vec![FragmentType::Y; n],
+                ..LibraryColumns::default()
+            }
+            .with_default_annotations(),
         )
+        .unwrap()
     }
 
     /// The precursor at its apex (rank 0) and off its apex (rank 1)
@@ -1485,6 +1904,7 @@ pub(crate) mod feature_sets {
         let apex = calibration.iter().find(|f| f.rank == 0).unwrap();
         assert_eq!(apex.ion_coverage, None);
         assert_eq!(apex.library_agreement, None);
+        assert_eq!(apex.window_share, None);
         assert_eq!(apex.core.num_over_80, FRAGMENTS.len() as f32);
     }
 
@@ -1529,26 +1949,28 @@ pub(crate) mod feature_sets {
         number.push(long_number);
         let n = target_mz.len();
         let fragment_mz = [target_mz, decoy_mz].concat();
-        SpecLibFlat::from_vecs(
-            vec![0, 1],
-            vec![PRECURSOR_MZ, PRECURSOR_MZ + 1.0],
-            vec![PRECURSOR_MZ, PRECURSOR_MZ + 1.0],
-            vec![20.0, 20.0],
-            vec![20.0, 20.0],
-            vec![10, 10],
-            vec![0, 0],
-            vec![0, n],
-            vec![n, 2 * n],
-            fragment_mz.clone(),
-            fragment_mz,
-            [intensity.clone(), intensity].concat(),
-            vec![1; 2 * n],
-            vec![1; 2 * n],
-            vec![Loss::NONE; 2 * n],
-            [number.clone(), number.clone()].concat(),
-            [number.clone(), number].concat(),
-            vec![FragmentType::Y; 2 * n],
+        SpecLibFlat::new(
+            LibraryColumns {
+                precursor_idx: vec![0, 1],
+                precursor_mz_library: vec![PRECURSOR_MZ, PRECURSOR_MZ + 1.0],
+                precursor_rt_library: vec![20.0, 20.0],
+                precursor_naa: vec![10, 10],
+                precursor_elution_group_idx: vec![0, 0],
+                flat_frag_start_idx: vec![0, n],
+                flat_frag_stop_idx: vec![n, 2 * n],
+                fragment_mz_library: fragment_mz,
+                fragment_intensity: [intensity.clone(), intensity].concat(),
+                fragment_cardinality: vec![1; 2 * n],
+                fragment_charge: vec![1; 2 * n],
+                fragment_loss_type: vec![Loss::NONE; 2 * n],
+                fragment_number: [number.clone(), number.clone()].concat(),
+                fragment_position: [number.clone(), number].concat(),
+                fragment_type: vec![FragmentType::Y; 2 * n],
+                ..LibraryColumns::default()
+            }
+            .with_default_annotations(),
         )
+        .unwrap()
     }
 
     /// A run in which the target of `target_decoy_library_with_long_ion_shift` elutes with the M+1 and M+2 peaks of its fragments.
@@ -1629,4 +2051,74 @@ pub(crate) mod feature_sets {
             calibration_apex.hyperscore_inverse_mass_error > 0.0
         );
     }
+    #[test]
+    fn test_full_scores_the_fitted_spread_and_window_share() {
+        // given / when
+        let full = score(FeatureSet::Full);
+
+        // then
+        let apex = full.iter().find(|f| f.rank == 0).unwrap();
+        let off_apex = full.iter().find(|f| f.rank == 1).unwrap();
+        let library_agreement = apex.library_agreement.unwrap();
+        let window_share = apex.window_share.unwrap();
+        // the fragments follow the library and carry all of the window's signal at the apex
+        assert!(library_agreement.fit_intensity_abs_diff_max < 1e-5);
+        assert!((window_share.apex_window_signal_frac - 1.0).abs() < 1e-5);
+        // the two candidates are more than WINDOW_SHARE_CYCLE_RADIUS cycles apart, so each is alone
+        assert_eq!(window_share.apex_window_signal_frac_rank, 0.5);
+        assert_eq!(window_share.apex_window_signal_frac_zscore, 0.0);
+        for value in off_apex.values(FeatureSet::Full).unwrap() {
+            assert!(value.is_finite());
+        }
+    }
+}
+
+#[test]
+fn test_set_cross_candidate_features_fits_noise_model_on_non_best_candidates() {
+    use super::cross_candidate::{set_cross_candidate_features, CrossCandidateInput};
+    use super::feature_set::FeatureSet;
+    use super::features::CandidateFeature;
+    use super::ion_coverage::{num_ion_classes, IonCoverageFeatures, IonEvidence, IonNoiseModel};
+    use rayon::prelude::*;
+    let fragment = |bin: u8, hit: bool, positive: bool| IonEvidence {
+        class: 0,
+        bin,
+        hit,
+        positive,
+        library_share: 0.5,
+    };
+    let candidate = |rank: usize| CandidateFeature {
+        precursor_idx: 0,
+        rank,
+        core: Default::default(),
+        ion_coverage: Some(IonCoverageFeatures::default()),
+        library_agreement: None,
+        window_share: None,
+    };
+    let evidence = vec![
+        vec![fragment(90, true, true), fragment(0, false, false)],
+        vec![fragment(10, true, true), fragment(0, false, false)],
+        vec![fragment(90, true, true), fragment(0, false, false)],
+    ];
+    let mut features = vec![candidate(0), candidate(1), candidate(1)];
+    let inputs = evidence
+        .iter()
+        .map(|ion_evidence| CrossCandidateInput {
+            ion_evidence: ion_evidence.clone(),
+            window_share: window_share_entry(1, 0, 0.0),
+        })
+        .collect();
+
+    set_cross_candidate_features(FeatureSet::Full, 12, &mut features, inputs);
+
+    // the best candidate (rank 0) is scored by the model but not part of its fit
+    let model = IonNoiseModel::fit(
+        evidence[1..].par_iter().map(|e| e.as_slice()),
+        num_ion_classes(12),
+    );
+    for (feature, ion_evidence) in features.iter().zip(&evidence) {
+        let ion_fisher_lib = feature.ion_coverage.unwrap().ion_fisher_lib;
+        assert_eq!(ion_fisher_lib, model.fisher(ion_evidence));
+    }
+    assert!(features[0].ion_coverage.unwrap().ion_fisher_lib > 0.0);
 }
