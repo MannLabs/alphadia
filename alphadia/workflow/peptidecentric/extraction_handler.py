@@ -11,7 +11,6 @@ from alphadia.workflow.config import Config
 from alphadia.workflow.managers.fdr_manager import FDRManager
 from alphadia.workflow.peptidecentric.column_name_handler import ColumnNameHandler
 
-
 # Experiment only: the scores at these numbers of best candidates are logged before the score cutoff.
 CANDIDATE_ROW_STATISTICS = (
     250_000,
