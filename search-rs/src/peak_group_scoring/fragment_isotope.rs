@@ -17,7 +17,9 @@ use numpy::ndarray::{ArrayView2, Axis};
 
 use crate::isotope::expected_mplus1_ratio;
 use crate::peak_group_scoring::feature_block::feature_block;
+use crate::peak_group_scoring::observation::IsotopeXics;
 use crate::peak_group_scoring::utils::{calculate_correlation_safe, COELUTION_MIN_CORRELATION};
+use crate::precursor::Precursor;
 
 /// Maximum log ratio error of one fragment, so that a missing M+1 peak counts as a bounded error
 pub const MAX_LOG_RATIO_ERROR: f32 = 3.0;
@@ -75,38 +77,26 @@ fn row_slice<'a>(xic: ArrayView2<'a, f32>, i: usize) -> Cow<'a, [f32]> {
     }
 }
 
-/// The fragment-isotope features of one candidate.
-///
-/// `dense_xic`, `mplus1_xic` and `mminus1_xic` hold the fragment XICs and their isotope XICs (fragments x cycles).
-/// The slices hold one value per scored fragment: library m/z, charge and intensity, observed intensity (summed over
-/// the candidate's cycles), correlation with the median profile and eligibility (see `isotope_eligible_fragments`).
-/// Fragments that are not eligible do not count, also not in the library-intensity total.
-#[allow(clippy::too_many_arguments)]
+/// The fragment-isotope features of one candidate, from its isotope XICs, its precursor and the correlation of each
+/// fragment with the median profile. Fragments that are not eligible do not count, also not in the library-intensity
+/// total.
 pub fn calculate_fragment_isotope_features(
-    dense_xic: ArrayView2<f32>,
-    mplus1_xic: ArrayView2<f32>,
-    mminus1_xic: ArrayView2<f32>,
-    fragment_mz: &[f32],
-    fragment_charge: &[u8],
-    library_intensities: &[f32],
-    observation_intensities: &[f32],
+    isotopes: &IsotopeXics,
+    precursor: &Precursor,
     correlations: &[f32],
-    eligible: &[bool],
 ) -> FragmentIsotopeFeatures {
-    let n = fragment_mz.len();
     let mut features = FragmentIsotopeFeatures::no_evidence();
-    if n == 0
-        || fragment_charge.len() != n
-        || library_intensities.len() != n
-        || observation_intensities.len() != n
-        || correlations.len() != n
-        || eligible.len() != n
-        || dense_xic.nrows() != n
-        || mplus1_xic.dim() != dense_xic.dim()
-        || mminus1_xic.dim() != dense_xic.dim()
-    {
+    let n = precursor.fragment_mz.len();
+    if n == 0 {
         return features;
     }
+    let dense_xic = isotopes.monoisotopic.view();
+    let mplus1_xic = isotopes.mplus1.view();
+    let mminus1_xic = isotopes.mminus1.view();
+    let eligible = &isotopes.eligible;
+    let observation_intensities = &isotopes.monoisotopic_intensities;
+    let library_intensities = &precursor.fragment_intensity;
+    let (fragment_mz, fragment_charge) = (&precursor.fragment_mz, &precursor.fragment_charge);
 
     let mplus1_intensities = mplus1_xic.sum_axis(Axis(1));
     let mminus1_intensities = mminus1_xic.sum_axis(Axis(1));
@@ -175,6 +165,7 @@ pub fn calculate_fragment_isotope_features(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::constants::{FragmentType, Loss};
     use numpy::ndarray::{array, Array2};
 
     const FRAGMENT_MZ: [f32; 2] = [1001.0, 1001.0];
@@ -186,21 +177,46 @@ mod tests {
         array![[1.0, 10.0, 1.0], [2.0, 20.0, 2.0]]
     }
 
+    fn precursor() -> Precursor {
+        let n = FRAGMENT_MZ.len();
+        Precursor {
+            precursor_idx: 0,
+            mz: 500.0,
+            mz_library: 500.0,
+            rt: 10.0,
+            rt_library: 10.0,
+            naa: 20,
+            fragment_mz: FRAGMENT_MZ.to_vec(),
+            fragment_mz_library: FRAGMENT_MZ.to_vec(),
+            fragment_intensity: LIBRARY.to_vec(),
+            fragment_cardinality: vec![1; n],
+            fragment_charge: FRAGMENT_CHARGE.to_vec(),
+            fragment_loss_type: vec![Loss::NONE; n],
+            fragment_number: (2..2 + n as u8).collect(),
+            fragment_position: (2..2 + n as u8).collect(),
+            fragment_type: vec![FragmentType::Y; n],
+        }
+    }
+
+    fn isotope_xics(mplus1: &Array2<f32>, mminus1: &Array2<f32>, eligible: &[bool]) -> IsotopeXics {
+        IsotopeXics {
+            eligible: eligible.to_vec(),
+            mplus1: mplus1.clone(),
+            mminus1: mminus1.clone(),
+            monoisotopic: fragment_xic(),
+            monoisotopic_intensities: OBSERVED.to_vec(),
+        }
+    }
+
     fn calculate(
         mplus1_xic: &Array2<f32>,
         mminus1_xic: &Array2<f32>,
         correlations: &[f32],
     ) -> FragmentIsotopeFeatures {
         calculate_fragment_isotope_features(
-            fragment_xic().view(),
-            mplus1_xic.view(),
-            mminus1_xic.view(),
-            &FRAGMENT_MZ,
-            &FRAGMENT_CHARGE,
-            &LIBRARY,
-            &OBSERVED,
+            &isotope_xics(mplus1_xic, mminus1_xic, &[true, true]),
+            &precursor(),
             correlations,
-            &[true, true],
         )
     }
 
@@ -297,34 +313,15 @@ mod tests {
     }
 
     #[test]
-    fn test_mismatched_inputs_give_the_default_features() {
-        // Given: isotope traces with fewer cycles than the fragment XICs
-        let short_xic = Array2::zeros((2, 2));
-
-        // When: the features are calculated
-        let features = calculate(&short_xic, &short_xic, &[0.9, 0.9]);
-
-        // Then: the features are those of a candidate without isotope evidence
-        assert_eq!(features.mplus1_count, 0.0);
-        assert_eq!(features.mplus1_ratio_error, MAX_LOG_RATIO_ERROR);
-    }
-
-    #[test]
     fn test_fragment_isotopes_of_an_ineligible_fragment_do_not_count() {
         // Given: co-eluting M+1 and M-1 traces at both fragments, but only the first fragment is eligible
         let isotope_xic = fragment_xic();
 
         // When: the features are calculated
         let features = calculate_fragment_isotope_features(
-            fragment_xic().view(),
-            isotope_xic.view(),
-            isotope_xic.view(),
-            &FRAGMENT_MZ,
-            &FRAGMENT_CHARGE,
-            &LIBRARY,
-            &OBSERVED,
+            &isotope_xics(&isotope_xic, &isotope_xic, &[true, false]),
+            &precursor(),
             &[0.9, 0.9],
-            &[true, false],
         );
 
         // Then: only the first fragment counts, also in the library-intensity total

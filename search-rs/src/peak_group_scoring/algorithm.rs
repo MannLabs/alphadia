@@ -182,24 +182,9 @@ fn score_candidate_generic<T: DIADataTrait + Sync>(
             )
         });
 
-    let fragment_isotope =
-        observation
-            .isotope_xics
-            .as_ref()
-            .zip(isotope_eligible)
-            .map(|(isotopes, eligible)| {
-                calculate_fragment_isotope_features(
-                    isotopes.monoisotopic.view(),
-                    isotopes.mplus1.view(),
-                    isotopes.mminus1.view(),
-                    &precursor.fragment_mz,
-                    &precursor.fragment_charge,
-                    &precursor.fragment_intensity,
-                    &isotopes.monoisotopic_intensities,
-                    &observation.correlations,
-                    eligible,
-                )
-            });
+    let fragment_isotope = observation.isotope_xics.as_ref().map(|isotopes| {
+        calculate_fragment_isotope_features(isotopes, precursor, &observation.correlations)
+    });
 
     if let Some(run_inputs) = window_share_run_inputs {
         cross_candidate_input.window_share = window_share_entry(

@@ -14,6 +14,8 @@ use crate::traits::DIADataTrait;
 
 /// The isotope XICs of a candidate's fragments: fragments x cycles each.
 pub struct IsotopeXics {
+    /// isotope eligibility of each fragment (see `isotope_eligible_fragments`)
+    pub eligible: Vec<bool>,
     /// M+1 XICs of the isotope-eligible fragments, zero in the other rows
     pub mplus1: Array2<f32>,
     /// M-1 XICs of the isotope-eligible fragments that co-elute and have a monoisotopic signal, zero in the other
@@ -84,7 +86,7 @@ impl PeakGroupObservation {
                 let mplus1 = extract_rows(&eligible_rows, 1);
                 (
                     &monoisotopic + &mplus1,
-                    Some((monoisotopic, mplus1, eligible_rows)),
+                    Some((monoisotopic, mplus1, eligible.to_vec(), eligible_rows)),
                 )
             }
         };
@@ -99,7 +101,7 @@ impl PeakGroupObservation {
         let observation_intensities = dense_xic.sum_axis(Axis(1)).to_vec();
         let matched_mask = observation_intensities.iter().map(|&x| x > 0.0).collect();
 
-        let isotope_xics = isotopes.map(|(monoisotopic, mplus1, eligible_rows)| {
+        let isotope_xics = isotopes.map(|(monoisotopic, mplus1, eligible, eligible_rows)| {
             let monoisotopic_intensities = monoisotopic.sum_axis(Axis(1)).to_vec();
             let coeluting_rows: Vec<usize> = eligible_rows
                 .iter()
@@ -109,6 +111,7 @@ impl PeakGroupObservation {
                 })
                 .collect();
             IsotopeXics {
+                eligible,
                 mplus1,
                 mminus1: extract_rows(&coeluting_rows, -1),
                 monoisotopic,
