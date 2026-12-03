@@ -92,7 +92,7 @@ fn test_update_method_empty_dict() {
 mod fragment_isotopes {
     use super::QuantificationParameters;
     use crate::candidate::Candidate;
-    use crate::isotope::isotope_eligible_fragments;
+    use crate::isotope::{expected_mplus1_ratio, isotope_eligible_fragments};
     use crate::peak_group_quantification::algorithm::quantify_precursor;
     use crate::peak_group_scoring::tests::feature_sets::{
         dia_data, dia_data_with_isotopes, library, APEX_CYCLE, FRAGMENTS,
@@ -171,6 +171,32 @@ mod fragment_isotopes {
             );
             assert!(with_isotopes.fragment_correlation_observed[mplus1] > 0.99);
             assert!(with_isotopes.fragment_mass_error_observed[mplus1].abs() < 1.0);
+        }
+    }
+
+    #[test]
+    fn test_the_library_intensity_of_an_mplus1_row_is_scaled_by_the_expected_isotope_ratio() {
+        // Given: a run in which every fragment has its M+1 peak
+        let run = dia_data_with_isotopes();
+
+        // When: the precursor is quantified with the M+1 rows
+        let quantified = quantify(&run, true);
+
+        // Then: each M+1 row has the library intensity of its fragment times the expected M+1 / M0 ratio
+        let n = FRAGMENTS.len();
+        for i in 0..n {
+            let mplus1 = n + i;
+            let expected = quantified.fragment_intensity_library[i]
+                * expected_mplus1_ratio(quantified.fragment_mz[i], quantified.fragment_charge[i]);
+            assert!(
+                (quantified.fragment_intensity_library[mplus1] - expected).abs() < 1e-6,
+                "{} vs {expected}",
+                quantified.fragment_intensity_library[mplus1]
+            );
+            assert!(
+                quantified.fragment_intensity_library[mplus1]
+                    < quantified.fragment_intensity_library[i]
+            );
         }
     }
 

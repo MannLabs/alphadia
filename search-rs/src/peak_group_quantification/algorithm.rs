@@ -3,7 +3,7 @@ use std::time::Instant;
 
 use crate::candidate::{Candidate, CandidateCollection};
 use crate::dense_xic_observation::DenseXICMZObservation;
-use crate::isotope::{isotope_eligible_fragments, isotope_spacing};
+use crate::isotope::{expected_mplus1_ratio, isotope_eligible_fragments, isotope_spacing};
 use crate::peak_group_scoring::utils::{
     correlation_axis_0, filter_non_zero, median_axis_0, normalize_profiles,
 };
@@ -162,9 +162,10 @@ pub(super) fn quantify_precursor<T: DIADataTrait>(
 
 /// Adds one fragment row for the M+1 peak of each fragment that `isotope_eligible` (one value per fragment) marks.
 ///
-/// An M+1 row has the ion annotation and the library intensity of its fragment, and its own m/z, intensity, mass
-/// error and correlation. The correlation is against `median_profile`, the median profile of the monoisotopic
-/// fragments.
+/// An M+1 row has the ion annotation of its fragment, and its own m/z, intensity, mass error and correlation. Its
+/// library intensity is the library intensity of its fragment times the expected M+1 / M0 ratio, so that the
+/// library pattern of a precursor also predicts its M+1 rows. The correlation is against `median_profile`, the
+/// median profile of the monoisotopic fragments.
 fn append_mplus1_fragments<T: DIADataTrait>(
     params: &QuantificationParameters,
     dia_data: &T,
@@ -207,9 +208,10 @@ fn append_mplus1_fragments<T: DIADataTrait>(
             .push(precursor.fragment_mz_library[i] + spacing(i));
         quantified.fragment_mz.push(mplus1_mz[row]);
         quantified.fragment_intensity.push(intensity[row]);
-        quantified
-            .fragment_intensity_library
-            .push(precursor.fragment_intensity[i]);
+        quantified.fragment_intensity_library.push(
+            precursor.fragment_intensity[i]
+                * expected_mplus1_ratio(precursor.fragment_mz[i], precursor.fragment_charge[i]),
+        );
         quantified
             .fragment_cardinality
             .push(precursor.fragment_cardinality[i]);
