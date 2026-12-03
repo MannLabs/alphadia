@@ -65,12 +65,10 @@ def _dia_data(rt_start: float, rt_stop: float, windows: list[tuple[float, float]
     cycle[0, :, 0, :] = windows
     lower = np.tile(cycle[0, :, 0, 0], n_cycles)
     return DIAData.from_arrays(
-        np.tile(np.arange(n_windows), n_cycles).astype(np.int64),
         lower,
         np.tile(cycle[0, :, 0, 1], n_cycles),
         np.arange(n_spectra, dtype=np.int64),
         np.arange(1, n_spectra + 1, dtype=np.int64),
-        np.repeat(np.arange(n_cycles), n_windows).astype(np.int64),
         np.repeat(np.linspace(rt_start, rt_stop, n_cycles), n_windows).astype(
             np.float32
         ),
