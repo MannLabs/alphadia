@@ -1,8 +1,5 @@
-from types import SimpleNamespace
-
 import numpy as np
 import pandas as pd
-import pytest
 from alphadia_search_rs import DIAData as DiaDataRust
 
 from alphadia.fragcomp.fragcomp import compete_for_fragments
@@ -12,13 +9,8 @@ from alphadia.fragcomp.utils import candidate_hash
 _CYCLE = np.array([[[[90, 110]], [[190, 210]]]], dtype=np.float32)
 
 
-def _python_dia_data():
-    """DIA data of the Python backend: only its cycle is used."""
-    return SimpleNamespace(cycle=_CYCLE)
-
-
-def _rust_dia_data():
-    """DIA data of the Rust backend with the windows of _CYCLE: one cycle without peaks."""
+def _dia_data():
+    """DIA data with the windows of _CYCLE: one cycle without peaks."""
     no_peaks = np.zeros(0, dtype=np.float32)
     return DiaDataRust.from_alpharaw(
         {
@@ -31,8 +23,7 @@ def _rust_dia_data():
     )
 
 
-@pytest.mark.parametrize("make_dia_data", [_python_dia_data, _rust_dia_data])
-def test_fragment_competition(make_dia_data):
+def test_fragment_competition():
 
     psm_df = pd.DataFrame(
         {
@@ -53,7 +44,7 @@ def test_fragment_competition(make_dia_data):
     )
 
     # when
-    psm_df = compete_for_fragments(psm_df, frag_df, make_dia_data())
+    psm_df = compete_for_fragments(psm_df, frag_df, _dia_data())
 
     pd.testing.assert_frame_equal(
         psm_df.reset_index(drop=True),

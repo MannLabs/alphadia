@@ -1,6 +1,5 @@
 import os
 import tempfile
-from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
 import numpy as np
@@ -410,8 +409,8 @@ def test_quantile_transform_state_dict_round_trip():
     assert np.array_equal(new_classifier.predict_proba(x), classifier.predict_proba(x))
 
 
-# DIA data with one isolation window from 400 to 600 m/z, no mobility
-_DIA_DATA = SimpleNamespace(cycle=np.array([[[[400.0, 600.0]]]]))
+# fragment competition runs only with DIA data; the mock below never reads it
+_DIA_DATA = MagicMock(name="dia_data")
 
 
 def _run_perform_fdr_with_mocked_competition(**fragment_kwargs):

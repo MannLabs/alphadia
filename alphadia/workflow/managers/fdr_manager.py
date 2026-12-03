@@ -15,8 +15,6 @@ from alphadia.workflow.managers.base import BaseManager
 if TYPE_CHECKING:
     from alphadia_search_rs import DIAData as DiaDataRust
 
-    from alphadia.raw_data import DiaData
-
 logger = logging.getLogger()
 
 
@@ -59,7 +57,7 @@ class FDRManager(BaseManager):
         feature_columns: list,
         classifier_base: Classifier,
         config: Config,
-        dia_data: "DiaData | DiaDataRust | None" = None,
+        dia_data: "DiaDataRust | None" = None,
         random_state: int | None = None,
         **kwargs,
     ):
@@ -77,7 +75,7 @@ class FDRManager(BaseManager):
             Base classifier object to use for the FDR estimation
         config: Config
             The workflow configuration object
-        dia_data: DiaData | DiaDataRust | None
+        dia_data: DiaDataRust | None
             The DIA data of the run, for fragment competition. If None, there is no fragment competition.
         random_state: int, optional
             Random state for reproducibility.

@@ -21,9 +21,6 @@ if TYPE_CHECKING:
     from alphadia_search_rs import DIAData as DiaDataRust
 
     from alphadia.fdr.classifiers import Classifier
-    from alphadia.raw_data import DiaData
-
-max_dia_cycle_shape = 2
 
 logger = logging.getLogger()
 
@@ -82,7 +79,7 @@ def perform_fdr(  # noqa: C901, PLR0912, PLR0913, PLR0915 # too complex, too man
     figure_path: str | None = None,
     df_fragments: pd.DataFrame | None = None,
     fragment_provider: Callable[[pd.DataFrame], pd.DataFrame] | None = None,
-    dia_data: DiaData | DiaDataRust | None = None,
+    dia_data: DiaDataRust | None = None,
     train_on_best_candidate: bool = False,
     fdr_heuristic: float = 0.1,
     random_state: int | None = None,
@@ -123,8 +120,8 @@ def perform_fdr(  # noqa: C901, PLR0912, PLR0913, PLR0915 # too complex, too man
         `df_fragments` when the fragments are only quantified on demand; it is called
         with the PSMs that enter fragment competition.
 
-    dia_data : DiaData | DiaDataRust, default=None
-        The DIA data of the run. Fragment competition needs it.
+    dia_data : DiaDataRust, default=None
+        The DIA data of the run. Without it, there is no fragment competition.
 
     train_on_best_candidate : bool, default=False
         Train the classifier only on the most target-like candidate of each precursor, as picked by a logistic
@@ -242,7 +239,7 @@ def perform_fdr(  # noqa: C901, PLR0912, PLR0913, PLR0915 # too complex, too man
 
     psm_df = get_q_values(psm_df, "proba", "_decoy")
 
-    if dia_data is not None and dia_data.cycle.shape[2] <= max_dia_cycle_shape:
+    if dia_data is not None:
         # use a FDR of 10% as starting point
         # if there are no PSMs with a FDR < 10% use all PSMs
         start_idx = psm_df["qval"].searchsorted(fdr_heuristic, side="left")

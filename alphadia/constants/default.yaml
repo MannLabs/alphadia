@@ -178,7 +178,7 @@ search:
   # filter to apply to the channels. If set to "", all channels will be used. Comma-separated channel numbers (e.g. "0,4,8")
   channel_filter: ""
 
-  # whether to enable fragment competition during FDR control
+  # whether to enable fragment competition during FDR control. Only the rust extraction_backend competes for fragments.
   compete_for_fragments: True
 
   # the number of most intense fragments to use in the selection

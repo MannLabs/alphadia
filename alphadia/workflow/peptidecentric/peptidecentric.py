@@ -1,5 +1,6 @@
 import os
 from abc import ABC, abstractmethod
+from typing import TYPE_CHECKING
 
 import numpy as np
 import pandas as pd
@@ -26,6 +27,9 @@ from alphadia.workflow.peptidecentric.transfer_library_requantification_handler 
 from alphadia.workflow.peptidecentric.utils import (
     use_timing_manager,
 )
+
+if TYPE_CHECKING:
+    from alphadia_search_rs import DIAData as DiaDataRust
 
 
 def _get_classifier_base(
@@ -118,7 +122,7 @@ class PeptideCentricWorkflow(base.WorkflowBase, ABC):
         self._fdr_manager = FDRManager(
             feature_columns=self._classifier_feature_columns(),
             classifier_base=self._create_classifier_base(),
-            dia_data=self.dia_data,
+            dia_data=self._fragment_competition_dia_data(),
             config=self.config,
             figure_path=self._figure_path,
             random_state=self._random_state_fdr_manager,
@@ -143,6 +147,10 @@ class PeptideCentricWorkflow(base.WorkflowBase, ABC):
     @abstractmethod
     def _create_classifier_base(self) -> Classifier:
         """Create the FDR classifier of this backend. Each set of feature columns trains a copy of it."""
+
+    def _fragment_competition_dia_data(self) -> "DiaDataRust | None":
+        """DIA data for fragment competition in the FDR. None, because only the Rust backend competes for fragments."""
+        return None
 
     @abstractmethod
     def _create_extraction_handler(
