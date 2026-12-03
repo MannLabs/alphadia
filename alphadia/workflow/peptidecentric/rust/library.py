@@ -9,7 +9,6 @@ from alphabase.spectral_library.flat import SpecLibFlat
 from alphadia_search_rs import DIAData as DiaDataRust
 from alphadia_search_rs import SpecLibFlat as SpecLibFlatRust
 
-from alphadia.calibration.estimator import CalibrationEstimator
 from alphadia.constants.keys import CalibCols
 from alphadia.workflow.managers.calibration_manager import (
     CalibrationEstimators,
@@ -233,14 +232,6 @@ class RustSpectralLibrary:
             ),
         )
         return self._view(speclib)
-
-    def ms1_calibrated(self, ms1_mz: CalibrationEstimator) -> "RustSpectralLibrary":
-        """Return the view whose MS1 m/z is the prediction of `ms1_mz` for the search precursor m/z.
-
-        See `SpecLibFlatRust.ms1_calibrated`. `ms1_mz` is fitted on the search precursor m/z of this view, so
-        `calibrated` and `for_run` return views without it.
-        """
-        return self._view(self._speclib.ms1_calibrated(ms1_mz.rust_estimator))
 
     def get_precursor_df(
         self,

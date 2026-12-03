@@ -7,6 +7,7 @@ import pandas as pd
 import pytest
 
 from alphadia.workflow.peptidecentric.rust.mapper import (
+    add_observed_ms1_mz,
     dia_data_to_rust,
     to_features_df,
 )
@@ -150,3 +151,25 @@ def test_dia_data_to_rust_passes_the_ms1_scans_apart_from_the_cycle(
     assert stop.tolist() == [3, 4]
     assert peak_mz.tolist() == [300.0, 300.0, 500.0, 500.0]
     assert peak_intensity.dtype == np.float32
+
+
+def test_add_observed_ms1_mz_shifts_the_search_mz_by_the_ms1_mass_error():
+    # Given: MS1 calibration features of two precursors and a library calibrated at their m/z
+    features_df = pd.DataFrame(
+        {"precursor_idx": [2, 1], "rank": [0, 0], "ms1_ppm_signed": [10.0, -5.0]}
+    )
+    spectral_library = MagicMock(precursor_mz_column="mz_calibrated")
+    spectral_library.get_precursor_df.return_value = pd.DataFrame(
+        {"precursor_idx": [1, 2], "mz_calibrated": [500.0, 600.0]}
+    )
+
+    # When: the observed MS1 m/z is added
+    features_df = add_observed_ms1_mz(features_df, spectral_library)
+
+    # Then: it is the search m/z shifted by the signed mass error of each precursor
+    np.testing.assert_allclose(
+        features_df["mz_observed"], [600.0 * (1 + 10e-6), 500.0 * (1 - 5e-6)]
+    )
+    assert spectral_library.get_precursor_df.call_args.kwargs["columns"] == [
+        "mz_calibrated"
+    ]

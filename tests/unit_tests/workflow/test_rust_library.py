@@ -18,7 +18,7 @@ from alphadia.workflow.peptidecentric.rust.library import (
 )
 
 needs_ms1_library = pytest.mark.skipif(
-    not hasattr(SpecLibFlatRust, "ms1_calibrated"),
+    not hasattr(SpecLibFlatRust, "has_isotopes"),
     reason="needs an alphadia-search-rs release with the MS1 isotopes of the library",
 )
 
@@ -323,20 +323,3 @@ def test_from_speclib_and_from_hdf_take_the_isotope_abundances(tmp_path):
     assert RustSpectralLibrary.from_speclib(with_isotopes).has_isotopes
     assert RustSpectralLibrary.from_hdf(path).has_isotopes
     assert not RustSpectralLibrary.from_speclib(_flat_library()).has_isotopes
-
-
-@needs_ms1_library
-def test_ms1_calibrated_view_keeps_the_search_values():
-    # Given: a library view with isotopes and an MS1 m/z estimator
-    library = RustSpectralLibrary.from_speclib(_with_isotopes(_flat_library()))
-    estimator = _fitted_estimators(library.get_precursor_df())["mz"]
-
-    # When: the MS1 m/z of the view is calibrated
-    ms1_calibrated = library.ms1_calibrated(estimator)
-
-    # Then: the view has the MS1 calibration and the same precursors and search values
-    assert ms1_calibrated.speclib.is_ms1_mz_calibrated
-    assert not library.speclib.is_ms1_mz_calibrated
-    pd.testing.assert_frame_equal(
-        ms1_calibrated.get_precursor_df(), library.get_precursor_df()
-    )
