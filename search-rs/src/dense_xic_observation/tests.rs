@@ -359,8 +359,5 @@ fn test_extractor_gives_the_xics_and_mz_of_the_dense_observations() {
     let dense = DenseXICMZObservation::new(&dia_data, 200.0, 10, 11, 20.0, &fragment_mz);
     assert_eq!(xic, dense.dense_xic);
     assert_eq!(mz, dense.dense_mz);
-    assert_eq!(
-        extractor.obs_indices(),
-        dense.contributing_obs_indices.as_slice()
-    );
+    assert_eq!(extractor.into_obs_indices(), dense.contributing_obs_indices);
 }
