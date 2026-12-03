@@ -21,7 +21,10 @@ use crate::peak_group_scoring::observation::IsotopeXics;
 use crate::peak_group_scoring::utils::{calculate_correlation_safe, COELUTION_MIN_CORRELATION};
 use crate::precursor::Precursor;
 
-/// Maximum log ratio error of one fragment, so that a missing M+1 peak counts as a bounded error
+/// Maximum log ratio error of one fragment.
+///
+/// A missing M+1 peak has an infinite log ratio error. With the cap, a missing M+1 peak counts like an M+1 peak that
+/// is 20 times too small or too large (e^3 is about 20). Thus one fragment cannot dominate the weighted mean.
 pub const MAX_LOG_RATIO_ERROR: f32 = 3.0;
 
 feature_block! {
