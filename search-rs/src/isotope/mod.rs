@@ -17,10 +17,23 @@ const COLLIDING_ISOTOPE_PEAKS: u8 = 3;
 /// Largest isotope shift between the same ion of two precursors at which the M-1..M+1 XICs of one ion overlap the
 /// M0..M+2 peaks of the other
 const MAX_PAIR_ISOTOPE_SHIFT: u8 = 3;
+/// Proton mass (Da)
+const PROTON_MASS: f32 = 1.007_276;
+/// Expected M+1 / M0 intensity ratio per Da of fragment mass (averagine, Poisson approximation)
+const MPLUS1_RATIO_PER_DA: f32 = 0.000_54;
+/// The expected M+1 / M0 ratio is at least this value, so that the log ratio of very light fragments stays finite
+const MIN_EXPECTED_MPLUS1_RATIO: f32 = 1e-3;
 
 /// Distance between the M0 peak and the M+1 peak of an ion of `charge` (Th).
 pub fn isotope_spacing(charge: u8) -> f32 {
     ISOTOPE_SPACING / charge.max(1) as f32
+}
+
+/// The expected M+1 / M0 intensity ratio of a fragment.
+pub fn expected_mplus1_ratio(fragment_mz: f32, fragment_charge: u8) -> f32 {
+    let charge = fragment_charge.max(1) as f32;
+    let fragment_mass = (fragment_mz - PROTON_MASS) * charge;
+    (MPLUS1_RATIO_PER_DA * fragment_mass).max(MIN_EXPECTED_MPLUS1_RATIO)
 }
 
 /// The m/z distance at which two m/z windows of `mass_tolerance` ppm overlap. It does not depend on the order of the
