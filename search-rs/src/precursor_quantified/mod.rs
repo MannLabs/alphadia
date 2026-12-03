@@ -3,6 +3,8 @@
 //! This module contains the `PrecursorQuantified` struct which represents
 //! precursor ions with their associated fragment data and quantification results.
 
+use crate::isotope::IsotopeOffset;
+
 pub struct PrecursorQuantified {
     pub precursor_idx: usize,
     pub mz_library: f32,
@@ -32,6 +34,8 @@ pub struct PrecursorQuantified {
     pub fragment_number: Vec<u8>,
     pub fragment_position: Vec<u8>,
     pub fragment_type: Vec<u8>,
+    /// Isotope peak of every fragment row
+    pub fragment_isotope: Vec<IsotopeOffset>,
     pub fragment_mz_observed: Vec<f32>,
     pub fragment_correlation_observed: Vec<f32>,
     pub fragment_mass_error_observed: Vec<f32>,
@@ -64,6 +68,7 @@ impl PrecursorQuantified {
         let mut fragment_number = Vec::with_capacity(valid_count);
         let mut fragment_position = Vec::with_capacity(valid_count);
         let mut fragment_type = Vec::with_capacity(valid_count);
+        let mut fragment_isotope = Vec::with_capacity(valid_count);
         let mut fragment_mz_observed = Vec::with_capacity(valid_count);
         let mut fragment_correlation_observed = Vec::with_capacity(valid_count);
         let mut fragment_mass_error_observed = Vec::with_capacity(valid_count);
@@ -81,6 +86,7 @@ impl PrecursorQuantified {
                 fragment_number.push(self.fragment_number[i]);
                 fragment_position.push(self.fragment_position[i]);
                 fragment_type.push(self.fragment_type[i]);
+                fragment_isotope.push(self.fragment_isotope[i]);
                 fragment_mz_observed.push(self.fragment_mz_observed[i]);
                 fragment_correlation_observed.push(self.fragment_correlation_observed[i]);
                 fragment_mass_error_observed.push(self.fragment_mass_error_observed[i]);
@@ -110,6 +116,7 @@ impl PrecursorQuantified {
             fragment_number,
             fragment_position,
             fragment_type,
+            fragment_isotope,
             fragment_mz_observed,
             fragment_correlation_observed,
             fragment_mass_error_observed,

@@ -3,17 +3,35 @@
 use numpy::ndarray::{Array2, Axis};
 
 use crate::candidate::Candidate;
-use crate::dense_xic_observation::DenseXICMZObservation;
+use crate::dense_xic_observation::XicExtractor;
+use crate::isotope::{isotope_mz, IsotopeOffset, MMINUS1, MPLUS1};
+use crate::peak_group_scoring::fragment_isotope::counts_for_isotope_features;
 use crate::peak_group_scoring::utils::{
     correlation_axis_0, filter_non_zero, median_axis_0, normalize_profiles,
 };
 use crate::precursor::Precursor;
 use crate::traits::DIADataTrait;
 
+/// The isotope XICs of a candidate's fragments: fragments x cycles each.
+pub struct IsotopeXics {
+    /// isotope eligibility of each fragment (see `isotope_eligible_fragments`)
+    pub eligible: Vec<bool>,
+    /// M+1 XICs of the isotope-eligible fragments, zero in the other rows
+    pub mplus1: Array2<f32>,
+    /// M-1 XICs of the isotope-eligible fragments that co-elute and have a monoisotopic signal, zero in the other
+    /// rows. Only the M-1 XICs of these fragments count in the isotope features.
+    pub mminus1: Array2<f32>,
+    /// monoisotopic fragment XICs
+    pub monoisotopic: Array2<f32>,
+    /// monoisotopic intensity per fragment, summed over the candidate's cycles
+    pub monoisotopic_intensities: Vec<f32>,
+}
+
 pub struct PeakGroupObservation {
-    /// fragment XICs: fragments x cycles
+    /// fragment XICs: fragments x cycles. With isotope XICs, the M+1 XIC of each isotope-eligible fragment is added
+    /// to its monoisotopic XIC.
     pub dense_xic: Array2<f32>,
-    /// observed m/z of the fragment XICs: fragments x cycles
+    /// observed m/z of the monoisotopic fragment XICs: fragments x cycles
     pub dense_mz: Array2<f32>,
     /// median of the normalized XICs
     pub median_profile: Vec<f32>,
@@ -27,47 +45,122 @@ pub struct PeakGroupObservation {
     pub observation_intensities: Vec<f32>,
     /// observed intensity > 0 per fragment
     pub matched_mask: Vec<bool>,
+    /// None if the observation has no isotope XICs
+    pub isotope_xics: Option<IsotopeXics>,
     /// the quadrupole observations the XICs were extracted from: all whose isolation window contains the precursor
     /// m/z, so more than one where isolation windows overlap
     pub quadrupole_observation_indices: Vec<usize>,
 }
 
 impl PeakGroupObservation {
+    /// The observation of a candidate.
+    ///
+    /// With `isotope_eligible` (one value per fragment), the observation also holds the M+1 and M-1 XICs of the
+    /// fragments, and the M+1 XIC of each eligible fragment adds to its fragment XIC. The M+1 peak carries a large
+    /// part of a fragment's signal, so weak fragments give more signal.
     pub fn new<T: DIADataTrait>(
         dia_data: &T,
         precursor: &Precursor,
         candidate: &Candidate,
         mass_tolerance: f32,
+        isotope_eligible: Option<&[bool]>,
     ) -> Self {
-        let dense_xic_mz_obs = DenseXICMZObservation::new(
+        let extractor = XicExtractor::new(
             dia_data,
             precursor.mz,
             candidate.cycle_start,
             candidate.cycle_stop,
             mass_tolerance,
-            &precursor.fragment_mz,
+        );
+        let shape = (precursor.fragment_mz.len(), extractor.num_cycles());
+        let mut monoisotopic = Array2::zeros(shape);
+        let mut dense_mz = Array2::zeros(shape);
+        extractor.fill_rows_with_mz(
+            &mut monoisotopic,
+            &mut dense_mz,
+            precursor.fragment_mz.iter().copied().enumerate(),
         );
 
-        let normalized_xic = normalize_profiles(&dense_xic_mz_obs.dense_xic, 1);
+        let (dense_xic, isotopes) = match isotope_eligible {
+            None => (monoisotopic, None),
+            Some(eligible) => {
+                let mut mplus1 = Array2::zeros(shape);
+                extractor.fill_rows(&mut mplus1, isotope_rows(precursor, eligible, MPLUS1));
+                (
+                    &monoisotopic + &mplus1,
+                    Some((monoisotopic, mplus1, eligible.to_vec())),
+                )
+            }
+        };
+
+        let normalized_xic = normalize_profiles(&dense_xic, 1);
         let filtered_xic = filter_non_zero(&normalized_xic);
 
         let median_profile = median_axis_0(&normalized_xic);
         let median_profile_filtered = median_axis_0(&filtered_xic);
         let correlations = correlation_axis_0(&median_profile_filtered, &normalized_xic);
 
-        let observation_intensities = dense_xic_mz_obs.dense_xic.sum_axis(Axis(1)).to_vec();
+        let observation_intensities = dense_xic.sum_axis(Axis(1)).to_vec();
         let matched_mask = observation_intensities.iter().map(|&x| x > 0.0).collect();
 
+        let isotope_xics = isotopes.map(|(monoisotopic, mplus1, eligible)| {
+            let monoisotopic_intensities = monoisotopic.sum_axis(Axis(1)).to_vec();
+            let counting: Vec<bool> = (0..eligible.len())
+                .map(|i| {
+                    counts_for_isotope_features(
+                        eligible[i],
+                        correlations[i],
+                        monoisotopic_intensities[i],
+                    )
+                })
+                .collect();
+            let mut mminus1 = Array2::zeros(shape);
+            extractor.fill_rows(&mut mminus1, isotope_rows(precursor, &counting, MMINUS1));
+            IsotopeXics {
+                eligible,
+                mplus1,
+                mminus1,
+                monoisotopic,
+                monoisotopic_intensities,
+            }
+        });
+
         Self {
-            dense_xic: dense_xic_mz_obs.dense_xic,
-            dense_mz: dense_xic_mz_obs.dense_mz,
+            dense_xic,
+            dense_mz,
             median_profile,
             median_profile_filtered,
             num_profiles_filtered: filtered_xic.shape()[0],
             correlations,
             observation_intensities,
             matched_mask,
-            quadrupole_observation_indices: dense_xic_mz_obs.contributing_obs_indices,
+            isotope_xics,
+            quadrupole_observation_indices: extractor.into_obs_indices(),
         }
     }
+
+    /// The monoisotopic fragment XICs, which `dense_mz` belongs to.
+    pub fn monoisotopic_xic(&self) -> &Array2<f32> {
+        self.isotope_xics
+            .as_ref()
+            .map_or(&self.dense_xic, |isotopes| &isotopes.monoisotopic)
+    }
+}
+
+/// The (row, m/z) pairs of the isotope peak `offset` of the fragments that `rows` marks.
+fn isotope_rows<'a>(
+    precursor: &'a Precursor,
+    rows: &'a [bool],
+    offset: IsotopeOffset,
+) -> impl Iterator<Item = (usize, f32)> + Clone + 'a {
+    (0..rows.len()).filter(move |&i| rows[i]).map(move |i| {
+        (
+            i,
+            isotope_mz(
+                precursor.fragment_mz[i],
+                precursor.fragment_charge[i],
+                offset,
+            ),
+        )
+    })
 }
