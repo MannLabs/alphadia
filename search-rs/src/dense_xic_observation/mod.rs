@@ -33,10 +33,6 @@ impl<'a, T: DIADataTrait> XicExtractor<'a, T> {
     }
 
     /// The quadrupole observations that the XICs come from.
-    pub fn obs_indices(&self) -> &[usize] {
-        &self.obs_indices
-    }
-
     pub fn into_obs_indices(self) -> Vec<usize> {
         self.obs_indices
     }
