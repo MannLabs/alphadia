@@ -11,8 +11,10 @@
 //! `fragment_mz_observed` is the m/z value of the fragment ion observed in the experimental data.
 //! `fragment_correlation_observed` is the correlation coefficient between the fragment's elution profile and the median profile of all fragments for that precursor.
 //! `fragment_mass_error_observed` is the mass error in Da between theoretical and observed fragment m/z values.
+//! `fragment_isotope` is the isotope peak of the fragment row. An M+1 row has the ion annotation of its fragment and its own m/z, intensity, correlation and mass error.
 //!
 
+use crate::isotope::IsotopeOffset;
 use crate::precursor_quantified::PrecursorQuantified;
 use pyo3::prelude::*;
 
@@ -80,6 +82,8 @@ pub struct SpecLibFlatQuantified {
     fragment_position: Vec<u8>,
     /// Fragment type values
     fragment_type: Vec<u8>,
+    /// Isotope of every fragment row: 0 is the monoisotopic peak, 1 is the M+1 peak
+    fragment_isotope: Vec<IsotopeOffset>,
     /// Observed fragment m/z values
     fragment_mz_observed: Vec<f32>,
     /// Observed fragment correlation values
@@ -121,6 +125,7 @@ impl SpecLibFlatQuantified {
             fragment_number: Vec::new(),
             fragment_position: Vec::new(),
             fragment_type: Vec::new(),
+            fragment_isotope: Vec::new(),
             fragment_mz_observed: Vec::new(),
             fragment_correlation_observed: Vec::new(),
             fragment_mass_error_observed: Vec::new(),
@@ -212,6 +217,7 @@ impl SpecLibFlatQuantified {
         fragment_dict.set_item("number", self.fragment_number.clone().into_pyarray(py))?;
         fragment_dict.set_item("position", self.fragment_position.clone().into_pyarray(py))?;
         fragment_dict.set_item("type", self.fragment_type.clone().into_pyarray(py))?;
+        fragment_dict.set_item("isotope", self.fragment_isotope.clone().into_pyarray(py))?;
 
         // Fragment arrays (quantified data)
         fragment_dict.set_item(
@@ -272,6 +278,7 @@ impl SpecLibFlatQuantified {
         let mut fragment_number = Vec::new();
         let mut fragment_position = Vec::new();
         let mut fragment_type = Vec::new();
+        let mut fragment_isotope = Vec::new();
         let mut fragment_mz_observed = Vec::new();
         let mut fragment_correlation_observed = Vec::new();
         let mut fragment_mass_error_observed = Vec::new();
@@ -314,6 +321,7 @@ impl SpecLibFlatQuantified {
             fragment_number.extend(precursor.fragment_number);
             fragment_position.extend(precursor.fragment_position);
             fragment_type.extend(precursor.fragment_type);
+            fragment_isotope.extend(precursor.fragment_isotope);
             fragment_mz_observed.extend(precursor.fragment_mz_observed);
             fragment_correlation_observed.extend(precursor.fragment_correlation_observed);
             fragment_mass_error_observed.extend(precursor.fragment_mass_error_observed);
@@ -380,6 +388,7 @@ impl SpecLibFlatQuantified {
             fragment_number,
             fragment_position,
             fragment_type,
+            fragment_isotope,
             fragment_mz_observed,
             fragment_correlation_observed,
             fragment_mass_error_observed,
