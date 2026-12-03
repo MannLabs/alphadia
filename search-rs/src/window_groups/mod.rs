@@ -14,6 +14,8 @@
 
 use std::collections::HashMap;
 
+use crate::quadrupole_observation::QuadrupoleObservation;
+
 /// The window group of an m/z outside all isolation windows (and of NaN).
 pub const NO_WINDOW_GROUP: u32 = 0;
 
@@ -62,6 +64,15 @@ impl WindowGroups {
             limits,
             range_groups,
         }
+    }
+
+    /// The window groups of the isolation windows of `observations`.
+    pub fn of_observations(observations: &[QuadrupoleObservation]) -> Self {
+        let windows: Vec<[f32; 2]> = observations
+            .iter()
+            .map(|observation| observation.isolation_window)
+            .collect();
+        Self::new(&windows)
     }
 
     /// The window group of `mz`; NO_WINDOW_GROUP outside all windows and for NaN.

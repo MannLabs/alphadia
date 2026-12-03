@@ -445,3 +445,22 @@ fn test_mass_tolerance_boundary() {
     .unwrap();
     assert_eq!(valid, vec![true, false]);
 }
+
+#[test]
+fn test_window_groups_of_dia_data_are_the_window_groups_of_its_cycle() {
+    let windows = [[90.0, 110.0], [105.0, 130.0], [190.0, 210.0]];
+    let spectra: Vec<(f32, Vec<(f32, f32)>)> = (0..3).map(|i| (i as f32, vec![])).collect();
+    let dia_data = crate::dia_data::DIAData::from_spectra(&windows, &spectra);
+
+    let from_observations =
+        crate::window_groups::WindowGroups::of_observations(&dia_data.quadrupole_observations);
+    let from_cycle = window_groups_from_cycle(dia_data.cycle.view()).unwrap();
+
+    for mz in [80.0, 90.0, 104.0, 106.0, 110.0, 120.0, 150.0, 200.0, 210.0] {
+        assert_eq!(
+            from_observations.group_of(mz),
+            from_cycle.group_of(mz),
+            "{mz}"
+        );
+    }
+}
