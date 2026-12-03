@@ -40,8 +40,7 @@ MIN_RUNS_FOR_FRAGMENT_CENSORING_CORRECTION = 2
 
 # fragment columns consumed by `_ion_hash`, in the order of its signature
 ION_HASH_COLUMNS = [PRECURSOR_IDX_COLUMN, "number", "type", "charge", "loss_type"]
-# isotope peak of a fragment row: 0 is the monoisotopic peak, 1 is the M+1 peak.
-# Fragment tables without this column hold monoisotopic peaks only.
+# isotope peak of a fragment row: 0 is the monoisotopic peak, 1 is the M+1 peak
 ISOTOPE_COLUMN = "isotope"
 MONOISOTOPIC = 0
 ISOTOPE_SHIFT = 52
@@ -168,9 +167,7 @@ def prepare_df(
         df["type"].values.astype(np.int64),
         df["charge"].values.astype(np.int64),
         df["loss_type"].values.astype(np.int64),
-        df[ISOTOPE_COLUMN].values.astype(np.int64)
-        if ISOTOPE_COLUMN in df.columns
-        else np.full(len(df), MONOISOTOPIC, dtype=np.int64),
+        df[ISOTOPE_COLUMN].values.astype(np.int64),
     )
     return df[[PRECURSOR_IDX_COLUMN, ION_COLUMN] + columns]
 

@@ -50,6 +50,7 @@ def test_prepare_df_ion_column_is_int64_for_uint64_precursor_idx():
             "type": np.array([0, 0], dtype=np.uint8),
             "charge": np.array([0, 0], dtype=np.uint8),
             "loss_type": np.array([1, 1], dtype=np.uint8),
+            "isotope": np.array([0, 0], dtype=np.int8),
             "intensity": [10.0, 20.0],
         }
     )
@@ -102,26 +103,3 @@ def test_prepare_df_gives_the_isotope_peaks_of_a_fragment_different_ions():
     # Then: the rows are different ions, and the hash gives their isotope peaks back
     assert ions[0] != ions[1]
     assert isotope_from_ion(ions).tolist() == [0, 1]
-
-
-def test_prepare_df_reads_a_table_without_isotope_column_as_monoisotopic():
-    # Given: a fragment table with and without the isotope column
-    fragment_df = pd.DataFrame(
-        {
-            "precursor_idx": np.array([1], dtype=np.uint32),
-            "number": np.array([3], dtype=np.uint8),
-            "type": np.array([121], dtype=np.uint8),
-            "charge": np.array([1], dtype=np.uint8),
-            "loss_type": np.array([0], dtype=np.uint8),
-            "intensity": [10.0],
-        }
-    )
-    monoisotopic_df = fragment_df.assign(isotope=np.array([0], dtype=np.uint8))
-    psm_df = pd.DataFrame({"precursor_idx": [1]})
-
-    # When: the ion hash is added to both
-    ion_without_column = prepare_df(fragment_df, psm_df, columns=["intensity"])["ion"]
-    ion_monoisotopic = prepare_df(monoisotopic_df, psm_df, columns=["intensity"])["ion"]
-
-    # Then: the hashes are the same
-    assert ion_without_column.tolist() == ion_monoisotopic.tolist()

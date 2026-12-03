@@ -51,7 +51,10 @@ class FragmentQuantLoader:
         # reading them would roughly double the bytes read per file
         self._read_columns = list(
             dict.fromkeys(
-                ION_HASH_COLUMNS + self.columns + self.constant_feature_columns
+                ION_HASH_COLUMNS
+                + [ISOTOPE_COLUMN]
+                + self.columns
+                + self.constant_feature_columns
             )
         )
 
@@ -193,15 +196,7 @@ class FragmentQuantLoader:
             self._check_read_columns(frag_path)
 
             logger.info(f"reading frag file for {raw_name}")
-            has_isotopes = ISOTOPE_COLUMN in pq.read_schema(frag_path).names
-            yield (
-                raw_name,
-                pd.read_parquet(
-                    frag_path,
-                    columns=self._read_columns
-                    + ([ISOTOPE_COLUMN] if has_isotopes else []),
-                ),
-            )
+            yield raw_name, pd.read_parquet(frag_path, columns=self._read_columns)
 
     def _check_read_columns(self, frag_path: str) -> None:
         """Raise if the fragment file does not contain all required columns."""
