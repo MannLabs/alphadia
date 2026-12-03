@@ -474,6 +474,10 @@ def test_score_cutoff_keeps_the_best_of_the_pool_by_the_selection_evidence(
     # Given: 50 clear true targets with a score near 10, a cutoff at a tenth of that, and evidence that marks 500
     # true targets
     monkeypatch.setenv(base_extraction_handler.CUTOFF_SHARE_ENV, "0.1")
+    monkeypatch.setenv(
+        base_extraction_handler.CUTOFF_SOURCE_ENV,
+        base_extraction_handler.CUTOFF_SOURCE_TRUE_MATCHES,
+    )
     candidates = _admission_candidates(n_noise=5000, n_true=500)
     handler = _create_handler({"search": {}})
 
@@ -485,5 +489,32 @@ def test_score_cutoff_keeps_the_best_of_the_pool_by_the_selection_evidence(
     raw = handler._apply_score_cutoff(candidates)
 
     # Then: both keep the same number of candidates, the linear admission more of the true targets
+    assert len(linear) == len(raw)
+    assert linear["is_true"].sum() > 1.2 * raw["is_true"].sum()
+
+
+def test_score_cutoff_of_the_calibration_sets_how_many_candidates_the_linear_admission_keeps(
+    monkeypatch,
+):
+    # Given: a calibration cutoff of 1 on random selection scores, and evidence that marks 500 true targets
+    candidates = _admission_candidates(n_noise=5000, n_true=500)
+    handler = _create_handler(
+        {"search": {}},
+        optimization_context=OptimizationContext(
+            **(OPTIMIZATION_CONTEXT_PARAMS | {"score_cutoff": 1.0})
+        ),
+    )
+
+    # When: the cutoff is applied with and without the linear admission
+    linear = handler._apply_score_cutoff(candidates)
+    monkeypatch.setenv(
+        base_extraction_handler.ADMISSION_ENV, base_extraction_handler.ADMISSION_RAW
+    )
+    raw = handler._apply_score_cutoff(candidates)
+
+    # Then: the raw admission keeps the candidates at or above the cutoff, the linear admission as many candidates
+    # with more of the true targets
+    assert (raw["score"] >= 1.0).all()
+    assert len(raw) == (candidates["score"] >= 1.0).sum()
     assert len(linear) == len(raw)
     assert linear["is_true"].sum() > 1.2 * raw["is_true"].sum()
