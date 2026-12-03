@@ -1,9 +1,6 @@
 use super::*;
 use pyo3::types::PyDict;
 
-const NUM_CALIBRATION_FEATURES: usize = 20;
-const NUM_FULL_FEATURES: usize = 52;
-
 /// Core fields hold their 1-based column position, so that a column at the wrong position shows its own value.
 fn numbered_core() -> CoreFeatures {
     CoreFeatures {
@@ -102,10 +99,7 @@ fn assert_unique_without_candidate_keys(names: &[&str]) {
 }
 
 /// Checks that the dict of a one-feature collection holds the keys and every feature column at its position.
-fn assert_every_column_at_its_position(
-    collection: &CandidateFeatureCollection,
-    num_features: usize,
-) {
+fn assert_every_column_at_its_position(collection: &CandidateFeatureCollection) {
     pyo3::Python::initialize();
     Python::attach(|py| {
         let obj = collection.to_dict_arrays(py).unwrap();
@@ -120,8 +114,8 @@ fn assert_every_column_at_its_position(
         let rank: Vec<u64> = dict.get_item("rank").unwrap().unwrap().extract().unwrap();
         assert_eq!(precursor_idx, vec![5]);
         assert_eq!(rank, vec![2]);
-        assert_eq!(dict.len(), num_features + 2);
         let names = collection.feature_set().feature_names();
+        assert_eq!(dict.len(), names.len() + 2);
         for (position, name) in names.iter().enumerate() {
             let column: Vec<f32> = dict.get_item(*name).unwrap().unwrap().extract().unwrap();
             assert_eq!(column, vec![(position + 1) as f32], "{name}");
@@ -136,7 +130,6 @@ fn test_calibration_feature_names_are_the_core_block() {
 
     // then
     assert_eq!(names, CoreFeatures::NAMES);
-    assert_eq!(names.len(), NUM_CALIBRATION_FEATURES);
     assert_unique_without_candidate_keys(&names);
 }
 
@@ -158,7 +151,6 @@ fn test_full_feature_names_are_core_ion_coverage_library_agreement_window_share_
         ]
         .concat()
     );
-    assert_eq!(names.len(), NUM_FULL_FEATURES);
     assert_unique_without_candidate_keys(&names);
 }
 
@@ -227,7 +219,7 @@ fn test_calibration_to_dict_arrays_puts_every_value_in_its_column() {
     );
 
     // when / then
-    assert_every_column_at_its_position(&collection, NUM_CALIBRATION_FEATURES);
+    assert_every_column_at_its_position(&collection);
 }
 
 #[test]
@@ -237,7 +229,7 @@ fn test_full_to_dict_arrays_puts_every_value_in_its_column() {
         CandidateFeatureCollection::from_vec(FeatureSet::Full, vec![numbered_full_feature()]);
 
     // when / then
-    assert_every_column_at_its_position(&collection, NUM_FULL_FEATURES);
+    assert_every_column_at_its_position(&collection);
 }
 
 #[test]
