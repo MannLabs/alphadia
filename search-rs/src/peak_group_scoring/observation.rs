@@ -47,6 +47,9 @@ pub struct PeakGroupObservation {
     pub monoisotopic_matched_mask: Vec<bool>,
     /// None if the observation has no isotope XICs
     pub isotope_xics: Option<IsotopeXics>,
+    /// the quadrupole observations the XICs were extracted from: all whose isolation window contains the precursor
+    /// m/z, so more than one where isolation windows overlap
+    pub quadrupole_observation_indices: Vec<usize>,
 }
 
 impl PeakGroupObservation {
@@ -134,6 +137,7 @@ impl PeakGroupObservation {
             matched_mask,
             monoisotopic_matched_mask,
             isotope_xics,
+            quadrupole_observation_indices: dense_xic_mz_obs.contributing_obs_indices,
         }
     }
 

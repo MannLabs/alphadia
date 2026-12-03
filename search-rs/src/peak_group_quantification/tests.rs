@@ -90,9 +90,10 @@ fn test_update_method_empty_dict() {
 
 #[cfg(test)]
 mod fragment_isotopes {
-    use super::{PeakGroupQuantification, QuantificationParameters};
+    use super::QuantificationParameters;
     use crate::candidate::Candidate;
     use crate::isotope::isotope_eligible_fragments;
+    use crate::peak_group_quantification::algorithm::quantify_precursor;
     use crate::peak_group_scoring::tests::feature_sets::{
         dia_data, dia_data_with_isotopes, library, APEX_CYCLE, FRAGMENTS,
     };
@@ -114,9 +115,7 @@ mod fragment_isotopes {
             )
         });
         let apex = Candidate::new(0, 0, 1.0, APEX_CYCLE - 3, APEX_CYCLE, APEX_CYCLE + 3);
-        PeakGroupQuantification::new(params)
-            .quantify_precursor(run, &precursor, &apex, isotope_eligible.as_deref())
-            .unwrap()
+        quantify_precursor(&params, run, &precursor, &apex, isotope_eligible.as_deref()).unwrap()
     }
 
     #[test]

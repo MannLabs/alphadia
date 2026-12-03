@@ -12,7 +12,9 @@
 use rayon::prelude::*;
 
 use crate::constants::FragmentType;
+use crate::peak_group_scoring::cross_candidate::CrossCandidateInput;
 use crate::peak_group_scoring::feature_block::feature_block;
+use crate::peak_group_scoring::features::CandidateFeature;
 use crate::peak_group_scoring::utils::{shares, COELUTION_MIN_CORRELATION};
 
 /// Fragments with at most this ion number are short ions
@@ -349,4 +351,30 @@ impl IonNoiseModel {
         }
         library_weighted as f32
     }
+}
+
+/// The cross-candidate field of the block (`ion_fisher_lib`): the ion-class noise model is fitted on the candidates
+/// that are not the best of their precursor, targets and decoys alike, and then scores every candidate's fragments.
+/// `features` and `inputs` are in the same candidate order.
+pub fn set_cross_candidate_fields(
+    features: &mut [CandidateFeature],
+    inputs: &[CrossCandidateInput],
+    top_k_fragments: usize,
+) {
+    let noise_model = IonNoiseModel::fit(
+        features
+            .par_iter()
+            .zip(inputs.par_iter())
+            .filter(|(feature, _)| feature.rank >= 1)
+            .map(|(_, input)| input.ion_evidence.as_slice()),
+        num_ion_classes(top_k_fragments),
+    );
+    features
+        .par_iter_mut()
+        .zip(inputs.par_iter())
+        .for_each(|(feature, input)| {
+            if let Some(ion_coverage) = &mut feature.ion_coverage {
+                ion_coverage.ion_fisher_lib = noise_model.fisher(&input.ion_evidence);
+            }
+        });
 }

@@ -2,7 +2,7 @@ use super::*;
 use pyo3::types::PyDict;
 
 const NUM_CALIBRATION_FEATURES: usize = 20;
-const NUM_FULL_FEATURES: usize = 45;
+const NUM_FULL_FEATURES: usize = 52;
 
 /// Core fields hold their 1-based column position, so that a column at the wrong position shows its own value.
 fn numbered_core() -> CoreFeatures {
@@ -38,6 +38,7 @@ fn numbered_calibration_feature() -> CandidateFeature {
         core: numbered_core(),
         ion_coverage: None,
         library_agreement: None,
+        window_share: None,
         fragment_isotope: None,
     }
 }
@@ -68,16 +69,25 @@ fn numbered_full_feature() -> CandidateFeature {
             lib_cosine_over_50: 35.0,
             ent_sim: 36.0,
             ent_sim_corrweighted: 37.0,
+            fit_intensity_abs_diff_mean: 38.0,
+            fit_intensity_abs_diff_std: 39.0,
+            fit_intensity_abs_diff_max: 40.0,
+            fit_y_intensity_abs_diff_std: 41.0,
+        }),
+        window_share: Some(WindowShareFeatures {
+            apex_window_signal_frac: 42.0,
+            apex_window_signal_frac_rank: 43.0,
+            apex_window_signal_frac_zscore: 44.0,
         }),
         fragment_isotope: Some(FragmentIsotopeFeatures {
-            mplus1_correlation: 38.0,
-            mplus1_lib_share: 39.0,
-            mplus1_count: 40.0,
-            mplus1_ratio_error: 41.0,
-            mminus1_correlation: 42.0,
-            mminus1_lib_share: 43.0,
-            mminus1_count: 44.0,
-            mminus1_intensity_share: 45.0,
+            mplus1_correlation: 45.0,
+            mplus1_lib_share: 46.0,
+            mplus1_count: 47.0,
+            mplus1_ratio_error: 48.0,
+            mminus1_correlation: 49.0,
+            mminus1_lib_share: 50.0,
+            mminus1_count: 51.0,
+            mminus1_intensity_share: 52.0,
         }),
     }
 }
@@ -131,7 +141,8 @@ fn test_calibration_feature_names_are_the_core_block() {
 }
 
 #[test]
-fn test_full_feature_names_are_core_ion_coverage_library_agreement_and_fragment_isotope() {
+fn test_full_feature_names_are_core_ion_coverage_library_agreement_window_share_and_fragment_isotope(
+) {
     // given / when
     let names = FeatureSet::Full.feature_names();
 
@@ -142,6 +153,7 @@ fn test_full_feature_names_are_core_ion_coverage_library_agreement_and_fragment_
             CoreFeatures::NAMES,
             IonCoverageFeatures::NAMES,
             LibraryAgreementFeatures::NAMES,
+            WindowShareFeatures::NAMES,
             FragmentIsotopeFeatures::NAMES
         ]
         .concat()
@@ -151,7 +163,8 @@ fn test_full_feature_names_are_core_ion_coverage_library_agreement_and_fragment_
 }
 
 #[test]
-fn test_calibration_leaves_out_the_ion_coverage_library_agreement_and_fragment_isotope_features() {
+fn test_calibration_leaves_out_the_ion_coverage_library_agreement_window_share_and_fragment_isotope_features(
+) {
     // given / when
     let names = FeatureSet::Calibration.feature_names();
 
@@ -159,6 +172,7 @@ fn test_calibration_leaves_out_the_ion_coverage_library_agreement_and_fragment_i
     for name in [
         IonCoverageFeatures::NAMES,
         LibraryAgreementFeatures::NAMES,
+        WindowShareFeatures::NAMES,
         FragmentIsotopeFeatures::NAMES,
     ]
     .concat()
@@ -186,6 +200,17 @@ fn test_block_column_names_are_the_field_names() {
     assert_eq!(
         value_of("ent_sim_corrweighted"),
         feature.library_agreement.unwrap().ent_sim_corrweighted
+    );
+    assert_eq!(
+        value_of("fit_y_intensity_abs_diff_std"),
+        feature
+            .library_agreement
+            .unwrap()
+            .fit_y_intensity_abs_diff_std
+    );
+    assert_eq!(
+        value_of("apex_window_signal_frac_zscore"),
+        feature.window_share.unwrap().apex_window_signal_frac_zscore
     );
     assert_eq!(
         value_of("mminus1_intensity_share"),
