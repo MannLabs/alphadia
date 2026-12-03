@@ -34,5 +34,5 @@ def test_library_loading():
         )
         step.load_library()
 
-        assert len(step.spectral_library.precursor_df) > 0
-        assert len(step.spectral_library.fragment_df) > 0
+        assert step.spectral_library.num_precursors > 0
+        assert step.spectral_library.num_fragments > 0

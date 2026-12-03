@@ -31,7 +31,7 @@ def mock_config():
 
 
 def test_filters_precursors_and_fragments_correctly(mock_config):
-    """Test that the filter_dfs method filters precursors and fragments correctly."""
+    # Given: precursors and fragments of a calibration round and a handler with the filter settings
     precursor_df = pd.DataFrame(
         {"qval": [0.005, 0.005, 0.011], "decoy": [0, 1, 0], "precursor_idx": [1, 2, 3]}
     )
@@ -45,7 +45,7 @@ def test_filters_precursors_and_fragments_correctly(mock_config):
     instance = RustPeptideCentricWorkflow("test_instance", mock_config)
     instance.reporter = MagicMock()
     with patch(
-        "alphadia.workflow.peptidecentric.optimization_handler.OptimizationLock"
+        "alphadia.workflow.peptidecentric.rust.optimization_handler.RustOptimizationLock"
     ):
         instance._optimization_handler = RustOptimizationHandler(
             mock_config,
@@ -58,11 +58,12 @@ def test_filters_precursors_and_fragments_correctly(mock_config):
             MagicMock(),
         )
 
-    # when
+    # When: the handler filters the precursors and the fragments
     filtered_precursors, filtered_fragments = (
         instance._optimization_handler._filter_dfs(precursor_df, fragments_df)
     )
 
+    # Then: only the confident target precursors and their best fragments remain
     pd.testing.assert_frame_equal(
         filtered_precursors,
         pd.DataFrame(
@@ -123,7 +124,7 @@ def _create_handler_that_exhausts_the_batch_plan(total_elution_groups: int):
     """Make a handler whose optimization lock runs out of batches before the target."""
     optimization_manager = _create_optimization_manager(100.0, 800.0)
     with patch(
-        "alphadia.workflow.peptidecentric.optimization_handler.OptimizationLock"
+        "alphadia.workflow.peptidecentric.rust.optimization_handler.RustOptimizationLock"
     ):
         handler = RustOptimizationHandler(
             {
@@ -218,7 +219,7 @@ def _create_calibration_loop_handler(
     }
     optimization_manager = _create_optimization_manager(30.0, 800.0)
     with patch(
-        "alphadia.workflow.peptidecentric.optimization_handler.OptimizationLock"
+        "alphadia.workflow.peptidecentric.rust.optimization_handler.RustOptimizationLock"
     ):
         handler = RustOptimizationHandler(
             config,

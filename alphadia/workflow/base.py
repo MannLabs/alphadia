@@ -122,7 +122,7 @@ class WorkflowBase(ABC):
 
         self.reporter.log_event("loading_data", {"progress": 1})
 
-        self._spectral_library: SpecLibFlat = spectral_library.copy()
+        self._set_spectral_library(spectral_library)
 
         self._calibration_manager = CalibrationManager(
             has_ms1=self._dia_data.has_ms1,
@@ -139,6 +139,13 @@ class WorkflowBase(ABC):
             reporter=self.reporter,
         )
         self.reporter.log_event("section_stop", {})
+
+    def _set_spectral_library(self, spectral_library: SpecLibFlat) -> None:
+        """Store a copy of `spectral_library` as the library of this workflow.
+
+        The workflow changes its library. The copy keeps the library of the search step unchanged.
+        """
+        self._spectral_library = spectral_library.copy()
 
     @abstractmethod
     def _convert_dia_data(self, dia_data: DiaData) -> DiaData | DiaDataRust:
