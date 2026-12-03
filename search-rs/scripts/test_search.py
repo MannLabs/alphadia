@@ -103,12 +103,10 @@ if __name__ == "__main__":
 
     # Prepare arrays for DIAData
     spectrum_arrays = (
-        spectrum_df["delta_scan_idx"].values,
         spectrum_df["isolation_lower_mz"].values.astype(np.float32),
         spectrum_df["isolation_upper_mz"].values.astype(np.float32),
         spectrum_df["peak_start_idx"].values,
         spectrum_df["peak_stop_idx"].values,
-        spectrum_df["cycle_idx"].values,
         spectrum_df["rt"].values.astype(np.float32),
     )
     peak_arrays = (

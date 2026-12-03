@@ -75,12 +75,10 @@ class PeakScoring:
         self.cycle_len = cycle_len
 
         self.dia_data = DIAData.from_arrays(
-            dia_data.spectrum_df["delta_scan_idx"].values,
             dia_data.spectrum_df["isolation_lower_mz"].values.astype(np.float32),
             dia_data.spectrum_df["isolation_upper_mz"].values.astype(np.float32),
             dia_data.spectrum_df["peak_start_idx"].values,
             dia_data.spectrum_df["peak_stop_idx"].values,
-            dia_data.spectrum_df["cycle_idx"].values,
             dia_data.spectrum_df["rt"].values.astype(np.float32) * 60,
             dia_data.peak_df["mz"].values.astype(np.float32),
             dia_data.peak_df["intensity"].values.astype(np.float32),

@@ -86,7 +86,6 @@ def create_dia_data_next_gen(ms_data):
 
     start_time = time.perf_counter()
     rs_data_next_gen = DIAData.from_arrays(
-        spectrum_delta_scan_idx=ms_data.spectrum_df["delta_scan_idx"].values,
         isolation_lower_mz=ms_data.spectrum_df["isolation_lower_mz"].values.astype(
             np.float32
         ),
@@ -95,7 +94,6 @@ def create_dia_data_next_gen(ms_data):
         ),
         spectrum_peak_start_idx=ms_data.spectrum_df["peak_start_idx"].values,
         spectrum_peak_stop_idx=ms_data.spectrum_df["peak_stop_idx"].values,
-        spectrum_cycle_idx=ms_data.spectrum_df["cycle_idx"].values,
         spectrum_rt=ms_data.spectrum_df["rt"].values.astype(np.float32) * 60.0,
         peak_mz=ms_data.peak_df["mz"].values.astype(np.float32),
         peak_intensity=ms_data.peak_df["intensity"].values.astype(np.float32),

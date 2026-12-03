@@ -14,11 +14,39 @@ impl DIADataBuilder {
         // Single-phase parallel observation building
         let quadrupole_observations = Self::build_observations_rayon_parallel(alpha_raw_view);
 
+        let cycle = alpha_raw_view.cycle.to_owned();
+        let cycle_len = cycle.shape()[1];
+        let rt_values = alpha_raw_view.spectrum_rt.to_owned();
+        let rt_range = if rt_values.is_empty() {
+            (0.0, 0.0)
+        } else {
+            (rt_values[0], rt_values[rt_values.len() - 1])
+        };
+        let (mut mz_min, mut mz_max) = (f32::INFINITY, f32::NEG_INFINITY);
+        for &v in cycle.iter() {
+            if v > 0.0 {
+                if v < mz_min {
+                    mz_min = v;
+                }
+                if v > mz_max {
+                    mz_max = v;
+                }
+            }
+        }
+        let mz_range = if mz_min.is_finite() && mz_max.is_finite() {
+            (mz_min, mz_max)
+        } else {
+            (0.0, 0.0)
+        };
+
         DIAData {
             rt_index,
             quadrupole_observations,
-            rt_values: alpha_raw_view.spectrum_rt.to_owned(),
-            cycle: alpha_raw_view.cycle.to_owned(),
+            rt_values,
+            cycle,
+            cycle_len,
+            rt_range,
+            mz_range,
         }
     }
 

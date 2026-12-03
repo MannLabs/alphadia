@@ -44,12 +44,10 @@ def run_candidate_selection(ms_data, alphabase_speclib_flat):
 
     # Prepare arrays for DIAData
     spectrum_arrays = (
-        ms_data.spectrum_df["delta_scan_idx"].values,
         ms_data.spectrum_df["isolation_lower_mz"].values.astype(np.float32),
         ms_data.spectrum_df["isolation_upper_mz"].values.astype(np.float32),
         ms_data.spectrum_df["peak_start_idx"].values,
         ms_data.spectrum_df["peak_stop_idx"].values,
-        ms_data.spectrum_df["cycle_idx"].values,
         ms_data.spectrum_df["rt"].values.astype(np.float32) * 60.0,
     )
     peak_arrays = (
