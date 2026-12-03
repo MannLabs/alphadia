@@ -8,6 +8,9 @@ import pytest
 from alphadia_search_rs import FeatureSet, OptimizationContext
 
 from alphadia.fdr import riding
+from alphadia.workflow.peptidecentric import (
+    extraction_handler as base_extraction_handler,
+)
 from alphadia.workflow.peptidecentric.rust import extraction_handler
 from alphadia.workflow.peptidecentric.rust.extraction_handler import (
     RustExtractionHandler,
@@ -379,3 +382,43 @@ def test_riding_fragments_selects_top_library_fragments_and_fills_missing():
     np.testing.assert_allclose(library[0, :3], [0.9, 0.5, 0.2])
     assert observed[:, :3].tolist() == [[0.0, 40.0, 0.0], [90.0, 0.0, 0.0]]
     np.testing.assert_allclose(correlation[:, :3], [[0.0, 0.4, 0.0], [0.9, 0.0, 0.0]])
+
+
+def _excess_candidates(n_true: int) -> tuple[np.ndarray, np.ndarray]:
+    """2000 decoys and 2000 false targets with scores 0 to 1999, and `n_true` true targets with score 5000."""
+    noise = np.arange(2000, dtype=float)
+    score = np.concatenate([noise, noise, np.full(n_true, 5000.0)])
+    is_decoy = np.concatenate([np.ones(2000, bool), np.zeros(2000 + n_true, bool)])
+    return score, is_decoy
+
+
+def test_excess_score_cutoff_keeps_candidates_per_excess_target():
+    # Given: 10 decoys (0.5 %) score 1990 or more; 9 false targets and 100 true targets score above 1990
+    score, is_decoy = _excess_candidates(n_true=100)
+
+    # When: 5 candidates are kept per excess target
+    cutoff = base_extraction_handler.excess_score_cutoff(score, is_decoy, 5)
+
+    # Then: the excess is 109 - 10 = 99, so the cutoff is the score of the 495th best candidate. After the 100 true
+    # targets come a decoy and a false target per score, so the 395th of them scores 1999 - 197.
+    assert cutoff == 1802.0
+    assert (score >= cutoff).sum() == 496
+
+
+def test_excess_score_cutoff_keeps_everything_when_the_candidates_are_few():
+    # Given: an excess of 100 targets among 4100 candidates
+    score, is_decoy = _excess_candidates(n_true=100)
+
+    # When: 50 candidates per excess target would be more than there are
+    cutoff = base_extraction_handler.excess_score_cutoff(score, is_decoy, 50)
+
+    # Then
+    assert cutoff == 0.0
+
+
+def test_excess_score_cutoff_is_none_without_an_excess():
+    # Given: targets that score like the decoys
+    score, is_decoy = _excess_candidates(n_true=0)
+
+    # When / then
+    assert base_extraction_handler.excess_score_cutoff(score, is_decoy, 5) is None

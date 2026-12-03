@@ -1,3 +1,4 @@
+import os
 from abc import ABC, abstractmethod
 
 import numpy as np
@@ -21,6 +22,40 @@ CANDIDATE_ROW_STATISTICS = (
     2_000_000,
     3_000_000,
 )
+
+# The score cutoff of the main search keeps this number of the best candidates per excess target, see
+# `excess_score_cutoff`. 24 keeps as many candidates as the cutoff from the calibration identifications did on average
+# at 5 ng (HeLa, 2 min).
+ROWS_PER_EXCESS_TARGET = 24
+# Experiment only: another number of candidates per excess target.
+ROWS_PER_EXCESS_TARGET_ENV = "ALPHADIA_EXP_ROWS_PER_EXCESS_TARGET"
+# The excess targets are counted above the score that this share of the decoy candidates exceeds.
+EXCESS_DECOY_SHARE = 0.005
+
+
+def excess_score_cutoff(
+    score: np.ndarray, is_decoy: np.ndarray, rows_per_excess_target: float
+) -> float | None:
+    """Return the score cutoff that keeps `rows_per_excess_target` of the best candidates per excess target.
+
+    The excess targets are the target candidates above the score that `EXCESS_DECOY_SHARE` of the decoy candidates
+    exceed, minus the decoys above it. A false target is as likely as a decoy to score that high, so the excess
+    estimates the true matches with a clear signal. It comes from all candidates of the search and from no classifier,
+    so it does not depend on how the calibration ran. Returns None when there is no excess, and the lowest score when
+    the candidates are fewer than the rows to keep.
+    """
+    decoy_score = np.sort(score[is_decoy])[::-1]
+    decoys_above = int(EXCESS_DECOY_SHARE * len(decoy_score))
+    if decoys_above == 0:
+        return None
+    threshold = decoy_score[decoys_above - 1]
+    excess = int((score[~is_decoy] > threshold).sum()) - decoys_above
+    if excess <= 0:
+        return None
+    rows = int(rows_per_excess_target * excess)
+    if rows >= len(score):
+        return float(score.min())
+    return float(np.partition(score, len(score) - rows)[len(score) - rows])
 
 
 class ExtractionHandler(ABC):
@@ -103,7 +138,7 @@ class ExtractionHandler(ABC):
         """
 
     def _apply_score_cutoff(self, candidates_df: pd.DataFrame) -> pd.DataFrame:
-        """Apply the score cutoff of the optimization context to the candidates dataframe.
+        """Keep the best candidates by selection score, see `excess_score_cutoff`.
 
         Parameters
         ----------
@@ -122,13 +157,24 @@ class ExtractionHandler(ABC):
             f"Experiment: score of the candidate at rows {CANDIDATE_ROW_STATISTICS} of {num_before}: "
             f"{[round(float(scores[min(row, num_before) - 1]), 3) for row in CANDIDATE_ROW_STATISTICS]}"
         )
-        candidates_df = candidates_df[
-            candidates_df["score"] > self._optimization_context.score_cutoff
-        ]
+        rows_per_excess_target = float(
+            os.environ.get(ROWS_PER_EXCESS_TARGET_ENV, ROWS_PER_EXCESS_TARGET)
+        )
+        score_cutoff = excess_score_cutoff(
+            candidates_df["score"].to_numpy(),
+            candidates_df["decoy"].to_numpy() == 1,
+            rows_per_excess_target,
+        )
+        if score_cutoff is None:
+            # no excess of targets: the cutoff from the calibration identifications
+            score_cutoff = self._optimization_context.score_cutoff
+        candidates_df = candidates_df[candidates_df["score"] >= score_cutoff]
         num_after = len(candidates_df)
         num_removed = num_before - num_after
         self._reporter.log_string(
-            f"Removed {num_removed} precursors with score below cutoff {self._optimization_context.score_cutoff}",
+            f"Removed {num_removed} precursors with score below cutoff {score_cutoff} "
+            f"(from the calibration: {self._optimization_context.score_cutoff}, "
+            f"{rows_per_excess_target} candidates per excess target)",
         )
         return candidates_df
 
