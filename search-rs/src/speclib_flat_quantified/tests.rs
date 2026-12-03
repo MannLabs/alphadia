@@ -11,9 +11,14 @@ fn test_precursor_quantified() -> PrecursorQuantified {
         naa: 10,
         rank: 1,
         rt_observed: 102.5,
+        score: 0.0,
+        cycle_start: 0,
+        cycle_center: 0,
+        cycle_stop: 0,
         fragment_mz_library: vec![199.9, 299.8, 399.9],
         fragment_mz: vec![200.0, 300.0, 400.0],
         fragment_intensity: vec![10.0, 15.0, 20.0],
+        fragment_intensity_library: vec![10.0, 15.0, 20.0],
         fragment_cardinality: vec![1, 1, 1],
         fragment_charge: vec![1, 1, 1],
         fragment_loss_type: vec![0, 0, 0],
@@ -63,6 +68,7 @@ fn test_from_precursor_quantified_vec_multiple() {
     precursor2.fragment_mz_library = vec![249.8, 349.9];
     precursor2.fragment_mz = vec![250.0, 350.0];
     precursor2.fragment_intensity = vec![5.0, 8.0];
+    precursor2.fragment_intensity_library = vec![5.0, 8.0];
     precursor2.fragment_mz_observed = vec![250.2, 349.8];
     precursor2.fragment_correlation_observed = vec![0.88, 0.93];
     precursor2.fragment_mass_error_observed = vec![0.2, -0.2];
@@ -122,6 +128,7 @@ fn test_fragment_precursor_columns() {
     precursor2.fragment_mz_library = vec![249.8, 349.9];
     precursor2.fragment_mz = vec![250.0, 350.0];
     precursor2.fragment_intensity = vec![5.0, 8.0];
+    precursor2.fragment_intensity_library = vec![5.0, 8.0];
     precursor2.fragment_mz_observed = vec![250.2, 349.8];
     precursor2.fragment_correlation_observed = vec![0.88, 0.93];
     precursor2.fragment_mass_error_observed = vec![0.2, -0.2];

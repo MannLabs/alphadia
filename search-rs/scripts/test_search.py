@@ -64,27 +64,41 @@ if __name__ == "__main__":
 
     fragment_df["cardinality"] = 0  # TODO add this to fragment_df.parquet
 
-    speclib = SpecLibFlat.from_arrays(
-        precursor_df["precursor_idx"].values.astype(np.uint64),
-        precursor_df["precursor_mz"].values.astype(np.float32),  # library
-        precursor_df["precursor_mz"].values.astype(
-            np.float32
-        ),  # calibrated (same as library as this is the first round)
-        precursor_df["rt_pred"].values.astype(np.float32),  # library
-        precursor_df["rt_pred"].values.astype(np.float32),  # calibrated
-        precursor_df["nAA"].values.astype(np.uint8),
-        precursor_df["elution_group_idx"].values.astype(np.uint64),
-        precursor_df["flat_frag_start_idx"].values.astype(np.uint64),
-        precursor_df["flat_frag_stop_idx"].values.astype(np.uint64),
-        fragment_df["mz"].values.astype(np.float32),  # library
-        fragment_df["mz"].values.astype(np.float32),  # calibrated
-        fragment_df["intensity"].values.astype(np.float32),
-        fragment_df["cardinality"].values.astype(np.uint8),
-        fragment_df["charge"].values.astype(np.uint8),
-        fragment_df["loss_type"].values.astype(np.uint8),
-        fragment_df["number"].values.astype(np.uint8),
-        fragment_df["position"].values.astype(np.uint8),
-        fragment_df["type"].values.astype(np.uint8),
+    num_precursors = len(precursor_df)
+    speclib = SpecLibFlat.from_columns(
+        {
+            "precursor_idx": precursor_df["precursor_idx"].values.astype(np.uint64),
+            "mz_library": precursor_df["precursor_mz"].values.astype(np.float32),
+            "rt_library": precursor_df["rt_pred"].values.astype(np.float32),
+            "nAA": precursor_df["nAA"].values.astype(np.uint8),
+            "charge": precursor_df["charge"].values.astype(np.uint8),
+            "decoy": precursor_df["decoy"].values.astype(np.uint8),
+            "elution_group_idx": precursor_df["elution_group_idx"].values.astype(
+                np.uint64
+            ),
+            "channel": np.zeros(num_precursors, dtype=np.int64),
+            "flat_frag_start_idx": precursor_df["flat_frag_start_idx"].values.astype(
+                np.uint64
+            ),
+            "flat_frag_stop_idx": precursor_df["flat_frag_stop_idx"].values.astype(
+                np.uint64
+            ),
+        },
+        {
+            "mz_library": fragment_df["mz"].values.astype(np.float32),
+            "intensity": fragment_df["intensity"].values.astype(np.float32),
+            **{
+                column: fragment_df[column].values.astype(np.uint8)
+                for column in [
+                    "cardinality",
+                    "charge",
+                    "loss_type",
+                    "number",
+                    "position",
+                    "type",
+                ]
+            },
+        },
     )
 
     # Prepare arrays for DIAData

@@ -11,9 +11,14 @@ fn test_precursor_quantified_creation() {
         naa: 12,
         rank: 1,
         rt_observed: 121.5,
+        score: 0.0,
+        cycle_start: 0,
+        cycle_center: 0,
+        cycle_stop: 0,
         fragment_mz_library: vec![199.8, 299.9],
         fragment_mz: vec![200.0, 300.0],
         fragment_intensity: vec![100.0, 150.0],
+        fragment_intensity_library: vec![100.0, 150.0],
         fragment_cardinality: vec![1, 1],
         fragment_charge: vec![1, 1],
         fragment_loss_type: vec![0, 0],
@@ -47,9 +52,14 @@ fn test_precursor_quantified_data_consistency() {
         naa: 8,
         rank: 2,
         rt_observed: 82.3,
+        score: 0.0,
+        cycle_start: 0,
+        cycle_center: 0,
+        cycle_stop: 0,
         fragment_mz_library: vec![149.9, 249.8, 349.9],
         fragment_mz: vec![150.0, 250.0, 350.0],
         fragment_intensity: vec![50.0, 75.0, 100.0],
+        fragment_intensity_library: vec![50.0, 75.0, 100.0],
         fragment_cardinality: vec![1, 1, 1],
         fragment_charge: vec![1, 1, 1],
         fragment_loss_type: vec![0, 0, 0],
@@ -81,6 +91,7 @@ fn test_precursor_quantified_data_consistency() {
 
 #[test]
 fn test_filter_fragments_by_intensity_keeps_valid_fragments() {
+    // Given: a precursor whose second fragment has the intensity 0
     let precursor = PrecursorQuantified {
         precursor_idx: 1,
         mz_library: 500.3,
@@ -90,9 +101,14 @@ fn test_filter_fragments_by_intensity_keeps_valid_fragments() {
         naa: 12,
         rank: 1,
         rt_observed: 121.5,
+        score: 0.0,
+        cycle_start: 0,
+        cycle_center: 0,
+        cycle_stop: 0,
         fragment_mz_library: vec![199.8, 299.9, 399.7],
         fragment_mz: vec![200.0, 300.0, 400.0],
         fragment_intensity: vec![100.0, 0.0, 150.0],
+        fragment_intensity_library: vec![0.5, 0.3, 0.2],
         fragment_cardinality: vec![1, 1, 1],
         fragment_charge: vec![1, 1, 1],
         fragment_loss_type: vec![0, 0, 0],
@@ -105,10 +121,13 @@ fn test_filter_fragments_by_intensity_keeps_valid_fragments() {
         fragment_mass_error_observed: vec![0.1, -0.1, 0.05],
     };
 
+    // When: the fragments with an intensity above 0 are kept
     let filtered = precursor.filter_fragments_by_intensity(0.0).unwrap();
 
+    // Then: the first and the third fragment are kept with all their values
     assert_eq!(filtered.fragment_intensity.len(), 2);
     assert_eq!(filtered.fragment_intensity, vec![100.0, 150.0]);
+    assert_eq!(filtered.fragment_intensity_library, vec![0.5, 0.2]);
     assert_eq!(filtered.fragment_mz, vec![200.0, 400.0]);
     assert_eq!(filtered.fragment_mz_library, vec![199.8, 399.7]);
     assert_eq!(filtered.fragment_number, vec![1, 3]);
@@ -125,9 +144,14 @@ fn test_filter_fragments_by_intensity_returns_none_when_empty() {
         naa: 12,
         rank: 1,
         rt_observed: 121.5,
+        score: 0.0,
+        cycle_start: 0,
+        cycle_center: 0,
+        cycle_stop: 0,
         fragment_mz_library: vec![199.8, 299.9],
         fragment_mz: vec![200.0, 300.0],
         fragment_intensity: vec![0.0, -5.0],
+        fragment_intensity_library: vec![0.0, -5.0],
         fragment_cardinality: vec![1, 1],
         fragment_charge: vec![1, 1],
         fragment_loss_type: vec![0, 0],
@@ -155,9 +179,14 @@ fn test_filter_fragments_by_intensity_with_higher_threshold() {
         naa: 12,
         rank: 1,
         rt_observed: 121.5,
+        score: 0.0,
+        cycle_start: 0,
+        cycle_center: 0,
+        cycle_stop: 0,
         fragment_mz_library: vec![199.8, 299.9, 399.7],
         fragment_mz: vec![200.0, 300.0, 400.0],
         fragment_intensity: vec![50.0, 100.0, 150.0],
+        fragment_intensity_library: vec![50.0, 100.0, 150.0],
         fragment_cardinality: vec![1, 1, 1],
         fragment_charge: vec![1, 1, 1],
         fragment_loss_type: vec![0, 0, 0],
