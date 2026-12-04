@@ -30,6 +30,23 @@ pub struct CalibrationEstimator {
     inner: CalibrationEstimatorInner,
 }
 
+impl CalibrationEstimator {
+    /// Predicts calibrated values from `input`, for use from Rust.
+    ///
+    /// Returns `Err` if the estimator is not fitted.
+    pub fn predict_values(&self, input: &[f32]) -> Result<Vec<f32>, String> {
+        self.inner.predict(input)
+    }
+
+    /// Returns an estimator fitted on `input` and `target`, for tests.
+    #[cfg(test)]
+    pub(crate) fn fitted(n_kernels: usize, input: &[f32], target: &[f32]) -> Self {
+        let mut inner = CalibrationEstimatorInner::new(n_kernels, None);
+        inner.fit(input, target).unwrap();
+        Self { inner }
+    }
+}
+
 #[pymethods]
 impl CalibrationEstimator {
     /// Create an estimator.
