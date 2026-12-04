@@ -42,6 +42,21 @@ class CalibrationLoop:
     MAX_IDENTIFICATION_LOSS = 0.05
 
 
+class CandidateAdmission:
+    """Which candidates of the main search are scored, see `evidence_weight` of the extraction handler."""
+
+    # A candidate is scored unless its selection evidence is this many nats more typical of a decoy than of a precursor
+    # identified in the calibration (-6 = 400 times). Where the evidence separates the two well, as for HeLa, nearly
+    # all decoys are far below; where it does not, as for plasma, the weights stay near zero and most candidates pass.
+    MIN_EVIDENCE_WEIGHT = -6.0
+    FOLDS = 2
+    # The regression is fitted on at most this many decoy candidates, taken at a fixed stride.
+    MAX_DECOYS = 2_000_000
+    # Below this many identified precursors the selection score cutoff of the calibration is applied instead.
+    MIN_IDENTIFICATIONS = 100
+    MAX_ITERATIONS = 200
+
+
 class PeakGroupScoreCutoff:
     """The minimum peak group score of the main search is a factor times a low percentile of the scores of the
     calibration identifications, see `peak_parameters`."""

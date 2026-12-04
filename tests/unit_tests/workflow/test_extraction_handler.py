@@ -8,6 +8,7 @@ import pytest
 from alphadia_search_rs import FeatureSet, OptimizationContext
 
 from alphadia.fdr import riding
+from alphadia.workflow.peptidecentric.extraction_handler import evidence_weight
 from alphadia.workflow.peptidecentric.rust import extraction_handler
 from alphadia.workflow.peptidecentric.rust.extraction_handler import (
     RustExtractionHandler,
@@ -379,3 +380,79 @@ def test_riding_fragments_selects_top_library_fragments_and_fills_missing():
     np.testing.assert_allclose(library[0, :3], [0.9, 0.5, 0.2])
     assert observed[:, :3].tolist() == [[0.0, 40.0, 0.0], [90.0, 0.0, 0.0]]
     np.testing.assert_allclose(correlation[:, :3], [[0.0, 0.4, 0.0], [0.9, 0.0, 0.0]])
+
+
+def _admission_candidates(
+    num_groups: int = 4000, num_identified: int = 400
+) -> tuple[pd.DataFrame, np.ndarray]:
+    """One target and one decoy candidate per elution group; the first targets carry evidence, the rest do not."""
+    rng = np.random.default_rng(1)
+    group = np.repeat(np.arange(num_groups), 2)
+    is_decoy = np.tile([0, 1], num_groups)
+    is_true = (group < num_identified) & (is_decoy == 0)
+    evidence = rng.normal(0, 1, 2 * num_groups) + 6 * is_true
+    candidates_df = pd.DataFrame(
+        {
+            "precursor_idx": np.arange(2 * num_groups),
+            "rank": 0,
+            "elution_group_idx": group,
+            "decoy": is_decoy,
+            "score": 10 + evidence,
+            "selection_evidence": evidence,
+        }
+    )
+    return candidates_df, np.flatnonzero(is_true)
+
+
+def test_evidence_weight_is_zero_where_evidence_is_as_typical_of_a_decoy_as_of_an_identification():
+    # Given: decoy candidates with evidence around 0 and identified candidates around 6, with the same spread
+    candidates_df, identified = _admission_candidates()
+    is_identified = np.isin(candidates_df["precursor_idx"], identified)
+    candidates_df.loc[len(candidates_df)] = [-1, 0, 0, 1, 10.0, 3.0]
+    is_identified = np.append(is_identified, False)
+
+    # When: the weight of evidence is computed
+    weight = evidence_weight(
+        candidates_df[["selection_evidence"]].to_numpy(),
+        candidates_df["decoy"].to_numpy() == 1,
+        is_identified,
+        candidates_df["elution_group_idx"].to_numpy(),
+    )
+
+    # Then: identified candidates weigh above zero, decoys below, and the candidate halfway between them about zero
+    is_decoy = candidates_df["decoy"].to_numpy() == 1
+    assert np.median(weight[is_identified]) > 5
+    assert np.median(weight[is_decoy]) < -5
+    assert abs(weight[-1]) < 2
+
+
+def test_cutoff_keeps_candidates_unless_their_evidence_is_far_more_typical_of_a_decoy():
+    # Given: candidates of which every tenth target has clear evidence, and the precursors identified in calibration
+    handler = _create_handler({})
+    candidates_df, identified = _admission_candidates()
+
+    # When: the cutoff is applied
+    kept = handler._apply_score_cutoff(candidates_df, identified)
+
+    # Then: all identified candidates stay, and the candidates with the least evidence go
+    assert set(identified) <= set(kept["precursor_idx"])
+    assert 0 < len(kept) < len(candidates_df)
+    assert kept["selection_evidence"].min() > candidates_df["selection_evidence"].min()
+
+
+def test_cutoff_falls_back_to_the_score_cutoff_without_identified_precursors():
+    # Given: a handler with a score cutoff of 10 and candidates, but no precursors identified in calibration
+    handler = _create_handler(
+        {},
+        optimization_context=OptimizationContext(
+            **(OPTIMIZATION_CONTEXT_PARAMS | {"score_cutoff": 10.0})
+        ),
+    )
+    candidates_df, _ = _admission_candidates()
+
+    # When: the cutoff is applied
+    kept = handler._apply_score_cutoff(candidates_df, None)
+
+    # Then: the candidates above the score cutoff are kept
+    assert kept["score"].min() > 10.0
+    assert len(kept) == (candidates_df["score"] > 10.0).sum()

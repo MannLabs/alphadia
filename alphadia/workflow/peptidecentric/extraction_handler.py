@@ -1,14 +1,56 @@
 from abc import ABC, abstractmethod
 
+import numpy as np
 import pandas as pd
 from alphabase.spectral_library.flat import SpecLibFlat
 from alphadia_search_rs import OptimizationContext
+from sklearn.linear_model import LogisticRegression
+from sklearn.pipeline import make_pipeline
+from sklearn.preprocessing import StandardScaler
 
+from alphadia.constants.settings import CandidateAdmission
 from alphadia.raw_data import DiaData
 from alphadia.reporting.reporting import Pipeline
 from alphadia.workflow.config import Config
 from alphadia.workflow.managers.fdr_manager import FDRManager
 from alphadia.workflow.peptidecentric.column_name_handler import ColumnNameHandler
+
+# Candidate selection reports evidence that does not scale with intensity in columns with this prefix.
+SELECTION_EVIDENCE_PREFIX = "selection_"
+
+
+def evidence_weight(
+    evidence: np.ndarray,
+    is_decoy: np.ndarray,
+    is_identified: np.ndarray,
+    elution_group_idx: np.ndarray,
+) -> np.ndarray:
+    """Return for each candidate the weight of its evidence for an identifiable precursor against a decoy, in nats.
+
+    A logistic regression separates the candidates of the identified precursors (`is_identified`) from decoy
+    candidates, both classes weighted equally. Its log odds are then the log of how much more typical the evidence of
+    a candidate is of an identified precursor than of a decoy: zero where it is as typical of one as of the other. The
+    weight says how informative the evidence of this run is: where it separates the two well, the mass of the false
+    candidates lies far below zero, and where it does not, all weights stay near zero.
+    Each candidate is scored by a regression fitted without its elution group, which holds its decoy or target.
+    """
+    decoy_rows = np.flatnonzero(is_decoy)
+    stride = max(1, -(-len(decoy_rows) // CandidateAdmission.MAX_DECOYS))
+    is_reference = is_identified.copy()
+    is_reference[decoy_rows[::stride]] = True
+    fold = elution_group_idx % CandidateAdmission.FOLDS
+    weight = np.empty(len(evidence))
+    for held_out in range(CandidateAdmission.FOLDS):
+        is_fitted = is_reference & (fold != held_out)
+        model = make_pipeline(
+            StandardScaler(),
+            LogisticRegression(
+                class_weight="balanced", max_iter=CandidateAdmission.MAX_ITERATIONS
+            ),
+        )
+        model.fit(evidence[is_fitted], is_identified[is_fitted])
+        weight[fold == held_out] = model.decision_function(evidence[fold == held_out])
+    return weight
 
 
 class ExtractionHandler(ABC):
@@ -54,13 +96,19 @@ class ExtractionHandler(ABC):
         self._dia_data = dia_data
         self._spectral_library: SpecLibFlat = spectral_library
 
-    def select_candidates(self, apply_cutoff: bool = False) -> pd.DataFrame:
+    def select_candidates(
+        self,
+        apply_cutoff: bool = False,
+        identified_precursor_idx: np.ndarray | None = None,
+    ) -> pd.DataFrame:
         """Select candidates from the DIA data based on the spectral library and apply cutoff if requested.
 
         Parameters
         ----------
         apply_cutoff : bool
             Whether to apply score cutoff filtering
+        identified_precursor_idx : np.ndarray | None
+            Precursors identified in the calibration, which the cutoff takes as examples of identifiable candidates
 
         Returns
         -------
@@ -76,7 +124,9 @@ class ExtractionHandler(ABC):
         # plt.hist(candidates_df["score"], bins=100)
 
         if apply_cutoff:
-            candidates_df = self._apply_score_cutoff(candidates_df)
+            candidates_df = self._apply_score_cutoff(
+                candidates_df, identified_precursor_idx
+            )
 
         return candidates_df
 
@@ -90,30 +140,69 @@ class ExtractionHandler(ABC):
             DataFrame with selected candidates
         """
 
-    def _apply_score_cutoff(self, candidates_df: pd.DataFrame) -> pd.DataFrame:
-        """Apply the score cutoff of the optimization context to the candidates dataframe.
+    def _apply_score_cutoff(
+        self, candidates_df: pd.DataFrame, identified_precursor_idx: np.ndarray | None
+    ) -> pd.DataFrame:
+        """Keep the candidates whose selection evidence is not far more typical of a decoy, see `evidence_weight`.
+
+        The best candidate by selection score of each precursor in `identified_precursor_idx` is an example of an
+        identifiable candidate. Without selection evidence or with fewer than `CandidateAdmission.MIN_IDENTIFICATIONS`
+        of them, the candidates above the score cutoff of the optimization context are kept instead.
 
         Parameters
         ----------
         candidates_df : pd.DataFrame
             DataFrame containing candidate matches
+        identified_precursor_idx : np.ndarray | None
+            Precursors identified in the calibration
 
         Returns
         -------
         pd.DataFrame
-            Filtered DataFrame with only candidates above score cutoff
+            Filtered DataFrame with only the kept candidates
         """
         # This is filter 1
         num_before = len(candidates_df)
-        candidates_df = candidates_df[
-            candidates_df["score"] > self._optimization_context.score_cutoff
+        evidence_columns = [
+            column
+            for column in candidates_df.columns
+            if column.startswith(SELECTION_EVIDENCE_PREFIX)
         ]
-        num_after = len(candidates_df)
-        num_removed = num_before - num_after
-        self._reporter.log_string(
-            f"Removed {num_removed} precursors with score below cutoff {self._optimization_context.score_cutoff}",
+        score = candidates_df["score"].to_numpy()
+        is_identified = np.zeros(num_before, dtype=bool)
+        if identified_precursor_idx is not None and len(evidence_columns) > 0:
+            best_score = candidates_df.groupby("precursor_idx")["score"].transform(
+                "max"
+            )
+            is_identified = (score == best_score.to_numpy()) & candidates_df[
+                "precursor_idx"
+            ].isin(identified_precursor_idx).to_numpy()
+        if is_identified.sum() < CandidateAdmission.MIN_IDENTIFICATIONS:
+            candidates_df = candidates_df[
+                score > self._optimization_context.score_cutoff
+            ]
+            self._reporter.log_string(
+                f"Removed {num_before - len(candidates_df)} precursors with score below cutoff "
+                f"{self._optimization_context.score_cutoff}",
+            )
+            return candidates_df
+
+        is_decoy = candidates_df["decoy"].to_numpy() == 1
+        weight = evidence_weight(
+            candidates_df[["score", *evidence_columns]].to_numpy(dtype=np.float64),
+            is_decoy,
+            is_identified,
+            candidates_df["elution_group_idx"].to_numpy(),
         )
-        return candidates_df
+        is_kept = weight >= CandidateAdmission.MIN_EVIDENCE_WEIGHT
+        self._reporter.log_string(
+            f"Removed {num_before - int(is_kept.sum())} of {num_before} candidates with an evidence weight below "
+            f"{CandidateAdmission.MIN_EVIDENCE_WEIGHT} ({int(is_identified.sum())} identified precursors as "
+            f"examples; kept {is_kept[is_decoy].mean():.4f} of the decoy and {is_kept[is_identified].mean():.4f} of "
+            f"the example candidates; the score cutoff {self._optimization_context.score_cutoff} would have kept "
+            f"{int((score > self._optimization_context.score_cutoff).sum())})",
+        )
+        return candidates_df[is_kept]
 
     def _log_parameters(self) -> None:
         """Log current extraction parameters."""

@@ -129,7 +129,10 @@ class RustPeptideCentricWorkflow(PeptideCentricWorkflow):
     def extraction(self) -> tuple[pd.DataFrame, pd.DataFrame]:
         extraction_handler = self._create_extraction_handler(self.spectral_library)
 
-        candidates_df = extraction_handler.select_candidates(apply_cutoff=True)
+        candidates_df = extraction_handler.select_candidates(
+            apply_cutoff=True,
+            identified_precursor_idx=self.optimization_manager.identified_precursor_idx,
+        )
 
         precursor_w_features_df = extraction_handler.score_candidates(
             candidates_df, FeatureSet.Full
