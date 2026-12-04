@@ -503,6 +503,16 @@ def measure_tof_peak_fwhm_ppm(
     return min(widths)
 
 
+def fwhm_ppm_from_resolution(resolution: float, at_mz: float) -> float:
+    """Return the FWHM of a TOF peak in ppm at `_FWHM_REFERENCE_MZ` from a resolving power specified at one m/z.
+
+    Resolving power R = m / FWHM gives the FWHM at the spec m/z as 1e6 / R ppm; the width is constant in flight time,
+    so in ppm it scales with 1 / sqrt(m/z) (as in `measure_tof_peak_fwhm_ppm`). ZenoTOF 8600, 42,000 at m/z 829:
+    23.8 ppm there, 30.7 ppm at m/z 500.
+    """
+    return float(1e6 / resolution * np.sqrt(at_mz / _FWHM_REFERENCE_MZ))
+
+
 def _pooled_width(offsets: np.ndarray, weights: np.ndarray) -> float:
     """Return `2.355 x IQR / 1.349` of weighted offsets: the FWHM of a Gaussian with the same central half."""
     order = np.argsort(offsets)
@@ -542,6 +552,7 @@ class SciexZTScan(AlphaRaw):
         raw_file_path: str,
         q1_window: str | list[float] = "auto",
         q1_calibration_from: str | None = None,
+        tof_resolution: list[float] | None = None,
     ):
         """Load and calibrate a de-summed ZT Scan run.
 
@@ -557,6 +568,10 @@ class SciexZTScan(AlphaRaw):
         q1_calibration_from
             De-summed HDF of another run of the same method. Its Q1 calibration is taken when this run has too few
             peaks to be calibrated on itself, e.g. a weak single cell. Only used with `q1_window="auto"`.
+        tof_resolution
+            [resolving power (m / FWHM), m/z it is specified at] of the instrument, the manufacturer's spec. Taken as
+            the TOF peak width when the run has too few isolated TOF peaks to measure its own (a near-empty blank),
+            see `fwhm_ppm_from_resolution`. None = such a run is an error.
         """
         super().__init__(centroided=False)
         self.q1_calibration: dict | None = None
@@ -564,7 +579,7 @@ class SciexZTScan(AlphaRaw):
         self.tof_peak_fwhm_ppm: float | None = None
 
         self.spectrum_df, self.peak_df = self._read(raw_file_path)
-        self._set_isolation_windows(q1_window, q1_calibration_from)
+        self._set_isolation_windows(q1_window, q1_calibration_from, tof_resolution)
         self._preprocess_raw_data()
 
     @staticmethod
@@ -581,7 +596,10 @@ class SciexZTScan(AlphaRaw):
         return ztscan_data.spectrum_df, ztscan_data.peak_df
 
     def _set_isolation_windows(
-        self, q1_window: str | list[float], q1_calibration_from: str | None
+        self,
+        q1_window: str | list[float],
+        q1_calibration_from: str | None,
+        tof_resolution: list[float] | None = None,
     ) -> None:
         time_start = time.time()
         ms2_df, positions = _ms2_by_position(self.spectrum_df)
@@ -589,12 +607,23 @@ class SciexZTScan(AlphaRaw):
         ion_counts = self.peak_df["intensity"].to_numpy()
         self.q1_step = float(np.median(np.diff(positions)))
 
-        self.tof_peak_fwhm_ppm, n_tof_peaks = measure_tof_peak_fwhm_ppm(
-            ms2_df, mz_values, ion_counts
-        )
-        logger.info(
-            f"ZT Scan: FWHM of a TOF peak {self.tof_peak_fwhm_ppm:.2f} ppm (median of {n_tof_peaks:,} peaks)"
-        )
+        try:
+            self.tof_peak_fwhm_ppm, n_tof_peaks = measure_tof_peak_fwhm_ppm(
+                ms2_df, mz_values, ion_counts
+            )
+            logger.info(
+                f"ZT Scan: FWHM of a TOF peak {self.tof_peak_fwhm_ppm:.2f} ppm (median of {n_tof_peaks:,} peaks)"
+            )
+        except NotValidDiaDataError as e:
+            if not tof_resolution:
+                raise
+            resolution, at_mz = tof_resolution
+            self.tof_peak_fwhm_ppm = fwhm_ppm_from_resolution(resolution, at_mz)
+            logger.warning(
+                f"ZT Scan: the TOF peak width cannot be measured on this run ({e}) - taking the instrument spec, "
+                f"resolving power {resolution:,.0f} at m/z {at_mz:g}: FWHM {self.tof_peak_fwhm_ppm:.2f} ppm at m/z "
+                f"{_FWHM_REFERENCE_MZ:g}"
+            )
 
         if isinstance(q1_window, str) and q1_window == "file":
             logger.info("ZT Scan: isolation windows as labelled in the file")

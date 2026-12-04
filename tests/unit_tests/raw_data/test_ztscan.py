@@ -10,6 +10,7 @@ from alphadia.raw_data import ztscan
 from alphadia.raw_data.ztscan import (
     SciexZTScan,
     calibrate_q1,
+    fwhm_ppm_from_resolution,
     is_ztscan_hdf,
     measure_tof_peak_fwhm_ppm,
 )
@@ -351,6 +352,54 @@ def test_sciex_ztscan_takes_the_reference_calibration_only_when_it_cannot_calibr
     np.testing.assert_allclose(
         weak.q1_calibration["window_lower"], strong.q1_calibration["window_lower"]
     )
+
+
+def test_fwhm_ppm_from_resolution_scales_to_the_reference_mz():
+    """Test that a resolving power at one m/z gives 1e6 / R ppm there, scaled with 1 / sqrt(m/z) to m/z 500."""
+    # Given / When: the ZenoTOF 8600 spec and a spec quoted at the reference m/z itself
+    at_829 = fwhm_ppm_from_resolution(42000, 829)
+    at_500 = fwhm_ppm_from_resolution(50000, 500)
+
+    # Then
+    assert at_829 == pytest.approx(1e6 / 42000 * np.sqrt(829 / 500))
+    assert at_829 == pytest.approx(30.66, abs=0.01)
+    assert at_500 == pytest.approx(20.0)
+
+
+def test_sciex_ztscan_takes_the_instrument_resolution_only_when_the_width_cannot_be_measured(
+    simulated_run,
+):
+    """Test that a run without enough isolated TOF peaks takes the spec width, a measurable run its own width, and
+    that without a spec the unmeasurable run is an error."""
+    spectrum_df, mz_values, ion_counts, _ = simulated_run
+    spectrum_df = spectrum_df.sort_values(["cycle", "precursor_mz"]).reset_index(
+        drop=True
+    )
+    peak_df = pd.DataFrame({"mz": mz_values, "intensity": ion_counts})
+    too_few = NotValidDiaDataError("No ion class with 200 isolated TOF peaks")
+
+    def load(measure, **kwargs):
+        with (
+            patch.object(
+                SciexZTScan, "_read", return_value=(spectrum_df.copy(), peak_df)
+            ),
+            patch.object(ztscan, "measure_tof_peak_fwhm_ppm", **measure),
+            patch.object(SciexZTScan, "_preprocess_raw_data"),
+        ):
+            return SciexZTScan("run.hdf", q1_window="file", **kwargs)
+
+    # When: an unmeasurable and a measurable run are loaded with the 8600 spec
+    blank = load({"side_effect": too_few}, tof_resolution=[42000, 829])
+    sample = load({"return_value": (13.0, 5000)}, tof_resolution=[42000, 829])
+
+    # Then: the blank has the spec width, the sample its own
+    assert blank.tof_peak_fwhm_ppm == pytest.approx(
+        fwhm_ppm_from_resolution(42000, 829)
+    )
+    assert sample.tof_peak_fwhm_ppm == 13.0
+    # and without a spec the blank stops
+    with pytest.raises(NotValidDiaDataError, match="isolated TOF peaks"):
+        load({"side_effect": too_few})
 
 
 def test_calibrate_q1_takes_weaker_peaks_when_strong_ones_are_too_few():

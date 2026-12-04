@@ -98,6 +98,9 @@ class RawFileManager(BaseManager):
                     dia_data_path,
                     q1_window=config_ztscan["q1_window"],
                     q1_calibration_from=config_ztscan["q1_calibration_from"],
+                    tof_resolution=(config_ztscan.get("tof_resolution") or {}).get(
+                        config_ztscan.get("instrument")
+                    ),
                 )
             else:
                 raw_data_type = "alpharaw"

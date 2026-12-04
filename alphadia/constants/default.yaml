@@ -239,6 +239,15 @@ ztscan:
   # calibrated on themselves (weak single cells). A run that can be calibrated on itself always is. null = a run that
   # cannot be calibrated stops with an error.
   q1_calibration_from: null
+  # the instrument the runs come from (the de-summed HDF does not name it); picks its entry in tof_resolution.
+  instrument: zenotof_8600
+  # manufacturer's resolving power (m / FWHM) and the m/z it is specified at, per instrument. Taken as the TOF peak
+  # width only when a run has too few isolated TOF peaks to measure its own (a near-empty blank); an instrument
+  # without an entry stops such a run with an error. ZenoTOF 8600: 42,000 at m/z 829 = 30.7 ppm at m/z 500, which is
+  # about 2.3x the width the de-summed ZT Scan HDF stores (12 to 14 ppm measured), so fragment windows of a run on the
+  # fallback are wider by that factor.
+  tof_resolution:
+    zenotof_8600: [42000, 829]
   # fragment extraction window = this factor x the FWHM of a TOF peak measured on the file (pooled profile of its
   # peaks at m/z 500, narrowest ion class: 12 to 14 ppm on the 2.8 Th method; overrides search.target_ms2_tolerance
   # for ZT Scan files); 0 = use search.target_ms2_tolerance. From first-pass window scans (SCIEX_8600.md, 3.3): the
