@@ -2,9 +2,9 @@ use rayon::prelude::*;
 use std::time::Instant;
 
 use crate::candidate::{Candidate, CandidateCollection};
+use crate::dense_xic_observation::DenseXICObservation;
 use crate::dia_data::DIAData;
 use crate::isotope::isotope_eligible_fragments;
-use crate::dense_xic_observation::DenseXICObservation;
 use crate::peak_group_scoring::apex_coincidence::{
     calculate_apex_coincidence_features, cycle_range, ApexCoincidenceFeatures,
 };
