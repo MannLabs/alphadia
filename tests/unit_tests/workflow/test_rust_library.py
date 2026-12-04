@@ -7,11 +7,20 @@ import pandas as pd
 import pytest
 from alphabase.spectral_library.flat import SpecLibFlat
 from alphadia_search_rs import DIAData
+from alphadia_search_rs import SpecLibFlat as SpecLibFlatRust
 
 from alphadia.calibration.estimator import CalibrationEstimator
 from alphadia.constants.keys import CalibCols
 from alphadia.workflow.peptidecentric.library_init import init_spectral_library
-from alphadia.workflow.peptidecentric.rust.library import RustSpectralLibrary
+from alphadia.workflow.peptidecentric.rust.library import (
+    RustSpectralLibrary,
+    isotope_columns,
+)
+
+needs_ms1_library = pytest.mark.skipif(
+    not hasattr(SpecLibFlatRust, "has_isotopes"),
+    reason="needs an alphadia-search-rs release with the MS1 isotopes of the library",
+)
 
 
 def _flat_library(n_precursors: int = 40, n_fragments: int = 5) -> SpecLibFlat:
@@ -288,3 +297,29 @@ def test_rust_optimization_lock_batches_whole_elution_groups():
     assert len(lock._elution_group_order) == 20
     assert set(batch_df["elution_group_idx"]) == set(lock._elution_group_order[:3])
     assert len(batch_df) == 6
+
+
+def test_isotope_columns_are_the_leading_isotopes():
+    assert isotope_columns(["i_0", "charge", "i_1", "i_3"]) == ["i_0", "i_1"]
+    assert isotope_columns(["charge", "i_1"]) == []
+
+
+def _with_isotopes(speclib: SpecLibFlat) -> SpecLibFlat:
+    """`speclib` with three isotope abundances per precursor."""
+    for k, abundance in enumerate([1.0, 0.5, 0.2]):
+        speclib._precursor_df[f"i_{k}"] = abundance
+    return speclib
+
+
+@needs_ms1_library
+def test_from_speclib_and_from_hdf_take_the_isotope_abundances(tmp_path):
+    # Given: alphabase flat libraries with and without isotope abundances
+    with_isotopes = _with_isotopes(_flat_library())
+    path = str(tmp_path / "speclib_flat.hdf")
+    with_isotopes.save_hdf(path)
+
+    # When: the libraries are converted
+    # Then: only the library with isotopes has them, from memory and from the file
+    assert RustSpectralLibrary.from_speclib(with_isotopes).has_isotopes
+    assert RustSpectralLibrary.from_hdf(path).has_isotopes
+    assert not RustSpectralLibrary.from_speclib(_flat_library()).has_isotopes

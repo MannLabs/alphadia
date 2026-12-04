@@ -29,14 +29,14 @@ OPTIMIZATION_CONTEXT = OptimizationContext(**OPTIMIZATION_CONTEXT_PARAMS)
 def _create_handler(
     config, fdr_manager=None, optimization_context=OPTIMIZATION_CONTEXT
 ):
-    """Create a handler on mock DIA data and a mock spectral library."""
+    """Create a handler on mock DIA data without MS1 scans and a mock spectral library."""
     return RustExtractionHandler(
         config,
         optimization_context,
         fdr_manager or MagicMock(),
         MagicMock(),
         MagicMock(),
-        MagicMock(name="dia_data"),
+        MagicMock(name="dia_data", has_ms1=False),
         MagicMock(name="spectral_library"),
     )
 
@@ -294,3 +294,99 @@ def test_quantify_candidates_sets_the_fragment_isotopes_of_the_quantification(
     mock_params_cls.return_value.update.assert_any_call(
         {"fragment_isotopes": fragment_isotopes}
     )
+
+
+HANDLER = "alphadia.workflow.peptidecentric.rust.extraction_handler"
+
+
+class _RecordingScoringParameters:
+    """Stands in for alphadia_search_rs.ScoringParameters, which needs a release with the MS1 parameters."""
+
+    def __init__(self):
+        self.params = {}
+
+    def update(self, params):
+        self.params.update(params)
+
+
+needs_ms1_feature_set = pytest.mark.skipif(
+    not hasattr(FeatureSet, "Ms1Calibration"),
+    reason="needs an alphadia-search-rs release with FeatureSet.Ms1Calibration",
+)
+
+
+def _ms1_handler():
+    """A handler on DIA data with MS1 scans and a library with isotopes."""
+    return RustExtractionHandler(
+        {"search": {"top_k_fragments_scoring": 12}},
+        OPTIMIZATION_CONTEXT,
+        MagicMock(),
+        MagicMock(),
+        MagicMock(),
+        MagicMock(name="dia_data", has_ms1=True),
+        MagicMock(name="spectral_library", has_isotopes=True),
+    )
+
+
+@patch(f"{HANDLER}.ScoringParameters", _RecordingScoringParameters)
+@patch(f"{HANDLER}.to_features_df")
+@patch(f"{HANDLER}.PeakGroupScoring")
+def test_score_candidates_extracts_the_ms1_at_the_ms1_error(
+    mock_scoring, mock_to_features_df
+):
+    # Given: a handler whose optimization context has an MS1 error of 30 ppm
+    handler = _ms1_handler()
+
+    # When: the final round scores the candidates
+    handler.score_candidates(MagicMock(name="candidates"), FeatureSet.Full)
+
+    # Then: the MS1 tolerance is the MS1 error of the optimization context, and no warning is logged
+    scoring_params = mock_scoring.call_args.args[0].params
+    assert scoring_params["ms1_mass_tolerance"] == 30.0
+    assert scoring_params["mass_tolerance"] == 7.5
+    handler._reporter.log_string.assert_not_called()
+
+
+@needs_ms1_feature_set
+@patch(f"{HANDLER}.add_observed_ms1_mz")
+@patch(f"{HANDLER}.to_features_df")
+@patch(f"{HANDLER}.PeakGroupScoring")
+def test_ms1_calibration_features_have_the_observed_ms1_mz(
+    mock_scoring, mock_to_features_df, mock_add_observed_ms1_mz
+):
+    # Given: a handler on DIA data with MS1 scans
+    handler = _ms1_handler()
+
+    # When: the MS1 calibration scores the candidates
+    features_df = handler.score_candidates(
+        MagicMock(name="candidates"), FeatureSet.Ms1Calibration
+    )
+
+    # Then: the features get the observed MS1 m/z of the search m/z of the library
+    mock_add_observed_ms1_mz.assert_called_once_with(
+        mock_to_features_df.return_value, handler._spectral_library
+    )
+    assert features_df is mock_add_observed_ms1_mz.return_value
+
+
+@pytest.mark.parametrize(
+    ("has_ms1", "has_isotopes", "reason"),
+    [(False, True, "no MS1 scans"), (True, False, "no isotope abundances")],
+)
+@patch(f"{HANDLER}.ScoringParameters", _RecordingScoringParameters)
+@patch(f"{HANDLER}.to_features_df")
+@patch(f"{HANDLER}.PeakGroupScoring")
+def test_ms1_features_are_0_with_a_warning_when_they_cannot_be_scored(
+    mock_scoring, mock_to_features_df, has_ms1, has_isotopes, reason
+):
+    # Given: a handler on DIA data or a library that the MS1 features cannot use
+    handler = _ms1_handler()
+    handler._dia_data.has_ms1 = has_ms1
+    handler._spectral_library.has_isotopes = has_isotopes
+
+    # When: the final round scores the candidates
+    handler.score_candidates(MagicMock(name="candidates"), FeatureSet.Full)
+
+    # Then: a warning says why
+    message = handler._reporter.log_string.call_args.args[0]
+    assert reason in message

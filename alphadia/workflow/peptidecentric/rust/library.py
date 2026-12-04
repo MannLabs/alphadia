@@ -34,6 +34,10 @@ RUST_PRECURSOR_COLUMNS = {
     "flat_frag_stop_idx": np.uint64,
 }
 
+# Library isotope abundances M0, M+1, ... (alphabase `IsotopeGenerator`) for the MS1 features: the precursor columns
+# `i_0`, `i_1`, ... up to the first that is missing. Optional: without them the MS1 features are 0.
+ISOTOPE_COLUMN_PREFIX = "i_"
+
 # Fragment columns of the Rust library, with the types that `SpecLibFlatRust.from_columns` takes.
 RUST_FRAGMENT_COLUMNS = {
     CalibCols.MZ_LIBRARY: np.float32,
@@ -90,8 +94,14 @@ class RustSpectralLibrary:
         fragment_df = speclib.fragment_df
         speclib_rust = SpecLibFlatRust.from_columns(
             {
-                column: precursor_df[column].to_numpy(dtype=dtype)
-                for column, dtype in RUST_PRECURSOR_COLUMNS.items()
+                **{
+                    column: precursor_df[column].to_numpy(dtype=dtype)
+                    for column, dtype in RUST_PRECURSOR_COLUMNS.items()
+                },
+                **{
+                    column: precursor_df[column].to_numpy(dtype=np.float32)
+                    for column in isotope_columns(precursor_df.columns)
+                },
             },
             {
                 column: fragment_df[column].to_numpy(dtype=dtype)
@@ -138,6 +148,11 @@ class RustSpectralLibrary:
             if c not in RUST_PRECURSOR_COLUMNS
         ]
         return [*RUST_PRECURSOR_COLUMNS, *search_columns, *self._annotations.columns]
+
+    @property
+    def has_isotopes(self) -> bool:
+        """Whether the library has isotope abundances, which the MS1 features need."""
+        return self._speclib.has_isotopes
 
     @property
     def num_precursors(self) -> int:
@@ -327,3 +342,12 @@ def _annotations(precursor_df: pd.DataFrame) -> pd.DataFrame:
         precursor_df["precursor_idx"].to_numpy(dtype=np.int64), name="precursor_idx"
     )
     return annotations
+
+
+def isotope_columns(columns: "pd.Index | list[str]") -> list[str]:
+    """Return the isotope abundance columns `i_0`, `i_1`, ... of `columns`, up to the first that is missing."""
+    present = set(columns)
+    result = []
+    while f"{ISOTOPE_COLUMN_PREFIX}{len(result)}" in present:
+        result.append(f"{ISOTOPE_COLUMN_PREFIX}{len(result)}")
+    return result

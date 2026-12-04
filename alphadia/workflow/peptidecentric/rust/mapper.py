@@ -23,7 +23,12 @@ def set_thread_count(thread_count: int) -> None:
 
 
 def dia_data_to_rust(dia_data: DiaData) -> "DiaDataRust":  # noqa: F821
-    """Convert DIA data to the alphadia-search-rs format."""
+    """Convert DIA data to the alphadia-search-rs format.
+
+    MS1 scans in the DIA cycle are found by alphadia-search-rs by their isolation window. MS1 scans that do not follow
+    the cycle (`ms1_spectrum_df` of the raw data, see `AlphaRaw._preprocess_raw_data`) are passed apart, on their own
+    time axis.
+    """
 
     spectrum_df = dia_data.spectrum_df
     peak_df = dia_data.peak_df
@@ -38,7 +43,7 @@ def dia_data_to_rust(dia_data: DiaData) -> "DiaDataRust":  # noqa: F821
         :spectrum_df_len
     ]
 
-    return DiaDataRust.from_arrays(
+    dia_data_rust = DiaDataRust.from_arrays(
         delta_scan_idx.astype(np.int64),
         spectrum_df["isolation_lower_mz"].values.astype(np.float32),
         spectrum_df["isolation_upper_mz"].values.astype(np.float32),
@@ -50,6 +55,16 @@ def dia_data_to_rust(dia_data: DiaData) -> "DiaDataRust":  # noqa: F821
         peak_df["intensity"].values.astype(np.float32),
         dia_data.cycle.astype(np.float32),
     )
+    ms1_spectrum_df = getattr(dia_data, "ms1_spectrum_df", None)
+    if ms1_spectrum_df is not None:
+        dia_data_rust.set_ms1_scans(
+            ms1_spectrum_df["rt"].to_numpy(dtype=np.float32) * 60,
+            ms1_spectrum_df["peak_start_idx"].to_numpy(dtype=np.int64),
+            ms1_spectrum_df["peak_stop_idx"].to_numpy(dtype=np.int64),
+            peak_df["mz"].to_numpy(dtype=np.float32),
+            peak_df["intensity"].to_numpy(dtype=np.float32),
+        )
+    return dia_data_rust
 
 
 def get_feature_names(feature_set: FeatureSet) -> list[str]:
@@ -123,6 +138,29 @@ def to_features_df(
     # https://github.com/MannLabs/alphadia/blob/d12dd6b918f450e6e55447e1dd40335aedd31d6b/alphadia/workflow/peptidecentric/extraction_handler.py#L669-L671
     features_df[CalibCols.MZ_OBSERVED] = features_df[CalibCols.MZ_LIBRARY]
 
+    return features_df
+
+
+def add_observed_ms1_mz(
+    features_df: pd.DataFrame, spectral_library: RustSpectralLibrary
+) -> pd.DataFrame:
+    """Set `mz_observed` to the observed MS1 m/z of each candidate.
+
+    It is the search precursor m/z of `spectral_library` shifted by `ms1_ppm_signed`, the mass error of M0 at the apex
+    of `FeatureSet.Ms1Calibration`. Without M0 signal at the apex it is the search m/z.
+    """
+    search_mz = (
+        spectral_library.get_precursor_df(
+            features_df["precursor_idx"].to_numpy(),
+            columns=[spectral_library.precursor_mz_column],
+        )
+        .set_index("precursor_idx")[spectral_library.precursor_mz_column]
+        .reindex(features_df["precursor_idx"].to_numpy())
+        .to_numpy()
+    )
+    features_df[CalibCols.MZ_OBSERVED] = search_mz * (
+        1 + features_df["ms1_ppm_signed"].to_numpy() * 1e-6
+    )
     return features_df
 
 

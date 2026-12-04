@@ -5,18 +5,26 @@ from alphadia_search_rs import FeatureSet
 
 from alphadia.workflow.peptidecentric.optimization_handler import (
     ExtractedBatch,
+    LockSearch,
     OptimizationHandler,
 )
 from alphadia.workflow.peptidecentric.rust.extraction_handler import (
     RustExtractionHandler,
 )
+from alphadia.workflow.peptidecentric.rust.mapper import candidates_of
 from alphadia.workflow.peptidecentric.rust.optimization_lock import (
     RustOptimizationLock,
 )
 
 
 class RustOptimizationHandler(OptimizationHandler[RustExtractionHandler]):
-    """Optimization on the Rust backend: each batch is scored and quantified separately, then FDR-filtered."""
+    """Optimization on the Rust backend: each batch is scored and quantified separately, then FDR-filtered.
+
+    The calibration rounds score `FeatureSet.Calibration`, which has no MS1 features. The precursor m/z and the MS1
+    tolerance are calibrated after the rounds, on the MS1 apex statistics of `FeatureSet.Ms1Calibration`.
+    """
+
+    CALIBRATES_MS1_AFTER_LOOP = True
 
     def _create_optimization_lock(self) -> RustOptimizationLock:
         return RustOptimizationLock(self._spectral_library, self._config)
@@ -70,3 +78,20 @@ class RustOptimizationHandler(OptimizationHandler[RustExtractionHandler]):
             return precursor_df
         self._optlock.record_prune_candidates(precursor_df)
         return precursor_df[precursor_df["qval"] <= self._config["fdr"]["fdr"]]
+
+    def _score_ms1(
+        self, search: LockSearch[RustExtractionHandler], identifications: pd.DataFrame
+    ) -> pd.DataFrame:
+        precursor_idx, rank, *_ = search.batch.candidates.to_arrays()
+        extracted = pd.DataFrame({"precursor_idx": precursor_idx, "rank": rank})
+        identifications = identifications[["precursor_idx", "rank"]].merge(
+            extracted.astype(identifications[["precursor_idx", "rank"]].dtypes),
+            on=["precursor_idx", "rank"],
+        )
+        extraction_handler = self._create_extraction_handler(
+            self._spectral_library.subset(identifications["precursor_idx"].to_numpy())
+        )
+        return extraction_handler.score_candidates(
+            candidates_of(search.batch.candidates, identifications),
+            FeatureSet.Ms1Calibration,
+        )
