@@ -20,6 +20,8 @@ pub struct SelectionParameters {
     pub top_k_fragments: usize,
     #[pyo3(get)]
     pub rt_prior: Option<(f32, f32)>,
+    #[pyo3(get)]
+    pub score_cutoff: Option<f32>,
 }
 
 #[pymethods]
@@ -45,6 +47,8 @@ impl SelectionParameters {
             // width in seconds, df the degrees of freedom. Its log density, zero at the predicted RT, is added to the
             // selection score.
             rt_prior: None,
+            // If set, selection keeps only the peak groups with a score above this value.
+            score_cutoff: None,
         }
     }
 
@@ -72,6 +76,9 @@ impl SelectionParameters {
         }
         if let Some(value) = config.get_item("rt_prior")? {
             self.rt_prior = value.extract::<Option<(f32, f32)>>()?;
+        }
+        if let Some(value) = config.get_item("score_cutoff")? {
+            self.score_cutoff = value.extract::<Option<f32>>()?;
         }
         Ok(())
     }

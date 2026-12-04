@@ -3,25 +3,50 @@ use std::time::Instant;
 
 use crate::candidate::{Candidate, CandidateCollection};
 use crate::dense_xic_observation::DenseXICObservation;
+use crate::dia_data::DIAData;
+use crate::isotope::isotope_eligible_fragments;
 use crate::peak_group_scoring::apex_coincidence::{
     calculate_apex_coincidence_features, cycle_range, ApexCoincidenceFeatures,
 };
 use crate::peak_group_scoring::core::calculate_core_features;
+use crate::peak_group_scoring::cross_candidate::{
+    has_cross_candidate_blocks, set_cross_candidate_features, CrossCandidateInput,
+};
 use crate::peak_group_scoring::feature_set::FeatureBlockId;
 use crate::peak_group_scoring::features::{CandidateFeature, CandidateFeatureCollection};
-use crate::peak_group_scoring::ion_coverage::{
-    calculate_ion_coverage_features, num_ion_classes, IonEvidence, IonNoiseModel,
-};
+use crate::peak_group_scoring::fragment_isotope::calculate_fragment_isotope_features;
+use crate::peak_group_scoring::ion_coverage::calculate_ion_coverage_features;
 use crate::peak_group_scoring::library_agreement::calculate_library_agreement_features;
 use crate::peak_group_scoring::observation::PeakGroupObservation;
-use crate::peak_group_scoring::scan_context::{
-    ApexScanEvidence, ScanContextFeatures, ScanContextModel,
-};
+use crate::peak_group_scoring::scan_context::{ApexScanEvidence, ScanContextFeatures};
+use crate::peak_group_scoring::window_share::{window_share_entry, WindowShareRunInputs};
 use crate::precursor::Precursor;
 use crate::traits::{DIADataTrait, QuadrupoleObservationTrait};
 use crate::SpecLibFlat;
 
 use super::ScoringParameters;
+
+/// Scores the candidates of `dia_data` with the blocks of `params.feature_set`, after computing the whole-run inputs
+/// of the blocks that need them.
+pub(super) fn score(
+    params: &ScoringParameters,
+    dia_data: &DIAData,
+    lib: &SpecLibFlat,
+    candidates: &CandidateCollection,
+) -> CandidateFeatureCollection {
+    // whole-run inputs of the window-share block, only if the feature set has it
+    let window_share_run_inputs = params
+        .feature_set
+        .has_block(FeatureBlockId::WindowShare)
+        .then(|| WindowShareRunInputs::new(dia_data.quadrupole_observations()));
+    score_generic(
+        params,
+        dia_data,
+        lib,
+        candidates,
+        window_share_run_inputs.as_ref(),
+    )
+}
 
 /// Generic scoring function that works with any type implementing DIADataTrait
 pub(super) fn score_generic<T: DIADataTrait + Sync>(
@@ -29,40 +54,65 @@ pub(super) fn score_generic<T: DIADataTrait + Sync>(
     dia_data: &T,
     lib: &SpecLibFlat,
     candidates: &CandidateCollection,
+    window_share_run_inputs: Option<&WindowShareRunInputs>,
 ) -> CandidateFeatureCollection {
     let start_time = Instant::now();
 
-    // Parallel iteration over candidates to score each one
-    let (mut scored_candidates, evidence): (Vec<_>, Vec<CandidateEvidence>) = candidates
-        .par_iter()
-        .filter_map(|candidate| {
-            // Find precursor by idx (not array position)
-            match lib.get_precursor_by_idx_filtered(
-                candidate.precursor_idx,
-                true,  // Always filter non-zero intensities for scoring
-                true,  // Filter Y1 ions by default
-                false, // Scoring uses the short ions
-                params.top_k_fragments,
-            ) {
-                Some(precursor) => score_candidate_generic(params, dia_data, &precursor, candidate),
-                None => {
-                    eprintln!(
-                        "Warning: Candidate precursor_idx {} not found in library. Skipping.",
-                        candidate.precursor_idx
-                    );
-                    None
-                }
-            }
-        })
-        .unzip();
+    let sums_isotopes = params.feature_set.sums_fragment_isotopes();
 
-    if params.feature_set.has_block(FeatureBlockId::IonCoverage) {
-        set_ion_fisher_lib(params, &mut scored_candidates, &evidence);
-    }
-    if params.feature_set.has_block(FeatureBlockId::ScanContext) {
-        set_scan_context(&mut scored_candidates, &evidence);
-    }
-    drop(evidence);
+    // Parallel iteration over candidates to score each one
+    // each candidate's feature, with the cross-candidate fields at 0, and the input to fill them
+    let feature_input_pairs = candidates.par_iter().filter_map(|candidate| {
+        // Find precursor by idx (not array position)
+        match lib.get_precursor_by_idx_filtered(
+            candidate.precursor_idx,
+            true,  // Always filter non-zero intensities for scoring
+            true,  // Filter Y1 ions by default
+            false, // Scoring uses the short ions
+            params.top_k_fragments,
+        ) {
+            Some(precursor) => {
+                let isotope_eligible = sums_isotopes.then(|| {
+                    isotope_eligible_fragments(
+                        &precursor,
+                        lib.elution_group_members(precursor.precursor_idx),
+                        params.mass_tolerance,
+                    )
+                });
+                score_candidate_generic(
+                    params,
+                    dia_data,
+                    &precursor,
+                    candidate,
+                    isotope_eligible.as_deref(),
+                    window_share_run_inputs,
+                )
+            }
+            None => {
+                eprintln!(
+                    "Warning: Candidate precursor_idx {} not found in library. Skipping.",
+                    candidate.precursor_idx
+                );
+                None
+            }
+        }
+    });
+
+    let scored_candidates: Vec<CandidateFeature> = if has_cross_candidate_blocks(params.feature_set)
+    {
+        // peak memory: one CrossCandidateInput per candidate
+        let (mut features, inputs): (Vec<_>, Vec<_>) = feature_input_pairs.unzip();
+        set_cross_candidate_features(
+            params.feature_set,
+            params.top_k_fragments,
+            &mut features,
+            inputs,
+        );
+        features
+    } else {
+        // no block reads the inputs (calibration rounds), so they are not held for all candidates
+        feature_input_pairs.map(|(feature, _)| feature).collect()
+    };
 
     let feature_collection =
         CandidateFeatureCollection::from_vec(params.feature_set, scored_candidates);
@@ -81,70 +131,33 @@ pub(super) fn score_generic<T: DIADataTrait + Sync>(
     feature_collection
 }
 
-/// The ion-class noise model needs all candidates: it is fitted on those that are not the best of their
-/// precursor, targets and decoys alike, and then scores every candidate's fragments.
-fn set_ion_fisher_lib(
-    params: &ScoringParameters,
-    scored_candidates: &mut [CandidateFeature],
-    evidence: &[CandidateEvidence],
-) {
-    let noise_model = IonNoiseModel::fit(
-        scored_candidates
-            .par_iter()
-            .zip(evidence.par_iter())
-            .filter(|(feature, _)| feature.rank >= 1)
-            .map(|(_, evidence)| evidence.ion.as_slice()),
-        num_ion_classes(params.top_k_fragments),
-    );
-    scored_candidates
-        .par_iter_mut()
-        .zip(evidence.par_iter())
-        .for_each(|(feature, evidence)| {
-            if let Some(ion_coverage) = &mut feature.ion_coverage {
-                ion_coverage.ion_fisher_lib = noise_model.fisher(&evidence.ion);
-            }
-        });
-}
-
-/// The scan-context model needs all candidates. It is fitted on the apex scans of targets and decoys alike, and then
-/// gives the features of every candidate.
-fn set_scan_context(scored_candidates: &mut [CandidateFeature], evidence: &[CandidateEvidence]) {
-    let model = ScanContextModel::fit(evidence.iter().filter_map(|e| e.apex_scan.as_ref()));
-    scored_candidates
-        .par_iter_mut()
-        .zip(evidence.par_iter())
-        .for_each(|(feature, evidence)| {
-            if let Some(apex_scan) = &evidence.apex_scan {
-                feature.scan_context = Some(model.features(apex_scan));
-            }
-        });
-}
-
-/// The evidence of one candidate for the features that need all scored candidates.
-#[derive(Default)]
-struct CandidateEvidence {
-    /// Evidence for the noise model of `ion_fisher_lib`. It is empty if the feature set has no ion-coverage block.
-    ion: Vec<IonEvidence>,
-    /// Evidence for the scan-context model. It is `None` if the feature set has no scan-context block, or if no
-    /// observation isolates the precursor.
-    apex_scan: Option<ApexScanEvidence>,
-}
-
-/// Scores one candidate with the blocks of the feature set.
+/// Scores one candidate with the blocks of the feature set. The cross-candidate fields stay 0; the returned input
+/// holds what `set_cross_candidate_features` needs to fill them. `isotope_eligible` holds one value per fragment (see
+/// `isotope_eligible_fragments`) if the feature set sums fragment isotopes. `window_share_run_inputs` is None without
+/// the window-share block.
 fn score_candidate_generic<T: DIADataTrait + Sync>(
     params: &ScoringParameters,
     dia_data: &T,
     precursor: &Precursor,
     candidate: &Candidate,
-) -> Option<(CandidateFeature, CandidateEvidence)> {
-    let observation =
-        PeakGroupObservation::new(dia_data, precursor, candidate, params.mass_tolerance);
+    isotope_eligible: Option<&[bool]>,
+    window_share_run_inputs: Option<&WindowShareRunInputs>,
+) -> Option<(CandidateFeature, CrossCandidateInput)> {
+    let observation = PeakGroupObservation::new(
+        dia_data,
+        precursor,
+        candidate,
+        params.mass_tolerance,
+        isotope_eligible,
+    );
 
     let core = calculate_core_features(&observation, precursor, candidate, &dia_data.rt_index().rt);
 
     let feature_set = params.feature_set;
 
-    let (ion_coverage, ion_evidence) = if feature_set.has_block(FeatureBlockId::IonCoverage) {
+    let mut cross_candidate_input = CrossCandidateInput::default();
+
+    let ion_coverage = if feature_set.has_block(FeatureBlockId::IonCoverage) {
         let (ion_coverage, ion_evidence) = calculate_ion_coverage_features(
             &precursor.fragment_intensity,
             &observation.observation_intensities,
@@ -155,9 +168,10 @@ fn score_candidate_generic<T: DIADataTrait + Sync>(
             precursor.naa,
             params.top_k_fragments,
         );
-        (Some(ion_coverage), ion_evidence)
+        cross_candidate_input.ion_evidence = ion_evidence;
+        Some(ion_coverage)
     } else {
-        (None, Vec::new())
+        None
     };
 
     let library_agreement = feature_set
@@ -173,14 +187,30 @@ fn score_candidate_generic<T: DIADataTrait + Sync>(
             )
         });
 
+    let fragment_isotope = observation.isotope_xics.as_ref().map(|isotopes| {
+        calculate_fragment_isotope_features(isotopes, precursor, &observation.correlations)
+    });
+
+    if let Some(run_inputs) = window_share_run_inputs {
+        cross_candidate_input.window_share = window_share_entry(
+            &observation.dense_xic,
+            &observation.median_profile_filtered,
+            candidate.cycle_start,
+            candidate.cycle_center,
+            &observation.quadrupole_observation_indices,
+            &run_inputs.cycle_intensities,
+            run_inputs.window_groups.group_of(precursor.mz),
+        );
+    }
     let apex_coincidence = feature_set
         .has_block(FeatureBlockId::ApexCoincidence)
         .then(|| score_apex_coincidence(params, dia_data, precursor, candidate));
 
     let has_scan_context = feature_set.has_block(FeatureBlockId::ScanContext);
-    let apex_scan = has_scan_context
-        .then(|| apex_scan_evidence(params, dia_data, precursor, candidate))
-        .flatten();
+    if has_scan_context {
+        cross_candidate_input.apex_scan =
+            apex_scan_evidence(params, dia_data, precursor, candidate);
+    }
 
     let feature = CandidateFeature {
         precursor_idx: candidate.precursor_idx,
@@ -188,14 +218,14 @@ fn score_candidate_generic<T: DIADataTrait + Sync>(
         core,
         ion_coverage,
         library_agreement,
+        // set with the whole block by set_cross_candidate_features
+        window_share: None,
+        fragment_isotope,
         apex_coincidence,
+        // a candidate without an apex scan keeps 0, the others are set by set_cross_candidate_features
         scan_context: has_scan_context.then(ScanContextFeatures::default),
     };
-    let evidence = CandidateEvidence {
-        ion: ion_evidence,
-        apex_scan,
-    };
-    Some((feature, evidence))
+    Some((feature, cross_candidate_input))
 }
 
 /// The apex-coincidence features of one candidate. They read the fragment XICs over more cycles than the candidate
