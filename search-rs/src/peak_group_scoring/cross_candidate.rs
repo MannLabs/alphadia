@@ -32,7 +32,7 @@ pub struct CrossCandidateInput {
     /// window-share and scan-context blocks: where the candidate's share is compared, which is also its apex scan
     /// (12 bytes); unused (all 0) without both blocks
     pub window_share: WindowShareEntry,
-    /// scan-context block: the peaks that the fragments match in the apex scan (24 bytes per matched fragment); empty
+    /// scan-context block: the distinct peaks that the fragments match in the apex scan (8 bytes per peak); empty
     /// without the block
     pub matched_peaks: Vec<Peak>,
 }

@@ -32,8 +32,29 @@ feature_block! {
     }
 }
 
-/// One peak: the index of its quadrupole observation, its m/z index and its cycle.
-pub type Peak = (usize, usize, usize);
+/// One peak of one spectrum, packed into 64 bits: quadrupole observation (16 bits), cycle (16 bits) and m/z index
+/// (32 bits). It is held for every matched fragment of every candidate, so it is kept small.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct Peak(u64);
+
+impl Peak {
+    pub fn new(observation: usize, cycle: usize, mz_idx: usize) -> Self {
+        let observation =
+            u16::try_from(observation).expect("more quadrupole observations than u16 holds");
+        let cycle = u16::try_from(cycle).expect("more cycles than u16 holds");
+        let mz_idx = u32::try_from(mz_idx).expect("more m/z indices than u32 holds");
+        Self(((observation as u64) << 48) | ((cycle as u64) << 32) | mz_idx as u64)
+    }
+}
+
+/// The distinct peaks of `peaks`. Two fragments of one candidate can match the same peak; the candidate claims it
+/// once.
+pub fn distinct_peaks(peaks: impl IntoIterator<Item = Peak>) -> Vec<Peak> {
+    let mut peaks: Vec<Peak> = peaks.into_iter().collect();
+    peaks.sort_unstable();
+    peaks.dedup();
+    peaks
+}
 
 /// The apex scan of a candidate: its window group and apex cycle. None outside every isolation window.
 fn apex_scan(entry: &WindowShareEntry) -> Option<(u32, u32)> {
@@ -98,12 +119,46 @@ mod tests {
                 apex_cycle,
                 frac: 0.0,
             },
-            matched_peaks: matched_mz_idxs
-                .iter()
-                .map(|&mz_idx| (OBSERVATION, mz_idx, apex_cycle as usize))
-                .collect(),
+            matched_peaks: distinct_peaks(
+                matched_mz_idxs
+                    .iter()
+                    .map(|&mz_idx| Peak::new(OBSERVATION, apex_cycle as usize, mz_idx)),
+            ),
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn test_peaks_differ_in_each_of_observation_cycle_and_m_z_index() {
+        // Given: a peak, and peaks that differ from it in one of observation, cycle and m/z index
+        let peak = Peak::new(1, 2, 3);
+        let others = [Peak::new(4, 2, 3), Peak::new(1, 4, 3), Peak::new(1, 2, 4)];
+
+        // When / Then: each is a different peak, and the largest values of each part are kept apart
+        for other in others {
+            assert_ne!(peak, other);
+        }
+        assert_ne!(
+            Peak::new(u16::MAX as usize, 0, 0),
+            Peak::new(0, u16::MAX as usize, 0)
+        );
+        assert_ne!(
+            Peak::new(0, u16::MAX as usize, 0),
+            Peak::new(0, 0, u32::MAX as usize)
+        );
+    }
+
+    #[test]
+    fn test_a_peak_that_two_fragments_of_a_candidate_match_counts_the_candidate_once() {
+        // Given: a candidate with two fragments on the same peak, and a candidate with one fragment on it
+        let inputs = [candidate(1, 5, &[10, 10]), candidate(1, 5, &[10])];
+
+        // When: the features are calculated
+        let features = scan_context_features(&inputs);
+
+        // Then: the two candidates share the peak equally
+        assert_eq!(features[0].claim_rarity, 0.5);
+        assert_eq!(features[1].claim_rarity, 0.5);
     }
 
     #[test]

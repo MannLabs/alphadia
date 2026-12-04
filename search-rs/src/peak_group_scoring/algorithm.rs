@@ -17,7 +17,7 @@ use crate::peak_group_scoring::fragment_isotope::calculate_fragment_isotope_feat
 use crate::peak_group_scoring::ion_coverage::calculate_ion_coverage_features;
 use crate::peak_group_scoring::library_agreement::calculate_library_agreement_features;
 use crate::peak_group_scoring::observation::PeakGroupObservation;
-use crate::peak_group_scoring::scan_context::Peak;
+use crate::peak_group_scoring::scan_context::{distinct_peaks, Peak};
 use crate::peak_group_scoring::window_share::{window_share_entry, WindowShareRunInputs};
 use crate::precursor::Precursor;
 use crate::traits::{DIADataTrait, QuadrupoleObservationTrait};
@@ -239,7 +239,8 @@ fn score_candidate_generic<T: DIADataTrait + Sync>(
     Some((feature, cross_candidate_input))
 }
 
-/// The peak that each fragment matches in the cycle `apex_cycle` of the quadrupole observations `observations`.
+/// The distinct peaks that the fragments match in the cycle `apex_cycle` of the quadrupole observations
+/// `observations`. A fragment matches its closest peak in the first observation that has one.
 fn matched_peaks<T: DIADataTrait>(
     params: &ScoringParameters,
     dia_data: &T,
@@ -247,16 +248,17 @@ fn matched_peaks<T: DIADataTrait>(
     observations: &[usize],
     apex_cycle: usize,
 ) -> Vec<Peak> {
-    let first_peak = |mz: f32| {
+    let matched_peak = |mz: f32| {
         observations.iter().find_map(|&observation| {
             dia_data.quadrupole_observations()[observation]
-                .first_peak_in_cycle(dia_data.mz_index(), apex_cycle, params.mass_tolerance, mz)
-                .map(|mz_idx| (observation, mz_idx, apex_cycle))
+                .closest_peak_in_cycle(dia_data.mz_index(), apex_cycle, params.mass_tolerance, mz)
+                .map(|mz_idx| Peak::new(observation, apex_cycle, mz_idx))
         })
     };
-    precursor
-        .fragment_mz
-        .iter()
-        .filter_map(|&mz| first_peak(mz))
-        .collect()
+    distinct_peaks(
+        precursor
+            .fragment_mz
+            .iter()
+            .filter_map(|&mz| matched_peak(mz)),
+    )
 }
