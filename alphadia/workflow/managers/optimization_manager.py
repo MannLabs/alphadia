@@ -1,5 +1,6 @@
 import logging
 
+import numpy as np
 from alphadia_search_rs import OptimizationContext
 
 from alphadia.workflow.config import Config
@@ -23,6 +24,7 @@ class OptimizationManager(BaseManager):
     fwhm_mobility: float
     score_cutoff: float
     rt_prior: tuple[float, float] | None
+    identified_precursor_idx: np.ndarray | None
 
     def __init__(
         self,
@@ -50,6 +52,8 @@ class OptimizationManager(BaseManager):
             self.score_cutoff = config["optimization_manager"]["score_cutoff"]
             # No RT prior until a calibration has fitted the distribution of the true matches.
             self.rt_prior = None
+            # No identifications until a calibration has found some.
+            self.identified_precursor_idx = None
 
             for key in [
                 "ms1_error",
@@ -78,6 +82,7 @@ class OptimizationManager(BaseManager):
         fwhm_mobility: float | None = None,
         score_cutoff: float | None = None,
         rt_prior: tuple[float, float] | None = None,
+        identified_precursor_idx: np.ndarray | None = None,
     ):
         """Update the parameters dict with the values in update_dict."""
 
@@ -114,6 +119,15 @@ class OptimizationManager(BaseManager):
         if rt_prior is not None:
             _add_update_log("rt_prior", str(self.rt_prior), str(rt_prior))
             self.rt_prior = rt_prior
+        if identified_precursor_idx is not None:
+            _add_update_log(
+                "identified precursors",
+                0
+                if self.identified_precursor_idx is None
+                else len(self.identified_precursor_idx),
+                len(identified_precursor_idx),
+            )
+            self.identified_precursor_idx = identified_precursor_idx
 
         for log in update_logs:
             self.reporter.log_string(

@@ -42,6 +42,18 @@ class CalibrationLoop:
     MAX_IDENTIFICATION_LOSS = 0.05
 
 
+class CandidateAdmission:
+    """How the candidates of the main search are ranked for scoring, see `evidence_weight`. How many are scored is not
+    set here: as many as are above the score cutoff of the calibration."""
+
+    FOLDS = 2
+    # The regression is fitted on at most this many decoy candidates, taken at a fixed stride.
+    MAX_DECOYS = 2_000_000
+    # Below this many identified precursors the candidates above the score cutoff of the calibration are kept instead.
+    MIN_IDENTIFICATIONS = 100
+    MAX_ITERATIONS = 200
+
+
 class PeakGroupScoreCutoff:
     """The minimum peak group score of the main search is a factor times a low percentile of the scores of the
     calibration identifications, see `peak_parameters`."""

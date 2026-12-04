@@ -466,6 +466,7 @@ class OptimizationHandler(ABC, Generic[ExtractionHandlerT]):
             fwhm_rt=parameters.fwhm_rt,
             fwhm_mobility=parameters.fwhm_mobility,
             score_cutoff=parameters.score_cutoff,
+            identified_precursor_idx=identifications["precursor_idx"].to_numpy(),
         )
         rt_distribution = self._true_match_rt_distribution(search)
         if rt_distribution is not None:

@@ -13,6 +13,7 @@ from alphadia.raw_data import DiaData
 from alphadia.raw_data.bruker import TimsTOFTranspose
 from alphadia.workflow.config import MULTIPLEXING_CHANNELS_DELIM
 from alphadia.workflow.peptidecentric.peptidecentric import PeptideCentricWorkflow
+from alphadia.workflow.peptidecentric.rust.admission import admit_candidates
 from alphadia.workflow.peptidecentric.rust.extraction_handler import (
     RustExtractionHandler,
 )
@@ -158,8 +159,12 @@ class RustPeptideCentricWorkflow(PeptideCentricWorkflow):
     def extraction(self) -> tuple[pd.DataFrame, pd.DataFrame]:
         extraction_handler = self._create_extraction_handler(self.spectral_library)
 
-        candidates = extraction_handler.select_candidates(
-            score_cutoff=self.optimization_manager.score_cutoff
+        candidates = admit_candidates(
+            extraction_handler.select_candidates(score_cutoff=None),
+            self.spectral_library,
+            self.optimization_manager.score_cutoff,
+            self.optimization_manager.identified_precursor_idx,
+            self.reporter,
         )
 
         precursor_w_features_df = extraction_handler.score_candidates(
