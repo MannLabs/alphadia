@@ -66,27 +66,6 @@ def candidates_of(
     )
 
 
-def candidates_to_rust(
-    candidates_df: pd.DataFrame, dia_data: DiaDataRust
-) -> CandidateCollection:
-    """Convert a candidates DataFrame to the alphadia-search-rs format."""
-
-    cycle_len = dia_data.cycle_len
-
-    candidates = CandidateCollection.from_arrays(
-        candidates_df["precursor_idx"].values.astype(np.uint64),
-        candidates_df["rank"].values.astype(np.uint64),
-        candidates_df["score"].values.astype(np.float32),
-        candidates_df["scan_center"].values.astype(np.uint64),
-        candidates_df["scan_start"].values.astype(np.uint64),
-        candidates_df["scan_stop"].values.astype(np.uint64),
-        candidates_df["frame_center"].values.astype(np.uint64) // cycle_len,
-        candidates_df["frame_start"].values.astype(np.uint64) // cycle_len,
-        candidates_df["frame_stop"].values.astype(np.uint64) // cycle_len,
-    )
-    return candidates
-
-
 def to_features_df(
     candidate_features: CandidateFeatureCollection,
     spectral_library: RustSpectralLibrary,

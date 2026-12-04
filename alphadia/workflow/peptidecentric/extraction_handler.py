@@ -2,7 +2,7 @@ from abc import ABC, abstractmethod
 
 import pandas as pd
 from alphabase.spectral_library.flat import SpecLibFlat
-from alphadia_search_rs import OptimizationContext
+from alphadia_search_rs import CandidateCollection, OptimizationContext
 
 from alphadia.raw_data import DiaData
 from alphadia.reporting.reporting import Pipeline
@@ -72,7 +72,7 @@ class ExtractionHandler(ABC):
     @abstractmethod
     def quantify_candidates(
         self,
-        candidates_filtered: pd.DataFrame,
+        candidates_filtered: pd.DataFrame | CandidateCollection,
         precursor_fdr_df: pd.DataFrame | None,
         top_k_fragments: int | None = None,
     ) -> tuple[pd.DataFrame | None, pd.DataFrame]:
@@ -80,8 +80,8 @@ class ExtractionHandler(ABC):
 
         Parameters
         ----------
-        candidates_filtered : pd.DataFrame
-            DataFrame with filtered candidates
+        candidates_filtered : pd.DataFrame | CandidateCollection
+            The filtered candidates: a DataFrame for the Python backend, a CandidateCollection for the Rust backend
         precursor_fdr_df : pd.DataFrame | None
             DataFrame with post-FDR precursor results. If given, FDR-related columns will be merged into the precursor results.
         top_k_fragments : int, optional

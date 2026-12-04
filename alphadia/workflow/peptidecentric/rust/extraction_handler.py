@@ -29,7 +29,6 @@ from alphadia.workflow.peptidecentric.rust.library import RustSpectralLibrary
 from alphadia.workflow.peptidecentric.rust.mapper import (
     FINAL_ROUND_EXCLUDED_FEATURES,
     candidates_of,
-    candidates_to_rust,
     parse_quantification,
     to_features_df,
 )
@@ -139,7 +138,7 @@ class RustExtractionHandler(ExtractionHandler):
 
     def quantify_candidates(
         self,
-        candidates: CandidateCollection | pd.DataFrame,
+        candidates: CandidateCollection,
         precursor_fdr_df: pd.DataFrame | None,
         top_k_fragments: int | None = None,
     ) -> tuple[pd.DataFrame, pd.DataFrame]:
@@ -147,9 +146,8 @@ class RustExtractionHandler(ExtractionHandler):
 
         Parameters
         ----------
-        candidates : CandidateCollection | pd.DataFrame
-            The candidates of the search, or a DataFrame of candidates from outside the search. An example is the
-            transfer library requantification.
+        candidates : CandidateCollection
+            The candidates to quantify. Their precursors must be in the spectral library of this handler.
         precursor_fdr_df : pd.DataFrame | None
             Post-FDR precursors. If given, the quantified precursors get their FDR columns.
         top_k_fragments : int, optional
@@ -161,9 +159,6 @@ class RustExtractionHandler(ExtractionHandler):
             The quantified precursors and fragments. Each precursor has the selection score and the peak group of its
             candidate.
         """
-        if isinstance(candidates, pd.DataFrame):
-            candidates = candidates_to_rust(candidates, self._dia_data)
-
         quant_params = QuantificationParameters()
         if top_k_fragments is not None:
             quant_params.update({"top_k_fragments": top_k_fragments})
