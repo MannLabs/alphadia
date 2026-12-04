@@ -5,6 +5,10 @@
 //! cycle. That number favours fragments at crowded m/z. Each fragment thus gets its own chance rate: the share of the
 //! cycles away from the peak in which its m/z has signal.
 //!
+//! The features are made for narrow peaks. A peak wider than FLANK_MIN_DISTANCE cycles has signal in its own flank
+//! cycles, which raises its chance rates, so the features give it less evidence than it has. The other blocks score
+//! such peaks.
+//!
 //! The features depend on the candidate alone. They use no labels.
 
 use numpy::ndarray::Array2;
@@ -37,10 +41,9 @@ feature_block! {
 
 /// The cycle range [start, stop) of the XICs of this block for a candidate with its apex at `cycle_center`.
 pub fn cycle_range(cycle_center: usize, num_cycles: usize) -> (usize, usize) {
-    (
-        cycle_center.saturating_sub(HALF_WIDTH),
-        (cycle_center + HALF_WIDTH + 1).min(num_cycles),
-    )
+    debug_assert!(cycle_center < num_cycles, "the apex is outside the run");
+    let stop = (cycle_center + HALF_WIDTH + 1).min(num_cycles);
+    (cycle_center.saturating_sub(HALF_WIDTH).min(stop), stop)
 }
 
 /// The apex-coincidence features of one candidate.

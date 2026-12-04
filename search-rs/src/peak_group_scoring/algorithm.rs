@@ -2,11 +2,10 @@ use rayon::prelude::*;
 use std::time::Instant;
 
 use crate::candidate::{Candidate, CandidateCollection};
-use crate::dense_xic_observation::DenseXICObservation;
 use crate::dia_data::DIAData;
 use crate::isotope::isotope_eligible_fragments;
 use crate::peak_group_scoring::apex_coincidence::{
-    calculate_apex_coincidence_features, cycle_range, ApexCoincidenceFeatures,
+    calculate_apex_coincidence_features, cycle_range,
 };
 use crate::peak_group_scoring::core::calculate_core_features;
 use crate::peak_group_scoring::cross_candidate::{
@@ -143,17 +142,22 @@ fn score_candidate_generic<T: DIADataTrait + Sync>(
     isotope_eligible: Option<&[bool]>,
     window_share_run_inputs: Option<&WindowShareRunInputs>,
 ) -> Option<(CandidateFeature, CrossCandidateInput)> {
+    let feature_set = params.feature_set;
+
+    // the apex-coincidence block reads the cycles away from the peak for the chance rates
+    let context_cycles = feature_set
+        .has_block(FeatureBlockId::ApexCoincidence)
+        .then(|| cycle_range(candidate.cycle_center, dia_data.rt_index().rt.len()));
     let observation = PeakGroupObservation::new(
         dia_data,
         precursor,
         candidate,
         params.mass_tolerance,
         isotope_eligible,
+        context_cycles,
     );
 
     let core = calculate_core_features(&observation, precursor, candidate, &dia_data.rt_index().rt);
-
-    let feature_set = params.feature_set;
 
     let mut cross_candidate_input = CrossCandidateInput::default();
 
@@ -202,9 +206,13 @@ fn score_candidate_generic<T: DIADataTrait + Sync>(
             run_inputs.window_groups.group_of(precursor.mz),
         );
     }
-    let apex_coincidence = feature_set
-        .has_block(FeatureBlockId::ApexCoincidence)
-        .then(|| score_apex_coincidence(params, dia_data, precursor, candidate));
+    let apex_coincidence = observation.context_xic.as_ref().map(|context| {
+        calculate_apex_coincidence_features(
+            &context.dense_xic,
+            candidate.cycle_center - context.cycle_start,
+            &precursor.fragment_intensity,
+        )
+    });
 
     let has_scan_context = feature_set.has_block(FeatureBlockId::ScanContext);
     if has_scan_context {
@@ -225,34 +233,6 @@ fn score_candidate_generic<T: DIADataTrait + Sync>(
         scan_context: has_scan_context.then(ScanContextFeatures::default),
     };
     Some((feature, cross_candidate_input))
-}
-
-/// The apex-coincidence features of one candidate. They read the fragment XICs over more cycles than the candidate
-/// has, because the cycles away from the peak give the chance rates.
-fn score_apex_coincidence<T: DIADataTrait>(
-    params: &ScoringParameters,
-    dia_data: &T,
-    precursor: &Precursor,
-    candidate: &Candidate,
-) -> ApexCoincidenceFeatures {
-    let apex = candidate.cycle_center;
-    let (cycle_start, cycle_stop) = cycle_range(apex, dia_data.rt_index().rt.len());
-    if apex >= cycle_stop {
-        return ApexCoincidenceFeatures::default();
-    }
-    let observation = DenseXICObservation::new(
-        dia_data,
-        precursor.mz,
-        cycle_start,
-        cycle_stop,
-        params.mass_tolerance,
-        &precursor.fragment_mz,
-    );
-    calculate_apex_coincidence_features(
-        &observation.dense_xic,
-        apex - cycle_start,
-        &precursor.fragment_intensity,
-    )
 }
 
 /// The apex scan of one candidate, or `None` if no observation isolates the precursor.
