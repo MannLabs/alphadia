@@ -22,32 +22,26 @@ def set_thread_count(thread_count: int) -> None:
     set_num_threads(thread_count)
 
 
+# Spectrum and peak columns of alpharaw that `DiaDataRust.from_alpharaw` reads, with their types. `rt` is in minutes.
+RUST_SPECTRUM_COLUMNS = {
+    "rt": np.float32,
+    "peak_start_idx": np.int64,
+    "peak_stop_idx": np.int64,
+}
+RUST_PEAK_COLUMNS = {"mz": np.float32, "intensity": np.float32}
+
+
 def dia_data_to_rust(dia_data: DiaData) -> "DiaDataRust":  # noqa: F821
-    """Convert DIA data to the alphadia-search-rs format."""
-
-    spectrum_df = dia_data.spectrum_df
-    peak_df = dia_data.peak_df
-
-    cycle_len = dia_data.cycle.shape[1]
-    spectrum_df_len = len(dia_data.spectrum_df)
-
-    delta_scan_idx = np.tile(
-        np.arange(cycle_len), int(spectrum_df_len / cycle_len + 1)
-    )[:spectrum_df_len]
-    cycle_idx = np.repeat(np.arange(int(spectrum_df_len / cycle_len + 1)), cycle_len)[
-        :spectrum_df_len
-    ]
-
-    return DiaDataRust.from_arrays(
-        delta_scan_idx.astype(np.int64),
-        spectrum_df["isolation_lower_mz"].values.astype(np.float32),
-        spectrum_df["isolation_upper_mz"].values.astype(np.float32),
-        spectrum_df["peak_start_idx"].values.astype(np.int64),
-        spectrum_df["peak_stop_idx"].values.astype(np.int64),
-        cycle_idx.astype(np.int64),
-        spectrum_df["rt"].values.astype(np.float32) * 60,
-        peak_df["mz"].values.astype(np.float32),
-        peak_df["intensity"].values.astype(np.float32),
+    """Convert DIA data to the alphadia-search-rs format, see `DiaDataRust.from_alpharaw`."""
+    return DiaDataRust.from_alpharaw(
+        {
+            column: dia_data.spectrum_df[column].to_numpy(dtype=dtype)
+            for column, dtype in RUST_SPECTRUM_COLUMNS.items()
+        },
+        {
+            column: dia_data.peak_df[column].to_numpy(dtype=dtype)
+            for column, dtype in RUST_PEAK_COLUMNS.items()
+        },
         dia_data.cycle.astype(np.float32),
     )
 
@@ -77,7 +71,7 @@ def candidates_to_rust(
 ) -> CandidateCollection:
     """Convert a candidates DataFrame to the alphadia-search-rs format."""
 
-    cycle_len = dia_data.cycle.shape[1]
+    cycle_len = dia_data.cycle_len
 
     candidates = CandidateCollection.from_arrays(
         candidates_df["precursor_idx"].values.astype(np.uint64),
@@ -142,7 +136,7 @@ def parse_quantification(
     precursor_df = pd.DataFrame(precursor_dict).rename(
         columns={"idx": "precursor_idx"}
     )  # TODO: remove when #96 is merged
-    cycle_len = dia_data.cycle.shape[1]
+    cycle_len = dia_data.cycle_len
     for bound in ["start", "center", "stop"]:
         precursor_df[f"frame_{bound}"] = (
             precursor_df.pop(f"cycle_{bound}").astype(np.int64) * cycle_len

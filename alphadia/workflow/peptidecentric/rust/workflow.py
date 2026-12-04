@@ -85,6 +85,9 @@ class RustPeptideCentricWorkflow(PeptideCentricWorkflow):
     def _classifier_feature_columns(self) -> list[str]:
         return get_feature_names(FeatureSet.Full)
 
+    def _fragment_competition_dia_data(self) -> DiaDataRust:
+        return self.dia_data
+
     def _create_classifier_base(self) -> RustMLPClassifier:
         return RustMLPClassifier(
             hyperparameter_tuning=self.config["fdr"]["enable_nn_hyperparameter_tuning"],
