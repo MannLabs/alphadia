@@ -19,7 +19,7 @@ use rayon::prelude::*;
 use crate::peak_group_scoring::feature_set::{FeatureBlockId, FeatureSet};
 use crate::peak_group_scoring::features::CandidateFeature;
 use crate::peak_group_scoring::ion_coverage::{self, IonEvidence};
-use crate::peak_group_scoring::scan_context::{self, ApexScanEvidence};
+use crate::peak_group_scoring::scan_context;
 use crate::peak_group_scoring::window_share::{self, WindowShareEntry};
 
 /// What one candidate hands to the cross-candidate steps, one field per block. Held for all candidates at once, so
@@ -29,11 +29,9 @@ pub struct CrossCandidateInput {
     /// ion-coverage block: the fragment evidence for the noise model of `ion_fisher_lib` (about 12 bytes per
     /// fragment), freed after its step
     pub ion_evidence: Vec<IonEvidence>,
-    /// window-share block: where the candidate's share is compared (12 bytes); unused (all 0) without the block
+    /// window-share and scan-context blocks: where the candidate's share is compared, which is also its apex scan
+    /// (12 bytes); unused (all 0) without both blocks
     pub window_share: WindowShareEntry,
-    /// scan-context block: the apex scan of the candidate (24 bytes); `None` without the block, or if no observation
-    /// isolates the precursor
-    pub apex_scan: Option<ApexScanEvidence>,
 }
 
 /// Whether `feature_set` has a block with cross-candidate fields. Must list the same blocks as

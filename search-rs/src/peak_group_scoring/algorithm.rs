@@ -17,7 +17,6 @@ use crate::peak_group_scoring::fragment_isotope::calculate_fragment_isotope_feat
 use crate::peak_group_scoring::ion_coverage::calculate_ion_coverage_features;
 use crate::peak_group_scoring::library_agreement::calculate_library_agreement_features;
 use crate::peak_group_scoring::observation::PeakGroupObservation;
-use crate::peak_group_scoring::scan_context::{ApexScanEvidence, ScanContextFeatures};
 use crate::peak_group_scoring::window_share::{window_share_entry, WindowShareRunInputs};
 use crate::precursor::Precursor;
 use crate::traits::DIADataTrait;
@@ -33,11 +32,10 @@ pub(super) fn score(
     lib: &SpecLibFlat,
     candidates: &CandidateCollection,
 ) -> CandidateFeatureCollection {
-    // whole-run inputs of the window-share block, only if the feature set has it
-    let window_share_run_inputs = params
-        .feature_set
-        .has_block(FeatureBlockId::WindowShare)
-        .then(|| WindowShareRunInputs::new(dia_data.quadrupole_observations()));
+    // whole-run inputs of the window-share entry, which the window-share and scan-context blocks read
+    let window_share_run_inputs = (params.feature_set.has_block(FeatureBlockId::WindowShare)
+        || params.feature_set.has_block(FeatureBlockId::ScanContext))
+    .then(|| WindowShareRunInputs::new(dia_data.quadrupole_observations()));
     score_generic(
         params,
         dia_data,
@@ -133,7 +131,7 @@ pub(super) fn score_generic<T: DIADataTrait + Sync>(
 /// Scores one candidate with the blocks of the feature set. The cross-candidate fields stay 0; the returned input
 /// holds what `set_cross_candidate_features` needs to fill them. `isotope_eligible` holds one value per fragment (see
 /// `isotope_eligible_fragments`) if the feature set sums fragment isotopes. `window_share_run_inputs` is None without
-/// the window-share block.
+/// the window-share and scan-context blocks.
 fn score_candidate_generic<T: DIADataTrait + Sync>(
     params: &ScoringParameters,
     dia_data: &T,
@@ -214,11 +212,6 @@ fn score_candidate_generic<T: DIADataTrait + Sync>(
         )
     });
 
-    let has_scan_context = feature_set.has_block(FeatureBlockId::ScanContext);
-    if has_scan_context {
-        cross_candidate_input.apex_scan = apex_scan_evidence(dia_data, precursor, candidate);
-    }
-
     let feature = CandidateFeature {
         precursor_idx: candidate.precursor_idx,
         rank: candidate.rank,
@@ -229,21 +222,8 @@ fn score_candidate_generic<T: DIADataTrait + Sync>(
         window_share: None,
         fragment_isotope,
         apex_coincidence,
-        // a candidate without an apex scan keeps 0, the others are set by set_cross_candidate_features
-        scan_context: has_scan_context.then(ScanContextFeatures::default),
+        // set with the whole block by set_cross_candidate_features
+        scan_context: None,
     };
     Some((feature, cross_candidate_input))
-}
-
-/// The apex scan of one candidate, or `None` if no observation isolates the precursor.
-fn apex_scan_evidence<T: DIADataTrait>(
-    dia_data: &T,
-    precursor: &Precursor,
-    candidate: &Candidate,
-) -> Option<ApexScanEvidence> {
-    let observation = *dia_data.get_valid_observations(precursor.mz).first()?;
-    Some(ApexScanEvidence {
-        observation,
-        cycle: candidate.cycle_center,
-    })
 }
