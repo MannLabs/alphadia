@@ -426,18 +426,28 @@ def test_evidence_weight_is_zero_where_evidence_is_as_typical_of_a_decoy_as_of_a
     assert abs(weight[-1]) < 2
 
 
-def test_cutoff_keeps_candidates_unless_their_evidence_is_far_more_typical_of_a_decoy():
-    # Given: candidates of which every tenth target has clear evidence, and the precursors identified in calibration
-    handler = _create_handler({})
+def test_cutoff_keeps_the_count_of_the_score_cutoff_by_evidence_weight():
+    # Given: candidates whose selection score does not follow their evidence, a score cutoff, and the precursors
+    # identified in calibration
+    handler = _create_handler(
+        {},
+        optimization_context=OptimizationContext(
+            **(OPTIMIZATION_CONTEXT_PARAMS | {"score_cutoff": 10.0})
+        ),
+    )
     candidates_df, identified = _admission_candidates()
+    candidates_df["score"] = np.random.default_rng(2).permutation(
+        candidates_df["score"].to_numpy()
+    )
 
     # When: the cutoff is applied
     kept = handler._apply_score_cutoff(candidates_df, identified)
 
-    # Then: all identified candidates stay, and the candidates with the least evidence go
-    assert set(identified) <= set(kept["precursor_idx"])
-    assert 0 < len(kept) < len(candidates_df)
-    assert kept["selection_evidence"].min() > candidates_df["selection_evidence"].min()
+    # Then: as many candidates stay as are above the score cutoff, and they are those with the most evidence
+    num_above = int((candidates_df["score"] > 10.0).sum())
+    assert len(kept) == num_above
+    most_evidence = candidates_df["selection_evidence"].nlargest(num_above)
+    assert kept["selection_evidence"].min() >= most_evidence.min() - 0.5
 
 
 def test_cutoff_falls_back_to_the_score_cutoff_without_identified_precursors():

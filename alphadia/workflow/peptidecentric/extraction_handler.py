@@ -143,11 +143,12 @@ class ExtractionHandler(ABC):
     def _apply_score_cutoff(
         self, candidates_df: pd.DataFrame, identified_precursor_idx: np.ndarray | None
     ) -> pd.DataFrame:
-        """Keep the candidates whose selection evidence is not far more typical of a decoy, see `evidence_weight`.
+        """Keep as many candidates as are above the score cutoff, chosen by `evidence_weight`.
 
-        The best candidate by selection score of each precursor in `identified_precursor_idx` is an example of an
-        identifiable candidate. Without selection evidence or with fewer than `CandidateAdmission.MIN_IDENTIFICATIONS`
-        of them, the candidates above the score cutoff of the optimization context are kept instead.
+        The score cutoff of the optimization context says how many candidates are kept; which ones is decided by
+        their evidence weight, not by their selection score. The best candidate by selection score of each precursor
+        in `identified_precursor_idx` is an example of an identifiable candidate. Without selection evidence or with
+        fewer than `CandidateAdmission.MIN_IDENTIFICATIONS` examples, the candidates above the score cutoff are kept.
 
         Parameters
         ----------
@@ -194,13 +195,14 @@ class ExtractionHandler(ABC):
             is_identified,
             candidates_df["elution_group_idx"].to_numpy(),
         )
-        is_kept = weight >= CandidateAdmission.MIN_EVIDENCE_WEIGHT
+        num_kept = int((score > self._optimization_context.score_cutoff).sum())
+        is_kept = np.zeros(num_before, dtype=bool)
+        is_kept[np.argsort(weight)[num_before - num_kept :]] = True
         self._reporter.log_string(
-            f"Removed {num_before - int(is_kept.sum())} of {num_before} candidates with an evidence weight below "
-            f"{CandidateAdmission.MIN_EVIDENCE_WEIGHT} ({int(is_identified.sum())} identified precursors as "
-            f"examples; kept {is_kept[is_decoy].mean():.4f} of the decoy and {is_kept[is_identified].mean():.4f} of "
-            f"the example candidates; the score cutoff {self._optimization_context.score_cutoff} would have kept "
-            f"{int((score > self._optimization_context.score_cutoff).sum())})",
+            f"Removed {num_before - num_kept} of {num_before} candidates: kept as many as are above the score cutoff "
+            f"{self._optimization_context.score_cutoff}, those with the highest evidence weight "
+            f"({int(is_identified.sum())} identified precursors as examples; kept {is_kept[is_decoy].mean():.4f} of "
+            f"the decoy and {is_kept[is_identified].mean():.4f} of the example candidates)",
         )
         return candidates_df[is_kept]
 
