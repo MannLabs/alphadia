@@ -46,11 +46,11 @@ class CandidateAdmission:
     """Which candidates of the main search are scored, see `evidence_weight` of the extraction handler."""
 
     # A candidate is scored unless its selection evidence is this many nats more typical of a decoy than of a precursor
-    # identified in the calibration (-5 = 150 times). Where the evidence separates the two well, as for HeLa, nearly
+    # identified in the calibration (-4 = 55 times). Where the evidence separates the two well, as for HeLa, nearly
     # all decoys are far below; where it does not, as for plasma, the weights stay near zero and most candidates pass.
-    # At -5 one search each of HeLa (5 ng and 200 ng on a 2 min gradient, 5 ng on 4 min, 200 ng on 21 min) and two
-    # of plasma kept 97 to 99.9 % of the identifications of a search that scored nearly all candidates.
-    MIN_EVIDENCE_WEIGHT = -5.0
+    # At -5 HeLa on a 21 min gradient kept twice the candidates of the score cutoff (a third longer run) for the
+    # same identifications; identifications are level from far fewer candidates than -4 keeps in every sample tried.
+    MIN_EVIDENCE_WEIGHT = -4.0
     FOLDS = 2
     # The regression is fitted on at most this many decoy candidates, taken at a fixed stride.
     MAX_DECOYS = 2_000_000
