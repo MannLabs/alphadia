@@ -7,6 +7,7 @@
 //! the library columns and do not copy them.
 
 use crate::calibration::CalibrationEstimator;
+use crate::isotope::MONOISOTOPIC;
 use crate::precursor::{Precursor, PrecursorIsotopes};
 use numpy::{Element, IntoPyArray, PyReadonlyArray1};
 use pyo3::exceptions::PyValueError;
@@ -96,6 +97,48 @@ pub struct SpecLibFlat {
 
     /// Whether `precursor_mz` is the calibrated m/z, see `calibrated`.
     precursor_mz_calibrated: bool,
+
+    /// The precursors of each elution group, as positions in `data`. All views of a library share it.
+    elution_groups: Arc<ElutionGroupIndex>,
+}
+
+/// The precursors of each elution group, as positions in the library columns.
+#[derive(Debug)]
+struct ElutionGroupIndex {
+    /// positions, grouped by elution group
+    order: Vec<u32>,
+    /// start of each group in `order`, and the end of the last group
+    group_start: Vec<u32>,
+    /// group of each position, as a position in `group_start`
+    group_of: Vec<u32>,
+}
+
+impl ElutionGroupIndex {
+    fn new(elution_group: &[usize]) -> Self {
+        let mut order: Vec<u32> = (0..elution_group.len() as u32).collect();
+        order.sort_unstable_by_key(|&i| (elution_group[i as usize], i));
+        let mut group_start = Vec::new();
+        let mut group_of = vec![0u32; elution_group.len()];
+        for (position, &i) in order.iter().enumerate() {
+            let is_new_group = position == 0
+                || elution_group[i as usize] != elution_group[order[position - 1] as usize];
+            if is_new_group {
+                group_start.push(position as u32);
+            }
+            group_of[i as usize] = (group_start.len() - 1) as u32;
+        }
+        group_start.push(order.len() as u32);
+        Self {
+            order,
+            group_start,
+            group_of,
+        }
+    }
+
+    fn members(&self, row: usize) -> &[u32] {
+        let group = self.group_of[row] as usize;
+        &self.order[self.group_start[group] as usize..self.group_start[group + 1] as usize]
+    }
 }
 
 /// Names of the columns that `precursor_table` can return.
@@ -130,6 +173,18 @@ fn dict_column<T: Element + Copy>(
         ))
     })?;
     Ok(array.as_array().iter().copied().collect())
+}
+
+/// The library ions of one precursor, borrowed from `SpecLibFlat` and unfiltered. A subset of the fields of
+/// `Precursor`.
+pub struct PrecursorView<'a> {
+    pub precursor_idx: usize,
+    pub fragment_mz_library: &'a [f32],
+    pub fragment_intensity: &'a [f32],
+    pub fragment_charge: &'a [u8],
+    pub fragment_loss_type: &'a [u8],
+    pub fragment_number: &'a [u8],
+    pub fragment_type: &'a [u8],
 }
 
 #[pymethods]
@@ -252,6 +307,7 @@ impl SpecLibFlat {
             fragment_mz: None,
             rt_calibrated: false,
             precursor_mz_calibrated: false,
+            elution_groups: Arc::clone(&self.elution_groups),
             rows,
         }
     }
@@ -750,6 +806,7 @@ impl SpecLibFlat {
             fragment_mz: None,
             rt_calibrated: false,
             precursor_mz_calibrated: false,
+            elution_groups: Arc::new(ElutionGroupIndex::new(&data.precursor_elution_group_idx)),
             data: Arc::new(data),
         })
     }
@@ -767,6 +824,37 @@ impl SpecLibFlat {
                 &fragment_mz.values[fragment_mz.offsets[index]..fragment_mz.offsets[index + 1]]
             }
             None => &self.data.fragment_mz_library[self.fragment_range(index)],
+        }
+    }
+
+    /// The library ions of the precursors in the elution group of `precursor_idx`, including itself.
+    ///
+    /// The members come from the whole library, also those that are not in this view: the peaks of a
+    /// target are in the raw data, whether the target is searched with its decoy or not. An unknown
+    /// `precursor_idx` has no members.
+    pub fn elution_group_members(
+        &self,
+        precursor_idx: usize,
+    ) -> impl Iterator<Item = PrecursorView<'_>> {
+        let members = match self.data.precursor_idx.binary_search(&precursor_idx) {
+            Ok(row) => self.elution_groups.members(row),
+            Err(_) => &[],
+        };
+        members.iter().map(|&m| self.precursor_view(m as usize))
+    }
+
+    /// The library ions of the precursor at position `row` in `data`, without filters.
+    fn precursor_view(&self, row: usize) -> PrecursorView<'_> {
+        let data = &self.data;
+        let fragments = data.flat_frag_start_idx[row]..data.flat_frag_stop_idx[row];
+        PrecursorView {
+            precursor_idx: data.precursor_idx[row],
+            fragment_mz_library: &data.fragment_mz_library[fragments.clone()],
+            fragment_intensity: &data.fragment_intensity[fragments.clone()],
+            fragment_charge: &data.fragment_charge[fragments.clone()],
+            fragment_loss_type: &data.fragment_loss_type[fragments.clone()],
+            fragment_number: &data.fragment_number[fragments.clone()],
+            fragment_type: &data.fragment_type[fragments],
         }
     }
 
@@ -839,6 +927,7 @@ impl SpecLibFlat {
             data: Arc::clone(&self.data),
             rows: self.rows.clone(),
             precursor_rt_library: self.precursor_rt_library.clone(),
+            elution_groups: Arc::clone(&self.elution_groups),
         })
     }
 
@@ -892,6 +981,7 @@ impl SpecLibFlat {
             fragment_mz,
             rt_calibrated: self.rt_calibrated,
             precursor_mz_calibrated: self.precursor_mz_calibrated,
+            elution_groups: Arc::clone(&self.elution_groups),
         }
     }
 
@@ -916,7 +1006,8 @@ impl SpecLibFlat {
             fragment_loss_type: data.fragment_loss_type[range.clone()].to_vec(),
             fragment_number: data.fragment_number[range.clone()].to_vec(),
             fragment_position: data.fragment_position[range.clone()].to_vec(),
-            fragment_type: data.fragment_type[range].to_vec(),
+            fragment_type: data.fragment_type[range.clone()].to_vec(),
+            fragment_isotope: vec![MONOISOTOPIC; range.len()],
             isotopes: self.isotopes_at(index),
         }
     }
@@ -974,6 +1065,7 @@ impl SpecLibFlat {
             fragment_loss_type,
             fragment_number,
             fragment_position,
+            fragment_isotope: vec![MONOISOTOPIC; fragment_type.len()],
             fragment_type,
             isotopes: self.isotopes_at(index),
         }

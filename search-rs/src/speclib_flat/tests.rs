@@ -1228,3 +1228,110 @@ fn test_read_flat_hdf_reads_a_library_written_by_alphabase() {
     assert_eq!(data.fragment_charge[..2], [1, 2]);
     assert_eq!(data.fragment_type[..3], [98, 98, 121]);
 }
+
+#[test]
+fn test_precursor_view_is_found_by_precursor_idx_after_sorting() {
+    // Given: a library whose precursors are not in precursor_idx order, with two ions each
+    let lib = SpecLibFlat::new(
+        LibraryColumns {
+            precursor_idx: vec![20, 10],
+            precursor_mz_library: vec![600.0, 500.0],
+            precursor_rt_library: vec![30.0, 20.0],
+            precursor_naa: vec![12, 10],
+            precursor_elution_group_idx: vec![7, 7],
+            flat_frag_start_idx: vec![2, 0],
+            flat_frag_stop_idx: vec![4, 2],
+            fragment_mz_library: vec![300.0, 400.0, 350.0, 450.0],
+            fragment_intensity: vec![1.0, 2.0, 3.0, 4.0],
+            fragment_cardinality: vec![1; 4],
+            fragment_charge: vec![1, 2, 1, 2],
+            fragment_loss_type: vec![Loss::NONE; 4],
+            fragment_number: vec![2, 3, 4, 5],
+            fragment_position: vec![2, 3, 4, 5],
+            fragment_type: vec![
+                FragmentType::Y,
+                FragmentType::B,
+                FragmentType::Y,
+                FragmentType::B,
+            ],
+            ..LibraryColumns::default()
+        }
+        .with_default_annotations(),
+    )
+    .unwrap();
+
+    // When: the elution group members of precursor 20 are looked up
+    let members: Vec<_> = lib.elution_group_members(20).collect();
+    let view = members.iter().find(|m| m.precursor_idx == 20).unwrap();
+
+    // Then: its ions are the last two library ions, and an unknown precursor_idx has no members
+    assert_eq!(view.precursor_idx, 20);
+    assert_eq!(view.fragment_mz_library, &[350.0, 450.0]);
+    assert_eq!(view.fragment_intensity, &[3.0, 4.0]);
+    assert_eq!(view.fragment_charge, &[1, 2]);
+    assert_eq!(view.fragment_number, &[4, 5]);
+    assert_eq!(view.fragment_type, &[FragmentType::Y, FragmentType::B]);
+    assert_eq!(lib.elution_group_members(15).count(), 0);
+}
+
+/// A library of precursors 0, 1 and 2 with one fragment each, in `elution_groups`
+fn library_in_elution_groups(elution_groups: Vec<usize>) -> SpecLibFlat {
+    SpecLibFlat::new(
+        LibraryColumns {
+            precursor_idx: vec![0, 1, 2],
+            precursor_mz_library: vec![500.0, 600.0, 700.0],
+            precursor_rt_library: vec![20.0; 3],
+            precursor_naa: vec![10; 3],
+            precursor_elution_group_idx: elution_groups,
+            flat_frag_start_idx: vec![0, 1, 2],
+            flat_frag_stop_idx: vec![1, 2, 3],
+            fragment_mz_library: vec![300.0; 3],
+            fragment_intensity: vec![1.0; 3],
+            fragment_cardinality: vec![1; 3],
+            fragment_charge: vec![1; 3],
+            fragment_loss_type: vec![Loss::NONE; 3],
+            fragment_number: vec![2; 3],
+            fragment_position: vec![2; 3],
+            fragment_type: vec![FragmentType::Y; 3],
+            ..LibraryColumns::default()
+        }
+        .with_default_annotations(),
+    )
+    .unwrap()
+}
+
+/// The `precursor_idx` of the elution group members of precursors 0, 1 and 2
+fn members_of_each(lib: &SpecLibFlat) -> Vec<Vec<usize>> {
+    (0..3)
+        .map(|i| {
+            lib.elution_group_members(i)
+                .map(|m| m.precursor_idx)
+                .collect()
+        })
+        .collect()
+}
+
+#[test]
+fn test_elution_group_members_need_not_be_sorted() {
+    // Given: precursors 0 and 2 in elution group 9, and precursor 1 in elution group 4
+    let lib = library_in_elution_groups(vec![9, 4, 9]);
+
+    // When: the elution group members of each precursor are looked up
+    let members = members_of_each(&lib);
+
+    // Then: precursors 0 and 2 share a group, and precursor 1 is alone in its group
+    assert_eq!(members, vec![vec![0, 2], vec![1], vec![0, 2]]);
+}
+
+#[test]
+fn test_elution_group_members_include_precursors_outside_the_view() {
+    // Given: precursors 0 and 2 in one elution group, and a view without precursor 2
+    let lib = library_in_elution_groups(vec![9, 4, 9]);
+    let view = lib.subset_by_idx(&[0, 1]).unwrap();
+
+    // When: the elution group members are looked up in the view
+    let members = members_of_each(&view);
+
+    // Then: the members come from the whole library
+    assert_eq!(members, vec![vec![0, 2], vec![1], vec![0, 2]]);
+}

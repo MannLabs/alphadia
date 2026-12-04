@@ -8,6 +8,7 @@ use pyo3::prelude::*;
 use crate::peak_group_scoring::core::CoreFeatures;
 use crate::peak_group_scoring::detection::DetectionFeatures;
 use crate::peak_group_scoring::feature_block::FeatureBlock;
+use crate::peak_group_scoring::fragment_isotope::FragmentIsotopeFeatures;
 use crate::peak_group_scoring::ion_coverage::IonCoverageFeatures;
 use crate::peak_group_scoring::library_agreement::LibraryAgreementFeatures;
 use crate::peak_group_scoring::ms1::{Ms1ApexFeatures, Ms1Features};
@@ -28,6 +29,7 @@ pub enum FeatureBlockId {
     IonCoverage,
     LibraryAgreement,
     WindowShare,
+    FragmentIsotope,
     Ms1,
     Detection,
     Ms1Apex,
@@ -44,10 +46,18 @@ impl FeatureSet {
                 FeatureBlockId::IonCoverage,
                 FeatureBlockId::LibraryAgreement,
                 FeatureBlockId::WindowShare,
+                FeatureBlockId::FragmentIsotope,
                 FeatureBlockId::Ms1,
                 FeatureBlockId::Detection,
             ],
         }
+    }
+
+    /// Whether the M+1 XIC of each isotope-eligible fragment adds to its fragment XIC. The feature sets with the
+    /// fragment isotope block do this, because the block reads the same isotope XICs. The calibration rounds use the
+    /// monoisotopic XICs only.
+    pub fn sums_fragment_isotopes(self) -> bool {
+        self.has_block(FeatureBlockId::FragmentIsotope)
     }
 
     pub fn has_block(self, block: FeatureBlockId) -> bool {
@@ -69,6 +79,7 @@ impl FeatureBlockId {
             FeatureBlockId::IonCoverage => IonCoverageFeatures::NAMES,
             FeatureBlockId::LibraryAgreement => LibraryAgreementFeatures::NAMES,
             FeatureBlockId::WindowShare => WindowShareFeatures::NAMES,
+            FeatureBlockId::FragmentIsotope => FragmentIsotopeFeatures::NAMES,
             FeatureBlockId::Ms1 => Ms1Features::NAMES,
             FeatureBlockId::Detection => DetectionFeatures::NAMES,
             FeatureBlockId::Ms1Apex => Ms1ApexFeatures::NAMES,

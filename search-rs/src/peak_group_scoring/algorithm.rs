@@ -4,6 +4,7 @@ use std::time::Instant;
 use crate::candidate::{Candidate, CandidateCollection};
 use crate::dia_data::DIAData;
 use crate::dia_data::Ms1Data;
+use crate::isotope::isotope_eligible_fragments;
 use crate::peak_group_scoring::core::calculate_core_features;
 use crate::peak_group_scoring::cross_candidate::{
     has_cross_candidate_blocks, set_cross_candidate_features, CrossCandidateInput,
@@ -11,6 +12,7 @@ use crate::peak_group_scoring::cross_candidate::{
 use crate::peak_group_scoring::detection::{calculate_detection_features, is_background_sample};
 use crate::peak_group_scoring::feature_set::FeatureBlockId;
 use crate::peak_group_scoring::features::{CandidateFeature, CandidateFeatureCollection};
+use crate::peak_group_scoring::fragment_isotope::calculate_fragment_isotope_features;
 use crate::peak_group_scoring::ion_coverage::calculate_ion_coverage_features;
 use crate::peak_group_scoring::library_agreement::calculate_library_agreement_features;
 use crate::peak_group_scoring::ms1::{
@@ -97,6 +99,8 @@ pub(super) fn score_generic<T: DIADataTrait + Sync>(
     let start_time = Instant::now();
     let num_candidates = candidates.len();
 
+    let sums_isotopes = params.feature_set.sums_fragment_isotopes();
+
     // Parallel iteration over candidates to score each one
     // each candidate's feature, with the cross-candidate fields at 0, and the input to fill them
     let feature_input_pairs =
@@ -112,14 +116,24 @@ pub(super) fn score_generic<T: DIADataTrait + Sync>(
                     false, // Scoring uses the short ions
                     params.top_k_fragments,
                 ) {
-                    Some(precursor) => score_candidate_generic(
-                        params,
-                        dia_data,
-                        &precursor,
-                        candidate,
-                        run,
-                        is_background_sample(position, num_candidates),
-                    ),
+                    Some(precursor) => {
+                        let isotope_eligible = sums_isotopes.then(|| {
+                            isotope_eligible_fragments(
+                                &precursor,
+                                lib.elution_group_members(precursor.precursor_idx),
+                                params.mass_tolerance,
+                            )
+                        });
+                        score_candidate_generic(
+                            params,
+                            dia_data,
+                            &precursor,
+                            candidate,
+                            isotope_eligible.as_deref(),
+                            run,
+                            is_background_sample(position, num_candidates),
+                        )
+                    }
                     None => {
                         eprintln!(
                             "Warning: Candidate precursor_idx {} not found in library. Skipping.",
@@ -169,19 +183,27 @@ fn rt_slice(rt: &numpy::ndarray::Array1<f32>) -> &[f32] {
 }
 
 /// Scores one candidate with the blocks of the feature set, all from one `PeakGroupObservation`. The cross-candidate
-/// fields stay 0; the returned input holds what `set_cross_candidate_features` needs to fill them. `run` holds the
-/// whole-run inputs; `background_sample` marks the candidates whose detection evidence keeps the flank hit
+/// fields stay 0; the returned input holds what `set_cross_candidate_features` needs to fill them. `isotope_eligible`
+/// holds one value per fragment (see `isotope_eligible_fragments`) if the feature set sums fragment isotopes. `run`
+/// holds the whole-run inputs; `background_sample` marks the candidates whose detection evidence keeps the flank hit
 /// intensities for the run-wide background.
 fn score_candidate_generic<T: DIADataTrait + Sync>(
     params: &ScoringParameters,
     dia_data: &T,
     precursor: &Precursor,
     candidate: &Candidate,
+    isotope_eligible: Option<&[bool]>,
     run: &RunInputs,
     background_sample: bool,
 ) -> Option<(CandidateFeature, CrossCandidateInput)> {
-    let observation =
-        PeakGroupObservation::for_feature_set(dia_data, precursor, candidate, params, run.ms1);
+    let observation = PeakGroupObservation::for_feature_set(
+        dia_data,
+        precursor,
+        candidate,
+        params,
+        run.ms1,
+        isotope_eligible,
+    );
 
     // read by the core and the MS1 block, so computed once before the blocks
     let fwhm_rt = calculate_fwhm_rt(
@@ -230,6 +252,10 @@ fn score_candidate_generic<T: DIADataTrait + Sync>(
                 &precursor.fragment_type,
             )
         });
+
+    let fragment_isotope = observation.isotope_xics.as_ref().map(|isotopes| {
+        calculate_fragment_isotope_features(isotopes, precursor, &observation.correlations)
+    });
 
     if let Some(window_share_run) = &run.window_share {
         cross_candidate_input.window_share = window_share_entry(
@@ -316,6 +342,7 @@ fn score_candidate_generic<T: DIADataTrait + Sync>(
         library_agreement,
         // set with the whole block by set_cross_candidate_features
         window_share: None,
+        fragment_isotope,
         ms1,
         // faint terms set by set_cross_candidate_features
         detection,

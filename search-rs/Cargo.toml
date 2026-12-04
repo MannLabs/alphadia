@@ -1,6 +1,6 @@
 [package]
 name = "alphadia-search-rs"
-version = "1.15.1-dev0"
+version = "1.16.1-dev0"
 edition = "2021"
 
 # See more keys and their definitions at https://doc.rust-lang.org/cargo/reference/manifest.html
@@ -13,8 +13,6 @@ pyo3 = "0.29.3"
 numpy = "0.29.0"
 rand = "0.9.1"
 rayon = "1.10.0"
-num_cpus = "1.17.0"
-ndarray-npy = "0.9.1"
 cpufeatures = "0.3"
 once_cell = "1.20.2"
 libm = "0.2"
