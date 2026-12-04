@@ -253,6 +253,8 @@ class ProteinGroupOutputCols(metaclass=ConstantsClass):
     QVAL = "pg.qval"
     # MBR step: q-value of the group from the precursors of this run alone
     QVAL_RUN = "pg.qval_run"
+    # maximum-parsimony group of the precursor, for counting protein groups (DIA-NN-comparable)
+    PARSIMONY = "pg.parsimony"
     # MBR step: at least one precursor of the group passed the FDR in the first pass of the same run
     FIRST_PASS = "pg.first_pass"
     INTENSITY = "pg.intensity"
@@ -274,6 +276,8 @@ class StatSearchCols(metaclass=ConstantsClass):
     CHANNEL = "search.channel"
     PRECURSORS = "search.precursors"
     PROTEINS = "search.proteins"
+    # maximum-parsimony protein groups (pg.parsimony), the DIA-NN-comparable count
+    PROTEINS_PARSIMONY = "search.proteins_parsimony"
     FWHM_RT = "search.fwhm_rt"
     FWHM_MOBILITY = "search.fwhm_mobility"
 
@@ -324,6 +328,7 @@ INTERNAL_TO_OUTPUT_MAPPING = {
     "pg_master": ProteinGroupOutputCols.MASTER_PROTEIN,
     "pg_qval": ProteinGroupOutputCols.QVAL,
     "pg_qval_run": ProteinGroupOutputCols.QVAL_RUN,
+    "pg_parsimony": ProteinGroupOutputCols.PARSIMONY,
     "first_pass": PrecursorOutputCols.FIRST_PASS,
     "pg_first_pass": ProteinGroupOutputCols.FIRST_PASS,
     "run": OutputRawCols.NAME,

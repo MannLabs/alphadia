@@ -27,6 +27,7 @@ from alphadia.outputtransform.df_builders import (
     log_stat_df,
     transfer_library_stat_df,
 )
+from alphadia.outputtransform.grouping import parsimony_groups
 from alphadia.outputtransform.outputaccumulator import (
     AccumulationBroadcaster,
     TransferLearningAccumulator,
@@ -378,6 +379,19 @@ class SearchPlanOutput:
                 self.config["fdr"].get("protein_fdr_exclude_prefixes", []),
             )
         psm_df = psm_df[psm_df["pg_qval"] <= self.config["fdr"]["fdr"]]
+
+        # protein groups for COUNTING (DIA-NN-comparable): maximum parsimony over the reported precursors
+        psm_df = psm_df.copy()
+        psm_df["pg_parsimony"] = parsimony_groups(
+            psm_df["pg"].to_numpy(),
+            psm_df["precursor_idx"].to_numpy(),
+            ((psm_df["decoy"] == 0) & (psm_df["qval"] <= self.config["fdr"]["fdr"])).to_numpy(),
+        )
+        logger.info(
+            f"Protein groups: {psm_df.loc[psm_df['decoy'] == 0, 'pg'].nunique():,} as inferred, "
+            f"{psm_df.loc[psm_df['pg_parsimony'] != '', 'pg_parsimony'].nunique():,} by maximum parsimony "
+            "(pg.parsimony, for counting)"
+        )
 
         log_protein_fdr_summary(psm_df)
 

@@ -69,6 +69,9 @@ def build_run_stat_df(
             StatSearchCols.PRECURSORS: len(channel_df),
             StatSearchCols.PROTEINS: channel_df["pg"].nunique(),
         }
+        if "pg_parsimony" in channel_df.columns:
+            parsimony = channel_df["pg_parsimony"]
+            stats[StatSearchCols.PROTEINS_PARSIMONY] = parsimony[parsimony != ""].nunique()
 
         stats[StatSearchCols.FWHM_RT] = np.nan
         if "fwhm_rt" in channel_df.columns:

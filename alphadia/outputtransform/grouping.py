@@ -1,3 +1,4 @@
+import heapq
 from typing import Any
 
 import numpy as np
@@ -95,6 +96,71 @@ def _group_and_parsimony(
     ids, groups = zip(*return_dict_ordered.values(), strict=True)
 
     return ids, groups
+
+
+def parsimony_groups(
+    pg: NDArray[Any],
+    precursor_idx: NDArray[np.int64],
+    count_mask: NDArray[np.bool_],
+) -> NDArray[Any]:
+    """Maximum-parsimony protein group of each row, for COUNTING protein groups like DIA-NN.
+
+    The heuristic inference gives each precursor the set of master proteins it maps to, so a peptide shared by the
+    masters A and B forms the group "A;B" next to "A" and "B", and counting distinct groups counts it twice (+15% on
+    HEK, H032_E414). Here the precursors in ``count_mask`` (the reported ones: targets within the FDR) are covered
+    greedily by proteins, the protein explaining most still-unexplained precursors first, proteins explaining the
+    same precursors merged into one group; every precursor then belongs to exactly one group. Experiment-wide, as
+    DIA-NN infers its groups. Quantification keeps the heuristic groups.
+
+    Parameters
+    ----------
+    pg : array of str
+        Protein group of each row (semicolon-separated proteins), as written by the inference.
+    precursor_idx : array of int
+        Precursor of each row; a precursor counts once however many runs hold it.
+    count_mask : array of bool
+        Rows whose precursors are covered.
+
+    Returns
+    -------
+    array of str
+        Parsimony group of each row whose ``pg`` occurs among the covered rows, "" otherwise.
+    """
+    pg = np.asarray(pg).astype(str)
+    covered = pd.DataFrame(
+        {"pg": pg[count_mask], "precursor_idx": np.asarray(precursor_idx)[count_mask]}
+    ).drop_duplicates()
+    weight = covered.groupby("pg").size()
+    if not len(weight):
+        return np.full(len(pg), "", dtype=object)
+    sets = [frozenset(s.split(";")) for s in weight.index]
+    w = weight.to_numpy()
+    by_protein: dict[str, set[int]] = {}
+    for i, s in enumerate(sets):
+        for protein in s:
+            by_protein.setdefault(protein, set()).add(i)
+    merged: dict[frozenset, list[str]] = {}
+    for protein, elements in by_protein.items():
+        merged.setdefault(frozenset(elements), []).append(protein)
+    candidates = [(elements, ";".join(sorted(p))) for elements, p in merged.items()]
+    # lazy greedy set cover; ties go to the alphabetically first group, so the result is deterministic
+    heap = [(-int(w[list(e)].sum()), name, k) for k, (e, name) in enumerate(candidates)]
+    heapq.heapify(heap)
+    left = set(range(len(sets)))
+    group_of: dict[str, str] = {}
+    while heap and left:
+        neg, name, k = heapq.heappop(heap)
+        cover = candidates[k][0] & left
+        gain = int(w[list(cover)].sum()) if cover else 0
+        if gain == 0:
+            continue
+        if gain < -neg:
+            heapq.heappush(heap, (-gain, name, k))
+            continue
+        for i in cover:
+            group_of[weight.index[i]] = name
+        left -= cover
+    return pd.Series(pg).map(group_of).fillna("").to_numpy(dtype=object)
 
 
 def perform_grouping(

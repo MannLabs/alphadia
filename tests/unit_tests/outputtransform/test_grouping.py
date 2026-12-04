@@ -196,3 +196,31 @@ def test_grouping_fuzz(expected_time: int = 10):
 
     _ = grouping.perform_grouping(simulated_psm_data, genes_or_proteins="proteins")
     assert True  # TODO fix this test
+
+
+def test_parsimony_groups_count_each_precursor_once():
+    """Heuristic groups "A", "B" and the shared "A;B" are two parsimony groups, not three; a protein explaining
+    the same precursors as another is merged with it; rows outside the count mask do not steer the cover."""
+    from alphadia.outputtransform.grouping import parsimony_groups
+
+    pg = np.array(["A", "A", "A;B", "B", "C;D", "A", "E"])
+    precursor_idx = np.array([0, 1, 2, 3, 4, 0, 5])  # precursor 0 in two runs
+    mask = np.array([True, True, True, True, True, True, False])
+    out = parsimony_groups(pg, precursor_idx, mask)
+    # A has 3 precursors (0, 1, 2), B 2 (2, 3): A takes the shared one
+    assert list(out[:4]) == ["A", "A", "A", "B"]
+    # C and D explain the same precursor: one group
+    assert out[4] == "C;D"
+    assert out[5] == "A"
+    # E only outside the mask: no group
+    assert out[6] == ""
+    assert len({g for g in out if g}) == 3
+    # counting the heuristic groups gives 4 (A, A;B, B, C;D)
+    assert len(set(pg[mask])) == 4
+
+
+def test_parsimony_groups_empty_mask():
+    from alphadia.outputtransform.grouping import parsimony_groups
+
+    out = parsimony_groups(np.array(["A"]), np.array([0]), np.array([False]))
+    assert list(out) == [""]
