@@ -465,24 +465,16 @@ def test_perform_fdr_prefers_given_fragments_over_the_provider():
     assert mock_compete.call_args.args[1] is df_fragments
 
 
-def test_best_candidate_positions_picks_the_most_target_like_row_of_each_group():
-    # given: groups of candidates whose decoy label follows the first feature, so a lower first feature is more
-    # target-like
-    rng = np.random.default_rng(0)
-    n_groups, n_per_group = 3000, 3
-    x = rng.normal(size=(n_groups * n_per_group, 2))
-    y = (x[:, 0] + 0.3 * rng.normal(size=len(x)) > 0).astype(float)
-    groups = np.repeat(rng.permutation(n_groups), n_per_group)
+def test_best_candidate_positions_picks_the_lowest_rank_of_each_group():
+    # given: shuffled groups of candidates; some groups miss their rank 0, as when it is in the test split
+    groups = np.array([7, 3, 7, 3, 5, 7, 5])
+    ranks = np.array([2, 1, 0, 2, 2, 1, 1])
 
     # when
-    best = fdr._best_candidate_positions(x, y, groups, random_state=0)
+    best = fdr._best_candidate_positions(ranks, groups)
 
-    # then: one sorted row per group, almost always the one with the lowest first feature
-    assert len(best) == n_groups
-    assert (np.diff(best) > 0).all()
-    assert len(np.unique(groups[best])) == n_groups
-    lowest = pd.DataFrame({"g": groups, "f": x[:, 0]}).groupby("g")["f"].idxmin()
-    assert np.isin(best, lowest.to_numpy()).mean() > 0.95
+    # then: one sorted position per group, at the lowest rank the group has
+    np.testing.assert_array_equal(best, [1, 2, 6])
 
 
 class _FitRecordingClassifier:
