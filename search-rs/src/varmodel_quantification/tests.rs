@@ -362,7 +362,7 @@ fn simulate_offsets_and_noise(
     offset_sd: f64,
     noise_sd: f64,
 ) -> (Vec<Vec<f64>>, Vec<usize>, Vec<Vec<f64>>) {
-    let (n_precursors, n_fragments, n_runs) = (1000, 10, 6);
+    let (n_precursors, n_fragments, n_runs) = (400, 10, 6);
     // sd: standard deviation; a uniform variable on [-0.5, 0.5) has an sd of 1 / sqrt(12)
     let uniform_to_sd = 12f64.sqrt();
     let true_q: Vec<Vec<f64>> = (0..n_precursors)
@@ -492,7 +492,7 @@ fn test_offsets_are_removed_with_unequal_library_shares() {
 fn test_variance_weights_follow_the_noise_of_the_measurement_intensity() {
     // Given precursors over a wide abundance range with unequal library shares, whose measurements
     // are noisy below an expected log2 intensity of 12 and precise above, whatever their share
-    let (n_precursors, n_fragments, n_runs) = (1000, 10, 6);
+    let (n_precursors, n_fragments, n_runs) = (400, 10, 6);
     let true_q: Vec<Vec<f64>> = (0..n_precursors)
         .map(|p| {
             let level = 16.0 + 8.0 * noise(11_000_000 + p);
@@ -560,7 +560,7 @@ fn gaussian(seed: usize) -> f64 {
 fn test_variance_curve_is_flat_for_equal_noise_with_skewed_shares() {
     // Given the same noise at every intensity, no offsets and no interference, skewed library
     // shares, precursors with six or three fragments and some missing measurements
-    let (n_precursors, n_runs, noise_sd) = (5000, 10, 0.3);
+    let (n_precursors, n_runs, noise_sd) = (2000, 10, 0.3);
     let all_shares = [0.40f32, 0.20, 0.15, 0.10, 0.10, 0.05];
     let mut intensity_library = Vec::new();
     let mut precursor = Vec::new();

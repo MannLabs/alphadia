@@ -234,6 +234,17 @@ pub fn set_backend(backend_name: &str) -> Result<(), String> {
     }
 }
 
+/// Every backend this machine supports, in registry order. Tests pass these to the kernels
+/// directly, so they need not change the process-wide override and can run in parallel.
+#[cfg(test)]
+pub(crate) fn available_backends() -> Vec<&'static dyn SimdBackend> {
+    BACKENDS
+        .iter()
+        .copied()
+        .filter(|backend| backend.is_available())
+        .collect()
+}
+
 // Public API - clear any backend override (use natural selection)
 pub fn clear_backend() {
     BACKEND_OVERRIDE.store(usize::MAX, Ordering::Relaxed);
