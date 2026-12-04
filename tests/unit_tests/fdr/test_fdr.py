@@ -465,21 +465,22 @@ def test_perform_fdr_prefers_given_fragments_over_the_provider():
     assert mock_compete.call_args.args[1] is df_fragments
 
 
-def test_best_candidate_positions_picks_the_most_target_like_row_of_each_group():
-    # given: groups of candidates whose decoy label follows the first feature, so a lower first feature is more
+def test_best_candidate_mask_marks_the_most_target_like_row_of_each_group():
+    # Given: groups of candidates whose decoy label follows the first feature, so a lower first feature is more
     # target-like
     rng = np.random.default_rng(0)
     n_groups, n_per_group = 3000, 3
     x = rng.normal(size=(n_groups * n_per_group, 2))
     y = (x[:, 0] + 0.3 * rng.normal(size=len(x)) > 0).astype(float)
     groups = np.repeat(rng.permutation(n_groups), n_per_group)
+    fit_rows = np.arange(0, len(x), 2)
 
-    # when
-    best = fdr._best_candidate_positions(x, y, groups, random_state=0)
+    # When: the best candidate of each group is marked, with a fit on half of the rows
+    is_best = fdr._best_candidate_mask(x, y, groups, fit_rows, random_state=0)
 
-    # then: one sorted row per group, almost always the one with the lowest first feature
+    # Then: one row per group is marked, almost always the row with the lowest first feature
+    best = np.flatnonzero(is_best)
     assert len(best) == n_groups
-    assert (np.diff(best) > 0).all()
     assert len(np.unique(groups[best])) == n_groups
     lowest = pd.DataFrame({"g": groups, "f": x[:, 0]}).groupby("g")["f"].idxmin()
     assert np.isin(best, lowest.to_numpy()).mean() > 0.95
@@ -498,32 +499,74 @@ class _FitRecordingClassifier:
         return np.column_stack([1 - p, p])
 
 
-@pytest.mark.parametrize("train_on_best_candidate", [True, False])
-def test_perform_fdr_trains_on_the_best_candidate_if_asked(train_on_best_candidate):
-    # given: two candidates of every precursor; the precursor is also a feature, to trace the fitted rows back
+class _RankPreferringClassifier(_FitRecordingClassifier):
+    """Scores the candidates of rank 1 as more target-like than the candidates of rank 0."""
+
+    scored_x = None
+
+    def predict_proba(self, X):  # noqa: N803
+        self.scored_x = X
+        p = 1 / (1 + np.exp(-X[:, 0] + 10 * X[:, 1]))
+        return np.column_stack([1 - p, p])
+
+
+def _two_candidates_per_precursor() -> pd.DataFrame:
+    """Two candidates of every precursor: rank 0 has the feature of the precursor, rank 1 a less target-like one."""
     psm_df = _gen_psm_df()
-    psm_df = pd.concat(
-        [psm_df.assign(rank=0), psm_df.assign(rank=1)], ignore_index=True
-    )
+    second_candidate = psm_df.assign(rank=1, feature=psm_df["feature"] + 3.0)
+    psm_df = pd.concat([psm_df.assign(rank=0), second_candidate], ignore_index=True)
     psm_df["precursor_feature"] = psm_df["precursor_idx"]
+    return psm_df
+
+
+@pytest.mark.parametrize("best_candidate_only", [True, False])
+def test_perform_fdr_trains_on_the_best_candidate_if_asked(best_candidate_only):
+    # Given: two candidates of every precursor. The precursor is also a feature, to trace the fitted rows.
+    psm_df = _two_candidates_per_precursor()
     classifier = _FitRecordingClassifier()
 
-    # when
+    # When: the FDR runs with or without the best candidates only
     result = fdr.perform_fdr(
         classifier,
         ["feature", "rank", "precursor_feature"],
         psm_df,
         psm_df["decoy"].to_numpy() == 1,
-        train_on_best_candidate=train_on_best_candidate,
+        best_candidate_only=best_candidate_only,
         random_state=0,
     )
 
-    # then: with the flag, the fit gets one candidate per training precursor; every precursor is still scored
+    # Then: with the flag, the fit gets at most one candidate per precursor. Every precursor has a result.
     idxs_train, _ = train_test_split_indices(len(psm_df), test_size=0.2, random_state=0)
     fitted_precursors = classifier.fitted_x[:, 2]
-    if train_on_best_candidate:
+    if best_candidate_only:
         assert len(np.unique(fitted_precursors)) == len(fitted_precursors)
         assert len(fitted_precursors) < len(idxs_train)
     else:
         assert len(fitted_precursors) == len(idxs_train)
+    assert set(result["precursor_idx"]) == set(psm_df["precursor_idx"])
+
+
+def test_perform_fdr_keeps_the_best_candidate_although_the_classifier_prefers_the_other():
+    # Given: decoys with a higher feature than targets, and two candidates of every precursor: rank 1 has a higher
+    # feature than rank 0, so it is less target-like. The classifier scores rank 1 as more target-like.
+    psm_df = _gen_psm_df()
+    psm_df["feature"] += psm_df["decoy"]
+    n_precursors = len(psm_df)
+    weaker_candidate = psm_df.assign(rank=1, feature=psm_df["feature"] + 3.0)
+    psm_df = pd.concat([psm_df.assign(rank=0), weaker_candidate], ignore_index=True)
+    classifier = _RankPreferringClassifier()
+
+    # When: the FDR uses the best candidate of each precursor only
+    result = fdr.perform_fdr(
+        classifier,
+        ["feature", "rank"],
+        psm_df,
+        psm_df["decoy"].to_numpy() == 1,
+        best_candidate_only=True,
+        random_state=0,
+    )
+
+    # Then: the classifier scores one candidate per precursor, and every result is the rank 0 candidate
+    assert len(classifier.scored_x) == n_precursors
+    assert (result["rank"] == 0).all()
     assert set(result["precursor_idx"]) == set(psm_df["precursor_idx"])

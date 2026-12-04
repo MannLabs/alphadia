@@ -173,7 +173,7 @@ class RustPeptideCentricWorkflow(PeptideCentricWorkflow):
             precursor_w_features_df,
             candidates,
             final_round=True,
-            train_on_best_candidate=True,
+            best_candidate_only=True,
         )
 
         precursor_df, fragments_df = extraction_handler.quantify_candidates(

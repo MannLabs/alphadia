@@ -245,9 +245,9 @@ def test_perform_fdr_leaves_fwhm_rt_out_of_the_final_round(final_round, excluded
     assert kwargs["excluded_columns"] == excluded
 
 
-@pytest.mark.parametrize("train_on_best_candidate", [True, False])
-def test_perform_fdr_passes_train_on_best_candidate(
-    train_on_best_candidate,
+@pytest.mark.parametrize("best_candidate_only", [True, False])
+def test_perform_fdr_passes_best_candidate_only(
+    best_candidate_only,
 ):
     # Given: an FDR step that accepts all precursors
     def fit_predict(features_df, **kwargs):
@@ -260,12 +260,12 @@ def test_perform_fdr_passes_train_on_best_candidate(
     handler.perform_fdr(
         features_df,
         pd.DataFrame(),
-        train_on_best_candidate=train_on_best_candidate,
+        best_candidate_only=best_candidate_only,
     )
 
     # Then: the FDR step gets the setting
     kwargs = fdr_manager.fit_predict.call_args.kwargs
-    assert kwargs["train_on_best_candidate"] is train_on_best_candidate
+    assert kwargs["best_candidate_only"] is best_candidate_only
 
 
 @pytest.mark.parametrize("fragment_isotopes", [False, True])

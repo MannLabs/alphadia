@@ -101,7 +101,7 @@ class FDRManager(BaseManager):
         decoy_channel: int = -1,
         fragment_provider: Callable[[pd.DataFrame], pd.DataFrame] | None = None,
         excluded_columns: Collection[str] = (),
-        train_on_best_candidate: bool = False,
+        best_candidate_only: bool = False,
     ):
         """Fit the classifier and perform FDR estimation.
 
@@ -122,8 +122,8 @@ class FDRManager(BaseManager):
             available up front. Only used with decoy_strategy "precursor".
         excluded_columns: Collection[str]
             Feature columns the classifier does not use in this call, although `features_df` carries them.
-        train_on_best_candidate: bool
-            Train the classifier only on the most target-like candidate of each precursor. Only used with
+        best_candidate_only: bool
+            Use only the most target-like candidate of each precursor for the classifier and the FDR. Only used with
             decoy_strategy "precursor".
         """
         available_columns = list(
@@ -176,7 +176,7 @@ class FDRManager(BaseManager):
                 if self._compete_for_fragments
                 else None,
                 dia_cycle=self._dia_cycle,
-                train_on_best_candidate=train_on_best_candidate,
+                best_candidate_only=best_candidate_only,
                 figure_path=self.figure_path,
                 random_state=random_state,
             )
