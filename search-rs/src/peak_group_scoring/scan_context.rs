@@ -9,7 +9,11 @@
 
 use std::collections::HashMap;
 
+use rayon::prelude::*;
+
+use crate::peak_group_scoring::cross_candidate::CrossCandidateInput;
 use crate::peak_group_scoring::feature_block::feature_block;
+use crate::peak_group_scoring::features::CandidateFeature;
 
 feature_block! {
     /// The scan-context features of one candidate. They are 0 for a candidate without an apex scan.
@@ -55,6 +59,24 @@ impl ScanContextModel {
             scan_log_candidates: (candidates as f32).log10(),
         }
     }
+}
+
+/// The cross-candidate step of the block: the scan-context model is fitted on the apex scans of targets and decoys
+/// alike, and then sets the block of every candidate with an apex scan. `features` and `inputs` are in the same
+/// candidate order.
+pub fn set_cross_candidate_fields(
+    features: &mut [CandidateFeature],
+    inputs: &[CrossCandidateInput],
+) {
+    let model = ScanContextModel::fit(inputs.iter().filter_map(|input| input.apex_scan.as_ref()));
+    features
+        .par_iter_mut()
+        .zip(inputs.par_iter())
+        .for_each(|(feature, input)| {
+            if let Some(apex_scan) = &input.apex_scan {
+                feature.scan_context = Some(model.features(apex_scan));
+            }
+        });
 }
 
 #[cfg(test)]

@@ -115,3 +115,53 @@ fn test_candidate_collection_from_arrays_roundtrip() {
         assert_eq!(co, cycle_stop);
     });
 }
+
+#[test]
+fn test_select_keeps_the_given_candidates_in_collection_order() {
+    // Given: candidates of precursors 1 and 2
+    let collection = CandidateCollection::from_vec(vec![
+        Candidate::new(1, 0, 3.0, 0, 1, 2),
+        Candidate::new(1, 1, 2.0, 3, 4, 5),
+        Candidate::new(2, 0, 1.0, 6, 7, 8),
+    ]);
+
+    // When: two of them are selected in the reverse order
+    let selected = collection.select(vec![2, 1], vec![0, 0]).unwrap();
+
+    // Then: they are kept in the order of the collection
+    let keys: Vec<(usize, usize)> = selected.iter().map(|c| (c.precursor_idx, c.rank)).collect();
+    assert_eq!(keys, vec![(1, 0), (2, 0)]);
+}
+
+#[test]
+fn test_select_with_an_unknown_candidate_is_an_error() {
+    // Given: a collection with only the candidate of precursor 1 and rank 0
+    pyo3::Python::initialize();
+    let collection = CandidateCollection::from_vec(vec![Candidate::new(1, 0, 3.0, 0, 1, 2)]);
+
+    // When: the candidates with the ranks 0 and 1 of precursor 1 are selected
+    let error = collection.select(vec![1, 1], vec![0, 1]).unwrap_err();
+
+    // Then: the error gives the number of missing candidates
+    assert!(error
+        .to_string()
+        .contains("1 of 2 candidates are not in the collection"));
+}
+
+#[test]
+fn test_select_with_an_unknown_candidate_and_a_repeated_candidate_is_an_error() {
+    // Given: a collection that holds the candidate of precursor 1 and rank 0 twice
+    pyo3::Python::initialize();
+    let collection = CandidateCollection::from_vec(vec![
+        Candidate::new(1, 0, 3.0, 0, 1, 2),
+        Candidate::new(1, 0, 3.0, 0, 1, 2),
+    ]);
+
+    // When: the candidates of precursors 1 and 2 are selected
+    let error = collection.select(vec![1, 2], vec![0, 0]).unwrap_err();
+
+    // Then: the error gives the number of missing candidates
+    assert!(error
+        .to_string()
+        .contains("1 of 2 candidates are not in the collection"));
+}

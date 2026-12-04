@@ -13,6 +13,7 @@ pub mod dia_data_builder;
 mod fdr_classifier;
 pub mod fragment_competition;
 pub mod intensity_drift;
+pub mod isotope;
 mod kernel;
 mod mlp;
 mod mz_index;
@@ -32,6 +33,7 @@ mod threadpool;
 pub mod traits;
 pub mod utils;
 pub mod varmodel_quantification;
+pub mod window_groups;
 
 use crate::calibration::CalibrationEstimator;
 use crate::candidate::CandidateCollection;
