@@ -22,6 +22,8 @@ pub struct SelectionParameters {
     pub rt_prior: Option<(f32, f32)>,
     #[pyo3(get)]
     pub score_cutoff: Option<f32>,
+    #[pyo3(get)]
+    pub min_prominence: f32,
 }
 
 #[pymethods]
@@ -49,6 +51,10 @@ impl SelectionParameters {
             rt_prior: None,
             // If set, selection keeps only the peak groups with a score above this value.
             score_cutoff: None,
+            // A local maximum of the selection score is a candidate only if it is a separate peak: between it and
+            // every better candidate of the precursor, the score falls by this value or more below its own score.
+            // 0 keeps all local maxima.
+            min_prominence: 2.0,
         }
     }
 
@@ -79,6 +85,9 @@ impl SelectionParameters {
         }
         if let Some(value) = config.get_item("score_cutoff")? {
             self.score_cutoff = value.extract::<Option<f32>>()?;
+        }
+        if let Some(value) = config.get_item("min_prominence")? {
+            self.min_prominence = value.extract::<f32>()?;
         }
         Ok(())
     }
