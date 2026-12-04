@@ -1,12 +1,14 @@
 //! Which features `PeakGroupScoring` computes: the calibration rounds score the core block only, the final round all
-//! blocks.
+//! blocks. The window-share block comes last, so that the columns of the other blocks keep their positions.
 
 use pyo3::prelude::*;
 
 use crate::peak_group_scoring::core::CoreFeatures;
 use crate::peak_group_scoring::feature_block::FeatureBlock;
+use crate::peak_group_scoring::fragment_isotope::FragmentIsotopeFeatures;
 use crate::peak_group_scoring::ion_coverage::IonCoverageFeatures;
 use crate::peak_group_scoring::library_agreement::LibraryAgreementFeatures;
+use crate::peak_group_scoring::window_share::WindowShareFeatures;
 
 #[pyclass(eq, eq_int, hash, frozen, from_py_object)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -21,6 +23,8 @@ pub enum FeatureBlockId {
     Core,
     IonCoverage,
     LibraryAgreement,
+    WindowShare,
+    FragmentIsotope,
 }
 
 impl FeatureSet {
@@ -32,8 +36,17 @@ impl FeatureSet {
                 FeatureBlockId::Core,
                 FeatureBlockId::IonCoverage,
                 FeatureBlockId::LibraryAgreement,
+                FeatureBlockId::WindowShare,
+                FeatureBlockId::FragmentIsotope,
             ],
         }
+    }
+
+    /// Whether the M+1 XIC of each isotope-eligible fragment adds to its fragment XIC. The feature sets with the
+    /// fragment isotope block do this, because the block reads the same isotope XICs. The calibration rounds use the
+    /// monoisotopic XICs only.
+    pub fn sums_fragment_isotopes(self) -> bool {
+        self.has_block(FeatureBlockId::FragmentIsotope)
     }
 
     pub fn has_block(self, block: FeatureBlockId) -> bool {
@@ -54,6 +67,8 @@ impl FeatureBlockId {
             FeatureBlockId::Core => CoreFeatures::NAMES,
             FeatureBlockId::IonCoverage => IonCoverageFeatures::NAMES,
             FeatureBlockId::LibraryAgreement => LibraryAgreementFeatures::NAMES,
+            FeatureBlockId::WindowShare => WindowShareFeatures::NAMES,
+            FeatureBlockId::FragmentIsotope => FragmentIsotopeFeatures::NAMES,
         }
     }
 }

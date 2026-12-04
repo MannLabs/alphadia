@@ -7,7 +7,7 @@
 //! repeats). Change the three constants below to benchmark other shapes.
 
 use super::{Network, TrainWorkspace};
-use crate::simd::{get_backend, SimdBackend};
+use crate::simd::SimdBackend;
 use std::hint::black_box;
 use std::time::Instant;
 
@@ -161,15 +161,11 @@ fn network(kn: &dyn SimdBackend) {
 
 #[test]
 #[ignore = "benchmark"]
-#[serial_test::serial]
 fn bench_mlp_kernels() {
-    for name in ["scalar", "neon", "avx2", "avx512"] {
-        if crate::simd::set_backend(name).is_err() {
-            continue;
-        }
+    for backend in crate::simd::available_backends() {
+        let name = backend.name();
         println!("=== backend {name}, dims {DIMS:?}, train rows {TRAIN_ROWS}, predict rows {PREDICT_ROWS}");
-        kernels(get_backend());
-        network(get_backend());
+        kernels(backend);
+        network(backend);
     }
-    crate::simd::clear_backend();
 }

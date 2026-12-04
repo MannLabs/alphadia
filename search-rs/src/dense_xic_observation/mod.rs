@@ -1,6 +1,84 @@
 use crate::traits::{DIADataTrait, QuadrupoleObservationTrait};
 use numpy::ndarray::Array2;
 
+/// The quadrupole observations of one precursor m/z and the cycles of one candidate, for the XICs of any list of m/z.
+pub struct XicExtractor<'a, T: DIADataTrait> {
+    dia_data: &'a T,
+    /// the quadrupole observations whose isolation window contains the precursor m/z
+    obs_indices: Vec<usize>,
+    cycle_start_idx: usize,
+    cycle_stop_idx: usize,
+    mass_tolerance: f32,
+}
+
+impl<'a, T: DIADataTrait> XicExtractor<'a, T> {
+    pub fn new(
+        dia_data: &'a T,
+        precursor_mz: f32,
+        cycle_start_idx: usize,
+        cycle_stop_idx: usize,
+        mass_tolerance: f32,
+    ) -> Self {
+        Self {
+            dia_data,
+            obs_indices: dia_data.get_valid_observations(precursor_mz),
+            cycle_start_idx,
+            cycle_stop_idx,
+            mass_tolerance,
+        }
+    }
+
+    pub fn num_cycles(&self) -> usize {
+        self.cycle_stop_idx - self.cycle_start_idx
+    }
+
+    /// The quadrupole observations that the XICs come from.
+    pub fn into_obs_indices(self) -> Vec<usize> {
+        self.obs_indices
+    }
+
+    /// Adds the XIC at each (row, m/z) pair of `rows` to that row of `xic` (rows x cycles).
+    pub fn fill_rows<I>(&self, xic: &mut Array2<f32>, rows: I)
+    where
+        I: IntoIterator<Item = (usize, f32)> + Clone,
+    {
+        for &obs_idx in &self.obs_indices {
+            let obs = &self.dia_data.quadrupole_observations()[obs_idx];
+            for (row, mz) in rows.clone() {
+                obs.fill_xic_slice(
+                    self.dia_data.mz_index(),
+                    &mut xic.row_mut(row),
+                    self.cycle_start_idx,
+                    self.cycle_stop_idx,
+                    self.mass_tolerance,
+                    mz,
+                );
+            }
+        }
+    }
+
+    /// Like `fill_rows`, and also fills the observed m/z of each row into `dense_mz`.
+    pub fn fill_rows_with_mz<I>(&self, xic: &mut Array2<f32>, dense_mz: &mut Array2<f32>, rows: I)
+    where
+        I: IntoIterator<Item = (usize, f32)> + Clone,
+    {
+        for &obs_idx in &self.obs_indices {
+            let obs = &self.dia_data.quadrupole_observations()[obs_idx];
+            for (row, mz) in rows.clone() {
+                obs.fill_xic_and_mz_slice(
+                    self.dia_data.mz_index(),
+                    &mut xic.row_mut(row),
+                    &mut dense_mz.row_mut(row),
+                    self.cycle_start_idx,
+                    self.cycle_stop_idx,
+                    self.mass_tolerance,
+                    mz,
+                );
+            }
+        }
+    }
+}
+
 /// Encapsulates a dense XIC matrix with metadata about its construction
 pub struct DenseXICObservation {
     /// Dense XIC matrix: [fragment_index, cycle_index] -> intensity
@@ -35,28 +113,19 @@ impl DenseXICObservation {
         mass_tolerance: f32,
         fragment_mz: &[f32], // Use slice for better performance
     ) -> Self {
-        let mut dense_xic = Array2::zeros((fragment_mz.len(), cycle_stop_idx - cycle_start_idx));
-
-        let valid_obs_idxs = dia_data.get_valid_observations(precursor_mz);
-
-        for &obs_idx in &valid_obs_idxs {
-            let obs = &dia_data.quadrupole_observations()[obs_idx];
-
-            for (f_idx, &f_mz) in fragment_mz.iter().enumerate() {
-                obs.fill_xic_slice(
-                    dia_data.mz_index(),
-                    &mut dense_xic.row_mut(f_idx),
-                    cycle_start_idx,
-                    cycle_stop_idx,
-                    mass_tolerance,
-                    f_mz,
-                );
-            }
-        }
+        let extractor = XicExtractor::new(
+            dia_data,
+            precursor_mz,
+            cycle_start_idx,
+            cycle_stop_idx,
+            mass_tolerance,
+        );
+        let mut dense_xic = Array2::zeros((fragment_mz.len(), extractor.num_cycles()));
+        extractor.fill_rows(&mut dense_xic, fragment_mz.iter().copied().enumerate());
 
         Self {
             dense_xic,
-            contributing_obs_indices: valid_obs_idxs,
+            contributing_obs_indices: extractor.into_obs_indices(),
             cycle_start_idx,
             cycle_stop_idx,
             mass_tolerance,
@@ -103,33 +172,26 @@ impl DenseXICMZObservation {
         mass_tolerance: f32,
         fragment_mz: &[f32], // Use slice for better performance
     ) -> Self {
-        let n_fragments = fragment_mz.len();
-        let n_cycles = cycle_stop_idx - cycle_start_idx;
-        let mut dense_xic = Array2::zeros((n_fragments, n_cycles));
-        let mut dense_mz = Array2::zeros((n_fragments, n_cycles));
-
-        let valid_obs_idxs = dia_data.get_valid_observations(precursor_mz);
-
-        for &obs_idx in &valid_obs_idxs {
-            let obs = &dia_data.quadrupole_observations()[obs_idx];
-
-            for (f_idx, &f_mz) in fragment_mz.iter().enumerate() {
-                obs.fill_xic_and_mz_slice(
-                    dia_data.mz_index(),
-                    &mut dense_xic.row_mut(f_idx),
-                    &mut dense_mz.row_mut(f_idx),
-                    cycle_start_idx,
-                    cycle_stop_idx,
-                    mass_tolerance,
-                    f_mz,
-                );
-            }
-        }
+        let extractor = XicExtractor::new(
+            dia_data,
+            precursor_mz,
+            cycle_start_idx,
+            cycle_stop_idx,
+            mass_tolerance,
+        );
+        let shape = (fragment_mz.len(), extractor.num_cycles());
+        let mut dense_xic = Array2::zeros(shape);
+        let mut dense_mz = Array2::zeros(shape);
+        extractor.fill_rows_with_mz(
+            &mut dense_xic,
+            &mut dense_mz,
+            fragment_mz.iter().copied().enumerate(),
+        );
 
         Self {
             dense_xic,
             dense_mz,
-            contributing_obs_indices: valid_obs_idxs,
+            contributing_obs_indices: extractor.into_obs_indices(),
             cycle_start_idx,
             cycle_stop_idx,
             mass_tolerance,

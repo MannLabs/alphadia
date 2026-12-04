@@ -7,11 +7,14 @@
 //! Therefore, additional columns are needed on top of the regular SpecLibFlat and some columns are used differently.
 //!
 //! `fragment_intensity` is the intensity of the fragment ion observed in the experimental data.
+//! `fragment_intensity_library` is the intensity of the fragment ion in the spectral library.
 //! `fragment_mz_observed` is the m/z value of the fragment ion observed in the experimental data.
 //! `fragment_correlation_observed` is the correlation coefficient between the fragment's elution profile and the median profile of all fragments for that precursor.
 //! `fragment_mass_error_observed` is the mass error in Da between theoretical and observed fragment m/z values.
+//! `fragment_isotope` is the isotope peak of the fragment row. An M+1 row has the ion annotation of its fragment and its own m/z, intensity, correlation and mass error.
 //!
 
+use crate::isotope::IsotopeOffset;
 use crate::precursor_quantified::PrecursorQuantified;
 use pyo3::prelude::*;
 
@@ -42,6 +45,14 @@ pub struct SpecLibFlatQuantified {
     precursor_rank: Vec<usize>,
     /// Observed retention time, sorted according to precursor_idx order
     precursor_rt_observed: Vec<f32>,
+    /// Selection score of the candidate, sorted according to precursor_idx order
+    precursor_score: Vec<f32>,
+    /// First cycle of the candidate peak group, sorted according to precursor_idx order
+    precursor_cycle_start: Vec<usize>,
+    /// Apex cycle of the candidate peak group, sorted according to precursor_idx order
+    precursor_cycle_center: Vec<usize>,
+    /// Last cycle of the candidate peak group, sorted according to precursor_idx order
+    precursor_cycle_stop: Vec<usize>,
     /// Start indices into fragment arrays for each precursor, sorted according to precursor_idx order
     flat_frag_start_idx: Vec<usize>,
     /// Stop indices into fragment arrays for each precursor, sorted according to precursor_idx order
@@ -57,6 +68,8 @@ pub struct SpecLibFlatQuantified {
     fragment_mz: Vec<f32>,
     /// Fragment intensity values in original library order (NOT sorted, maintains original order within each precursor)
     fragment_intensity: Vec<f32>,
+    /// Fragment intensity of the spectral library
+    fragment_intensity_library: Vec<f32>,
     /// Fragment cardinality values
     fragment_cardinality: Vec<u8>,
     /// Fragment charge values
@@ -69,6 +82,8 @@ pub struct SpecLibFlatQuantified {
     fragment_position: Vec<u8>,
     /// Fragment type values
     fragment_type: Vec<u8>,
+    /// Isotope of every fragment row: 0 is the monoisotopic peak, 1 is the M+1 peak
+    fragment_isotope: Vec<IsotopeOffset>,
     /// Observed fragment m/z values
     fragment_mz_observed: Vec<f32>,
     /// Observed fragment correlation values
@@ -94,17 +109,23 @@ impl SpecLibFlatQuantified {
             precursor_naa: Vec::new(),
             precursor_rank: Vec::new(),
             precursor_rt_observed: Vec::new(),
+            precursor_score: Vec::new(),
+            precursor_cycle_start: Vec::new(),
+            precursor_cycle_center: Vec::new(),
+            precursor_cycle_stop: Vec::new(),
             flat_frag_start_idx: Vec::new(),
             flat_frag_stop_idx: Vec::new(),
             fragment_mz_library: Vec::new(),
             fragment_mz: Vec::new(),
             fragment_intensity: Vec::new(),
+            fragment_intensity_library: Vec::new(),
             fragment_cardinality: Vec::new(),
             fragment_charge: Vec::new(),
             fragment_loss_type: Vec::new(),
             fragment_number: Vec::new(),
             fragment_position: Vec::new(),
             fragment_type: Vec::new(),
+            fragment_isotope: Vec::new(),
             fragment_mz_observed: Vec::new(),
             fragment_correlation_observed: Vec::new(),
             fragment_mass_error_observed: Vec::new(),
@@ -148,6 +169,19 @@ impl SpecLibFlatQuantified {
             "rt_observed",
             self.precursor_rt_observed.clone().into_pyarray(py),
         )?;
+        precursor_dict.set_item("score", self.precursor_score.clone().into_pyarray(py))?;
+        precursor_dict.set_item(
+            "cycle_start",
+            self.precursor_cycle_start.clone().into_pyarray(py),
+        )?;
+        precursor_dict.set_item(
+            "cycle_center",
+            self.precursor_cycle_center.clone().into_pyarray(py),
+        )?;
+        precursor_dict.set_item(
+            "cycle_stop",
+            self.precursor_cycle_stop.clone().into_pyarray(py),
+        )?;
         precursor_dict.set_item(
             "flat_frag_start_idx",
             self.flat_frag_start_idx.clone().into_pyarray(py),
@@ -168,6 +202,10 @@ impl SpecLibFlatQuantified {
             self.fragment_intensity.clone().into_pyarray(py),
         )?;
         fragment_dict.set_item(
+            "intensity_library",
+            self.fragment_intensity_library.clone().into_pyarray(py),
+        )?;
+        fragment_dict.set_item(
             "cardinality",
             self.fragment_cardinality.clone().into_pyarray(py),
         )?;
@@ -179,6 +217,7 @@ impl SpecLibFlatQuantified {
         fragment_dict.set_item("number", self.fragment_number.clone().into_pyarray(py))?;
         fragment_dict.set_item("position", self.fragment_position.clone().into_pyarray(py))?;
         fragment_dict.set_item("type", self.fragment_type.clone().into_pyarray(py))?;
+        fragment_dict.set_item("isotope", self.fragment_isotope.clone().into_pyarray(py))?;
 
         // Fragment arrays (quantified data)
         fragment_dict.set_item(
@@ -223,17 +262,23 @@ impl SpecLibFlatQuantified {
         let mut precursor_naa = Vec::new();
         let mut precursor_rank = Vec::new();
         let mut precursor_rt_observed = Vec::new();
+        let mut precursor_score = Vec::new();
+        let mut precursor_cycle_start = Vec::new();
+        let mut precursor_cycle_center = Vec::new();
+        let mut precursor_cycle_stop = Vec::new();
         let mut flat_frag_start_idx = Vec::new();
         let mut flat_frag_stop_idx = Vec::new();
         let mut fragment_mz_library = Vec::new();
         let mut fragment_mz = Vec::new();
         let mut fragment_intensity = Vec::new();
+        let mut fragment_intensity_library = Vec::new();
         let mut fragment_cardinality = Vec::new();
         let mut fragment_charge = Vec::new();
         let mut fragment_loss_type = Vec::new();
         let mut fragment_number = Vec::new();
         let mut fragment_position = Vec::new();
         let mut fragment_type = Vec::new();
+        let mut fragment_isotope = Vec::new();
         let mut fragment_mz_observed = Vec::new();
         let mut fragment_correlation_observed = Vec::new();
         let mut fragment_mass_error_observed = Vec::new();
@@ -251,6 +296,10 @@ impl SpecLibFlatQuantified {
             precursor_naa.push(precursor.naa);
             precursor_rank.push(precursor.rank);
             precursor_rt_observed.push(precursor.rt_observed);
+            precursor_score.push(precursor.score);
+            precursor_cycle_start.push(precursor.cycle_start);
+            precursor_cycle_center.push(precursor.cycle_center);
+            precursor_cycle_stop.push(precursor.cycle_stop);
 
             let start_idx = current_fragment_idx;
             current_fragment_idx += precursor.fragment_mz.len();
@@ -265,12 +314,14 @@ impl SpecLibFlatQuantified {
             fragment_mz_library.extend(precursor.fragment_mz_library);
             fragment_mz.extend(precursor.fragment_mz);
             fragment_intensity.extend(precursor.fragment_intensity);
+            fragment_intensity_library.extend(precursor.fragment_intensity_library);
             fragment_cardinality.extend(precursor.fragment_cardinality);
             fragment_charge.extend(precursor.fragment_charge);
             fragment_loss_type.extend(precursor.fragment_loss_type);
             fragment_number.extend(precursor.fragment_number);
             fragment_position.extend(precursor.fragment_position);
             fragment_type.extend(precursor.fragment_type);
+            fragment_isotope.extend(precursor.fragment_isotope);
             fragment_mz_observed.extend(precursor.fragment_mz_observed);
             fragment_correlation_observed.extend(precursor.fragment_correlation_observed);
             fragment_mass_error_observed.extend(precursor.fragment_mass_error_observed);
@@ -299,6 +350,14 @@ impl SpecLibFlatQuantified {
             indices.iter().map(|&i| precursor_rank[i]).collect();
         let sorted_precursor_rt_observed: Vec<f32> =
             indices.iter().map(|&i| precursor_rt_observed[i]).collect();
+        let sorted_precursor_score: Vec<f32> =
+            indices.iter().map(|&i| precursor_score[i]).collect();
+        let sorted_precursor_cycle_start: Vec<usize> =
+            indices.iter().map(|&i| precursor_cycle_start[i]).collect();
+        let sorted_precursor_cycle_center: Vec<usize> =
+            indices.iter().map(|&i| precursor_cycle_center[i]).collect();
+        let sorted_precursor_cycle_stop: Vec<usize> =
+            indices.iter().map(|&i| precursor_cycle_stop[i]).collect();
         let sorted_flat_frag_start_idx: Vec<usize> =
             indices.iter().map(|&i| flat_frag_start_idx[i]).collect();
         let sorted_flat_frag_stop_idx: Vec<usize> =
@@ -313,17 +372,23 @@ impl SpecLibFlatQuantified {
             precursor_naa: sorted_precursor_naa,
             precursor_rank: sorted_precursor_rank,
             precursor_rt_observed: sorted_precursor_rt_observed,
+            precursor_score: sorted_precursor_score,
+            precursor_cycle_start: sorted_precursor_cycle_start,
+            precursor_cycle_center: sorted_precursor_cycle_center,
+            precursor_cycle_stop: sorted_precursor_cycle_stop,
             flat_frag_start_idx: sorted_flat_frag_start_idx,
             flat_frag_stop_idx: sorted_flat_frag_stop_idx,
             fragment_mz_library,
             fragment_mz,
             fragment_intensity,
+            fragment_intensity_library,
             fragment_cardinality,
             fragment_charge,
             fragment_loss_type,
             fragment_number,
             fragment_position,
             fragment_type,
+            fragment_isotope,
             fragment_mz_observed,
             fragment_correlation_observed,
             fragment_mass_error_observed,
