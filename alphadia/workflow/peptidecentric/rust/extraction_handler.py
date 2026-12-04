@@ -164,6 +164,8 @@ class RustExtractionHandler(ExtractionHandler):
         candidates: CandidateCollection | pd.DataFrame,
         precursor_fdr_df: pd.DataFrame | None,
         top_k_fragments: int | None = None,
+        *,
+        fragment_isotopes: bool = False,
     ) -> tuple[pd.DataFrame, pd.DataFrame]:
         """Quantify candidates using the Rust backend.
 
@@ -176,6 +178,9 @@ class RustExtractionHandler(ExtractionHandler):
             Post-FDR precursors. If given, the quantified precursors get their FDR columns.
         top_k_fragments : int, optional
             Number of fragments to quantify per precursor. If None, the quantification uses its default.
+        fragment_isotopes : bool
+            If True, each fragment whose M+1 peak cannot overlap a peak of a different ion gets one more fragment row
+            for its M+1 peak. The `isotope` column tells the rows apart.
 
         Returns
         -------
@@ -189,6 +194,7 @@ class RustExtractionHandler(ExtractionHandler):
         quant_params = QuantificationParameters()
         if top_k_fragments is not None:
             quant_params.update({"top_k_fragments": top_k_fragments})
+        quant_params.update({"fragment_isotopes": fragment_isotopes})
 
         quantified_lib = PeakGroupQuantification(quant_params).quantify(
             self._dia_data, self._spectral_library.speclib, candidates
