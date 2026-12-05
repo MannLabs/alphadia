@@ -12,7 +12,6 @@ from alphadia_search_rs import (
     QuantificationParameters,
     ScoringParameters,
     SelectionParameters,
-    admit_candidates,
 )
 from alphadia_search_rs import DIAData as DiaDataRust
 
@@ -69,13 +68,23 @@ class RustExtractionHandler(ExtractionHandler):
         )
         self._spectral_library: RustSpectralLibrary = spectral_library
 
-    def select_candidates(self, *, score_cutoff: float | None) -> CandidateCollection:
+    def select_candidates(
+        self,
+        *,
+        score_cutoff: float | None,
+        identified_precursor_idx: np.ndarray | None = None,
+    ) -> CandidateCollection:
         """Select the candidates of the library.
 
         Parameters
         ----------
         score_cutoff : float | None
             If given, only the candidates with a score above it are selected. None selects all candidates.
+        identified_precursor_idx : np.ndarray | None
+            Precursors that the calibration identified. If given with `score_cutoff`, about as many candidates are
+            selected as have a score above the cutoff, chosen by their selection score and selection evidence together:
+            those that are most typical of the best candidates of the identified precursors and least typical of decoy
+            candidates. With too few identified precursors, the candidates above the cutoff are selected.
         """
         self._reporter.log_string(
             f"Extracting batch of {self._spectral_library.num_precursors} precursors",
@@ -98,47 +107,21 @@ class RustExtractionHandler(ExtractionHandler):
         )
 
         candidates = PeakGroupSelection(selection_params).search(
-            self._dia_data, self._spectral_library.speclib
+            self._dia_data, self._spectral_library.speclib, identified_precursor_idx
         )
+        if score_cutoff is None:
+            selected_by = ""
+        elif identified_precursor_idx is None:
+            selected_by = f" with a score above {score_cutoff}"
+        else:
+            selected_by = (
+                f" for the score cutoff {score_cutoff} and {len(identified_precursor_idx):,} "
+                f"identified precursors"
+            )
         self._reporter.log_string(
-            f"Selected {len(candidates):,} candidates"
-            + ("" if score_cutoff is None else f" with a score above {score_cutoff}")
+            f"Selected {len(candidates):,} candidates{selected_by}"
         )
         return candidates
-
-    def admit_candidates(
-        self,
-        candidates: CandidateCollection,
-        *,
-        score_cutoff: float,
-        identified_precursor_idx: np.ndarray,
-    ) -> CandidateCollection:
-        """Return the candidates that are scored.
-
-        As many candidates are admitted as have a selection score above `score_cutoff`. Which ones is decided by their
-        selection score and selection evidence together: those that are most typical of the best candidates of the
-        identified precursors and least typical of decoy candidates. With too few identified precursors, the candidates
-        above `score_cutoff` are admitted.
-
-        Parameters
-        ----------
-        candidates : CandidateCollection
-            All selected candidates, selected without a score cutoff
-        score_cutoff : float
-            Minimum selection score of the calibration
-        identified_precursor_idx : np.ndarray
-            Precursors that the calibration identified
-        """
-        admitted = admit_candidates(
-            candidates,
-            self._spectral_library.speclib,
-            score_cutoff,
-            identified_precursor_idx,
-        )
-        self._reporter.log_string(
-            f"Admitted {len(admitted):,} of {len(candidates):,} candidates to scoring"
-        )
-        return admitted
 
     def score_candidates(
         self,

@@ -154,25 +154,24 @@ def test_select_candidates_passes_the_rt_prior_and_the_score_cutoff(
     assert candidates is mock_selection.return_value.search.return_value
 
 
-@patch("alphadia.workflow.peptidecentric.rust.extraction_handler.admit_candidates")
-def test_admit_candidates_admits_by_the_cutoff_and_the_identified_precursors(
-    mock_admit_candidates,
-):
-    # Given: a handler, selected candidates and the precursors that the calibration identified
-    handler = _create_handler({})
-    candidates = CandidateCollection()
+@patch("alphadia.workflow.peptidecentric.rust.extraction_handler.PeakGroupSelection")
+def test_select_candidates_passes_the_identified_precursors(mock_selection):
+    # Given: a handler and the precursors that the calibration identified
+    handler = _create_handler(
+        {"search": {"top_k_fragments_selection": 12, "quant_window": 3}}
+    )
     identified_precursor_idx = np.array([3, 5])
 
-    # When: the handler admits candidates
-    admitted = handler.admit_candidates(
-        candidates, score_cutoff=1.5, identified_precursor_idx=identified_precursor_idx
+    # When: the handler selects the candidates with a score cutoff and the identified precursors
+    handler.select_candidates(
+        score_cutoff=1.5, identified_precursor_idx=identified_precursor_idx
     )
 
-    # Then: the admission reads the decoys from the library of the handler and uses the cutoff and the precursors
-    mock_admit_candidates.assert_called_once_with(
-        candidates, handler._spectral_library.speclib, 1.5, identified_precursor_idx
+    # Then: the selection gets the cutoff as a parameter and the identified precursors with the search
+    assert mock_selection.call_args.args[0].score_cutoff == 1.5
+    mock_selection.return_value.search.assert_called_once_with(
+        handler._dia_data, handler._spectral_library.speclib, identified_precursor_idx
     )
-    assert admitted is mock_admit_candidates.return_value
 
 
 def _fdr_handler(fit_predict):
