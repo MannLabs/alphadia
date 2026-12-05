@@ -539,7 +539,31 @@ class OptimizationHandler(ABC, Generic[ExtractionHandlerT]):
                 tolerances[SearchTolerance.RT_ERROR],
                 self._cycle_duration(),
             )
+            self._warn_implausible_rt_tolerance(tolerances[SearchTolerance.RT_ERROR])
         return tolerances
+
+    # A converged RT tolerance wider than this share of the run means the RT calibration failed: the calibration rounds
+    # found too few true matches, the tolerance wandered and "converged" because it stopped changing (E414 D1,
+    # 2026-12-05: 1,439 s of an 1,802 s run, first pass -14% against its replicates at 178-227 s). Good runs: <= 13%.
+    RT_TOLERANCE_FAIL_FRACTION = 0.25
+
+    def _warn_implausible_rt_tolerance(self, rt_tolerance: float) -> None:
+        """Log a loud warning when the main search RT tolerance covers more than RT_TOLERANCE_FAIL_FRACTION of the run."""
+        rt = self._dia_data.rt_values
+        duration = float(rt.max() - rt.min())
+        if duration <= 0 or rt_tolerance <= self.RT_TOLERANCE_FAIL_FRACTION * duration:
+            return
+        bar = "!" * 100
+        for line in (
+            bar,
+            f"!!! RT CALIBRATION FAILED: main search RT tolerance {rt_tolerance:.0f} s = "
+            f"{100 * rt_tolerance / duration:.0f}% of the {duration:.0f} s run (limit "
+            f"{100 * self.RT_TOLERANCE_FAIL_FRACTION:.0f}%).",
+            "!!! The identifications of this run are unreliably low. Repeat its job with another seed, or calibrate "
+            "RT from a replicate.",
+            bar,
+        ):
+            self._reporter.log_string(line, verbosity="warning")
 
     def _converge_classifier(
         self, search: LockSearch[ExtractionHandlerT], n_identified: int
