@@ -4,126 +4,82 @@
 //! costs time and memory. A cutoff on the selection score removes noise, but the selection score grows with the
 //! intensity: the cutoff also removes the weak precursors, whatever their fragment traces show.
 //!
-//! Admission keeps the number of candidates that the score cutoff gives and chooses them differently:
-//! - The number is the number of candidates with a selection score above the cutoff.
-//! - The candidates are those with the highest evidence weight, see `evidence_weight`. The evidence weight
+//! The admission rule admits about as many candidates as the score cutoff and chooses them differently:
+//! - It admits the candidates with an evidence weight above a minimum, see `evidence_weight`. The evidence weight
 //!   combines the selection score with the selection evidence, which does not scale with intensity. It is learned
 //!   in each run from the precursors that the calibration identified and from the decoys.
+//! - The minimum is the one that admits as many candidates of a sample of the library as have a selection score
+//!   above the cutoff.
 //!
-//! Without enough identified precursors or decoys, the candidates above the score cutoff are admitted.
+//! The rule is fitted on the candidates of a sample of the library. Selection then applies it to each candidate
+//! of the other precursors as soon as it is found. Only the candidates of the sample are held before the
+//! admission, whatever the size of the library.
 
 mod evidence_weight;
 mod logistic_regression;
 #[cfg(test)]
 mod tests;
 
-use std::collections::HashSet;
+use crate::candidate::Candidate;
+use evidence_weight::EvidenceWeight;
+pub use evidence_weight::{fold_of, Example};
 
-use pyo3::exceptions::PyValueError;
-use pyo3::prelude::*;
-use rayon::prelude::*;
+/// The representative part of the sample has about this many precursors. It gives the decoy examples and the
+/// minimum weight. More precursors make both more precise, and more candidates are held until the rule is fitted.
+pub const NUM_REPRESENTATIVE_PRECURSORS: usize = 1_000_000;
 
-use crate::candidate::{Candidate, CandidateCollection};
-use crate::speclib_flat::SpecLibFlat;
-use evidence_weight::{evidence_weights, Example, NUM_FOLDS};
+/// The fitted rule that says which candidates are admitted to scoring.
+pub struct AdmissionRule {
+    evidence_weight: EvidenceWeight,
+    min_weight: f64,
+}
 
-/// Returns the candidates that are admitted to scoring, in the order of `candidates`.
-///
-/// As many candidates are admitted as have a selection score above `score_cutoff`: those with the highest evidence
-/// weight. `identified_precursor_idx` holds the precursors that the calibration identified. Their best candidates
-/// are the examples of candidates that can be identified, and the candidates of the decoys in `lib` are the
-/// examples of candidates that cannot. Without enough examples the candidates with a selection score above
-/// `score_cutoff` are admitted.
-///
-/// The candidates must come from candidate selection, which records their selection evidence.
-///
-/// Raises `ValueError` if a candidate belongs to a precursor that is not in `lib`.
-#[pyfunction]
-pub fn admit_candidates(
-    candidates: &CandidateCollection,
-    lib: &SpecLibFlat,
-    score_cutoff: f32,
-    identified_precursor_idx: Vec<usize>,
-) -> PyResult<CandidateCollection> {
-    let candidates = candidates.as_slice();
-    let identified_precursors: HashSet<usize> = identified_precursor_idx.into_iter().collect();
-    let (examples, folds): (Vec<Example>, Vec<usize>) = candidates
-        .par_iter()
-        .map(|candidate| {
-            let (is_decoy, elution_group_idx) = lib
-                .decoy_and_elution_group(candidate.precursor_idx)
-                .ok_or(candidate.precursor_idx)?;
-            // Rank 0 is the candidate with the best selection score of its precursor.
-            let is_best_of_identified =
-                candidate.rank == 0 && identified_precursors.contains(&candidate.precursor_idx);
-            let example = if is_best_of_identified {
-                Example::Identified
-            } else if is_decoy {
-                Example::Decoy
-            } else {
-                Example::Unlabelled
-            };
-            // A target and its decoy share the elution group, and thus the fold.
-            Ok((example, elution_group_idx % NUM_FOLDS))
+impl AdmissionRule {
+    /// Fits the rule on the candidates of a sample of the library, or returns None if the sample has too few
+    /// examples.
+    ///
+    /// `examples[i]`, `folds[i]` and `is_representative[i]` belong to `sample[i]`. The examples fit the evidence
+    /// weight. The representative candidates are those of precursors that were sampled whatever they are: as many
+    /// of them are admitted as have a selection score above `score_cutoff`. The other candidates of the sample
+    /// are there only as examples.
+    pub fn fit(
+        sample: &[Candidate],
+        examples: &[Example],
+        folds: &[usize],
+        is_representative: &[bool],
+        score_cutoff: f32,
+    ) -> Option<Self> {
+        let evidence_weight = EvidenceWeight::fit(sample, examples, folds)?;
+        let representative: Vec<usize> = (0..sample.len())
+            .filter(|&i| is_representative[i])
+            .collect();
+        let num_above_cutoff = representative
+            .iter()
+            .filter(|&&i| sample[i].score > score_cutoff)
+            .count();
+        let mut weights: Vec<f64> = representative
+            .iter()
+            .map(|&i| evidence_weight.of(&sample[i], folds[i]))
+            .collect();
+        weights.sort_unstable_by(|a, b| b.total_cmp(a));
+        // Without a candidate above the cutoff, no weight is high enough.
+        let min_weight = match num_above_cutoff {
+            0 => f64::INFINITY,
+            count => weights[count - 1],
+        };
+        println!(
+            "Admission rule: evidence weight of at least {min_weight:.3}, which admits {num_above_cutoff} of {} \
+             sampled candidates",
+            representative.len()
+        );
+        Some(Self {
+            evidence_weight,
+            min_weight,
         })
-        .collect::<Result<_, usize>>()
-        .map_err(|precursor_idx| {
-            PyValueError::new_err(format!(
-                "candidate of precursor {precursor_idx}, which is not in the library"
-            ))
-        })?;
-
-    let is_admitted = admission(candidates, &examples, &folds, score_cutoff);
-    let admitted: Vec<Candidate> = candidates
-        .iter()
-        .zip(is_admitted)
-        .filter(|(_, is_admitted)| *is_admitted)
-        .map(|(candidate, _)| candidate.clone())
-        .collect();
-    Ok(CandidateCollection::from_vec(admitted))
-}
-
-/// Whether each candidate is admitted, see `admit_candidates`.
-fn admission(
-    candidates: &[Candidate],
-    examples: &[Example],
-    folds: &[usize],
-    score_cutoff: f32,
-) -> Vec<bool> {
-    let is_above_cutoff: Vec<bool> = candidates
-        .iter()
-        .map(|candidate| candidate.score > score_cutoff)
-        .collect();
-    let num_above_cutoff = is_above_cutoff.iter().filter(|&&above| above).count();
-    match evidence_weights(candidates, examples, folds) {
-        Some(weights) => {
-            println!(
-                "Admitted the {num_above_cutoff} of {} candidates with the highest evidence weight",
-                candidates.len()
-            );
-            is_among_highest(&weights, num_above_cutoff)
-        }
-        None => {
-            println!(
-                "Admitted the {num_above_cutoff} of {} candidates with a score above {score_cutoff}",
-                candidates.len()
-            );
-            is_above_cutoff
-        }
     }
-}
 
-/// Whether each value is among the `count` highest values. Of equal values, the earlier ones are the higher.
-fn is_among_highest(values: &[f64], count: usize) -> Vec<bool> {
-    let mut order: Vec<usize> = (0..values.len()).collect();
-    if count < values.len() {
-        order.select_nth_unstable_by(count, |&a, &b| {
-            values[b].total_cmp(&values[a]).then(a.cmp(&b))
-        });
+    /// Whether a candidate of `fold` is admitted to scoring.
+    pub fn admits(&self, candidate: &Candidate, fold: usize) -> bool {
+        self.evidence_weight.of(candidate, fold) >= self.min_weight
     }
-    let mut is_among_highest = vec![false; values.len()];
-    for &i in &order[..count.min(values.len())] {
-        is_among_highest[i] = true;
-    }
-    is_among_highest
 }

@@ -211,7 +211,7 @@ fn test_search_keeps_only_candidates_above_the_score_cutoff() {
 
     // Given: the candidates that selection finds without a cutoff
     let (dia_data, library) = (dia_data(), library());
-    let all = PeakGroupSelection::new(SelectionParameters::new()).search(&dia_data, &library);
+    let all = PeakGroupSelection::new(SelectionParameters::new()).search(&dia_data, &library, None);
     let best_score = all
         .iter()
         .map(|c| c.score)
@@ -222,7 +222,7 @@ fn test_search_keeps_only_candidates_above_the_score_cutoff() {
     let search_with_cutoff = |score_cutoff: f32| {
         let mut params = SelectionParameters::new();
         params.score_cutoff = Some(score_cutoff);
-        PeakGroupSelection::new(params).search(&dia_data, &library)
+        PeakGroupSelection::new(params).search(&dia_data, &library, None)
     };
     let at_best = search_with_cutoff(best_score);
     let below_best = search_with_cutoff(best_score - 1e-3 * best_score.abs().max(1.0));
@@ -272,4 +272,28 @@ fn test_selection_evidence_at_the_first_cycle_is_finite() {
     // then
     assert!(evidence.values().iter().all(|value| value.is_finite()));
     assert_eq!(evidence.apex_coincidence.apex_fraction, 0.5);
+}
+
+#[test]
+fn test_search_with_too_few_identified_precursors_keeps_the_candidates_above_the_score_cutoff() {
+    use crate::peak_group_scoring::tests::feature_sets::{dia_data, library};
+    use crate::peak_group_selection::PeakGroupSelection;
+
+    // Given: a library that is too small for an admission rule, and a cutoff just below the best score
+    let (dia_data, library) = (dia_data(), library());
+    let all = PeakGroupSelection::new(SelectionParameters::new()).search(&dia_data, &library, None);
+    let best = all
+        .iter()
+        .max_by(|a, b| a.score.total_cmp(&b.score))
+        .unwrap();
+    let mut params = SelectionParameters::new();
+    params.score_cutoff = Some(best.score - 1e-3 * best.score.abs().max(1.0));
+
+    // When: the search gets identified precursors
+    let admitted =
+        PeakGroupSelection::new(params).search(&dia_data, &library, Some(vec![best.precursor_idx]));
+
+    // Then: the candidates above the cutoff are kept, as without identified precursors
+    let keys: Vec<(usize, usize)> = admitted.iter().map(|c| (c.precursor_idx, c.rank)).collect();
+    assert_eq!(keys, vec![(best.precursor_idx, best.rank)]);
 }
