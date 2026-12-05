@@ -5,6 +5,7 @@ use pyo3::PyErr;
 pub mod benchmark;
 pub mod calibration;
 pub mod candidate;
+pub mod candidate_admission;
 pub mod constants;
 pub mod convolution;
 mod dense_xic_observation;
@@ -109,6 +110,7 @@ fn alphadia_search_rs(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(get_current_simd_backend, m)?)?;
     m.add_function(wrap_pyfunction!(set_num_threads, m)?)?;
     m.add_function(wrap_pyfunction!(get_num_threads, m)?)?;
+    m.add_function(wrap_pyfunction!(candidate_admission::admit_candidates, m)?)?;
     m.add_function(wrap_pyfunction!(fdr_classifier::fdr_quantile_fit, m)?)?;
     m.add_function(wrap_pyfunction!(fdr_classifier::fdr_quantile_transform, m)?)?;
     m.add_function(wrap_pyfunction!(fdr_classifier::fdr_mlp_fit, m)?)?;

@@ -986,6 +986,17 @@ impl SpecLibFlat {
         }
     }
 
+    /// Whether the precursor `precursor_idx` is a decoy, and its elution group. None if it is not in this view.
+    pub fn decoy_and_elution_group(&self, precursor_idx: usize) -> Option<(bool, usize)> {
+        self.position_of(precursor_idx).map(|index| {
+            let row = self.rows[index];
+            (
+                self.data.precursor_decoy[row] == 1,
+                self.data.precursor_elution_group_idx[row],
+            )
+        })
+    }
+
     pub fn get_precursor_by_idx_filtered(
         &self,
         precursor_idx: usize,
