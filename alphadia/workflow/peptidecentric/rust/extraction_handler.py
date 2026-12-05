@@ -1,5 +1,6 @@
 """Extraction handler of the Rust (alphadia-search-rs) backend."""
 
+import numpy as np
 import pandas as pd
 from alphadia_search_rs import (
     CandidateCollection,
@@ -11,6 +12,7 @@ from alphadia_search_rs import (
     QuantificationParameters,
     ScoringParameters,
     SelectionParameters,
+    admit_candidates,
 )
 from alphadia_search_rs import DIAData as DiaDataRust
 
@@ -103,6 +105,40 @@ class RustExtractionHandler(ExtractionHandler):
             + ("" if score_cutoff is None else f" with a score above {score_cutoff}")
         )
         return candidates
+
+    def admit_candidates(
+        self,
+        candidates: CandidateCollection,
+        *,
+        score_cutoff: float,
+        identified_precursor_idx: np.ndarray,
+    ) -> CandidateCollection:
+        """Return the candidates that are scored.
+
+        As many candidates are admitted as have a selection score above `score_cutoff`. Which ones is decided by their
+        selection score and selection evidence together: those that are most typical of the best candidates of the
+        identified precursors and least typical of decoy candidates. With too few identified precursors, the candidates
+        above `score_cutoff` are admitted.
+
+        Parameters
+        ----------
+        candidates : CandidateCollection
+            All selected candidates, selected without a score cutoff
+        score_cutoff : float
+            Minimum selection score of the calibration
+        identified_precursor_idx : np.ndarray
+            Precursors that the calibration identified
+        """
+        admitted = admit_candidates(
+            candidates,
+            self._spectral_library.speclib,
+            score_cutoff,
+            identified_precursor_idx,
+        )
+        self._reporter.log_string(
+            f"Admitted {len(admitted):,} of {len(candidates):,} candidates to scoring"
+        )
+        return admitted
 
     def score_candidates(
         self,

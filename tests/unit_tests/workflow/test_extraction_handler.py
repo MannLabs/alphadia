@@ -2,6 +2,7 @@
 
 from unittest.mock import MagicMock, patch
 
+import numpy as np
 import pandas as pd
 import pytest
 from alphadia_search_rs import CandidateCollection, FeatureSet, OptimizationContext
@@ -151,6 +152,27 @@ def test_select_candidates_passes_the_rt_prior_and_the_score_cutoff(
     assert selection_params.rt_prior == (20.0, 5.0)
     assert selection_params.score_cutoff == score_cutoff
     assert candidates is mock_selection.return_value.search.return_value
+
+
+@patch("alphadia.workflow.peptidecentric.rust.extraction_handler.admit_candidates")
+def test_admit_candidates_admits_by_the_cutoff_and_the_identified_precursors(
+    mock_admit_candidates,
+):
+    # Given: a handler, selected candidates and the precursors that the calibration identified
+    handler = _create_handler({})
+    candidates = CandidateCollection()
+    identified_precursor_idx = np.array([3, 5])
+
+    # When: the handler admits candidates
+    admitted = handler.admit_candidates(
+        candidates, score_cutoff=1.5, identified_precursor_idx=identified_precursor_idx
+    )
+
+    # Then: the admission reads the decoys from the library of the handler and uses the cutoff and the precursors
+    mock_admit_candidates.assert_called_once_with(
+        candidates, handler._spectral_library.speclib, 1.5, identified_precursor_idx
+    )
+    assert admitted is mock_admit_candidates.return_value
 
 
 def _fdr_handler(fit_predict):
