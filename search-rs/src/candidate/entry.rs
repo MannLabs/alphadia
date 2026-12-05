@@ -3,6 +3,8 @@ use pyo3::prelude::*;
 use rayon::prelude::*;
 use std::collections::HashSet;
 
+use super::selection_evidence::SelectionEvidence;
+
 #[derive(Clone, Debug)]
 pub struct Candidate {
     pub precursor_idx: usize,
@@ -14,6 +16,8 @@ pub struct Candidate {
     pub cycle_center: usize,
     pub cycle_start: usize,
     pub cycle_stop: usize,
+    /// what candidate selection measured besides the score; the default for a candidate that was not selected here
+    pub selection_evidence: SelectionEvidence,
 }
 
 impl Candidate {
@@ -35,7 +39,14 @@ impl Candidate {
             cycle_start,
             cycle_center,
             cycle_stop,
+            selection_evidence: SelectionEvidence::default(),
         }
+    }
+
+    /// The candidate with `selection_evidence` as its selection evidence.
+    pub fn with_selection_evidence(mut self, selection_evidence: SelectionEvidence) -> Self {
+        self.selection_evidence = selection_evidence;
+        self
     }
 }
 
@@ -154,6 +165,7 @@ impl CandidateCollection {
                 cycle_center: cycle_center[i] as usize,
                 cycle_start: cycle_start[i] as usize,
                 cycle_stop: cycle_stop[i] as usize,
+                selection_evidence: SelectionEvidence::default(),
             });
         }
 

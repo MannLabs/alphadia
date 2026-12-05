@@ -14,6 +14,7 @@ fn test_candidate_collection_to_arrays_dtypes_and_order() {
         cycle_center: 201,
         cycle_start: 200,
         cycle_stop: 202,
+        selection_evidence: SelectionEvidence::default(),
     };
     let collection = CandidateCollection::from_vec(vec![candidate]);
 

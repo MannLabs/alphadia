@@ -1,6 +1,8 @@
-use super::algorithm::{add_rt_log_prior, candidate_cycle_limits, find_local_maxima};
+use super::algorithm::{
+    add_rt_log_prior, candidate_cycle_limits, find_local_maxima, selection_evidence,
+};
 use super::parameters::SelectionParameters;
-use numpy::ndarray::arr1;
+use numpy::ndarray::{arr1, Array2};
 use pyo3::types::{PyDict, PyDictMethods};
 use pyo3::Python;
 
@@ -229,4 +231,45 @@ fn test_search_keeps_only_candidates_above_the_score_cutoff() {
     assert!(at_best.is_empty());
     let ranks: Vec<usize> = below_best.iter().map(|c| c.rank).collect();
     assert_eq!(ranks, vec![0]);
+}
+
+#[test]
+fn test_selection_evidence_reads_the_traces_around_the_apex() {
+    // given: 4 fragments over 40 cycles; three have signal in the apex cycle 30, one of them also next to it, and
+    // the fourth has signal far from the apex only
+    let mut fragment_xics = Array2::<f32>::zeros((4, 40));
+    fragment_xics[[0, 30]] = 10.0;
+    fragment_xics[[1, 30]] = 10.0;
+    fragment_xics[[1, 31]] = 5.0;
+    fragment_xics[[2, 30]] = 10.0;
+    fragment_xics[[3, 5]] = 10.0;
+    let library_intensities = [4.0f32, 3.0, 2.0, 1.0];
+
+    // when
+    let evidence = selection_evidence(&fragment_xics, 30, &library_intensities, 2.5);
+
+    // then
+    let apex_coincidence = evidence.apex_coincidence;
+    assert_eq!(evidence.abs_delta_rt, 2.5);
+    assert_eq!(apex_coincidence.apex_fraction, 0.75);
+    assert!((apex_coincidence.apex_lib_share - 0.9).abs() < 1e-6);
+    assert_eq!(apex_coincidence.apex_num_persistent, 1.0);
+    assert_eq!(apex_coincidence.apex_num_near, 3.0);
+    assert!(apex_coincidence.apex_coincidence > 2.0);
+    // cycle 5 is outside the 10 cycles on each side of the apex, so no trace has signal away from the peak
+    assert!(apex_coincidence.flank_hit_rate < 0.05);
+}
+
+#[test]
+fn test_selection_evidence_at_the_first_cycle_is_finite() {
+    // given: an apex in the first cycle of the traces
+    let mut fragment_xics = Array2::<f32>::zeros((2, 15));
+    fragment_xics[[0, 0]] = 1.0;
+
+    // when
+    let evidence = selection_evidence(&fragment_xics, 0, &[1.0, 1.0], 0.0);
+
+    // then
+    assert!(evidence.values().iter().all(|value| value.is_finite()));
+    assert_eq!(evidence.apex_coincidence.apex_fraction, 0.5);
 }
