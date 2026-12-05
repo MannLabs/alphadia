@@ -457,15 +457,16 @@ class OptimizationHandler(ABC, Generic[ExtractionHandlerT]):
     ) -> None:
         """Calibrate on the identifications of `search` and apply the parameters that the next search selects with.
 
-        These are the peak parameters of the identifications and the RT prior: the distribution of the RT residuals of
-        the true matches of the search, see `_true_match_rt_distribution`. When that distribution cannot be fitted, the
-        RT prior of the calibration before stays.
+        These are the peak parameters of the identifications, the identified precursors and the RT prior: the
+        distribution of the RT residuals of the true matches of the search, see `_true_match_rt_distribution`. When that
+        distribution cannot be fitted, the RT prior of the calibration before stays.
         """
         parameters = recalibration_handler.recalibrate(identifications, fragments)
         self._optimization_manager.update(
             fwhm_rt=parameters.fwhm_rt,
             fwhm_mobility=parameters.fwhm_mobility,
             score_cutoff=parameters.score_cutoff,
+            identified_precursor_idx=identifications["precursor_idx"].to_numpy(),
         )
         rt_distribution = self._true_match_rt_distribution(search)
         if rt_distribution is not None:
