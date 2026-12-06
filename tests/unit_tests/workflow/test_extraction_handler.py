@@ -309,23 +309,12 @@ class _RecordingScoringParameters:
         self.params.update(params)
 
 
-needs_ms1_feature_set = pytest.mark.skipif(
-    not hasattr(FeatureSet, "Ms1Calibration"),
-    reason="needs an alphadia-search-rs release with FeatureSet.Ms1Calibration",
-)
-
-
 def _ms1_handler():
     """A handler on DIA data with MS1 scans and a library with isotopes."""
-    return RustExtractionHandler(
-        {"search": {"top_k_fragments_scoring": 12}},
-        OPTIMIZATION_CONTEXT,
-        MagicMock(),
-        MagicMock(),
-        MagicMock(),
-        MagicMock(name="dia_data", has_ms1=True),
-        MagicMock(name="spectral_library", has_isotopes=True),
-    )
+    handler = _create_handler({"search": {"top_k_fragments_scoring": 12}})
+    handler._dia_data.has_ms1 = True
+    handler._spectral_library.has_isotopes = True
+    return handler
 
 
 @patch(f"{HANDLER}.ScoringParameters", _RecordingScoringParameters)
@@ -345,28 +334,6 @@ def test_score_candidates_extracts_the_ms1_at_the_ms1_error(
     assert scoring_params["ms1_mass_tolerance"] == 30.0
     assert scoring_params["mass_tolerance"] == 7.5
     handler._reporter.log_string.assert_not_called()
-
-
-@needs_ms1_feature_set
-@patch(f"{HANDLER}.add_observed_ms1_mz")
-@patch(f"{HANDLER}.to_features_df")
-@patch(f"{HANDLER}.PeakGroupScoring")
-def test_ms1_calibration_features_have_the_observed_ms1_mz(
-    mock_scoring, mock_to_features_df, mock_add_observed_ms1_mz
-):
-    # Given: a handler on DIA data with MS1 scans
-    handler = _ms1_handler()
-
-    # When: the MS1 calibration scores the candidates
-    features_df = handler.score_candidates(
-        MagicMock(name="candidates"), FeatureSet.Ms1Calibration
-    )
-
-    # Then: the features get the observed MS1 m/z of the search m/z of the library
-    mock_add_observed_ms1_mz.assert_called_once_with(
-        mock_to_features_df.return_value, handler._spectral_library
-    )
-    assert features_df is mock_add_observed_ms1_mz.return_value
 
 
 @pytest.mark.parametrize(

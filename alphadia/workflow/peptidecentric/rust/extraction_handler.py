@@ -28,7 +28,6 @@ from alphadia.workflow.peptidecentric.extraction_handler import ExtractionHandle
 from alphadia.workflow.peptidecentric.rust.library import RustSpectralLibrary
 from alphadia.workflow.peptidecentric.rust.mapper import (
     FINAL_ROUND_EXCLUDED_FEATURES,
-    add_observed_ms1_mz,
     candidates_of,
     candidates_to_rust,
     parse_quantification,
@@ -123,8 +122,7 @@ class RustExtractionHandler(ExtractionHandler):
         Returns
         -------
         pd.DataFrame
-            precursors dataframe with results from scoring (= features). With `FeatureSet.Ms1Calibration`,
-            `mz_observed` is the observed MS1 m/z, see `add_observed_ms1_mz`.
+            precursors dataframe with results from scoring (= features)
         """
         if feature_set == FeatureSet.Full:
             self._log_missing_ms1()
@@ -142,10 +140,7 @@ class RustExtractionHandler(ExtractionHandler):
             self._dia_data, self._spectral_library.speclib, candidates
         )
 
-        features_df = to_features_df(candidate_features, self._spectral_library)
-        if feature_set == FeatureSet.Ms1Calibration:
-            features_df = add_observed_ms1_mz(features_df, self._spectral_library)
-        return features_df
+        return to_features_df(candidate_features, self._spectral_library)
 
     def _log_missing_ms1(self) -> None:
         """Log why the MS1 features are 0, if the raw file has no MS1 scans or the library no isotope abundances."""

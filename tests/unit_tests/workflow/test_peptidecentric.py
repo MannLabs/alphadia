@@ -915,7 +915,10 @@ def test_ms1_calibration_keeps_the_tolerance_without_an_m0_peak():
     not hasattr(FeatureSet, "Ms1Calibration"),
     reason="needs an alphadia-search-rs release with FeatureSet.Ms1Calibration",
 )
-def test_rust_ms1_scoring_scores_the_extracted_identifications():
+@patch("alphadia.workflow.peptidecentric.rust.optimization_handler.add_observed_ms1_mz")
+def test_rust_ms1_scoring_scores_the_extracted_identifications(
+    mock_add_observed_ms1_mz,
+):
     # Given: a last search that extracted two of three identifications
     handler, _, _ = _ms1_calibration_handler([])
     search = _lock_search(handler, pd.DataFrame())
@@ -930,7 +933,8 @@ def test_rust_ms1_scoring_scores_the_extracted_identifications():
     # When: the MS1 of the identifications is scored
     features_df = RustOptimizationHandler._score_ms1(handler, search, identifications)
 
-    # Then: a handler on these precursors scores their candidates with the MS1 calibration features
+    # Then: a handler on these precursors scores their candidates with the MS1 calibration features, which get the
+    # observed MS1 m/z of the search m/z of these precursors
     subset_idx = handler._spectral_library.subset.call_args.args[0]
     assert subset_idx.tolist() == [1, 2]
     selected_idx, selected_rank = search.batch.candidates.select.call_args.args
@@ -943,13 +947,10 @@ def test_rust_ms1_scoring_scores_the_extracted_identifications():
     score_candidates.assert_called_once_with(
         search.batch.candidates.select.return_value, FeatureSet.Ms1Calibration
     )
-    assert features_df is score_candidates.return_value
-
-
-def _interval(residuals: np.ndarray, quantile: float) -> float:
-    """Half width of the central `quantile` interval of `residuals`, as `CalibrationEstimator.ci`."""
-    low, high = np.percentile(residuals, [50 - 50 * quantile, 50 + 50 * quantile])
-    return (abs(low) + abs(high)) / 2
+    mock_add_observed_ms1_mz.assert_called_once_with(
+        score_candidates.return_value, handler._spectral_library.subset.return_value
+    )
+    assert features_df is mock_add_observed_ms1_mz.return_value
 
 
 def test_ms1_tolerance_shrinks_below_the_window():
@@ -964,7 +965,6 @@ def test_ms1_tolerance_shrinks_below_the_window():
     estimator.calc_deviation.return_value = np.stack(
         [residuals, np.zeros_like(residuals), residuals], axis=1
     )
-    estimator.ci.side_effect = lambda df, quantile: _interval(residuals, quantile)
 
     # When: the MS1 tolerance is proposed
     tolerance = OptimizationHandler._propose_ms1_tolerance(
@@ -972,6 +972,6 @@ def test_ms1_tolerance_shrinks_below_the_window():
     )
 
     # Then: the interval of all residuals is close to the window, the tolerance well below it
-    assert _interval(residuals, 0.99) > 20.0
+    assert np.percentile(np.abs(residuals), 99) > 20.0
     expected = MS1_TOLERANCE_FACTOR * stats.norm.ppf(0.995) * 1.5
     assert tolerance == pytest.approx(expected, rel=0.15)

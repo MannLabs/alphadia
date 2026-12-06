@@ -3,7 +3,7 @@
 from dataclasses import dataclass
 
 import numpy as np
-from scipy import optimize, stats
+from scipy import optimize, special, stats
 from sklearn.linear_model import LogisticRegression
 
 from alphadia.constants.settings import CalibrationLoop
@@ -161,12 +161,11 @@ class TrueMatchDistribution:
             return None
 
         def negative_log_likelihood(params: np.ndarray) -> float:
-            scale = np.exp(params[0])
-            background_share = 1 / (1 + np.exp(-params[1]))
-            distribution = stats.norm(scale=scale)
+            distribution = stats.norm(scale=np.exp(params[0]))
             true_density = (
                 2 * distribution.pdf(residuals) / (2 * distribution.cdf(window) - 1)
             )
+            background_share = special.expit(params[1])
             return -np.sum(
                 np.log(
                     (1 - background_share) * true_density
@@ -175,23 +174,17 @@ class TrueMatchDistribution:
                 )
             )
 
-        start = np.array(
-            [
-                np.log(
-                    max(
-                        float(np.median(residuals)),
-                        window * MIN_INITIAL_SCALE_SHARE_OF_WINDOW,
-                    )
-                ),
-                0.0,
-            ]
+        start_scale = max(
+            float(np.median(residuals)), window * MIN_INITIAL_SCALE_SHARE_OF_WINDOW
         )
-        fit = optimize.minimize(negative_log_likelihood, start, method="Nelder-Mead")
+        fit = optimize.minimize(
+            negative_log_likelihood, [np.log(start_scale), 0.0], method="Nelder-Mead"
+        )
         if not fit.success:
             return None
         return (
             cls(scale=float(np.exp(fit.x[0])), df=np.inf, window=float(window)),
-            float(1 / (1 + np.exp(-fit.x[1]))),
+            float(special.expit(fit.x[1])),
         )
 
     def interval(self, quantile: float) -> float | None:

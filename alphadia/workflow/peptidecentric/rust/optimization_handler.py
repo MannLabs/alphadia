@@ -11,7 +11,10 @@ from alphadia.workflow.peptidecentric.optimization_handler import (
 from alphadia.workflow.peptidecentric.rust.extraction_handler import (
     RustExtractionHandler,
 )
-from alphadia.workflow.peptidecentric.rust.mapper import candidates_of
+from alphadia.workflow.peptidecentric.rust.mapper import (
+    add_observed_ms1_mz,
+    candidates_of,
+)
 from alphadia.workflow.peptidecentric.rust.optimization_lock import (
     RustOptimizationLock,
 )
@@ -82,16 +85,19 @@ class RustOptimizationHandler(OptimizationHandler[RustExtractionHandler]):
     def _score_ms1(
         self, search: LockSearch[RustExtractionHandler], identifications: pd.DataFrame
     ) -> pd.DataFrame:
+        keys = ["precursor_idx", "rank"]
         precursor_idx, rank, *_ = search.batch.candidates.to_arrays()
         extracted = pd.DataFrame({"precursor_idx": precursor_idx, "rank": rank})
-        identifications = identifications[["precursor_idx", "rank"]].merge(
-            extracted.astype(identifications[["precursor_idx", "rank"]].dtypes),
-            on=["precursor_idx", "rank"],
+        identifications = identifications[keys].merge(
+            extracted.astype(identifications[keys].dtypes), on=keys
         )
-        extraction_handler = self._create_extraction_handler(
-            self._spectral_library.subset(identifications["precursor_idx"].to_numpy())
+        spectral_library = self._spectral_library.subset(
+            identifications["precursor_idx"].to_numpy()
         )
-        return extraction_handler.score_candidates(
+        features_df = self._create_extraction_handler(
+            spectral_library
+        ).score_candidates(
             candidates_of(search.batch.candidates, identifications),
             FeatureSet.Ms1Calibration,
         )
+        return add_observed_ms1_mz(features_df, spectral_library)
