@@ -185,3 +185,18 @@ def test_true_match_distribution_interval_is_the_central_interval_of_its_t_distr
     # When / Then: the 99% interval is the 99.5% quantile, and an interval wider than the window is None
     assert distribution.interval(0.99) == pytest.approx(stats.t(5).ppf(0.995) * 20)
     assert TrueMatchDistribution(scale=20.0, df=5.0, window=50.0).interval(0.99) is None
+
+
+def test_true_match_interval_ignores_wrong_peaks_with_a_low_pep():
+    """Test that matches on a wrong peak of their own precursor, which score like true matches, do not widen the interval."""
+    # Given: 1200 true matches with an RT residual of SD 4 s and 300 wrong-peak matches spread over a 572 s window, all
+    # with a PEP of 0.01, as in a second pass (E414 D1)
+    rng = np.random.default_rng(1)
+    residuals = np.concatenate([rng.normal(0, 4, 1200), rng.uniform(-572, 572, 300)])
+    pep = np.full(1500, 0.01)
+
+    # When: the 99% interval is estimated
+    interval = true_match_interval(residuals, pep, window=572, quantile=0.99)
+
+    # Then: it is that of the true matches (2.576 x 4 s), not a share of the window
+    assert interval == pytest.approx(stats.norm.ppf(0.995) * 4, rel=0.15)

@@ -12,6 +12,11 @@ from alphadia.constants.settings import CalibrationLoop
 PEP_MODEL_INVERSE_REGULARISATION = 1e6
 # Start of the degrees of freedom of the t distribution, between the heavy tail of df=1 and the near normal of df>30.
 INITIAL_DEGREES_OF_FREEDOM = 5.0
+# Start of the share of matches on a wrong peak of their own precursor, see `TrueMatchDistribution.fit`.
+INITIAL_WRONG_PEAK_SHARE = 0.05
+# The wrong-peak share is kept only up to this share and with at least this gain in log likelihood.
+MAX_WRONG_PEAK_SHARE = 0.5
+MIN_WRONG_PEAK_GAIN = 10.0
 # Lower bound of the start of the scale, as a share of the window, so that its logarithm stays finite.
 MIN_INITIAL_SCALE_SHARE_OF_WINDOW = 1e-6
 # Bounds the PEP away from 0 and 1, so that every candidate keeps a share of both the true and the false density.
@@ -102,14 +107,27 @@ class TrueMatchDistribution:
         if np.sum(1 - pep) < CalibrationLoop.MIN_EXPECTED_TRUE_MATCHES:
             return None
 
+        # A candidate the classifier calls true can still sit on a wrong peak of its own precursor: in a second pass
+        # every target is real and a wrong peak of it still beats its decoy, so its PEP is low. Such matches are
+        # uniform over the window like false ones. Without a share of its own for them, the t distribution took them
+        # as its tail (E414 D1 second pass, 2026-12-06: ~20% wrong peaks, df 0.46, no interval, RT tolerance 572 s).
+        # The share `wrong` is fitted with the scale and the degrees of freedom, and kept only when it explains the
+        # residuals decisively better and covers at most `MAX_WRONG_PEAK_SHARE` of them; otherwise the fit without it
+        # stands. Residuals spread evenly over the whole window (a search as narrow as its true matches) are then not
+        # read as a narrow true peak among wrong ones: simulated D1 gain 389, uniform residuals 1.4 at share 0.98.
         def negative_log_likelihood(params: np.ndarray) -> float:
-            scale, df = np.exp(params)
+            scale, df = np.exp(params[:2])
+            wrong = 1 / (1 + np.exp(-params[2])) if len(params) > 2 else 0.0
             distribution = stats.t(df, scale=scale)
             true_density = (
                 2 * distribution.pdf(residuals) / (2 * distribution.cdf(window) - 1)
             )
             return -np.sum(
-                np.log((1 - pep) * true_density + pep / window + LIKELIHOOD_EPSILON)
+                np.log(
+                    (1 - pep) * ((1 - wrong) * true_density + wrong / window)
+                    + pep / window
+                    + LIKELIHOOD_EPSILON
+                )
             )
 
         order = np.argsort(residuals)
@@ -124,9 +142,24 @@ class TrueMatchDistribution:
             ]
         )
         fit = optimize.minimize(negative_log_likelihood, start, method="Nelder-Mead")
+        fit_wrong = optimize.minimize(
+            negative_log_likelihood,
+            np.r_[
+                start,
+                np.log(INITIAL_WRONG_PEAK_SHARE / (1 - INITIAL_WRONG_PEAK_SHARE)),
+            ],
+            method="Nelder-Mead",
+            options={"maxiter": 2000, "maxfev": 4000},
+        )
+        if (
+            fit_wrong.success
+            and 1 / (1 + np.exp(-fit_wrong.x[2])) <= MAX_WRONG_PEAK_SHARE
+            and (not fit.success or fit.fun - fit_wrong.fun >= MIN_WRONG_PEAK_GAIN)
+        ):
+            fit = fit_wrong
         if not fit.success:
             return None
-        scale, df = np.exp(fit.x)
+        scale, df = np.exp(fit.x[:2])
         return cls(scale=float(scale), df=float(df), window=float(window))
 
     def interval(self, quantile: float) -> float | None:
