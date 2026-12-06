@@ -72,6 +72,9 @@ class TrueMatchDistribution:
     scale: float
     df: float
     window: float
+    # The distribution the interval is taken from, when it differs from the prior, see `fit`.
+    interval_scale: float | None = None
+    interval_df: float | None = None
 
     @classmethod
     def fit(
@@ -151,23 +154,38 @@ class TrueMatchDistribution:
             method="Nelder-Mead",
             options={"maxiter": 2000, "maxfev": 4000},
         )
-        if (
+        use_wrong = (
             fit_wrong.success
             and 1 / (1 + np.exp(-fit_wrong.x[2])) <= MAX_WRONG_PEAK_SHARE
             and (not fit.success or fit.fun - fit_wrong.fun >= MIN_WRONG_PEAK_GAIN)
-        ):
-            fit = fit_wrong
+        )
+        # The wrong-peak share sets only the interval (the RT tolerance). The prior of the selection score stays the
+        # fit without it, as before: with the share in the prior too (code final9, 2026-12-06), single-run searches of
+        # E414 D4 and Evosep E384 A1 lost 12% and 4% of their precursors at unchanged tolerances.
         if not fit.success:
-            return None
+            if not use_wrong:
+                return None
+            fit = fit_wrong
         scale, df = np.exp(fit.x[:2])
-        return cls(scale=float(scale), df=float(df), window=float(window))
+        interval_scale, interval_df = (
+            np.exp(fit_wrong.x[:2]) if use_wrong else (scale, df)
+        )
+        return cls(
+            scale=float(scale),
+            df=float(df),
+            window=float(window),
+            interval_scale=float(interval_scale),
+            interval_df=float(interval_df),
+        )
 
     def interval(self, quantile: float) -> float | None:
         """Return the half width of the central interval that holds `quantile` of the true matches.
 
         None when the interval is wider than the window: the fit saw the true matches only within it.
         """
-        interval = float(stats.t(self.df, scale=self.scale).ppf(0.5 + quantile / 2))
+        df = self.df if self.interval_df is None else self.interval_df
+        scale = self.scale if self.interval_scale is None else self.interval_scale
+        interval = float(stats.t(df, scale=scale).ppf(0.5 + quantile / 2))
         return interval if interval <= self.window else None
 
 
