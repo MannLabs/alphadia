@@ -16,6 +16,11 @@ from alphadia_search_rs import CalibrationEstimator as _RustCalibrationEstimator
 
 from alphadia.calibration.plot import plot_calibration
 
+# Robust refit of the LOESS, see `CalibrationEstimator._robust_fit`.
+ROBUST_ITERATIONS = 3
+ROBUST_CUTOFF = 4.0
+ROBUST_MIN_KEPT_SHARE = 0.5
+
 
 @dataclass
 class CalibrationMetrics:
@@ -161,7 +166,7 @@ class CalibrationEstimator:
 
         self.metrics = None
         try:
-            self._calibration_estimator.fit(input_values, target_values)
+            self._robust_fit(input_values, target_values)
         except Exception as e:  # noqa: BLE001
             logging.warning(f"Could not fit estimator {self.name}: {e}")
             return
@@ -178,6 +183,33 @@ class CalibrationEstimator:
 
         if plot:
             plot_calibration(self, df, figure_path=figure_path)
+
+    def _robust_fit(self, input_values: np.ndarray, target_values: np.ndarray) -> None:
+        """Fit the LOESS, then refit without the gross outliers of the residuals, `ROBUST_ITERATIONS` times.
+
+        The LOESS has no robustness weights. A few wrong-peak matches at a sparse end of the input range then pull the
+        curve there: on the 200 nL/min Vanquish runs (E414, 2026-12-06) a few dozen matches 600-1000 s off at the
+        hydrophilic end bent the RT curve by up to +400 s, the true matches there got residuals of -150 to -400 s,
+        their fitted spread set the RT tolerance near the whole run and the first pass converged there (D1, D3, D5,
+        D8). Each iteration measures the residuals of ALL points against the current curve and keeps those within
+        `ROBUST_CUTOFF` robust standard deviations (1.4826 x MAD), so a true match that a bent curve misplaced comes
+        back once the curve no longer follows the outliers. The fit keeps the full set when the cut would leave fewer
+        than `ROBUST_MIN_KEPT_SHARE` of the points.
+        """
+        self._calibration_estimator.fit(input_values, target_values)
+        for _ in range(ROBUST_ITERATIONS):
+            _, _, residual = self._calibration_estimator.deviation(
+                input_values, target_values
+            )
+            residual = np.asarray(residual, dtype=np.float64)
+            centre = np.median(residual)
+            scale = 1.4826 * np.median(np.abs(residual - centre))
+            if not np.isfinite(scale) or scale <= 0:
+                return
+            keep = np.abs(residual - centre) <= ROBUST_CUTOFF * scale
+            if keep.all() or keep.mean() < ROBUST_MIN_KEPT_SHARE:
+                return
+            self._calibration_estimator.fit(input_values[keep], target_values[keep])
 
     def predict(self, df: pd.DataFrame, *, inplace: bool = True) -> np.ndarray | None:
         """Predict calibrated values based on the input column of the dataframe.
