@@ -102,6 +102,7 @@ class FDRManager(BaseManager):
         fragment_provider: Callable[[pd.DataFrame], pd.DataFrame] | None = None,
         excluded_columns: Collection[str] = (),
         train_on_best_candidate: bool = False,
+        linear_prefilter_qval: float | None = None,
     ):
         """Fit the classifier and perform FDR estimation.
 
@@ -125,6 +126,9 @@ class FDRManager(BaseManager):
         train_on_best_candidate: bool
             Train the classifier only on the most target-like candidate of each precursor. Only used with
             decoy_strategy "precursor".
+        linear_prefilter_qval: float | None
+            Keep only the PSMs up to this q-value of a semi-supervised linear model before the classifier, see
+            `fdr.perform_fdr`. Only used with decoy_strategy "precursor".
         """
         available_columns = list(
             set(features_df.columns)
@@ -177,6 +181,7 @@ class FDRManager(BaseManager):
                 else None,
                 dia_cycle=self._dia_cycle,
                 train_on_best_candidate=train_on_best_candidate,
+                linear_prefilter_qval=linear_prefilter_qval,
                 figure_path=self.figure_path,
                 random_state=random_state,
             )

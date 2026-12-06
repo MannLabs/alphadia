@@ -311,6 +311,12 @@ fdr:
   channel_wise_fdr: false
   # optimizes the batch size and learning rate of the neural network
   enable_nn_hyperparameter_tuning: true
+  # FDR of the calibration rounds: a semi-supervised linear model scores all PSMs, and only the PSMs up to this
+  # row-level q-value of the linear model go to the neural network classifier (at least half of the PSMs). The
+  # prefilter does not filter if the linear model cannot be fit or does not rank targets before decoys. The main
+  # search keeps all PSMs and is unchanged.
+  # Speeds up the calibration. Set to null to give all PSMs to the classifier. Must be in (0, 1].
+  linear_prefilter_qval: 0.9
 
 search_output:
   # Whether to combine the per-run results of all raw files into the search output.

@@ -7,18 +7,22 @@ from collections.abc import Callable
 from typing import TYPE_CHECKING
 
 import numpy as np
+import pandas as pd
 from sklearn.linear_model import LogisticRegression
 from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import StandardScaler
 
 from alphadia.exceptions import TooFewPSMError
+from alphadia.fdr.linear_prefilter import (
+    LinearPrefilterConfig,
+    linear_decoy_score,
+    select_rows,
+)
 from alphadia.fdr.plotting import plot_fdr
 from alphadia.fdr.utils import manage_torch_threads, train_test_split_indices
 from alphadia.fragcomp.fragcomp import compete_for_fragments
 
 if TYPE_CHECKING:
-    import pandas as pd
-
     from alphadia.fdr.classifiers import Classifier
 
 max_dia_cycle_shape = 2
@@ -60,6 +64,49 @@ def _best_candidate_positions(
     return np.sort(order[is_first_of_group])
 
 
+def _apply_linear_prefilter(  # noqa: PLR0913 # one argument per array that the filter must keep aligned
+    psm_df: pd.DataFrame,
+    X: np.ndarray,
+    y: np.ndarray,
+    decoy_score: np.ndarray,
+    idxs_train: np.ndarray,
+    idxs_test: np.ndarray,
+    config: LinearPrefilterConfig,
+) -> tuple[pd.DataFrame, np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+    """Remove the rows that the linear prefilter rejects, see `linear_prefilter.select_rows`.
+
+    The train and test positions are mapped to the kept rows. The rows are unchanged if the prefilter does not
+    filter, or if the kept train or test rows lack targets or decoys (the classifier needs both classes).
+
+    Returns
+    -------
+    tuple
+        psm_df, X, y, decoy_score, idxs_train, idxs_test of the kept rows.
+
+    """
+    unchanged = psm_df, X, y, decoy_score, idxs_train, idxs_test
+    selection = select_rows(decoy_score, y, config)
+    keep = selection.keep
+    if keep is None:
+        logger.info(selection.log_message())
+        return unchanged
+
+    new_position = np.cumsum(keep) - 1
+    kept_train = new_position[idxs_train[keep[idxs_train]]]
+    kept_test = new_position[idxs_test[keep[idxs_test]]]
+    y_kept = y[keep]
+    for name, idxs in (("train", kept_train), ("test", kept_test)):
+        n_decoys = int(y_kept[idxs].sum())
+        if n_decoys == 0 or n_decoys == len(idxs):
+            logger.info(
+                f"linear prefilter keeps all {len(y):,} PSMs: the kept {name} PSMs have no decoys or no targets"
+            )
+            return unchanged
+
+    logger.info(selection.log_message())
+    return psm_df[keep], X[keep], y_kept, decoy_score[keep], kept_train, kept_test
+
+
 def _is_collapsed(proba: np.ndarray) -> bool:
     """Whether the probabilities are near-constant, or too many PSMs share the best probability."""
     return (
@@ -84,6 +131,7 @@ def perform_fdr(  # noqa: C901, PLR0912, PLR0913, PLR0915 # too complex, too man
     train_on_best_candidate: bool = False,
     fdr_heuristic: float = 0.1,
     random_state: int | None = None,
+    linear_prefilter_qval: float | None = None,
 ) -> pd.DataFrame:
     """Performs FDR calculation on a dataframe of target and decoy PSMs.
 
@@ -125,14 +173,19 @@ def perform_fdr(  # noqa: C901, PLR0912, PLR0913, PLR0915 # too complex, too man
         The DIA cycle. Required if df_fragments is provided.
 
     train_on_best_candidate : bool, default=False
-        Train the classifier only on the most target-like candidate of each precursor, as picked by a logistic
-        regression on all training rows. All rows are still scored.
+        Train the classifier only on the most target-like candidate of each precursor, as picked by the score of a
+        semi-supervised linear model fit on the training rows. All rows are still scored.
 
     fdr_heuristic : float, default=0.1
         The FDR heuristic to use for the initial selection of PSMs before fragment competition
 
     random_state : int, optional
         The random state for train-test split reproducibility.
+
+    linear_prefilter_qval : float, optional
+        If set, only the PSMs up to this row-level q-value of the semi-supervised linear model go to the classifier.
+        The removed PSMs are not in the result. The filter applies the same score threshold to targets and decoys,
+        so the target-decoy competition stays valid.
 
     Returns
     -------
@@ -180,6 +233,16 @@ def perform_fdr(  # noqa: C901, PLR0912, PLR0913, PLR0915 # too complex, too man
         psm_df["qval"] = 1.0
         psm_df["proba"] = 1.0
         return psm_df
+
+    if linear_prefilter_qval is not None:
+        prefilter_config = LinearPrefilterConfig(max_qval=linear_prefilter_qval)
+        decoy_score = linear_decoy_score(
+            X, y, idxs_train, config=prefilter_config, random_state=random_state
+        )
+        if decoy_score is not None:
+            psm_df, X, y, _, idxs_train, idxs_test = _apply_linear_prefilter(
+                psm_df, X, y, decoy_score, idxs_train, idxs_test, prefilter_config
+            )
 
     y_train, y_test = y[idxs_train], y[idxs_test]
     # The other candidates of a precursor are mostly noise peaks whose target label is wrong.
@@ -234,9 +297,10 @@ def perform_fdr(  # noqa: C901, PLR0912, PLR0913, PLR0915 # too complex, too man
         )
 
     psm_df["proba"] = predicted_proba
-    psm_df.sort_values(
-        ["proba", "precursor_idx"], ascending=True, inplace=True
-    )  # last sort to break ties
+    # last sort to break ties; sorting positions is much faster than `sort_values` on the wide dataframe
+    psm_df = psm_df.take(
+        _lexsort_positions(psm_df, ["proba", "precursor_idx"], [True, True])
+    )
 
     psm_df = get_q_values(psm_df, "proba", "_decoy")
 
@@ -306,11 +370,68 @@ def keep_best(
     if group_columns is None:
         group_columns = ["channel", "precursor_idx"]
     psm_df = psm_df.reset_index(drop=True)
-    psm_df = psm_df.sort_values(
-        [score_column, *group_columns], ascending=True
-    )  # last sort to break ties
-    psm_df = psm_df.groupby(group_columns).head(1)
-    return psm_df.sort_index().reset_index(drop=True)
+    order = _lexsort_positions(
+        psm_df, [score_column, *group_columns], [True] * (len(group_columns) + 1)
+    )
+    group_codes = _group_codes(psm_df, group_columns)
+    sorted_codes = group_codes[order]
+    # the first row of each group in the sort order, as `groupby(group_columns).head(1)`; NaN keys are no group
+    _, first_positions = np.unique(sorted_codes, return_index=True)
+    best = order[first_positions]
+    best = np.sort(best[group_codes[best] >= 0])
+    return psm_df.take(best).reset_index(drop=True)
+
+
+def _lexsort_positions(
+    psm_df: pd.DataFrame, columns: list[str], ascending: list[bool]
+) -> np.ndarray:
+    """Return the row positions that sort `psm_df` by `columns`, as a stable `sort_values` with NaN last.
+
+    Sorting the positions and taking the rows once is much faster than `sort_values` on a wide dataframe.
+    """
+    keys = []
+    for column, is_ascending in zip(columns, ascending, strict=True):
+        values = psm_df[column].to_numpy()
+        if not is_ascending:
+            values = -values.astype(np.float64)
+        keys.append(values)
+    # np.lexsort sorts by the last key first
+    return np.lexsort(keys[::-1])
+
+
+def _group_codes(psm_df: pd.DataFrame, group_columns: list[str]) -> np.ndarray:
+    """Return one non-negative int64 code per distinct combination of `group_columns`, or -1 if a value is NaN."""
+    codes = np.zeros(len(psm_df), dtype=np.int64)
+    has_nan = np.zeros(len(psm_df), dtype=bool)
+    for column in group_columns:
+        column_codes, uniques = pd.factorize(psm_df[column], sort=False)
+        has_nan |= column_codes < 0
+        codes = codes * (len(uniques) + 1) + column_codes
+    codes[has_nan] = -1
+    return codes
+
+
+def _q_value_sort_positions(
+    score: np.ndarray, decoy: np.ndarray, extra_sort_keys: list[np.ndarray]
+) -> np.ndarray:
+    """Return the positions that sort by ascending `score`, then decoys first, then ascending `extra_sort_keys`.
+
+    The sort is stable, so the row order breaks the remaining ties.
+    Decoys sort before targets on tied scores. q-values come from a running decoy count,
+    so targets first would let a block of tied scores pass as decoy-free.
+    """
+    # np.lexsort sorts by the last key first
+    return np.lexsort(
+        [*extra_sort_keys[::-1], -np.asarray(decoy, dtype=np.float64), score]
+    )
+
+
+def _fdr_values(sorted_decoy: np.ndarray) -> np.ndarray:
+    """Return the FDR at each row of PSMs sorted from best to worst, with 1 for a decoy and 0 for a target."""
+    decoy_cumsum = np.cumsum(sorted_decoy)
+    target_cumsum = np.cumsum(1 - sorted_decoy)
+    with np.errstate(divide="ignore", invalid="ignore"):
+        return decoy_cumsum / target_cumsum
 
 
 def _fdr_to_q_values(fdr_values: np.ndarray) -> np.ndarray:
@@ -372,17 +493,12 @@ def get_q_values(
     if extra_sort_columns is None:
         extra_sort_columns = ["precursor_idx"]
 
-    # Decoys sort before targets on tied scores. q-values come from a running decoy count,
-    # so targets first would let a block of tied scores pass as decoy-free.
-    sort_order = [True, False, *[True] * len(extra_sort_columns)]
-    psm_df = psm_df.sort_values(
-        [score_column, decoy_column, *extra_sort_columns], ascending=sort_order
+    psm_df = psm_df.take(
+        _q_value_sort_positions(
+            psm_df[score_column].to_numpy(),
+            psm_df[decoy_column].to_numpy(),
+            [psm_df[column].to_numpy() for column in extra_sort_columns],
+        )
     )
-    target_values = 1 - psm_df[decoy_column].to_numpy()
-    decoy_cumsum = np.cumsum(psm_df[decoy_column].to_numpy())
-    target_cumsum = np.cumsum(target_values)
-    fdr_values = (
-        decoy_cumsum / target_cumsum
-    )  # TODO: RuntimeWarning: divide by zero encountered in divide
-    psm_df[qval_column] = _fdr_to_q_values(fdr_values)
+    psm_df[qval_column] = _fdr_to_q_values(_fdr_values(psm_df[decoy_column].to_numpy()))
     return psm_df

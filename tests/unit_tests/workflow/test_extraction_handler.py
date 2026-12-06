@@ -154,7 +154,9 @@ def test_select_candidates_passes_the_rt_prior_and_the_score_cutoff(
 
 
 def _fdr_handler(fit_predict):
-    config = {"fdr": {"competitive_scoring": True, "fdr": 0.01}}
+    config = {
+        "fdr": {"competitive_scoring": True, "fdr": 0.01, "linear_prefilter_qval": 0.9}
+    }
     fdr_manager = MagicMock(name="fdr_manager")
     fdr_manager.fit_predict.side_effect = fit_predict
     return _create_handler(config, fdr_manager=fdr_manager), fdr_manager
@@ -243,6 +245,25 @@ def test_perform_fdr_leaves_fwhm_rt_out_of_the_final_round(final_round, excluded
     # Then: only the final round excludes the final round features
     kwargs = fdr_manager.fit_predict.call_args.kwargs
     assert kwargs["excluded_columns"] == excluded
+
+
+@pytest.mark.parametrize(("final_round", "expected_qval"), [(False, 0.9), (True, None)])
+def test_perform_fdr_applies_the_linear_prefilter_only_in_calibration_rounds(
+    final_round, expected_qval
+):
+    # Given: an FDR step that accepts all precursors, and a config with a linear prefilter
+    def fit_predict(features_df, **kwargs):
+        return features_df.assign(qval=0.0)
+
+    handler, fdr_manager = _fdr_handler(fit_predict)
+    features_df, _ = _fdr_inputs()
+
+    # When: the handler performs FDR in the final round or in a calibration round
+    handler.perform_fdr(features_df, pd.DataFrame(), final_round=final_round)
+
+    # Then: only calibration rounds pass the linear prefilter q-value
+    kwargs = fdr_manager.fit_predict.call_args.kwargs
+    assert kwargs["linear_prefilter_qval"] == expected_qval
 
 
 @pytest.mark.parametrize("train_on_best_candidate", [True, False])

@@ -294,6 +294,11 @@ class RustExtractionHandler(ExtractionHandler):
             fragment_provider=None if fragments_given else quantified_fragments,
             excluded_columns=FINAL_ROUND_EXCLUDED_FEATURES if final_round else (),
             train_on_best_candidate=train_on_best_candidate,
+            # Only in calibration: in the main search, removing rows saves little time and can remove true PSMs when
+            # the linear score follows target-decoy differences of the library (doc 29, Astral).
+            linear_prefilter_qval=None
+            if final_round
+            else self._config["fdr"]["linear_prefilter_qval"],
         )
         return precursor_fdr_df[
             precursor_fdr_df["qval"]
