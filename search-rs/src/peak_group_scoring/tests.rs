@@ -1824,33 +1824,53 @@ pub(crate) mod feature_sets {
     /// One isolation window and one spectrum per cycle, in which the peaks of `spectrum` (m/z, intensity, in m/z
     /// order) elute as a triangle around APEX_CYCLE.
     fn dia_data_from_spectrum(spectrum: &[(f32, f32)]) -> DIAData {
+        dia_data_from_scans(&[(400.0, 600.0, spectrum, 100.0)])
+    }
+
+    /// One spectrum per scan of each cycle, 0.1 s apart, in the isolation window (lower, upper) of the scan ([-1, -1]
+    /// for MS1), in which the scan's peaks (m/z, intensity, in m/z order) elute as a triangle around APEX_CYCLE,
+    /// scaled by the scan's factor.
+    fn dia_data_from_scans(scans: &[(f32, f32, &[(f32, f32)], f32)]) -> DIAData {
+        let mut delta_scan_idx = Vec::new();
+        let mut lower = Vec::new();
+        let mut upper = Vec::new();
+        let mut cycle_idx = Vec::new();
+        let mut rt = Vec::new();
         let mut peak_mz = Vec::new();
         let mut peak_intensity = Vec::new();
         let mut peak_start = Vec::new();
         let mut peak_stop = Vec::new();
         for cycle in 0..NUM_CYCLES {
-            peak_start.push(peak_mz.len() as i64);
             let elution = 5.0 - (cycle as f32 - APEX_CYCLE as f32).abs();
-            if elution > 0.0 {
-                for &(mz, intensity) in spectrum {
-                    peak_mz.push(mz);
-                    peak_intensity.push(intensity * elution * 100.0);
+            for (scan, &(scan_lower, scan_upper, peaks, factor)) in scans.iter().enumerate() {
+                delta_scan_idx.push(scan as i64);
+                lower.push(scan_lower);
+                upper.push(scan_upper);
+                cycle_idx.push(cycle as i64);
+                rt.push(cycle as f32 * 2.0 + scan as f32 * 0.1);
+                peak_start.push(peak_mz.len() as i64);
+                if elution > 0.0 {
+                    for &(mz, intensity) in peaks {
+                        peak_mz.push(mz);
+                        peak_intensity.push(intensity * elution * factor);
+                    }
                 }
+                peak_stop.push(peak_mz.len() as i64);
             }
-            peak_stop.push(peak_mz.len() as i64);
         }
-        let delta_scan_idx = Array1::<i64>::zeros(NUM_CYCLES);
-        let lower = Array1::<f32>::from_elem(NUM_CYCLES, 400.0);
-        let upper = Array1::<f32>::from_elem(NUM_CYCLES, 600.0);
-        let peak_start = Array1::from(peak_start);
-        let peak_stop = Array1::from(peak_stop);
-        let cycle_idx = Array1::from_iter(0..NUM_CYCLES as i64);
-        let rt = Array1::from_iter((0..NUM_CYCLES).map(|c| c as f32 * 2.0));
-        let peak_mz = Array1::from(peak_mz);
-        let peak_intensity = Array1::from(peak_intensity);
-        let mut cycle = Array4::<f32>::zeros((1, 1, 1, 2));
-        cycle[[0, 0, 0, 0]] = 400.0;
-        cycle[[0, 0, 0, 1]] = 600.0;
+        let (delta_scan_idx, lower, upper) = (
+            Array1::from(delta_scan_idx),
+            Array1::from(lower),
+            Array1::from(upper),
+        );
+        let (peak_start, peak_stop) = (Array1::from(peak_start), Array1::from(peak_stop));
+        let (cycle_idx, rt) = (Array1::from(cycle_idx), Array1::from(rt));
+        let (peak_mz, peak_intensity) = (Array1::from(peak_mz), Array1::from(peak_intensity));
+        let mut cycle = Array4::<f32>::zeros((1, scans.len(), 1, 2));
+        for (scan, &(scan_lower, scan_upper, _, _)) in scans.iter().enumerate() {
+            cycle[[0, scan, 0, 0]] = scan_lower;
+            cycle[[0, scan, 0, 1]] = scan_upper;
+        }
         let view = AlphaRawView::new(
             delta_scan_idx.view(),
             lower.view(),
@@ -2218,76 +2238,25 @@ pub(crate) mod feature_sets {
     const ISOTOPE_ABUNDANCE: [f32; 3] = [1.0, 0.55, 0.2];
     const PRECURSOR_CHARGE: u8 = 2;
 
+    /// The precursor's isotopes M0..M2 (m/z, library abundance) as MS1 peaks.
+    fn isotope_peaks() -> Vec<(f32, f32)> {
+        ISOTOPE_ABUNDANCE
+            .iter()
+            .enumerate()
+            .map(|(k, &abundance)| {
+                let delta = k as f32 * crate::peak_group_scoring::ms1::C13_MASS_DELTA;
+                (PRECURSOR_MZ + delta / PRECURSOR_CHARGE as f32, abundance)
+            })
+            .collect()
+    }
+
     /// Like `dia_data`, with an MS1 survey scan before the MS2 window of every cycle, in which the precursor's
     /// isotopes M0..M2 elute with the fragments.
     fn dia_data_with_ms1() -> DIAData {
-        let mut delta_scan_idx = Vec::new();
-        let mut lower = Vec::new();
-        let mut upper = Vec::new();
-        let mut cycle_idx = Vec::new();
-        let mut rt = Vec::new();
-        let mut peak_mz = Vec::new();
-        let mut peak_intensity = Vec::new();
-        let mut peak_start = Vec::new();
-        let mut peak_stop = Vec::new();
-        for cycle in 0..NUM_CYCLES {
-            let elution = 5.0 - (cycle as f32 - APEX_CYCLE as f32).abs();
-            for (scan, (scan_lower, scan_upper)) in
-                [(-1.0, -1.0), (400.0, 600.0)].into_iter().enumerate()
-            {
-                delta_scan_idx.push(scan as i64);
-                lower.push(scan_lower);
-                upper.push(scan_upper);
-                cycle_idx.push(cycle as i64);
-                rt.push(cycle as f32 * 2.0 + scan as f32 * 0.1);
-                peak_start.push(peak_mz.len() as i64);
-                if elution > 0.0 {
-                    if scan == 0 {
-                        for (k, abundance) in ISOTOPE_ABUNDANCE.iter().enumerate() {
-                            peak_mz.push(
-                                PRECURSOR_MZ
-                                    + k as f32 * crate::peak_group_scoring::ms1::C13_MASS_DELTA
-                                        / PRECURSOR_CHARGE as f32,
-                            );
-                            peak_intensity.push(abundance * elution * 1000.0);
-                        }
-                    } else {
-                        for (mz, intensity) in FRAGMENTS {
-                            peak_mz.push(mz);
-                            peak_intensity.push(intensity * elution * 100.0);
-                        }
-                    }
-                }
-                peak_stop.push(peak_mz.len() as i64);
-            }
-        }
-        let delta_scan_idx = Array1::from(delta_scan_idx);
-        let lower = Array1::from(lower);
-        let upper = Array1::from(upper);
-        let peak_start = Array1::from(peak_start);
-        let peak_stop = Array1::from(peak_stop);
-        let cycle_idx = Array1::from(cycle_idx);
-        let rt = Array1::from(rt);
-        let peak_mz = Array1::from(peak_mz);
-        let peak_intensity = Array1::from(peak_intensity);
-        let mut cycle = Array4::<f32>::zeros((1, 2, 1, 2));
-        cycle[[0, 0, 0, 0]] = -1.0;
-        cycle[[0, 0, 0, 1]] = -1.0;
-        cycle[[0, 1, 0, 0]] = 400.0;
-        cycle[[0, 1, 0, 1]] = 600.0;
-        let view = AlphaRawView::new(
-            delta_scan_idx.view(),
-            lower.view(),
-            upper.view(),
-            peak_start.view(),
-            peak_stop.view(),
-            cycle_idx.view(),
-            rt.view(),
-            peak_mz.view(),
-            peak_intensity.view(),
-            cycle.view(),
-        );
-        DIADataBuilder::from_alpha_raw(&view)
+        dia_data_from_scans(&[
+            (-1.0, -1.0, &isotope_peaks(), 1000.0),
+            (400.0, 600.0, &FRAGMENTS, 100.0),
+        ])
     }
 
     fn library_with_isotopes() -> SpecLibFlat {
@@ -2302,9 +2271,17 @@ pub(crate) mod feature_sets {
     }
 
     fn score_with_ms1(feature_set: FeatureSet, lib: &SpecLibFlat) -> CandidateFeatureCollection {
+        score_lib(&dia_data_with_ms1(), lib, feature_set)
+    }
+
+    fn score_lib(
+        dia_data: &DIAData,
+        lib: &SpecLibFlat,
+        feature_set: FeatureSet,
+    ) -> CandidateFeatureCollection {
         let mut params = ScoringParameters::new();
         params.feature_set = feature_set;
-        PeakGroupScoring::new(params).score(&dia_data_with_ms1(), lib, &candidates())
+        PeakGroupScoring::new(params).score(dia_data, lib, &candidates())
     }
 
     #[test]
@@ -2348,16 +2325,8 @@ pub(crate) mod feature_sets {
 
     #[test]
     fn test_full_without_ms1_scans_gives_zero_ms1_features() {
-        // given
-        let mut params = ScoringParameters::new();
-        params.feature_set = FeatureSet::Full;
-
-        // when
-        let full = PeakGroupScoring::new(params).score(
-            &dia_data(),
-            &library_with_isotopes(),
-            &candidates(),
-        );
+        // given / when
+        let full = score_lib(&dia_data(), &library_with_isotopes(), FeatureSet::Full);
 
         // then
         for feature in full.iter() {
@@ -2378,12 +2347,8 @@ pub(crate) mod feature_sets {
             rt.push(cycle as f32 * 2.0);
             peak_start.push(peak_mz.len());
             if elution > 0.0 {
-                for (k, abundance) in ISOTOPE_ABUNDANCE.iter().enumerate() {
-                    peak_mz.push(
-                        PRECURSOR_MZ
-                            + k as f32 * crate::peak_group_scoring::ms1::C13_MASS_DELTA
-                                / PRECURSOR_CHARGE as f32,
-                    );
+                for (mz, abundance) in isotope_peaks() {
+                    peak_mz.push(mz);
                     peak_intensity.push(abundance * elution * 1000.0);
                 }
             }
@@ -2402,15 +2367,12 @@ pub(crate) mod feature_sets {
     fn test_ms1_scans_apart_from_the_cycle_score_like_ms1_scans_in_the_cycle() {
         // given: the MS2-only run with the same MS1 scans set apart from the DIA cycle
         let lib = library_with_isotopes();
-        let mut params = ScoringParameters::new();
-        params.feature_set = FeatureSet::Full;
-        let scoring = PeakGroupScoring::new(params);
         let mut apart = dia_data();
         apart.ms1 = ms1_scans();
 
         // when
-        let in_cycle = scoring.score(&dia_data_with_ms1(), &lib, &candidates());
-        let apart = scoring.score(&apart, &lib, &candidates());
+        let in_cycle = score_lib(&dia_data_with_ms1(), &lib, FeatureSet::Full);
+        let apart = score_lib(&apart, &lib, FeatureSet::Full);
 
         // then: the same MS1 features, except the fine shape: the MS2 window sits at 0.5 of the cycle with the MS1
         // scan in the cycle, at 0 without it

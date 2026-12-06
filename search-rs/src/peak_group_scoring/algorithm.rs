@@ -269,53 +269,55 @@ fn score_candidate_generic<T: DIADataTrait + Sync>(
         );
     }
 
-    // the MS1 slice is shared with the MS1 apex block
-    let ms1_observation = observation
-        .ms1
-        .as_ref()
-        .filter(|_| feature_set.has_block(FeatureBlockId::Ms1));
-    let ms1 = ms1_observation.map(|ms1_observation| {
-        match (run.ms1, &precursor.isotopes) {
-            (Some(ms1), Some(isotopes)) => calculate_ms1_features(
-                &ms1_observation.dense_xic,
-                &ms1_observation.dense_mz,
-                &ms1_observation.dense_xic_accurate,
-                &rt_slice(&ms1.rt_values)
-                    [ms1_observation.scan_start_idx..ms1_observation.scan_stop_idx],
-                &rt_slice(&dia_data.rt_index().rt)[candidate.cycle_start..candidate.cycle_stop],
-                isotopes,
-                &observation.median_profile_filtered,
-                candidate.cycle_center.saturating_sub(candidate.cycle_start),
-                fragment_position(
-                    &observation.quadrupole_observation_indices,
-                    &run.observation_positions,
-                ),
-                fwhm_rt,
-            ),
-            // the observation is empty
-            _ => Ms1Features::default(),
-        }
+    // the MS1 slice and its scan and cycle RT, shared by the MS1 and the MS1 apex block; None if it is empty
+    let ms1_slice = match (&observation.ms1, run.ms1, &precursor.isotopes) {
+        (Some(slice), Some(ms1), Some(isotopes)) => Some((
+            slice,
+            isotopes,
+            &rt_slice(&ms1.rt_values)[slice.scan_start_idx..slice.scan_stop_idx],
+            &rt_slice(&dia_data.rt_index().rt)[candidate.cycle_start..candidate.cycle_stop],
+        )),
+        _ => None,
+    };
+    let ms1 = feature_set.has_block(FeatureBlockId::Ms1).then(|| {
+        ms1_slice.map_or_else(
+            Ms1Features::default,
+            |(slice, isotopes, scan_rt, cycle_rt)| {
+                calculate_ms1_features(
+                    &slice.dense_xic,
+                    &slice.dense_mz,
+                    &slice.dense_xic_accurate,
+                    scan_rt,
+                    cycle_rt,
+                    isotopes,
+                    &observation.median_profile_filtered,
+                    candidate.cycle_center.saturating_sub(candidate.cycle_start),
+                    fragment_position(
+                        &observation.quadrupole_observation_indices,
+                        &run.observation_positions,
+                    ),
+                    fwhm_rt,
+                )
+            },
+        )
     });
-
-    let ms1_apex = observation
-        .ms1
-        .as_ref()
-        .filter(|_| feature_set.has_block(FeatureBlockId::Ms1Apex))
-        .map(|ms1_observation| match (run.ms1, &precursor.isotopes) {
-            (Some(ms1), Some(isotopes)) => calculate_ms1_apex_calibration(
-                &ms1_observation.dense_xic,
-                &ms1_observation.dense_mz,
-                &ms1_observation.m0_closest_mz,
-                &rt_slice(&ms1.rt_values)
-                    [ms1_observation.scan_start_idx..ms1_observation.scan_stop_idx],
-                &rt_slice(&dia_data.rt_index().rt)[candidate.cycle_start..candidate.cycle_stop],
-                isotopes.ms1_mz,
-                &isotopes.abundance,
-                &observation.median_profile_filtered,
-            ),
-            // the observation is empty
-            _ => Ms1ApexFeatures::default(),
-        });
+    let ms1_apex = feature_set.has_block(FeatureBlockId::Ms1Apex).then(|| {
+        ms1_slice.map_or_else(
+            Ms1ApexFeatures::default,
+            |(slice, isotopes, scan_rt, cycle_rt)| {
+                calculate_ms1_apex_calibration(
+                    &slice.dense_xic,
+                    &slice.dense_mz,
+                    &slice.m0_closest_mz,
+                    scan_rt,
+                    cycle_rt,
+                    isotopes.ms1_mz,
+                    &isotopes.abundance,
+                    &observation.median_profile_filtered,
+                )
+            },
+        )
+    });
 
     let detection = observation.detection.as_ref().map(|detection| {
         let (features, evidence) = calculate_detection_features(

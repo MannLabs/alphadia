@@ -104,20 +104,27 @@ impl PeakGroupObservation {
         isotope_eligible: Option<&[bool]>,
     ) -> Self {
         let feature_set = params.feature_set;
-        let mut observation = if feature_set.has_block(FeatureBlockId::Detection) {
+        let has_detection_block = feature_set.has_block(FeatureBlockId::Detection);
+        let (start, stop) = if has_detection_block {
             let (window_start, window_stop) =
                 window(candidate.cycle_center, dia_data.rt_index().rt.len());
-            let start = window_start.min(candidate.cycle_start);
-            let stop = window_stop.max(candidate.cycle_stop);
-            let (mut observation, window_xic) = Self::extract(
-                dia_data,
-                precursor,
-                candidate,
-                params.mass_tolerance,
-                isotope_eligible,
-                start,
-                stop,
-            );
+            (
+                window_start.min(candidate.cycle_start),
+                window_stop.max(candidate.cycle_stop),
+            )
+        } else {
+            (candidate.cycle_start, candidate.cycle_stop)
+        };
+        let (mut observation, window_xic) = Self::extract(
+            dia_data,
+            precursor,
+            candidate,
+            params.mass_tolerance,
+            isotope_eligible,
+            start,
+            stop,
+        );
+        if has_detection_block {
             observation.detection = Some(DetectionObservation {
                 dense_xic: window_xic,
                 apex_col: candidate.cycle_center - start,
@@ -128,16 +135,7 @@ impl PeakGroupObservation {
                     params.mass_tolerance,
                 ),
             });
-            observation
-        } else {
-            Self::new(
-                dia_data,
-                precursor,
-                candidate,
-                params.mass_tolerance,
-                isotope_eligible,
-            )
-        };
+        }
 
         let has_ms1_block = feature_set.has_block(FeatureBlockId::Ms1);
         if has_ms1_block || feature_set.has_block(FeatureBlockId::Ms1Apex) {

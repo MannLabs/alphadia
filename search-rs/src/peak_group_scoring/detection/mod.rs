@@ -258,21 +258,10 @@ impl DetectionModel {
 
 /// The apex fragments of a candidate's evidence, each channel's background rate shrunk towards the run rate `b0`.
 fn apex_fragments_of(evidence: &DetectionEvidence, b0: f32) -> Option<Vec<ApexFragment>> {
-    let flank_hits: Vec<u32> = evidence
-        .fragments
-        .iter()
-        .map(|f| f.flank_hits as u32)
-        .collect();
-    let apex: Vec<f32> = evidence
-        .fragments
-        .iter()
-        .map(|f| f.apex_intensity)
-        .collect();
-    let library: Vec<f32> = evidence
-        .fragments
-        .iter()
-        .map(|f| f.library_intensity)
-        .collect();
+    let fragments = &evidence.fragments;
+    let flank_hits: Vec<u32> = fragments.iter().map(|f| f.flank_hits as u32).collect();
+    let apex: Vec<f32> = fragments.iter().map(|f| f.apex_intensity).collect();
+    let library: Vec<f32> = fragments.iter().map(|f| f.library_intensity).collect();
     apex_fragments(
         &apex,
         &library,
@@ -288,14 +277,14 @@ pub fn window(apex: usize, num_cycles: usize) -> (usize, usize) {
     )
 }
 
+/// The flank columns of a detection XIC of `num_cols` cycles whose apex is column `apex_col`.
+fn flank_cols(num_cols: usize, apex_col: usize) -> impl Iterator<Item = usize> {
+    (0..num_cols).filter(move |&c| (FLANK_MIN..=FLANK_MAX).contains(&c.abs_diff(apex_col)))
+}
+
 /// Flank hits and flank scans per fragment of a detection XIC whose apex is column `apex_col`.
 pub fn flank_counts(xic: &Array2<f32>, apex_col: usize) -> (Vec<u32>, u32) {
-    let flank: Vec<usize> = (0..xic.ncols())
-        .filter(|&c| {
-            let distance = c.abs_diff(apex_col);
-            (FLANK_MIN..=FLANK_MAX).contains(&distance)
-        })
-        .collect();
+    let flank: Vec<usize> = flank_cols(xic.ncols(), apex_col).collect();
     let hits = (0..xic.nrows())
         .map(|f| flank.iter().filter(|&&c| xic[[f, c]] > 0.0).count() as u32)
         .collect();
@@ -304,13 +293,9 @@ pub fn flank_counts(xic: &Array2<f32>, apex_col: usize) -> (Vec<u32>, u32) {
 
 /// Intensities of all flank hits of a detection XIC whose apex is column `apex_col`.
 pub fn flank_hit_intensities(xic: &Array2<f32>, apex_col: usize) -> Vec<f32> {
-    let mut out = Vec::new();
-    for c in 0..xic.ncols() {
-        if (FLANK_MIN..=FLANK_MAX).contains(&c.abs_diff(apex_col)) {
-            out.extend(xic.column(c).iter().filter(|&&v| v > 0.0));
-        }
-    }
-    out
+    flank_cols(xic.ncols(), apex_col)
+        .flat_map(|c| xic.column(c).into_iter().copied().filter(|&v| v > 0.0))
+        .collect()
 }
 
 /// Each fragment channel's background hit rate from its flank hits in `flank_scans` flank scans, shrunk towards the

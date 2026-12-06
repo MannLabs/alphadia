@@ -27,23 +27,24 @@ impl DIADataBuilder {
         let (quadrupole_observations, observation_slots) =
             Self::build_ms2_observations(alpha_raw_view);
 
-        let is_ms1 = |spectrum_idx: usize| alpha_raw_view.isolation_upper_mz[spectrum_idx] < 0.0;
-        let ms1_spectra: Vec<usize> = (0..alpha_raw_view.spectrum_rt.len())
-            .filter(|&spectrum_idx| is_ms1(spectrum_idx))
-            .collect();
+        // MS1 scans have the isolation window [-1, -1]
+        let (ms1_rt, (ms1_start, ms1_stop)): (Vec<f32>, (Vec<usize>, Vec<usize>)) = (0
+            ..alpha_raw_view.spectrum_rt.len())
+            .filter(|&i| alpha_raw_view.isolation_upper_mz[i] < 0.0)
+            .map(|i| {
+                (
+                    alpha_raw_view.spectrum_rt[i],
+                    (
+                        alpha_raw_view.spectrum_peak_start_idx[i] as usize,
+                        alpha_raw_view.spectrum_peak_stop_idx[i] as usize,
+                    ),
+                )
+            })
+            .unzip();
         let ms1 = Self::build_ms1(
-            &ms1_spectra
-                .iter()
-                .map(|&i| alpha_raw_view.spectrum_rt[i])
-                .collect::<Vec<f32>>(),
-            &ms1_spectra
-                .iter()
-                .map(|&i| alpha_raw_view.spectrum_peak_start_idx[i] as usize)
-                .collect::<Vec<usize>>(),
-            &ms1_spectra
-                .iter()
-                .map(|&i| alpha_raw_view.spectrum_peak_stop_idx[i] as usize)
-                .collect::<Vec<usize>>(),
+            &ms1_rt,
+            &ms1_start,
+            &ms1_stop,
             alpha_raw_view.peak_mz,
             alpha_raw_view.peak_intensity,
         );

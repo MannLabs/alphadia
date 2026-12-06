@@ -62,17 +62,12 @@ impl DIAData {
         peak_mz: PyReadonlyArray1<'py, f32>,
         peak_intensity: PyReadonlyArray1<'py, f32>,
     ) -> PyResult<()> {
+        let to_usize = |idx: PyReadonlyArray1<'py, i64>| -> Vec<usize> {
+            idx.as_array().iter().map(|&i| i as usize).collect()
+        };
         let rt = spectrum_rt.as_array().to_vec();
-        let start: Vec<usize> = spectrum_peak_start_idx
-            .as_array()
-            .iter()
-            .map(|&i| i as usize)
-            .collect();
-        let stop: Vec<usize> = spectrum_peak_stop_idx
-            .as_array()
-            .iter()
-            .map(|&i| i as usize)
-            .collect();
+        let start = to_usize(spectrum_peak_start_idx);
+        let stop = to_usize(spectrum_peak_stop_idx);
         let num_peaks = peak_mz.as_array().len();
         if start.len() != rt.len()
             || stop.len() != rt.len()

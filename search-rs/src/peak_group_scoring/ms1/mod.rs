@@ -12,7 +12,8 @@
 //! gradients, plasma and ProteoBench.
 //!
 //! The XICs are extracted once per candidate, with its fragment XICs, into `PeakGroupObservation::ms1`
-//! (`Ms1Observation`), only when the feature set has the MS1 block; the block then reads that observation only.
+//! (`Ms1Observation`), only when the feature set has the MS1 or the MS1 apex block; the blocks read that observation
+//! only.
 //!
 //! A candidate without library isotopes (no `i_0`, `i_1`, ... columns in the library) or a run without MS1 scans gets 0
 //! in every feature. All values are finite, never NaN, because NaN rows are dropped before the classifier.
@@ -85,7 +86,8 @@ feature_block! {
         pub ms1_n_isotopes: f32,
         /// log10 of the monoisotopic intensity summed over the apex cycles
         pub ms1_log_m0_apex: f32,
-        /// intensity-weighted signed mass error of M0 at the apex in ppm; 0 without M0 signal
+        /// intensity-weighted signed mass error of M0 over the apex cycles in ppm, of the peak closest to M0 in each
+        /// scan (`calculate_ms1_apex_calibration`); 0 without M0 signal
         pub ms1_ppm_signed: f32,
     }
 }
