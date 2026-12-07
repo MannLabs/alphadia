@@ -12,10 +12,7 @@ from alphadia_search_rs import SpecLibFlat as SpecLibFlatRust
 from alphadia.calibration.estimator import CalibrationEstimator
 from alphadia.constants.keys import CalibCols
 from alphadia.workflow.peptidecentric.library_init import init_spectral_library
-from alphadia.workflow.peptidecentric.rust.library import (
-    RustSpectralLibrary,
-    isotope_columns,
-)
+from alphadia.workflow.peptidecentric.rust.library import RustSpectralLibrary
 
 needs_ms1_library = pytest.mark.skipif(
     not hasattr(SpecLibFlatRust, "has_isotopes"),
@@ -297,11 +294,6 @@ def test_rust_optimization_lock_batches_whole_elution_groups():
     assert len(lock._elution_group_order) == 20
     assert set(batch_df["elution_group_idx"]) == set(lock._elution_group_order[:3])
     assert len(batch_df) == 6
-
-
-def test_isotope_columns_are_the_leading_isotopes():
-    assert isotope_columns(["i_0", "charge", "i_1", "i_3"]) == ["i_0", "i_1"]
-    assert isotope_columns(["charge", "i_1"]) == []
 
 
 def _with_isotopes(speclib: SpecLibFlat) -> SpecLibFlat:

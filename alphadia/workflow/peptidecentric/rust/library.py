@@ -10,6 +10,7 @@ from alphadia_search_rs import DIAData as DiaDataRust
 from alphadia_search_rs import SpecLibFlat as SpecLibFlatRust
 
 from alphadia.constants.keys import CalibCols
+from alphadia.utils import get_isotope_columns
 from alphadia.workflow.managers.calibration_manager import (
     CalibrationEstimators,
     CalibrationGroups,
@@ -33,10 +34,6 @@ RUST_PRECURSOR_COLUMNS = {
     "flat_frag_start_idx": np.uint64,
     "flat_frag_stop_idx": np.uint64,
 }
-
-# Library isotope abundances M0, M+1, ... (alphabase `IsotopeGenerator`) for the MS1 features: the precursor columns
-# `i_0`, `i_1`, ... up to the first that is missing. Optional: without them the MS1 features are 0.
-ISOTOPE_COLUMN_PREFIX = "i_"
 
 # Fragment columns of the Rust library, with the types that `SpecLibFlatRust.from_columns` takes.
 RUST_FRAGMENT_COLUMNS = {
@@ -98,9 +95,10 @@ class RustSpectralLibrary:
                     column: precursor_df[column].to_numpy(dtype=dtype)
                     for column, dtype in RUST_PRECURSOR_COLUMNS.items()
                 },
+                # optional isotope abundances for the MS1 features, which are 0 without them
                 **{
-                    column: precursor_df[column].to_numpy(dtype=np.float32)
-                    for column in isotope_columns(precursor_df.columns)
+                    f"i_{i}": precursor_df[f"i_{i}"].to_numpy(dtype=np.float32)
+                    for i in get_isotope_columns(precursor_df.columns)
                 },
             },
             {
@@ -342,12 +340,3 @@ def _annotations(precursor_df: pd.DataFrame) -> pd.DataFrame:
         precursor_df["precursor_idx"].to_numpy(dtype=np.int64), name="precursor_idx"
     )
     return annotations
-
-
-def isotope_columns(columns: "pd.Index | list[str]") -> list[str]:
-    """Return the isotope abundance columns `i_0`, `i_1`, ... of `columns`, up to the first that is missing."""
-    present = set(columns)
-    result = []
-    while f"{ISOTOPE_COLUMN_PREFIX}{len(result)}" in present:
-        result.append(f"{ISOTOPE_COLUMN_PREFIX}{len(result)}")
-    return result

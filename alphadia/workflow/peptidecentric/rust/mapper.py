@@ -43,6 +43,9 @@ def dia_data_to_rust(dia_data: DiaData) -> "DiaDataRust":  # noqa: F821
         :spectrum_df_len
     ]
 
+    # the MS1 scans outside the cycle read the same peaks
+    peak_mz = peak_df["mz"].values.astype(np.float32)
+    peak_intensity = peak_df["intensity"].values.astype(np.float32)
     dia_data_rust = DiaDataRust.from_arrays(
         delta_scan_idx.astype(np.int64),
         spectrum_df["isolation_lower_mz"].values.astype(np.float32),
@@ -51,18 +54,18 @@ def dia_data_to_rust(dia_data: DiaData) -> "DiaDataRust":  # noqa: F821
         spectrum_df["peak_stop_idx"].values.astype(np.int64),
         cycle_idx.astype(np.int64),
         spectrum_df["rt"].values.astype(np.float32) * 60,
-        peak_df["mz"].values.astype(np.float32),
-        peak_df["intensity"].values.astype(np.float32),
+        peak_mz,
+        peak_intensity,
         dia_data.cycle.astype(np.float32),
     )
-    ms1_spectrum_df = getattr(dia_data, "ms1_spectrum_df", None)
+    ms1_spectrum_df = dia_data.ms1_spectrum_df
     if ms1_spectrum_df is not None:
         dia_data_rust.set_ms1_scans(
-            ms1_spectrum_df["rt"].to_numpy(dtype=np.float32) * 60,
-            ms1_spectrum_df["peak_start_idx"].to_numpy(dtype=np.int64),
-            ms1_spectrum_df["peak_stop_idx"].to_numpy(dtype=np.int64),
-            peak_df["mz"].to_numpy(dtype=np.float32),
-            peak_df["intensity"].to_numpy(dtype=np.float32),
+            ms1_spectrum_df["rt"].values.astype(np.float32) * 60,
+            ms1_spectrum_df["peak_start_idx"].values.astype(np.int64),
+            ms1_spectrum_df["peak_stop_idx"].values.astype(np.int64),
+            peak_mz,
+            peak_intensity,
         )
     return dia_data_rust
 

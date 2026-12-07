@@ -212,6 +212,8 @@ def test_fit_with_background_recovers_the_true_matches_and_the_background_share(
 
 
 def test_fit_with_background_needs_residuals_in_the_window():
-    assert (
-        TrueMatchDistribution.fit_with_background(np.array([40.0, 50.0]), 30.0) is None
-    )
+    # Given: residuals outside the window of 30
+    residuals = np.array([40.0, 50.0])
+
+    # When / Then: nothing is fitted
+    assert TrueMatchDistribution.fit_with_background(residuals, 30.0) is None
