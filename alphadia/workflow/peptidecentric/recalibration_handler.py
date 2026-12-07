@@ -51,11 +51,14 @@ class RecalibrationHandler:
         calibration_manager: CalibrationManager,
         reporter: Pipeline,
         figure_path: str,
+        precursor_estimators: list[str] | None = None,
     ):
+        """`precursor_estimators` are the names of the precursor estimators that `recalibrate` fits, all if None."""
         self._config = config
         self._calibration_manager = calibration_manager
         self._reporter = reporter
         self._figure_path = figure_path
+        self._precursor_estimators = precursor_estimators
 
     def recalibrate(
         self, identifications: pd.DataFrame, fragments: pd.DataFrame
@@ -75,6 +78,7 @@ class RecalibrationHandler:
             identifications,
             CalibrationGroups.PRECURSOR,
             figure_path=self._figure_path,
+            estimator_names=self._precursor_estimators,
         )
         self._calibration_manager.fit(
             fragments,

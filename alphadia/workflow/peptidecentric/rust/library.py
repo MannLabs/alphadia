@@ -10,6 +10,7 @@ from alphadia_search_rs import DIAData as DiaDataRust
 from alphadia_search_rs import SpecLibFlat as SpecLibFlatRust
 
 from alphadia.constants.keys import CalibCols
+from alphadia.utils import get_isotope_columns
 from alphadia.workflow.managers.calibration_manager import (
     CalibrationEstimators,
     CalibrationGroups,
@@ -90,8 +91,15 @@ class RustSpectralLibrary:
         fragment_df = speclib.fragment_df
         speclib_rust = SpecLibFlatRust.from_columns(
             {
-                column: precursor_df[column].to_numpy(dtype=dtype)
-                for column, dtype in RUST_PRECURSOR_COLUMNS.items()
+                **{
+                    column: precursor_df[column].to_numpy(dtype=dtype)
+                    for column, dtype in RUST_PRECURSOR_COLUMNS.items()
+                },
+                # optional isotope abundances for the MS1 features, which are 0 without them
+                **{
+                    f"i_{i}": precursor_df[f"i_{i}"].to_numpy(dtype=np.float32)
+                    for i in get_isotope_columns(precursor_df.columns)
+                },
             },
             {
                 column: fragment_df[column].to_numpy(dtype=dtype)
@@ -138,6 +146,11 @@ class RustSpectralLibrary:
             if c not in RUST_PRECURSOR_COLUMNS
         ]
         return [*RUST_PRECURSOR_COLUMNS, *search_columns, *self._annotations.columns]
+
+    @property
+    def has_isotopes(self) -> bool:
+        """Whether the library has isotope abundances, which the MS1 features need."""
+        return self._speclib.has_isotopes
 
     @property
     def num_precursors(self) -> int:
