@@ -1,7 +1,6 @@
 //! Which features `PeakGroupScoring` computes: the calibration rounds score the core block only, the final round all
-//! blocks. The window-share, MS1 and detection blocks come last, so that the columns of the other blocks keep
-//! their positions. The MS1 calibration scores the core block and the apex isotope statistics of the MS1 mass
-//! calibration.
+//! blocks. The window-share, fragment isotope, MS1 and detection blocks come last, in this order, so that the columns
+//! of the other blocks keep their positions. alphaDIA's MS1 calibration scores the core and the MS1 apex block.
 
 use pyo3::prelude::*;
 

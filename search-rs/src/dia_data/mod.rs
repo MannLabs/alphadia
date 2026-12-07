@@ -53,7 +53,9 @@ impl DIAData {
 
     /// Replace the MS1 scans by MS1 scans acquired outside the DIA cycle, e.g. at a time-based interval that the
     /// MS2 cycle does not follow. `spectrum_rt` (ascending) and the peak ranges `spectrum_peak_start_idx` ..
-    /// `spectrum_peak_stop_idx` into `peak_mz` / `peak_intensity` have one entry per MS1 scan.
+    /// `spectrum_peak_stop_idx` into `peak_mz` / `peak_intensity` have one entry per MS1 scan. Raises a ValueError
+    /// for invalid scans. More scans than an observation can index (65 536) are not used, with a warning, and the run
+    /// then has no MS1 scans.
     pub fn set_ms1_scans<'py>(
         &mut self,
         spectrum_rt: PyReadonlyArray1<'py, f32>,
@@ -69,7 +71,8 @@ impl DIAData {
         let start = to_usize(spectrum_peak_start_idx);
         let stop = to_usize(spectrum_peak_stop_idx);
         let num_peaks = peak_mz.as_array().len();
-        if start.len() != rt.len()
+        if rt.is_empty()
+            || start.len() != rt.len()
             || stop.len() != rt.len()
             || peak_intensity.as_array().len() != num_peaks
             || start
@@ -78,12 +81,7 @@ impl DIAData {
                 .any(|(&a, &b)| a > b || b > num_peaks)
         {
             return Err(pyo3::exceptions::PyValueError::new_err(
-                "expected one retention time and one peak range within the peaks per MS1 scan, and one intensity per peak",
-            ));
-        }
-        if rt.windows(2).any(|w| w[1] < w[0]) {
-            return Err(pyo3::exceptions::PyValueError::new_err(
-                "MS1 retention times must be ascending",
+                "expected at least one MS1 scan, one retention time and one peak range within the peaks per MS1 scan, and one intensity per peak",
             ));
         }
         self.ms1 = DIADataBuilder::build_ms1(
@@ -92,7 +90,8 @@ impl DIAData {
             &stop,
             peak_mz.as_array(),
             peak_intensity.as_array(),
-        );
+        )
+        .map_err(pyo3::exceptions::PyValueError::new_err)?;
         Ok(())
     }
 

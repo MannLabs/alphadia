@@ -51,8 +51,8 @@ feature_block! {
     }
 }
 
-/// The core features of one candidate. `rt` holds the retention time of every cycle. `fwhm_rt` is the FWHM of its median profile (`calculate_fwhm_rt`), which the
-/// MS1 block reads too.
+/// The core features of one candidate. `rt` holds the retention time of every cycle. `fwhm_rt` is the FWHM of its
+/// median profile (`calculate_fwhm_rt`), which the MS1 block reads too.
 pub fn calculate_core_features(
     observation: &PeakGroupObservation,
     precursor: &Precursor,

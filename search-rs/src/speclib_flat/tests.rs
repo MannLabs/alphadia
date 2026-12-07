@@ -1037,12 +1037,11 @@ fn test_isotopes_stay_with_their_precursor_when_the_columns_are_sorted() {
     // When: the library is built, which sorts the precursors by precursor_idx
     let library = three_precursor_library_with_isotopes();
 
-    // Then: each precursor has its own abundances and charge, at its search m/z
+    // Then: each precursor has its own abundances and charge
     assert!(library.has_isotopes());
     let isotopes = library.get_precursor(0).isotopes.unwrap();
     assert_eq!(isotopes.abundance, vec![0.1, 0.01]);
     assert_eq!(isotopes.charge, 1);
-    assert_eq!(isotopes.ms1_mz, 300.0);
     assert_eq!(
         library.get_precursor(2).isotopes.unwrap().abundance,
         vec![0.3, 0.03]
@@ -1078,9 +1077,12 @@ fn test_isotopes_are_extracted_at_the_calibrated_precursor_mz() {
     // When: the precursor m/z is calibrated
     let calibrated = view.with_calibration(None, Some(&estimator), None).unwrap();
 
-    // Then: the MS1 isotopes follow the search m/z
-    let ms1_mz =
-        |library: &SpecLibFlat, index: usize| library.get_precursor(index).isotopes.unwrap().ms1_mz;
+    // Then: the precursor m/z, at which the MS1 isotopes are extracted, is the search m/z
+    let ms1_mz = |library: &SpecLibFlat, index: usize| {
+        let precursor = library.get_precursor(index);
+        assert!(precursor.isotopes.is_some());
+        precursor.mz
+    };
     assert_eq!(ms1_mz(&view, 1), view.precursor_mz[1]);
     assert_eq!(ms1_mz(&calibrated, 1), calibrated.precursor_mz[1]);
     assert_relative_eq!(

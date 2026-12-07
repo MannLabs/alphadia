@@ -47,7 +47,11 @@ impl DIADataBuilder {
             &ms1_stop,
             alpha_raw_view.peak_mz,
             alpha_raw_view.peak_intensity,
-        );
+        )
+        .unwrap_or_else(|e| {
+            eprintln!("Warning: the MS1 scans are not used: {e}");
+            None
+        });
 
         DIAData {
             rt_index,
@@ -59,17 +63,18 @@ impl DIADataBuilder {
         }
     }
 
-    /// The MS1 data of the MS1 scans with retention times `rt` (ascending) and peaks `peak_start..peak_stop`; None
-    /// without scans, or with more scans than an observation can index (u16), which is reported.
+    /// The MS1 data of the MS1 scans with retention times `rt` (ascending) and peaks `peak_start..peak_stop`. None
+    /// without scans, or with more scans than an observation can index (u16), which is reported; an error if the
+    /// retention times are not ascending.
     pub fn build_ms1(
         rt: &[f32],
         peak_start: &[usize],
         peak_stop: &[usize],
         peak_mz: ArrayView1<f32>,
         peak_intensity: ArrayView1<f32>,
-    ) -> Option<Ms1Data> {
+    ) -> Result<Option<Ms1Data>, String> {
         if rt.is_empty() {
-            return None;
+            return Ok(None);
         }
         if rt.len() > u16::MAX as usize + 1 {
             eprintln!(
@@ -77,7 +82,7 @@ impl DIADataBuilder {
                 rt.len(),
                 u16::MAX as usize + 1
             );
-            return None;
+            return Ok(None);
         }
         let spectra: Vec<SpectrumPeaks> = (0..rt.len())
             .map(|scan| SpectrumPeaks {
@@ -88,13 +93,7 @@ impl DIADataBuilder {
             .collect();
         let observation =
             Self::build_observation([-1.0, -1.0], rt.len(), &spectra, peak_mz, peak_intensity);
-        match Ms1Data::new(observation, Array1::from_vec(rt.to_vec())) {
-            Ok(ms1) => Some(ms1),
-            Err(e) => {
-                eprintln!("Warning: the MS1 scans are not used: {e}");
-                None
-            }
-        }
+        Ms1Data::new(observation, Array1::from_vec(rt.to_vec())).map(Some)
     }
 
     /// One observation per MS2 slot of the DIA cycle (`spectrum_delta_scan_idx`) in parallel, with the slot of each.

@@ -1,11 +1,11 @@
 //! Per-scan part of the MS1 block: MS1 at the MS1 scans' own times.
 //!
-//! The cycle-binned MS1 XIC sums every MS1 scan of a cycle into one point. When a cycle holds several MS1 scans (Astral:
-//! ~3 per 1.5 s cycle of 300 windows), that throws away the time resolution in which a low-input peak is sampled best:
-//! the precursor's MS2 window holds only 2-4 points of the peak, its MS1 trace 6-12. Here every MS1 scan keeps its own
-//! point at its own retention time (`Ms1Data::rt_values`), and the fragment profile is placed at the time of the
-//! precursor's own MS2 windows (the cycle's RT plus their position within the cycle), so MS1 and MS2 are compared at
-//! the times they were measured.
+//! The cycle-binned MS1 XIC sums every MS1 scan of a cycle into one point. When a cycle holds several MS1 scans
+//! (Astral: ~3 per 1.5 s cycle of 300 windows), that throws away the time resolution in which a low-input peak is
+//! sampled best: the precursor's MS2 window holds only 2-4 points of the peak, its MS1 trace 6-12. Here every MS1 scan
+//! keeps its own point at its own retention time (`Ms1Data::rt_values`), and the fragment profile is placed at the
+//! time of the precursor's own MS2 windows (the cycle's RT plus their position within the cycle), so MS1 and MS2 are
+//! compared at the times they were measured.
 //!
 //! The MS1 block keeps the two per-scan features that the feature selection kept: the shape of the M0 points against
 //! the fragment peak and the M0 / M+1 point correlation.

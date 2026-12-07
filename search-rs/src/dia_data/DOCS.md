@@ -79,10 +79,11 @@ Spectrum 122 (cycle 40):     Spectrum 125 (cycle 41):     Spectrum 128 (cycle 42
 All MS2 spectra sharing a `spectrum_delta_scan_idx` become one observation, and `observation_slots`
 keeps that slot. The isolation window is taken from the first matching spectrum, `num_cycles`
 counts the distinct cycles observed. The MS1 survey scans (isolation window `[-1, -1]`) are not an
-MS2 window and go to `Ms1Data` instead, see [MS1 survey scans](#ms1-survey-scans):
+MS2 window and go to `Ms1Data` instead, see [MS1 survey scans](#ms1-survey-scans). The MS1 slot is
+therefore left out, and the `[425, 450[` window is observation 1, with `observation_slots[1] == 2`:
 
 ```text
-quadrupole_observations[2] = QuadrupoleObservation {
+quadrupole_observations[1] = QuadrupoleObservation {
     isolation_window: [425.0, 450.0],
     num_cycles: 3,
     ...

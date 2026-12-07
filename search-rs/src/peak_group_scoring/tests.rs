@@ -2244,7 +2244,7 @@ pub(crate) mod feature_sets {
             .iter()
             .enumerate()
             .map(|(k, &abundance)| {
-                let delta = k as f32 * crate::peak_group_scoring::ms1::C13_MASS_DELTA;
+                let delta = k as f32 * ISOTOPE_SPACING;
                 (PRECURSOR_MZ + delta / PRECURSOR_CHARGE as f32, abundance)
             })
             .collect()
@@ -2361,6 +2361,7 @@ pub(crate) mod feature_sets {
             Array1::from(peak_mz).view(),
             Array1::from(peak_intensity).view(),
         )
+        .unwrap()
     }
 
     #[test]
@@ -2467,18 +2468,21 @@ pub(crate) mod feature_sets {
         let dia_data = dia_data_with_ms1();
         let lib = library_with_isotopes();
         let params = ScoringParameters::new();
+        let mut calibration_params = ScoringParameters::new();
+        calibration_params.feature_set = FeatureSet::Calibration;
 
         for candidate in candidates().iter() {
             let precursor = lib
                 .get_precursor_by_idx_filtered(candidate.precursor_idx, true, true, false, 100)
                 .unwrap();
 
-            // when
-            let plain = PeakGroupObservation::new(
+            // when: the candidate's cycles only, and the full set
+            let plain = PeakGroupObservation::for_feature_set(
                 &dia_data,
                 &precursor,
                 candidate,
-                params.mass_tolerance,
+                &calibration_params,
+                dia_data.ms1.as_ref(),
                 None,
             );
             let full = PeakGroupObservation::for_feature_set(

@@ -1,9 +1,9 @@
 //! Elution-profile part of the MS1 block: does the precursor's isotope envelope co-elute with the candidate's
 //! fragments over the whole candidate window?
 //!
-//! Each isotope XIC (traces M-1 .. M+(n-1) as in `ms1::isotope_mz`) is compared with the median fragment profile over
-//! all the candidate's cycles, and its intensity is the least-squares scale of that profile rather than the sum over
-//! the apex cycles:
+//! Each isotope XIC (traces M-1 .. M+(n-1) as in `ms1::isotope_trace_mz`) is compared with the median fragment
+//! profile over all the candidate's cycles, and its intensity is the least-squares scale of that profile rather than
+//! the sum over the apex cycles:
 //! - `ms1_isotope_correlation`: the M+1/M+2 XICs follow the fragment profile,
 //! - `ms1_isotope_cosine`: the profile-fitted M0..M+2 intensities follow the library isotope distribution,
 //! - `ms1_m_minus_1_frac`: no co-eluting signal one isotope below M0 (else M0 is another precursor's M+1),

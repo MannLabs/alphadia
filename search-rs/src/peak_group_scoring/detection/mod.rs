@@ -16,31 +16,25 @@
 //! The detection XIC and the shadow XIC are extracted once per candidate, with its fragment XICs, into
 //! `PeakGroupObservation::detection` (`DetectionObservation`), only when the feature set has the detection block.
 //! `shadow_lib_share` is computed per candidate. The faint terms need a run-wide model (`DetectionModel`): each
-//! candidate keeps a small `DetectionEvidence`, and the cross-candidate step of the block (`set_cross_candidate_fields`) fits the
-//! model on the evidence of all candidates and then fills the faint terms. All values are finite.
+//! candidate keeps a small `DetectionEvidence`, and the cross-candidate step of the block
+//! (`set_cross_candidate_fields`) fits the model on the evidence of all candidates and then fills the faint terms. All
+//! values are finite.
 
 use numpy::ndarray::Array2;
 use rayon::prelude::*;
 
-use crate::candidate::Candidate;
-use crate::dense_xic_observation::DenseXICObservation;
 use crate::peak_group_scoring::cross_candidate::CrossCandidateInput;
 use crate::peak_group_scoring::feature_block::feature_block;
 use crate::peak_group_scoring::features::CandidateFeature;
-use crate::precursor::Precursor;
-use crate::traits::DIADataTrait;
 
 pub mod faint;
 pub mod shadow;
-
-#[cfg(test)]
-mod tests;
 
 use faint::{
     apex_fragments, faint_features, fit_curve, ApexFragment, BackgroundDensity, FaintFeatures,
     FaintModel, FIT_CANDIDATES,
 };
-use shadow::{shadow_lib_share, shadow_mz};
+use shadow::shadow_lib_share;
 
 /// Candidates sampled to estimate the run-wide flank hit rate and the background-hit intensity density.
 pub const DETECTION_PRIOR_SAMPLE: usize = 20_000;
@@ -62,37 +56,6 @@ feature_block! {
         pub det_faint_hits: f32,
         /// miss terms of the faint-detection likelihood ratio at its best abundance, <= 0 (`faint`)
         pub det_faint_miss: f32,
-    }
-}
-
-/// The detection slice of one candidate, extracted with its fragment XICs in `PeakGroupObservation` when the feature
-/// set has the detection block.
-pub struct DetectionObservation {
-    /// fragment XICs over `FLANK_MAX` cycles on both sides of the selection apex (`window`), at least over the
-    /// candidate's cycles: fragments x cycles. `PeakGroupObservation::dense_xic` is a copy of its candidate cycles.
-    pub dense_xic: Array2<f32>,
-    /// column of the selection apex in `dense_xic`
-    pub apex_col: usize,
-    /// XICs one 1+ and one 2+ isotope spacing below each fragment (`shadow_mz`) over the candidate's cycles
-    pub shadow_xic: Array2<f32>,
-}
-
-impl DetectionObservation {
-    pub fn shadow_xic<T: DIADataTrait>(
-        dia_data: &T,
-        precursor: &Precursor,
-        candidate: &Candidate,
-        mass_tolerance: f32,
-    ) -> Array2<f32> {
-        DenseXICObservation::new(
-            dia_data,
-            precursor.mz,
-            candidate.cycle_start,
-            candidate.cycle_stop,
-            mass_tolerance,
-            &shadow_mz(&precursor.fragment_mz),
-        )
-        .dense_xic
     }
 }
 
@@ -236,14 +199,12 @@ impl DetectionModel {
             .par_iter()
             .filter_map(|e| apex_fragments_of(e, flank_hit_rate))
             .collect();
-        let curve = fit_curve(&fit_set, &background);
-        println!(
-            "Detection model: flank hit rate {:.3}, detection limit 2^{:.2}, width {:.2}, scatter {:.2} (log2)",
-            flank_hit_rate, curve.limit, curve.width, curve.scatter
-        );
         Self {
             flank_hit_rate,
-            faint: FaintModel { curve, background },
+            faint: FaintModel {
+                curve: fit_curve(&fit_set, &background),
+                background,
+            },
         }
     }
 
@@ -331,3 +292,6 @@ pub fn set_cross_candidate_fields(
             }
         });
 }
+
+#[cfg(test)]
+mod tests;

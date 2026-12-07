@@ -931,8 +931,8 @@ impl SpecLibFlat {
         })
     }
 
-    /// The MS1 isotopes of precursor `index` of this view at its search m/z. None if the library has no
-    /// isotope abundances or the precursor no charge.
+    /// The MS1 isotopes of precursor `index` of this view. None if the library has no isotope abundances or the
+    /// precursor no charge.
     fn isotopes_at(&self, index: usize) -> Option<PrecursorIsotopes> {
         let data = &self.data;
         let row = self.rows[index];
@@ -943,7 +943,6 @@ impl SpecLibFlat {
         let start = row * data.num_isotopes;
         Some(PrecursorIsotopes {
             charge,
-            ms1_mz: self.precursor_mz[index],
             abundance: data.precursor_isotope_intensity[start..start + data.num_isotopes].to_vec(),
         })
     }

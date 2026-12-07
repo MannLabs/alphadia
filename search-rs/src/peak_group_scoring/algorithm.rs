@@ -16,7 +16,7 @@ use crate::peak_group_scoring::fragment_isotope::calculate_fragment_isotope_feat
 use crate::peak_group_scoring::ion_coverage::calculate_ion_coverage_features;
 use crate::peak_group_scoring::library_agreement::calculate_library_agreement_features;
 use crate::peak_group_scoring::ms1::{
-    calculate_ms1_apex_calibration, calculate_ms1_features, fragment_position, Ms1ApexFeatures,
+    calculate_ms1_apex_features, calculate_ms1_features, fragment_position, Ms1ApexFeatures,
     Ms1Features,
 };
 use crate::peak_group_scoring::observation::PeakGroupObservation;
@@ -269,54 +269,42 @@ fn score_candidate_generic<T: DIADataTrait + Sync>(
         );
     }
 
-    // the MS1 slice and its scan and cycle RT, shared by the MS1 and the MS1 apex block; None if it is empty
-    let ms1_slice = match (&observation.ms1, run.ms1, &precursor.isotopes) {
-        (Some(slice), Some(ms1), Some(isotopes)) => Some((
-            slice,
-            isotopes,
-            &rt_slice(&ms1.rt_values)[slice.scan_start_idx..slice.scan_stop_idx],
-            &rt_slice(&dia_data.rt_index().rt)[candidate.cycle_start..candidate.cycle_stop],
-        )),
-        _ => None,
-    };
+    // the MS1 slice with the precursor's isotopes, read by the MS1 and the MS1 apex block; None without MS1 data
+    let ms1_slice = observation.ms1.as_ref().zip(precursor.isotopes.as_ref());
+    let cycle_rt =
+        || &rt_slice(&dia_data.rt_index().rt)[candidate.cycle_start..candidate.cycle_stop];
     let ms1 = feature_set.has_block(FeatureBlockId::Ms1).then(|| {
-        ms1_slice.map_or_else(
-            Ms1Features::default,
-            |(slice, isotopes, scan_rt, cycle_rt)| {
-                calculate_ms1_features(
-                    &slice.dense_xic,
-                    &slice.dense_mz,
-                    &slice.dense_xic_accurate,
-                    scan_rt,
-                    cycle_rt,
-                    isotopes,
-                    &observation.median_profile_filtered,
-                    candidate.cycle_center.saturating_sub(candidate.cycle_start),
-                    fragment_position(
-                        &observation.quadrupole_observation_indices,
-                        &run.observation_positions,
-                    ),
-                    fwhm_rt,
-                )
-            },
-        )
+        ms1_slice.map_or_else(Ms1Features::default, |(slice, isotopes)| {
+            calculate_ms1_features(
+                &slice.dense_xic,
+                &slice.dense_mz,
+                &slice.dense_xic_accurate,
+                &slice.scan_rt,
+                cycle_rt(),
+                &isotopes.abundance,
+                &observation.median_profile_filtered,
+                candidate.cycle_center.saturating_sub(candidate.cycle_start),
+                fragment_position(
+                    &observation.quadrupole_observation_indices,
+                    &run.observation_positions,
+                ),
+                fwhm_rt,
+            )
+        })
     });
     let ms1_apex = feature_set.has_block(FeatureBlockId::Ms1Apex).then(|| {
-        ms1_slice.map_or_else(
-            Ms1ApexFeatures::default,
-            |(slice, isotopes, scan_rt, cycle_rt)| {
-                calculate_ms1_apex_calibration(
-                    &slice.dense_xic,
-                    &slice.dense_mz,
-                    &slice.m0_closest_mz,
-                    scan_rt,
-                    cycle_rt,
-                    isotopes.ms1_mz,
-                    &isotopes.abundance,
-                    &observation.median_profile_filtered,
-                )
-            },
-        )
+        ms1_slice.map_or_else(Ms1ApexFeatures::default, |(slice, isotopes)| {
+            calculate_ms1_apex_features(
+                &slice.dense_xic,
+                &slice.dense_mz,
+                &slice.m0_closest_mz,
+                &slice.scan_rt,
+                cycle_rt(),
+                precursor.mz,
+                &isotopes.abundance,
+                &observation.median_profile_filtered,
+            )
+        })
     });
 
     let detection = observation.detection.as_ref().map(|detection| {

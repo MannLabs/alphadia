@@ -376,10 +376,24 @@ fn test_ms1_data_needs_one_ascending_retention_time_per_scan() {
         peak_mz.view(),
         peak_intensity.view(),
     )
+    .unwrap()
     .unwrap();
-    assert_eq!(built.rt_index.delta_t(), 1.0);
+    assert_eq!(built.rt_values.to_vec(), vec![1.0, 2.0]);
     assert!(
-        DIADataBuilder::build_ms1(&[], &[], &[], peak_mz.view(), peak_intensity.view()).is_none()
+        DIADataBuilder::build_ms1(&[], &[], &[], peak_mz.view(), peak_intensity.view())
+            .unwrap()
+            .is_none()
+    );
+    assert_eq!(
+        DIADataBuilder::build_ms1(
+            &[2.0, 1.0],
+            &[0, 1],
+            &[1, 2],
+            peak_mz.view(),
+            peak_intensity.view()
+        )
+        .err(),
+        Some("MS1 retention times must be ascending".to_string())
     );
 
     let observation = built.quadrupole_observation;

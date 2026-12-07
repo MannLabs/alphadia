@@ -2,22 +2,25 @@
 //! and the MS1 and detection slices of the blocks that need them. Everything is extracted here, once per candidate;
 //! the blocks read the observation only.
 
-use numpy::ndarray::{s, Array2, Axis};
+use numpy::ndarray::{s, Array1, Array2, Axis};
 
 use crate::candidate::Candidate;
-use crate::dense_xic_observation::XicExtractor;
+use crate::dense_xic_observation::{DenseXICObservation, XicExtractor};
 use crate::dia_data::Ms1Data;
 use crate::isotope::{isotope_mz, IsotopeOffset, MMINUS1, MPLUS1};
-use crate::peak_group_scoring::detection::{window, DetectionObservation};
+use crate::mz_index::MZIndex;
+use crate::peak_group_scoring::detection::shadow::shadow_mz;
+use crate::peak_group_scoring::detection::window;
 use crate::peak_group_scoring::feature_set::FeatureBlockId;
 use crate::peak_group_scoring::fragment_isotope::counts_for_isotope_features;
-use crate::peak_group_scoring::ms1::Ms1Observation;
+use crate::peak_group_scoring::ms1::accuracy::ACCURATE_PPM;
+use crate::peak_group_scoring::ms1::{isotope_trace_mz, ISOTOPES_BELOW};
 use crate::peak_group_scoring::utils::{
     correlation_axis_0, filter_non_zero, median_axis_0, normalize_profiles,
 };
 use crate::peak_group_scoring::ScoringParameters;
-use crate::precursor::Precursor;
-use crate::traits::DIADataTrait;
+use crate::precursor::{Precursor, PrecursorIsotopes};
+use crate::traits::{DIADataTrait, QuadrupoleObservationTrait};
 
 /// The isotope XICs of a candidate's fragments: fragments x cycles each.
 pub struct IsotopeXics {
@@ -57,7 +60,7 @@ pub struct PeakGroupObservation {
     /// the quadrupole observations the XICs were extracted from: all whose isolation window contains the precursor
     /// m/z, so more than one where isolation windows overlap
     pub quadrupole_observation_indices: Vec<usize>,
-    /// MS1 slice: only with the MS1 or the MS1 apex block in the feature set; empty without MS1 scans or library
+    /// MS1 slice: only with the MS1 or the MS1 apex block in the feature set, and only with MS1 scans and library
     /// isotopes
     pub ms1: Option<Ms1Observation>,
     /// detection slice: only with the detection block in the feature set
@@ -65,36 +68,17 @@ pub struct PeakGroupObservation {
 }
 
 impl PeakGroupObservation {
-    /// The observation of a candidate.
+    /// What the blocks of `params.feature_set` read of the candidate.
     ///
     /// With `isotope_eligible` (one value per fragment), the observation also holds the M+1 and M-1 XICs of the
     /// fragments, and the M+1 XIC of each eligible fragment adds to its fragment XIC. The M+1 peak carries a large
     /// part of a fragment's signal, so weak fragments give more signal.
-    pub fn new<T: DIADataTrait>(
-        dia_data: &T,
-        precursor: &Precursor,
-        candidate: &Candidate,
-        mass_tolerance: f32,
-        isotope_eligible: Option<&[bool]>,
-    ) -> Self {
-        Self::extract(
-            dia_data,
-            precursor,
-            candidate,
-            mass_tolerance,
-            isotope_eligible,
-            candidate.cycle_start,
-            candidate.cycle_stop,
-        )
-        .0
-    }
-
-    /// What the blocks of `params.feature_set` read of the candidate, see `new` for `isotope_eligible`. With the
-    /// detection block, the fragment XICs are extracted once over the detection window (`detection::window`, which
-    /// holds the candidate's cycles), and the candidate's cycles are copied out of it, so the other blocks see the
-    /// same XICs as without it; the detection block reads the monoisotopic XICs of the window. With the MS1 or the
-    /// MS1 apex block, the MS1 slice is extracted from the MS1 scans `ms1` (None: the run has none, or the library no
-    /// isotopes); the accurate-mass traces only with the MS1 block.
+    ///
+    /// With the detection block, the fragment XICs are extracted once over the detection window (`detection::window`,
+    /// which holds the candidate's cycles), and the candidate's cycles are copied out of it, so the other blocks see
+    /// the same XICs as without it; the detection block reads the monoisotopic XICs of the window. With the MS1 or
+    /// the MS1 apex block, the MS1 slice is extracted from the MS1 scans `ms1` (None: the run has none, or the
+    /// library no isotopes) if the precursor has isotopes; the accurate-mass traces only with the MS1 block.
     pub fn for_feature_set<T: DIADataTrait>(
         dia_data: &T,
         precursor: &Precursor,
@@ -128,28 +112,24 @@ impl PeakGroupObservation {
             observation.detection = Some(DetectionObservation {
                 dense_xic: window_xic,
                 apex_col: candidate.cycle_center - start,
-                shadow_xic: DetectionObservation::shadow_xic(
-                    dia_data,
-                    precursor,
-                    candidate,
-                    params.mass_tolerance,
-                ),
+                shadow_xic: shadow_xic(dia_data, precursor, candidate, params.mass_tolerance),
             });
         }
 
         let has_ms1_block = feature_set.has_block(FeatureBlockId::Ms1);
-        if has_ms1_block || feature_set.has_block(FeatureBlockId::Ms1Apex) {
-            observation.ms1 = Some(match (ms1, &precursor.isotopes) {
-                (Some(ms1), Some(isotopes)) => Ms1Observation::new(
+        let has_ms1_apex_block = feature_set.has_block(FeatureBlockId::Ms1Apex);
+        if has_ms1_block || has_ms1_apex_block {
+            observation.ms1 = ms1.zip(precursor.isotopes.as_ref()).map(|(ms1, isotopes)| {
+                Ms1Observation::new(
                     ms1,
+                    precursor.mz,
                     isotopes,
                     candidate,
                     &dia_data.rt_index().rt,
                     params.ms1_mass_tolerance,
                     has_ms1_block,
-                    feature_set.has_block(FeatureBlockId::Ms1Apex),
-                ),
-                _ => Ms1Observation::empty(),
+                    has_ms1_apex_block,
+                )
             });
         }
         observation
@@ -253,6 +233,139 @@ impl PeakGroupObservation {
             .as_ref()
             .map_or(&self.dense_xic, |isotopes| &isotopes.monoisotopic)
     }
+}
+
+/// The MS1 slice of one candidate: its isotope XICs over the MS1 scans within the candidate's RT range, from the
+/// start of its first cycle up to the start of the cycle after its last. The blocks read the precursor's isotopes from
+/// the precursor, not from here.
+#[derive(Default)]
+pub struct Ms1Observation {
+    /// retention time of each MS1 scan of the slice
+    pub scan_rt: Vec<f32>,
+    /// isotope XICs M-1 .. M+(n-1) (`isotope_trace_mz`) at the MS1 mass tolerance: [isotope, scan]
+    pub dense_xic: Array2<f32>,
+    /// observed m/z of `dense_xic`: [isotope, scan]
+    pub dense_mz: Array2<f32>,
+    /// M0 and M+1 at ACCURATE_PPM: [2, scan]; empty with fewer than two library isotopes or without the MS1 block,
+    /// which alone reads it
+    pub dense_xic_accurate: Array2<f32>,
+    /// m/z of the peak closest to M0 at the MS1 mass tolerance in each scan, 0 without a peak: [scan]; empty without
+    /// the MS1 apex block, which alone reads it
+    pub m0_closest_mz: Vec<f32>,
+}
+
+impl Ms1Observation {
+    /// The isotope XICs of a precursor at `mono_mz` with `isotopes` over the MS1 scans of `candidate`'s cycles
+    /// (`cycle_rt`: the RT of every cycle of the run), at `ms1_mass_tolerance`; with `accurate`, also M0 and M+1 at
+    /// ACCURATE_PPM; with `closest`, also the m/z of the peak closest to M0 in each scan.
+    #[allow(clippy::too_many_arguments)]
+    fn new(
+        ms1: &Ms1Data,
+        mono_mz: f32,
+        isotopes: &PrecursorIsotopes,
+        candidate: &Candidate,
+        cycle_rt: &Array1<f32>,
+        ms1_mass_tolerance: f32,
+        accurate: bool,
+        closest: bool,
+    ) -> Self {
+        let rt_start = cycle_rt[candidate.cycle_start];
+        let rt_stop = cycle_rt
+            .get(candidate.cycle_stop)
+            .copied()
+            .unwrap_or(f32::INFINITY);
+        let (scan_start_idx, scan_stop_idx) = ms1.scan_range(rt_start, rt_stop);
+        let n_scans = scan_stop_idx - scan_start_idx;
+        let observation = &ms1.quadrupole_observation;
+        let mz_index = MZIndex::global();
+
+        let traces = isotope_trace_mz(mono_mz, isotopes.charge, isotopes.abundance.len());
+        let mut dense_xic = Array2::zeros((traces.len(), n_scans));
+        let mut dense_mz = Array2::zeros((traces.len(), n_scans));
+        for (k, &mz) in traces.iter().enumerate() {
+            observation.fill_xic_and_mz_slice(
+                mz_index,
+                &mut dense_xic.row_mut(k),
+                &mut dense_mz.row_mut(k),
+                scan_start_idx,
+                scan_stop_idx,
+                ms1_mass_tolerance,
+                mz,
+            );
+        }
+
+        let accurate_mz = &traces[ISOTOPES_BELOW..(ISOTOPES_BELOW + 2).min(traces.len())];
+        let mut dense_xic_accurate = Array2::zeros((0, n_scans));
+        if accurate && accurate_mz.len() == 2 {
+            dense_xic_accurate = Array2::zeros((2, n_scans));
+            for (k, &mz) in accurate_mz.iter().enumerate() {
+                observation.fill_xic_slice(
+                    mz_index,
+                    &mut dense_xic_accurate.row_mut(k),
+                    scan_start_idx,
+                    scan_stop_idx,
+                    ACCURATE_PPM,
+                    mz,
+                );
+            }
+        }
+
+        let mut m0_closest_mz = Vec::new();
+        if closest {
+            let mut closest_mz = Array1::zeros(n_scans);
+            observation.fill_closest_mz_slice(
+                mz_index,
+                &mut closest_mz.view_mut(),
+                scan_start_idx,
+                scan_stop_idx,
+                ms1_mass_tolerance,
+                traces[ISOTOPES_BELOW],
+            );
+            m0_closest_mz = closest_mz.to_vec();
+        }
+
+        Self {
+            scan_rt: ms1
+                .rt_values
+                .as_slice()
+                .expect("an owned Array1 is contiguous")[scan_start_idx..scan_stop_idx]
+                .to_vec(),
+            dense_xic,
+            dense_mz,
+            dense_xic_accurate,
+            m0_closest_mz,
+        }
+    }
+}
+
+/// The detection slice of one candidate, extracted with its fragment XICs when the feature set has the detection
+/// block.
+pub struct DetectionObservation {
+    /// fragment XICs over `FLANK_MAX` cycles on both sides of the selection apex (`detection::window`), at least over
+    /// the candidate's cycles: fragments x cycles. `PeakGroupObservation::dense_xic` is a copy of its candidate cycles.
+    pub dense_xic: Array2<f32>,
+    /// column of the selection apex in `dense_xic`
+    pub apex_col: usize,
+    /// XICs one 1+ and one 2+ isotope spacing below each fragment (`shadow_mz`) over the candidate's cycles
+    pub shadow_xic: Array2<f32>,
+}
+
+/// The shadow XICs of `DetectionObservation`.
+fn shadow_xic<T: DIADataTrait>(
+    dia_data: &T,
+    precursor: &Precursor,
+    candidate: &Candidate,
+    mass_tolerance: f32,
+) -> Array2<f32> {
+    DenseXICObservation::new(
+        dia_data,
+        precursor.mz,
+        candidate.cycle_start,
+        candidate.cycle_stop,
+        mass_tolerance,
+        &shadow_mz(&precursor.fragment_mz),
+    )
+    .dense_xic
 }
 
 /// The (row, m/z) pairs of the isotope peak `offset` of the fragments that `rows` marks.

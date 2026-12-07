@@ -202,8 +202,8 @@ mod faint {
 }
 
 mod shadow {
+    use crate::isotope::ISOTOPE_SPACING;
     use crate::peak_group_scoring::detection::shadow::*;
-    use crate::peak_group_scoring::ms1::C13_MASS_DELTA;
     use numpy::ndarray::Array2;
 
     const N: usize = 4;
@@ -236,9 +236,9 @@ mod shadow {
     fn shadow_mz_lists_1plus_then_2plus_spacings() {
         let out = shadow_mz(&[500.0, 800.0]);
         assert_eq!(out.len(), 4);
-        assert!((out[0] - (500.0 - C13_MASS_DELTA)).abs() < 1e-4);
-        assert!((out[1] - (800.0 - C13_MASS_DELTA)).abs() < 1e-4);
-        assert!((out[2] - (500.0 - C13_MASS_DELTA / 2.0)).abs() < 1e-4);
+        assert!((out[0] - (500.0 - ISOTOPE_SPACING)).abs() < 1e-4);
+        assert!((out[1] - (800.0 - ISOTOPE_SPACING)).abs() < 1e-4);
+        assert!((out[2] - (500.0 - ISOTOPE_SPACING / 2.0)).abs() < 1e-4);
     }
 
     #[test]

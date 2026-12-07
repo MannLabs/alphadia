@@ -3,7 +3,6 @@
 use numpy::ndarray::Array1;
 
 use crate::quadrupole_observation::QuadrupoleObservation;
-use crate::rt_index::RTIndex;
 
 /// The MS1 survey scans of a run, on their own time axis, so they do not need to follow the MS2 cycle.
 pub struct Ms1Data {
@@ -11,8 +10,6 @@ pub struct Ms1Data {
     pub quadrupole_observation: QuadrupoleObservation,
     /// retention time of each MS1 scan in seconds, ascending, [n_ms1_scans]
     pub rt_values: Array1<f32>,
-    /// built from `rt_values`: RT per MS1 scan and the mean MS1 interval
-    pub rt_index: RTIndex,
 }
 
 impl Ms1Data {
@@ -32,11 +29,9 @@ impl Ms1Data {
         if rt_values.windows(2).into_iter().any(|w| w[1] < w[0]) {
             return Err("MS1 retention times must be ascending".to_string());
         }
-        let rt_index = RTIndex::from_rt(rt_values.clone());
         Ok(Self {
             quadrupole_observation,
             rt_values,
-            rt_index,
         })
     }
 
@@ -54,6 +49,6 @@ impl Ms1Data {
 
     pub fn memory_footprint_bytes(&self) -> usize {
         self.quadrupole_observation.memory_footprint_bytes()
-            + 2 * self.rt_values.len() * std::mem::size_of::<f32>()
+            + self.rt_values.len() * std::mem::size_of::<f32>()
     }
 }
