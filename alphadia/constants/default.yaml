@@ -195,6 +195,10 @@ search:
 
   # quantify the M+1 isotope peak of each fragment as a separate fragment in the main search (rust backend)
   quant_fragment_isotopes: True
+  # With quant_fragment_isotopes: quantify each fragment in all isolation windows that isolate a part of the isotope
+  # peaks of the precursor, not only in the window of its monoisotopic peak. With narrow windows, the isotope peaks
+  # of a precursor are isolated by different windows.
+  quant_isotope_windows: True
 
   # === python backend only ===
   # exclude fragments shared between multiple channels
