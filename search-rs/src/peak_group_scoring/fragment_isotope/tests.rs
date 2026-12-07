@@ -21,6 +21,7 @@ fn precursor() -> Precursor {
         rt: 10.0,
         rt_library: 10.0,
         naa: 20,
+        charge: 2,
         fragment_mz: FRAGMENT_MZ.to_vec(),
         fragment_mz_library: FRAGMENT_MZ.to_vec(),
         fragment_intensity: LIBRARY.to_vec(),
