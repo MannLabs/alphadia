@@ -106,7 +106,7 @@ def test_score_candidates_returns_the_scored_features(
     mock_scoring, mock_to_features_df, feature_set
 ):
     # Given: a handler with a configured top k fragments value
-    config = {"search": {"top_k_fragments_scoring": 12}}
+    config = {"search": {"top_k_fragments_scoring": 12, "isolation_windows": False}}
     handler = _create_handler(config)
 
     candidates = MagicMock(name="candidates")
@@ -290,7 +290,7 @@ def test_quantify_candidates_sets_the_fragment_isotopes_of_the_quantification(
             MagicMock(), None, fragment_isotopes=fragment_isotopes
         )
 
-    # Then: the quantification parameters get the value
+    # Then: the quantification parameters get the value, and the isolation windows are off by default
     mock_params_cls.return_value.update.assert_any_call(
-        {"fragment_isotopes": fragment_isotopes}
+        {"fragment_isotopes": fragment_isotopes, "isolation_windows": False}
     )

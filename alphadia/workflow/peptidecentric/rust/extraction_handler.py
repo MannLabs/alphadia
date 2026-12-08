@@ -128,6 +128,7 @@ class RustExtractionHandler(ExtractionHandler):
                 "top_k_fragments": self._config["search"]["top_k_fragments_scoring"],
                 "mass_tolerance": self._optimization_context.ms2_error,
                 "feature_set": feature_set,
+                "isolation_windows": self._config["search"]["isolation_windows"],
             }
         )
 
@@ -144,7 +145,7 @@ class RustExtractionHandler(ExtractionHandler):
         top_k_fragments: int | None = None,
         *,
         fragment_isotopes: bool = False,
-        isotope_windows: bool = False,
+        isolation_windows: bool = False,
     ) -> tuple[pd.DataFrame, pd.DataFrame]:
         """Quantify candidates using the Rust backend.
 
@@ -160,9 +161,9 @@ class RustExtractionHandler(ExtractionHandler):
         fragment_isotopes : bool
             If True, each fragment whose M+1 peak cannot overlap a peak of a different ion gets one more fragment row
             for its M+1 peak. The `isotope` column tells the rows apart.
-        isotope_windows : bool
-            If True, with `fragment_isotopes`, the intensity of a fragment row is the sum over the isolation windows
-            that isolate a part of the isotope peaks of the precursor.
+        isolation_windows : bool
+            If True, with `fragment_isotopes`, the intensity of a fragment row combines all isolation windows that
+            record a part of the precursor, on the scale of the observed signal.
 
         Returns
         -------
@@ -177,7 +178,10 @@ class RustExtractionHandler(ExtractionHandler):
         if top_k_fragments is not None:
             quant_params.update({"top_k_fragments": top_k_fragments})
         quant_params.update(
-            {"fragment_isotopes": fragment_isotopes, "isotope_windows": isotope_windows}
+            {
+                "fragment_isotopes": fragment_isotopes,
+                "isolation_windows": isolation_windows,
+            }
         )
 
         quantified_lib = PeakGroupQuantification(quant_params).quantify(
