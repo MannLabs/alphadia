@@ -26,6 +26,7 @@ dependencies = [
  "rand",
  "rayon",
  "serial_test",
+ "smallvec",
  "statrs",
 ]
 

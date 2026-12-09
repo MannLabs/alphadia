@@ -2,6 +2,7 @@ use numpy::ndarray::{Array1, Array2};
 use numpy::PyUntypedArrayMethods;
 use pyo3::exceptions::PyTypeError;
 use pyo3::PyResult;
+use smallvec::SmallVec;
 
 #[cfg(test)]
 mod tests;
@@ -140,7 +141,7 @@ pub fn calculate_median(values: &[f32]) -> f32 {
         return 0.0;
     }
 
-    let mut sorted_values = values.to_vec();
+    let mut sorted_values: SmallVec<[f32; 16]> = SmallVec::from_slice(values);
     sorted_values.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
 
     let mid = sorted_values.len() / 2;

@@ -1294,7 +1294,7 @@ fn test_fit_to_profile_without_profile_is_zero() {
     use super::library_agreement::fit_to_profile;
     let xic = arr2(&[[1.0, 3.0]]);
 
-    assert_eq!(fit_to_profile(&xic, &[0.0, 0.0]), vec![0.0]);
+    assert_eq!(fit_to_profile(&xic, &[0.0, 0.0]).as_slice(), [0.0]);
 }
 
 #[test]

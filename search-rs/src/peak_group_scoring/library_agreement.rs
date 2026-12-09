@@ -11,11 +11,12 @@
 //! to unit sum: evenly small for a correct candidate, a few large misses for a wrong one.
 
 use numpy::ndarray::Array2;
+use smallvec::smallvec;
 
 use crate::constants::FragmentType;
 use crate::peak_group_scoring::feature_block::feature_block;
 use crate::peak_group_scoring::utils::{
-    calculate_correlation_safe, finite_or_zero, shares, COELUTION_MIN_CORRELATION,
+    calculate_correlation_safe, finite_or_zero, shares, FragmentValues, COELUTION_MIN_CORRELATION,
 };
 use crate::utils::calculate_std;
 
@@ -72,9 +73,9 @@ pub fn calculate_library_agreement_features(
     {
         return LibraryAgreementFeatures::default();
     }
-    let library: Vec<f64> = library_intensities.iter().map(|&x| x as f64).collect();
-    let observed: Vec<f64> = observation_intensities.iter().map(|&x| x as f64).collect();
-    let observed_corrweighted: Vec<f64> = (0..n)
+    let library: FragmentValues<f64> = library_intensities.iter().map(|&x| x as f64).collect();
+    let observed: FragmentValues<f64> = observation_intensities.iter().map(|&x| x as f64).collect();
+    let observed_corrweighted: FragmentValues<f64> = (0..n)
         .map(|i| observed[i] * (correlations[i] as f64).max(0.0))
         .collect();
     LibraryAgreementFeatures {
@@ -112,7 +113,7 @@ fn fitted_spread(
         return LibraryAgreementFeatures::default();
     }
     let fitted = fit_to_profile(dense_xic, median_profile);
-    let y_mask: Vec<bool> = fragment_types
+    let y_mask: FragmentValues<bool> = fragment_types
         .iter()
         .map(|&t| t == FragmentType::Y)
         .collect();
@@ -128,10 +129,10 @@ fn fitted_spread(
 }
 
 /// Scales `values` to unit sum; all zeros if the sum is not positive.
-fn unit_sum(values: &[f32]) -> Vec<f32> {
+fn unit_sum(values: &[f32]) -> FragmentValues<f32> {
     let total: f32 = values.iter().sum();
     if total <= 0.0 {
-        return vec![0.0; values.len()];
+        return smallvec![0.0; values.len()];
     }
     values.iter().map(|&v| v / total).collect()
 }
@@ -139,13 +140,13 @@ fn unit_sum(values: &[f32]) -> Vec<f32> {
 /// Fits every row of `xic` as `a_i * profile` with `a_i >= 0` (least squares) and returns per fragment the
 /// co-eluting intensity `a_i * sum(profile)`; 0 for every fragment if the profile has no signal or does not match
 /// the XIC's cycles.
-pub fn fit_to_profile(xic: &Array2<f32>, profile: &[f32]) -> Vec<f32> {
+pub fn fit_to_profile(xic: &Array2<f32>, profile: &[f32]) -> FragmentValues<f32> {
     let n_fragments = xic.nrows();
     let norm_sq: f32 = profile.iter().map(|&m| m * m).sum();
     let profile_sum: f32 = profile.iter().sum();
 
     if xic.ncols() != profile.len() || norm_sq <= 0.0 {
-        return vec![0.0; n_fragments];
+        return smallvec![0.0; n_fragments];
     }
 
     xic.rows()
@@ -169,7 +170,7 @@ pub fn intensity_abs_diff_stats(
     }
     let observed = unit_sum(observed);
     let library = unit_sum(library);
-    let diffs: Vec<f32> = observed
+    let diffs: FragmentValues<f32> = observed
         .iter()
         .zip(&library)
         .enumerate()
@@ -186,7 +187,7 @@ pub fn intensity_abs_diff_stats(
 }
 
 fn log_ratio_std(library_intensities: &[f32], observation_intensities: &[f32]) -> f32 {
-    let paired: Vec<usize> = (0..library_intensities.len())
+    let paired: FragmentValues<usize> = (0..library_intensities.len())
         .filter(|&i| observation_intensities[i] > 0.0 && library_intensities[i] > 0.0)
         .collect();
     if paired.len() < 2 {
@@ -194,7 +195,7 @@ fn log_ratio_std(library_intensities: &[f32], observation_intensities: &[f32]) -
     }
     let observed_total: f32 = paired.iter().map(|&i| observation_intensities[i]).sum();
     let library_paired_total: f32 = paired.iter().map(|&i| library_intensities[i]).sum();
-    let log_ratios: Vec<f32> = paired
+    let log_ratios: FragmentValues<f32> = paired
         .iter()
         .map(|&i| {
             ((observation_intensities[i] / observed_total)
@@ -211,14 +212,15 @@ fn y_intensity_correlation(
     library_intensities: &[f32],
     observation_intensities: &[f32],
 ) -> f32 {
-    let y_ions: Vec<usize> = (0..fragment_types.len())
+    let y_ions: FragmentValues<usize> = (0..fragment_types.len())
         .filter(|&i| fragment_types[i] == FragmentType::Y)
         .collect();
     if y_ions.len() < MIN_Y_IONS_FOR_CORRELATION {
         return 0.0;
     }
-    let observed_y: Vec<f32> = y_ions.iter().map(|&i| observation_intensities[i]).collect();
-    let library_y: Vec<f32> = y_ions.iter().map(|&i| library_intensities[i]).collect();
+    let observed_y: FragmentValues<f32> =
+        y_ions.iter().map(|&i| observation_intensities[i]).collect();
+    let library_y: FragmentValues<f32> = y_ions.iter().map(|&i| library_intensities[i]).collect();
     calculate_correlation_safe(&observed_y, &library_y)
 }
 
@@ -247,7 +249,7 @@ fn lib_cosine_over_50(
     let start = apex.saturating_sub(LIB_COSINE_APEX_HALF_WIDTH);
     let stop = (apex + LIB_COSINE_APEX_HALF_WIDTH + 1).min(n_cycles);
 
-    let coeluting: Vec<usize> = (0..n_fragments)
+    let coeluting: FragmentValues<usize> = (0..n_fragments)
         .filter(|&i| correlations[i] > COELUTION_MIN_CORRELATION)
         .collect();
     if coeluting.len() < LIB_COSINE_MIN_FRAGMENTS {
@@ -285,6 +287,6 @@ fn entropy_similarity(library: &[f64], observed: &[f64]) -> f64 {
     }
     let p = shares(library);
     let q = shares(observed);
-    let mixed: Vec<f64> = p.iter().zip(&q).map(|(a, b)| (a + b) / 2.0).collect();
+    let mixed: FragmentValues<f64> = p.iter().zip(&q).map(|(a, b)| (a + b) / 2.0).collect();
     1.0 - (2.0 * entropy(&mixed) - entropy(&p) - entropy(&q)) / 4f64.ln()
 }
