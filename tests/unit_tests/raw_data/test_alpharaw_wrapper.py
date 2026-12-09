@@ -38,6 +38,7 @@ def _alpha_raw(spectrum_df: pd.DataFrame) -> AlphaRaw:
     [
         (N_WINDOWS + 1, True),  # one MS1 scan per MS2 cycle
         (2 * N_WINDOWS + 1, True),  # one MS1 scan every two MS2 cycles
+        (N_WINDOWS // 4 + 1, True),  # four MS1 scans per MS2 cycle
         # MS1 on its own clock: the scan sequence repeats only every 280 scans
         (14, False),
     ],
