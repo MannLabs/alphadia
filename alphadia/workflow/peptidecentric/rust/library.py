@@ -35,6 +35,23 @@ RUST_PRECURSOR_COLUMNS = {
     "flat_frag_stop_idx": np.uint64,
 }
 
+
+def build_rust_precursor_columns(precursor_df: pd.DataFrame) -> dict[str, np.ndarray]:
+    """Return the precursor columns of `precursor_df` that `SpecLibFlatRust.from_columns` takes.
+
+    These are the columns of `RUST_PRECURSOR_COLUMNS` and the optional isotope abundances `i_0`, `i_1`, ... for the
+    MS1 features, which are 0 without them.
+    """
+    dtypes = {
+        **RUST_PRECURSOR_COLUMNS,
+        **{f"i_{i}": np.float32 for i in get_isotope_columns(precursor_df.columns)},
+    }
+    return {
+        column: precursor_df[column].to_numpy(dtype=dtype)
+        for column, dtype in dtypes.items()
+    }
+
+
 # Fragment columns of the Rust library, with the types that `SpecLibFlatRust.from_columns` takes.
 RUST_FRAGMENT_COLUMNS = {
     CalibCols.MZ_LIBRARY: np.float32,
@@ -90,17 +107,7 @@ class RustSpectralLibrary:
         precursor_df = speclib.precursor_df
         fragment_df = speclib.fragment_df
         speclib_rust = SpecLibFlatRust.from_columns(
-            {
-                **{
-                    column: precursor_df[column].to_numpy(dtype=dtype)
-                    for column, dtype in RUST_PRECURSOR_COLUMNS.items()
-                },
-                # optional isotope abundances for the MS1 features, which are 0 without them
-                **{
-                    f"i_{i}": precursor_df[f"i_{i}"].to_numpy(dtype=np.float32)
-                    for i in get_isotope_columns(precursor_df.columns)
-                },
-            },
+            build_rust_precursor_columns(precursor_df),
             {
                 column: fragment_df[column].to_numpy(dtype=dtype)
                 for column, dtype in RUST_FRAGMENT_COLUMNS.items()

@@ -3,6 +3,7 @@
 import pandas as pd
 from alphadia_search_rs import FeatureSet
 
+from alphadia.constants.keys import CalibCols
 from alphadia.workflow.peptidecentric.optimization_handler import (
     ExtractedBatch,
     LockSearch,
@@ -12,8 +13,8 @@ from alphadia.workflow.peptidecentric.rust.extraction_handler import (
     RustExtractionHandler,
 )
 from alphadia.workflow.peptidecentric.rust.mapper import (
-    add_observed_ms1_mz,
     candidates_of,
+    observed_ms1_mz,
 )
 from alphadia.workflow.peptidecentric.rust.optimization_lock import (
     RustOptimizationLock,
@@ -100,4 +101,7 @@ class RustOptimizationHandler(OptimizationHandler[RustExtractionHandler]):
             candidates_of(search.batch.candidates, identifications),
             FeatureSet.Ms1Calibration,
         )
-        return add_observed_ms1_mz(features_df, spectral_library)
+        features_df[CalibCols.MZ_OBSERVED] = observed_ms1_mz(
+            features_df, spectral_library
+        )
+        return features_df

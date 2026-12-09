@@ -144,10 +144,10 @@ def to_features_df(
     return features_df
 
 
-def add_observed_ms1_mz(
+def observed_ms1_mz(
     features_df: pd.DataFrame, spectral_library: RustSpectralLibrary
-) -> pd.DataFrame:
-    """Set `mz_observed` to the observed MS1 m/z of each candidate.
+) -> np.ndarray:
+    """Return the observed MS1 m/z of each candidate.
 
     It is the search precursor m/z of `spectral_library` shifted by `ms1_ppm_signed`, the mass error of M0 at the apex
     of `FeatureSet.Ms1Calibration`. Without M0 signal at the apex it is the search m/z.
@@ -161,10 +161,7 @@ def add_observed_ms1_mz(
         .reindex(features_df["precursor_idx"].to_numpy())
         .to_numpy()
     )
-    features_df[CalibCols.MZ_OBSERVED] = search_mz * (
-        1 + features_df["ms1_ppm_signed"].to_numpy() * 1e-6
-    )
-    return features_df
+    return search_mz * (1 + features_df["ms1_ppm_signed"].to_numpy() * 1e-6)
 
 
 def parse_quantification(

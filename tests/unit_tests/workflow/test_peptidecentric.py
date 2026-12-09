@@ -915,9 +915,9 @@ def test_ms1_calibration_keeps_the_tolerance_without_an_m0_peak():
     not hasattr(FeatureSet, "Ms1Calibration"),
     reason="needs an alphadia-search-rs release with FeatureSet.Ms1Calibration",
 )
-@patch("alphadia.workflow.peptidecentric.rust.optimization_handler.add_observed_ms1_mz")
+@patch("alphadia.workflow.peptidecentric.rust.optimization_handler.observed_ms1_mz")
 def test_rust_ms1_scoring_scores_the_extracted_identifications(
-    mock_add_observed_ms1_mz,
+    mock_observed_ms1_mz,
 ):
     # Given: a last search that extracted two of three identifications
     handler, _, _ = _ms1_calibration_handler([])
@@ -947,10 +947,13 @@ def test_rust_ms1_scoring_scores_the_extracted_identifications(
     score_candidates.assert_called_once_with(
         search.batch.candidates.select.return_value, FeatureSet.Ms1Calibration
     )
-    mock_add_observed_ms1_mz.assert_called_once_with(
+    mock_observed_ms1_mz.assert_called_once_with(
         score_candidates.return_value, handler._spectral_library.subset.return_value
     )
-    assert features_df is mock_add_observed_ms1_mz.return_value
+    assert features_df is score_candidates.return_value
+    score_candidates.return_value.__setitem__.assert_called_once_with(
+        "mz_observed", mock_observed_ms1_mz.return_value
+    )
 
 
 def test_ms1_tolerance_shrinks_below_the_window():
