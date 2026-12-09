@@ -120,9 +120,20 @@ class AlphaRaw(MSData_Base, ABC):
         self.frame_max_index = len(self.rt_values) - 1
 
     def _is_ms1_dia(self) -> bool:
-        """Return whether the MS1 spectra follow a DIA cycle."""
-        ms1_df = self.spectrum_df[self.spectrum_df["ms_level"] == 1]
-        return ms1_df["spec_idx"].diff().value_counts().shape[0] == 1
+        """Return whether the MS1 spectra follow a DIA cycle.
+
+        They do if they come at a constant spacing that holds a whole number of MS2 cycles. A constant spacing alone
+        is not enough: with an MS1 scan every 14 scans and 20 MS2 windows, the scan sequence repeats only every 280
+        scans, and a cycle of that length holds every isolation window 13 times.
+        """
+        is_ms1 = self.spectrum_df["ms_level"] == 1
+        ms1_spacings = self.spectrum_df.loc[is_ms1, "spec_idx"].diff().value_counts()
+        if ms1_spacings.shape[0] != 1:
+            return False
+
+        _, _, ms2_cycle_length = determine_dia_cycle(self.spectrum_df[~is_ms1])
+        ms2_scans_between_ms1 = int(ms1_spacings.index[0]) - 1
+        return ms2_scans_between_ms1 % int(ms2_cycle_length) == 0
 
     def to_jitclass(self) -> AlphaRawJIT:
         """Create a AlphaRawJIT with the current state of this class."""
