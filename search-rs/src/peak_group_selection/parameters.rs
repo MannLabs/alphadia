@@ -51,9 +51,9 @@ impl SelectionParameters {
             rt_prior: None,
             // If set, selection keeps only the peak groups with a score above this value.
             score_cutoff: None,
-            // A local maximum of the selection score is a candidate only if it is a separate peak: between it and
-            // every better candidate of the precursor, the score falls by this value or more below its own score.
-            // 0 keeps all local maxima.
+            // The score must fall by this value between a candidate and each better candidate. 0 keeps all local maxima.
+            // With 2, the main search chose the tail of an abundant precursor less often, and the identifications
+            // stayed the same.
             min_prominence: 2.0,
         }
     }
