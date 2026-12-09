@@ -136,28 +136,29 @@ pub(super) fn search_generic<T: DIADataTrait + Sync>(
         params.kernel_size,
         dia_data.rt_index().delta_t(),
     );
-    // Parallel iteration over precursor indices with filter_map to collect candidates
+    // Parallel iteration over precursor indices. Each rayon job reuses the memory of one precursor for all its precursors.
     let candidates: Vec<Candidate> = (0..lib.num_precursors())
         .into_par_iter()
-        .filter_map(|i| {
-            let precursor = lib.get_precursor_filtered(
+        .map_init(Precursor::default, |precursor, i| {
+            lib.fill_precursor_filtered(
                 i,
                 true, // Always filter non-zero intensities for scoring
                 true, // Filter Y1 ions by default
                 true, // b1, b2, y1 and y2 add signal at many wrong retention times
                 params.top_k_fragments,
+                precursor,
             );
             search_precursor_generic(
                 params,
                 dia_data,
                 &kernel,
-                &precursor,
+                precursor,
                 params.mass_tolerance,
                 params.rt_tolerance,
                 params.candidate_count,
             )
         })
-        .flatten()
+        .flatten_iter()
         .collect();
     let end_time = Instant::now();
     let duration = end_time.duration_since(start_time);
@@ -178,7 +179,7 @@ fn search_precursor_generic<T: DIADataTrait>(
     mass_tolerance: f32,
     rt_tolerance: f32,
     candidate_count: usize,
-) -> Option<Vec<Candidate>> {
+) -> Vec<Candidate> {
     let (cycle_start_idx, cycle_stop_idx) =
         dia_data
             .rt_index()
@@ -186,7 +187,7 @@ fn search_precursor_generic<T: DIADataTrait>(
 
     // Validate cycle range
     if cycle_stop_idx <= cycle_start_idx {
-        return None;
+        return Vec::new();
     }
 
     // Create dense XIC observation using the filtered precursor fragments
@@ -253,5 +254,5 @@ fn search_precursor_generic<T: DIADataTrait>(
         candidates.push(candidate);
     }
 
-    Some(candidates)
+    candidates
 }

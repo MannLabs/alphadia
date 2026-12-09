@@ -1,6 +1,6 @@
 use super::*;
 use crate::isotope::{expected_mplus1_ratio, isotope_mz, MONOISOTOPIC, MPLUS1};
-use crate::speclib_flat::filter_sort_fragments;
+use crate::speclib_flat::{gather, selected_fragments};
 
 fn test_precursor() -> Precursor {
     Precursor {
@@ -26,21 +26,18 @@ fn test_precursor() -> Precursor {
 #[test]
 fn test_no_filtering() {
     let precursor = test_precursor();
-    let (mz, _mz_library, intensity, _, _, _, _, _, _) = filter_sort_fragments(
+    let selected = selected_fragments(
         &precursor.fragment_mz,
-        &precursor.fragment_mz_library,
         &precursor.fragment_intensity,
-        &precursor.fragment_cardinality,
-        &precursor.fragment_charge,
-        &precursor.fragment_loss_type,
         &precursor.fragment_number,
-        &precursor.fragment_position,
         &precursor.fragment_type,
         false,
         false, // Don't filter Y1 ions in basic tests
         false,
         usize::MAX,
     );
+    let mz = gather(&selected, &precursor.fragment_mz);
+    let intensity = gather(&selected, &precursor.fragment_intensity);
 
     assert_eq!(mz, vec![200.0, 300.0, 400.0, 500.0, 600.0]);
     assert_eq!(intensity, vec![0.0, 10.0, 5.0, 20.0, 0.0]);
@@ -49,21 +46,18 @@ fn test_no_filtering() {
 #[test]
 fn test_non_zero_filtering() {
     let precursor = test_precursor();
-    let (mz, _mz_library, intensity, _, _, _, _, _, _) = filter_sort_fragments(
+    let selected = selected_fragments(
         &precursor.fragment_mz,
-        &precursor.fragment_mz_library,
         &precursor.fragment_intensity,
-        &precursor.fragment_cardinality,
-        &precursor.fragment_charge,
-        &precursor.fragment_loss_type,
         &precursor.fragment_number,
-        &precursor.fragment_position,
         &precursor.fragment_type,
         true,
         false, // Don't filter Y1 ions in basic tests
         false,
         usize::MAX,
     );
+    let mz = gather(&selected, &precursor.fragment_mz);
+    let intensity = gather(&selected, &precursor.fragment_intensity);
 
     assert_eq!(mz, vec![300.0, 400.0, 500.0]);
     assert_eq!(intensity, vec![10.0, 5.0, 20.0]);
@@ -73,21 +67,18 @@ fn test_non_zero_filtering() {
 #[test]
 fn test_top_k_selection() {
     let precursor = test_precursor();
-    let (mz, _mz_library, intensity, _, _, _, _, _, _) = filter_sort_fragments(
+    let selected = selected_fragments(
         &precursor.fragment_mz,
-        &precursor.fragment_mz_library,
         &precursor.fragment_intensity,
-        &precursor.fragment_cardinality,
-        &precursor.fragment_charge,
-        &precursor.fragment_loss_type,
         &precursor.fragment_number,
-        &precursor.fragment_position,
         &precursor.fragment_type,
         false,
         false, // Don't filter Y1 ions in basic tests
         false,
         2,
     );
+    let mz = gather(&selected, &precursor.fragment_mz);
+    let intensity = gather(&selected, &precursor.fragment_intensity);
 
     // Top 2: intensity 20.0 (mz 500.0) and 10.0 (mz 300.0), sorted by fragment_mz ascending
     assert_eq!(mz, vec![300.0, 500.0]);
@@ -98,21 +89,18 @@ fn test_top_k_selection() {
 #[test]
 fn test_combined_filtering() {
     let precursor = test_precursor();
-    let (mz, _mz_library, intensity, _, _, _, _, _, _) = filter_sort_fragments(
+    let selected = selected_fragments(
         &precursor.fragment_mz,
-        &precursor.fragment_mz_library,
         &precursor.fragment_intensity,
-        &precursor.fragment_cardinality,
-        &precursor.fragment_charge,
-        &precursor.fragment_loss_type,
         &precursor.fragment_number,
-        &precursor.fragment_position,
         &precursor.fragment_type,
         true,
         false,
         false,
         2,
     );
+    let mz = gather(&selected, &precursor.fragment_mz);
+    let intensity = gather(&selected, &precursor.fragment_intensity);
 
     // Non-zero: [300.0->10.0, 400.0->5.0, 500.0->20.0], top 2: [300.0->10.0, 500.0->20.0]
     assert_eq!(mz, vec![300.0, 500.0]);
@@ -142,21 +130,18 @@ fn test_ordering_preservation() {
         fragment_isotope: vec![MONOISOTOPIC; 5],
     };
 
-    let (mz, _mz_library, intensity, _, _, _, _, _, _) = filter_sort_fragments(
+    let selected = selected_fragments(
         &precursor.fragment_mz,
-        &precursor.fragment_mz_library,
         &precursor.fragment_intensity,
-        &precursor.fragment_cardinality,
-        &precursor.fragment_charge,
-        &precursor.fragment_loss_type,
         &precursor.fragment_number,
-        &precursor.fragment_position,
         &precursor.fragment_type,
         false,
         false,
         false,
         3,
     );
+    let mz = gather(&selected, &precursor.fragment_mz);
+    let intensity = gather(&selected, &precursor.fragment_intensity);
 
     // Top 3: 100.0->30.0, 200.0->25.0, 400.0->20.0 sorted by fragment_mz ascending
     assert_eq!(mz, vec![100.0, 200.0, 400.0]);
@@ -189,21 +174,18 @@ fn test_top_k_larger_than_available() {
         fragment_isotope: vec![MONOISOTOPIC; 2],
     };
 
-    let (mz, _mz_library, intensity, _, _, _, _, _, _) = filter_sort_fragments(
+    let selected = selected_fragments(
         &small_precursor.fragment_mz,
-        &small_precursor.fragment_mz_library,
         &small_precursor.fragment_intensity,
-        &small_precursor.fragment_cardinality,
-        &small_precursor.fragment_charge,
-        &small_precursor.fragment_loss_type,
         &small_precursor.fragment_number,
-        &small_precursor.fragment_position,
         &small_precursor.fragment_type,
         false,
         false,
         false,
         5,
     );
+    let mz = gather(&selected, &small_precursor.fragment_mz);
+    let intensity = gather(&selected, &small_precursor.fragment_intensity);
     assert_eq!(mz, vec![300.0, 400.0]);
     assert_eq!(intensity, vec![10.0, 5.0]);
 }
@@ -229,21 +211,18 @@ fn test_all_zero_intensities_filtered() {
         fragment_isotope: vec![MONOISOTOPIC; 2],
     };
 
-    let (mz, _mz_library, intensity, _, _, _, _, _, _) = filter_sort_fragments(
+    let selected = selected_fragments(
         &zero_precursor.fragment_mz,
-        &zero_precursor.fragment_mz_library,
         &zero_precursor.fragment_intensity,
-        &zero_precursor.fragment_cardinality,
-        &zero_precursor.fragment_charge,
-        &zero_precursor.fragment_loss_type,
         &zero_precursor.fragment_number,
-        &zero_precursor.fragment_position,
         &zero_precursor.fragment_type,
         true,
         false,
         false,
         usize::MAX,
     );
+    let mz = gather(&selected, &zero_precursor.fragment_mz);
+    let intensity = gather(&selected, &zero_precursor.fragment_intensity);
     assert_eq!(mz, Vec::<f32>::new());
     assert_eq!(intensity, Vec::<f32>::new());
 }

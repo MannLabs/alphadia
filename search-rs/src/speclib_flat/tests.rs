@@ -6,29 +6,21 @@ use pyo3::types::PyDict;
 #[test]
 fn test_filter_sort_fragments_no_filtering() {
     let fragment_mz = vec![100.0, 200.0, 300.0, 400.0, 500.0];
-    let fragment_mz_library = vec![100.1, 200.1, 300.1, 400.1, 500.1];
     let fragment_intensity = vec![0.0, 15.0, 10.0, 20.0, 5.0];
-    let fragment_cardinality = vec![1u8; fragment_mz.len()];
-    let fragment_charge = vec![1u8; fragment_mz.len()];
-    let fragment_loss_type = vec![Loss::NONE; fragment_mz.len()];
     let fragment_number = vec![1u8; fragment_mz.len()];
-    let fragment_position = vec![1u8; fragment_mz.len()];
     let fragment_type = vec![FragmentType::B; fragment_mz.len()];
-    let (mz, _mz_library, intensity, _, _, _, _, _, _) = filter_sort_fragments(
+    let selected = selected_fragments(
         &fragment_mz,
-        &fragment_mz_library,
         &fragment_intensity,
-        &fragment_cardinality,
-        &fragment_charge,
-        &fragment_loss_type,
         &fragment_number,
-        &fragment_position,
         &fragment_type,
         false,
         true, // Filter Y1 ions to broaden test scope
         false,
         usize::MAX,
     );
+    let mz = gather(&selected, &fragment_mz);
+    let intensity = gather(&selected, &fragment_intensity);
 
     assert_eq!(mz, fragment_mz);
     assert_eq!(intensity, fragment_intensity);
@@ -37,30 +29,22 @@ fn test_filter_sort_fragments_no_filtering() {
 #[test]
 fn test_filter_sort_fragments_non_zero_only() {
     let fragment_mz = vec![100.0, 200.0, 300.0, 400.0, 500.0];
-    let fragment_mz_library = vec![100.1; fragment_mz.len()]; // dummy data
     let fragment_intensity = vec![0.0, 15.0, 10.0, 0.0, 5.0];
-    let fragment_cardinality = vec![1u8; fragment_mz.len()];
-    let fragment_charge = vec![1u8; fragment_mz.len()];
-    let fragment_loss_type = vec![Loss::NONE; fragment_mz.len()];
     let fragment_number = vec![1u8; fragment_mz.len()];
-    let fragment_position = vec![1u8; fragment_mz.len()];
     let fragment_type = vec![FragmentType::B; fragment_mz.len()];
 
-    let (mz, _mz_library, intensity, _, _, _, _, _, _) = filter_sort_fragments(
+    let selected = selected_fragments(
         &fragment_mz,
-        &fragment_mz_library,
         &fragment_intensity,
-        &fragment_cardinality,
-        &fragment_charge,
-        &fragment_loss_type,
         &fragment_number,
-        &fragment_position,
         &fragment_type,
         true,
         true, // Filter Y1 ions to broaden test scope
         false,
         usize::MAX,
     );
+    let mz = gather(&selected, &fragment_mz);
+    let intensity = gather(&selected, &fragment_intensity);
 
     assert_eq!(mz, vec![200.0, 300.0, 500.0]);
     assert_eq!(intensity, vec![15.0, 10.0, 5.0]);
@@ -70,29 +54,21 @@ fn test_filter_sort_fragments_non_zero_only() {
 #[test]
 fn test_filter_sort_fragments_top_k_selection() {
     let fragment_mz = vec![100.0, 200.0, 300.0, 400.0, 500.0];
-    let fragment_mz_library = vec![100.1; fragment_mz.len()]; // dummy data
     let fragment_intensity = vec![5.0, 15.0, 10.0, 20.0, 8.0];
-    let fragment_cardinality = vec![1u8; fragment_mz.len()];
-    let fragment_charge = vec![1u8; fragment_mz.len()];
-    let fragment_loss_type = vec![Loss::NONE; fragment_mz.len()];
     let fragment_number = vec![1u8; fragment_mz.len()];
-    let fragment_position = vec![1u8; fragment_mz.len()];
     let fragment_type = vec![FragmentType::B; fragment_mz.len()];
-    let (mz, _mz_library, intensity, _, _, _, _, _, _) = filter_sort_fragments(
+    let selected = selected_fragments(
         &fragment_mz,
-        &fragment_mz_library,
         &fragment_intensity,
-        &fragment_cardinality,
-        &fragment_charge,
-        &fragment_loss_type,
         &fragment_number,
-        &fragment_position,
         &fragment_type,
         false,
         false,
         false,
         3,
     );
+    let mz = gather(&selected, &fragment_mz);
+    let intensity = gather(&selected, &fragment_intensity);
 
     // Top 3: 20.0, 15.0, 10.0 sorted by fragment_mz ascending
     assert_eq!(mz, vec![200.0, 300.0, 400.0]);
@@ -102,30 +78,22 @@ fn test_filter_sort_fragments_top_k_selection() {
 #[test]
 fn test_filter_sort_fragments_combined_non_zero_and_top_k() {
     let fragment_mz = vec![100.0, 200.0, 300.0, 400.0, 500.0];
-    let fragment_mz_library = vec![100.1; fragment_mz.len()]; // dummy data
     let fragment_intensity = vec![0.0, 15.0, 10.0, 0.0, 20.0];
-    let fragment_cardinality = vec![1u8; fragment_mz.len()];
-    let fragment_charge = vec![1u8; fragment_mz.len()];
-    let fragment_loss_type = vec![Loss::NONE; fragment_mz.len()];
     let fragment_number = vec![1u8; fragment_mz.len()];
-    let fragment_position = vec![1u8; fragment_mz.len()];
     let fragment_type = vec![FragmentType::B; fragment_mz.len()];
 
-    let (mz, _mz_library, intensity, _, _, _, _, _, _) = filter_sort_fragments(
+    let selected = selected_fragments(
         &fragment_mz,
-        &fragment_mz_library,
         &fragment_intensity,
-        &fragment_cardinality,
-        &fragment_charge,
-        &fragment_loss_type,
         &fragment_number,
-        &fragment_position,
         &fragment_type,
         true,
         false,
         false,
         2,
     );
+    let mz = gather(&selected, &fragment_mz);
+    let intensity = gather(&selected, &fragment_intensity);
 
     // Non-zero: [15.0, 10.0, 20.0], top 2: [20.0, 15.0] sorted by fragment_mz ascending
     assert_eq!(mz, vec![200.0, 500.0]);
@@ -136,30 +104,22 @@ fn test_filter_sort_fragments_combined_non_zero_and_top_k() {
 #[test]
 fn test_filter_sort_fragments_mz_ascending_order() {
     let fragment_mz = vec![600.0, 200.0, 800.0, 100.0, 400.0];
-    let fragment_mz_library = vec![100.1; fragment_mz.len()]; // dummy data
     let fragment_intensity = vec![15.0, 25.0, 5.0, 30.0, 20.0];
-    let fragment_cardinality = vec![1u8; fragment_mz.len()];
-    let fragment_charge = vec![1u8; fragment_mz.len()];
-    let fragment_loss_type = vec![Loss::NONE; fragment_mz.len()];
     let fragment_number = vec![1u8; fragment_mz.len()];
-    let fragment_position = vec![1u8; fragment_mz.len()];
     let fragment_type = vec![FragmentType::B; fragment_mz.len()];
 
-    let (mz, _mz_library, intensity, _, _, _, _, _, _) = filter_sort_fragments(
+    let selected = selected_fragments(
         &fragment_mz,
-        &fragment_mz_library,
         &fragment_intensity,
-        &fragment_cardinality,
-        &fragment_charge,
-        &fragment_loss_type,
         &fragment_number,
-        &fragment_position,
         &fragment_type,
         false,
         false,
         false,
         3,
     );
+    let mz = gather(&selected, &fragment_mz);
+    let intensity = gather(&selected, &fragment_intensity);
 
     // Top 3: 30.0, 25.0, 20.0 sorted by fragment_mz ascending: 100.0, 200.0, 400.0
     assert_eq!(mz, vec![100.0, 200.0, 400.0]);
@@ -172,30 +132,22 @@ fn test_filter_sort_fragments_mz_ascending_order() {
 #[test]
 fn test_filter_sort_fragments_identical_intensities() {
     let fragment_mz = vec![100.0, 200.0, 300.0, 400.0, 500.0];
-    let fragment_mz_library = vec![100.1; fragment_mz.len()]; // dummy data
     let fragment_intensity = vec![10.0, 15.0, 10.0, 10.0, 10.0];
-    let fragment_cardinality = vec![1u8; fragment_mz.len()];
-    let fragment_charge = vec![1u8; fragment_mz.len()];
-    let fragment_loss_type = vec![Loss::NONE; fragment_mz.len()];
     let fragment_number = vec![1u8; fragment_mz.len()];
-    let fragment_position = vec![1u8; fragment_mz.len()];
     let fragment_type = vec![FragmentType::B; fragment_mz.len()];
 
-    let (mz, _mz_library, intensity, _, _, _, _, _, _) = filter_sort_fragments(
+    let selected = selected_fragments(
         &fragment_mz,
-        &fragment_mz_library,
         &fragment_intensity,
-        &fragment_cardinality,
-        &fragment_charge,
-        &fragment_loss_type,
         &fragment_number,
-        &fragment_position,
         &fragment_type,
         false,
         false,
         false,
         3,
     );
+    let mz = gather(&selected, &fragment_mz);
+    let intensity = gather(&selected, &fragment_intensity);
 
     // Should get highest intensity (15.0) and 2 of the 10.0s sorted by fragment_mz ascending
     assert_eq!(mz.len(), 3);
@@ -212,37 +164,16 @@ fn test_filter_sort_fragments_identical_intensities() {
 
 #[test]
 fn test_filter_sort_fragments_empty_input() {
-    let (mz, _mz_library, intensity, _, _, _, _, _, _) = filter_sort_fragments(
-        &[],
-        &[],
-        &[],
-        &[],
-        &[],
-        &[],
-        &[],
-        &[],
-        &[],
-        false,
-        false,
-        false,
-        5,
-    );
-
-    assert!(mz.is_empty());
-    assert!(intensity.is_empty());
+    let selected = selected_fragments(&[], &[], &[], &[], false, false, false, 5);
+    assert!(selected.is_empty());
 }
 
 #[test]
 fn test_filter_sort_fragments_single_fragment() {
     // Non-zero single fragment
-    let (mz, _mz_library, intensity, _, _, _, _, _, _) = filter_sort_fragments(
+    let selected = selected_fragments(
         &[500.0],
-        &[500.1],
         &[10.0],
-        &[1],
-        &[1],
-        &[Loss::NONE],
-        &[1],
         &[1],
         &[FragmentType::B],
         true,
@@ -250,18 +181,15 @@ fn test_filter_sort_fragments_single_fragment() {
         false,
         1,
     );
+    let mz = gather(&selected, &[500.0]);
+    let intensity = gather(&selected, &[10.0]);
     assert_eq!(mz, vec![500.0]);
     assert_eq!(intensity, vec![10.0]);
 
     // Zero single fragment with non-zero filter
-    let (mz, _mz_library, intensity, _, _, _, _, _, _) = filter_sort_fragments(
+    let selected = selected_fragments(
         &[500.0],
-        &[500.1],
         &[0.0],
-        &[1],
-        &[1],
-        &[Loss::NONE],
-        &[1],
         &[1],
         &[FragmentType::B],
         true,
@@ -269,6 +197,8 @@ fn test_filter_sort_fragments_single_fragment() {
         false,
         1,
     );
+    let mz = gather(&selected, &[500.0]);
+    let intensity = gather(&selected, &[0.0]);
     assert!(mz.is_empty());
     assert!(intensity.is_empty());
 }
@@ -276,30 +206,22 @@ fn test_filter_sort_fragments_single_fragment() {
 #[test]
 fn test_filter_sort_fragments_all_zero_intensities() {
     let fragment_mz = vec![100.0, 200.0, 300.0];
-    let fragment_mz_library = vec![100.1; fragment_mz.len()]; // dummy data
     let fragment_intensity = vec![0.0, 0.0, 0.0];
-    let fragment_cardinality = vec![1u8; fragment_mz.len()];
-    let fragment_charge = vec![1u8; fragment_mz.len()];
-    let fragment_loss_type = vec![Loss::NONE; fragment_mz.len()];
     let fragment_number = vec![1u8; fragment_mz.len()];
-    let fragment_position = vec![1u8; fragment_mz.len()];
     let fragment_type = vec![FragmentType::B; fragment_mz.len()];
 
-    let (mz, _mz_library, intensity, _, _, _, _, _, _) = filter_sort_fragments(
+    let selected = selected_fragments(
         &fragment_mz,
-        &fragment_mz_library,
         &fragment_intensity,
-        &fragment_cardinality,
-        &fragment_charge,
-        &fragment_loss_type,
         &fragment_number,
-        &fragment_position,
         &fragment_type,
         true,
         true, // Filter Y1 ions to broaden test scope
         false,
         usize::MAX,
     );
+    let mz = gather(&selected, &fragment_mz);
+    let intensity = gather(&selected, &fragment_intensity);
 
     assert!(mz.is_empty());
     assert!(intensity.is_empty());
@@ -308,30 +230,22 @@ fn test_filter_sort_fragments_all_zero_intensities() {
 #[test]
 fn test_filter_sort_fragments_top_k_zero() {
     let fragment_mz = vec![100.0, 200.0, 300.0];
-    let fragment_mz_library = vec![100.1; fragment_mz.len()]; // dummy data
     let fragment_intensity = vec![10.0, 20.0, 15.0];
-    let fragment_cardinality = vec![1u8; fragment_mz.len()];
-    let fragment_charge = vec![1u8; fragment_mz.len()];
-    let fragment_loss_type = vec![Loss::NONE; fragment_mz.len()];
     let fragment_number = vec![1u8; fragment_mz.len()];
-    let fragment_position = vec![1u8; fragment_mz.len()];
     let fragment_type = vec![FragmentType::B; fragment_mz.len()];
 
-    let (mz, _mz_library, intensity, _, _, _, _, _, _) = filter_sort_fragments(
+    let selected = selected_fragments(
         &fragment_mz,
-        &fragment_mz_library,
         &fragment_intensity,
-        &fragment_cardinality,
-        &fragment_charge,
-        &fragment_loss_type,
         &fragment_number,
-        &fragment_position,
         &fragment_type,
         false,
         false,
         false,
         0,
     );
+    let mz = gather(&selected, &fragment_mz);
+    let intensity = gather(&selected, &fragment_intensity);
 
     assert!(mz.is_empty());
     assert!(intensity.is_empty());
@@ -340,30 +254,22 @@ fn test_filter_sort_fragments_top_k_zero() {
 #[test]
 fn test_filter_sort_fragments_top_k_larger_than_available() {
     let fragment_mz = vec![100.0, 200.0];
-    let fragment_mz_library = vec![100.1; fragment_mz.len()]; // dummy data
     let fragment_intensity = vec![10.0, 20.0];
-    let fragment_cardinality = vec![1u8; fragment_mz.len()];
-    let fragment_charge = vec![1u8; fragment_mz.len()];
-    let fragment_loss_type = vec![Loss::NONE; fragment_mz.len()];
     let fragment_number = vec![1u8; fragment_mz.len()];
-    let fragment_position = vec![1u8; fragment_mz.len()];
     let fragment_type = vec![FragmentType::B; fragment_mz.len()];
 
-    let (mz, _mz_library, intensity, _, _, _, _, _, _) = filter_sort_fragments(
+    let selected = selected_fragments(
         &fragment_mz,
-        &fragment_mz_library,
         &fragment_intensity,
-        &fragment_cardinality,
-        &fragment_charge,
-        &fragment_loss_type,
         &fragment_number,
-        &fragment_position,
         &fragment_type,
         false,
         false,
         false,
         10,
     );
+    let mz = gather(&selected, &fragment_mz);
+    let intensity = gather(&selected, &fragment_intensity);
 
     assert_eq!(mz, fragment_mz);
     assert_eq!(intensity, fragment_intensity);
@@ -377,30 +283,21 @@ fn test_filter_sort_fragments_invariants() {
 
     for non_zero in [false, true] {
         for k in [0, 1, 2, 3, 10] {
-            let fragment_mz_library = vec![100.1; fragment_mz.len()];
-            let fragment_cardinality = vec![1u8; fragment_mz.len()];
-            let fragment_charge = vec![1u8; fragment_mz.len()];
-            let fragment_loss_type = vec![0u8; fragment_mz.len()];
             let fragment_number = vec![1u8; fragment_mz.len()];
-            let fragment_position = vec![1u8; fragment_mz.len()];
             let fragment_type = vec![1u8; fragment_mz.len()];
 
-            let (filtered_mz, _filtered_mz_library, filtered_intensity, _, _, _, _, _, _) =
-                filter_sort_fragments(
-                    &fragment_mz,
-                    &fragment_mz_library,
-                    &fragment_intensity,
-                    &fragment_cardinality,
-                    &fragment_charge,
-                    &fragment_loss_type,
-                    &fragment_number,
-                    &fragment_position,
-                    &fragment_type,
-                    non_zero,
-                    false,
-                    false,
-                    k,
-                );
+            let selected = selected_fragments(
+                &fragment_mz,
+                &fragment_intensity,
+                &fragment_number,
+                &fragment_type,
+                non_zero,
+                false,
+                false,
+                k,
+            );
+            let filtered_mz = gather(&selected, &fragment_mz);
+            let filtered_intensity = gather(&selected, &fragment_intensity);
 
             // Invariant: Output vectors have same length
             assert_eq!(filtered_mz.len(), filtered_intensity.len());
@@ -595,15 +492,10 @@ fn test_speclib_flat_fragment_mz_sorting() {
 fn test_filter_sort_fragments_y1_ion_filtering() {
     // Test that y1 ions (fragment_type = Y and fragment_number = 1) are filtered out
     let fragment_mz = vec![150.0, 200.0, 300.0, 400.0, 500.0];
-    let fragment_mz_library = vec![150.1, 200.1, 300.1, 400.1, 500.1];
     let fragment_intensity = vec![10.0, 15.0, 20.0, 25.0, 30.0]; // All non-zero
-    let fragment_cardinality = vec![1u8; 5];
-    let fragment_charge = vec![1u8; 5];
-    let fragment_loss_type = vec![Loss::NONE; 5];
 
     // Mix of fragment numbers with y1 ion included
     let fragment_number = vec![1, 2, 3, 1, 2]; // Two y1 ions at indices 0 and 3
-    let fragment_position = vec![1u8; 5];
 
     // Mix of fragment types: y1, y2, b3, y1, b2
     let fragment_type = vec![
@@ -614,21 +506,20 @@ fn test_filter_sort_fragments_y1_ion_filtering() {
         FragmentType::B, // b2 - should be kept
     ];
 
-    let (mz, _mz_library, intensity, _, _, _, number, _, frag_type) = filter_sort_fragments(
+    let selected = selected_fragments(
         &fragment_mz,
-        &fragment_mz_library,
         &fragment_intensity,
-        &fragment_cardinality,
-        &fragment_charge,
-        &fragment_loss_type,
         &fragment_number,
-        &fragment_position,
         &fragment_type,
         false, // Don't filter zero intensities
         true,  // Filter Y1 ions - this is what we're testing!
         false,
         usize::MAX, // No top-k limit
     );
+    let mz = gather(&selected, &fragment_mz);
+    let intensity = gather(&selected, &fragment_intensity);
+    let number = gather(&selected, &fragment_number);
+    let frag_type = gather(&selected, &fragment_type);
 
     // Should have 3 fragments remaining (original 5 minus 2 y1 ions)
     assert_eq!(mz.len(), 3);
@@ -660,13 +551,8 @@ fn test_filter_sort_fragments_y1_ion_filtering() {
 fn test_filter_sort_fragments_short_ion_filtering_before_top_k() {
     // Given: b1, b2, y1 and y2 as the most intense fragments, then b3, y3 and a2
     let fragment_mz = vec![100.0, 200.0, 300.0, 400.0, 500.0, 600.0, 700.0];
-    let fragment_mz_library = fragment_mz.clone();
     let fragment_intensity = vec![70.0, 60.0, 50.0, 40.0, 30.0, 20.0, 10.0];
-    let fragment_cardinality = vec![1u8; 7];
-    let fragment_charge = vec![1u8; 7];
-    let fragment_loss_type = vec![Loss::NONE; 7];
     let fragment_number = vec![1, 2, 1, 2, 3, 3, 2];
-    let fragment_position = vec![1u8; 7];
     let fragment_type = vec![
         FragmentType::B,
         FragmentType::B,
@@ -678,21 +564,17 @@ fn test_filter_sort_fragments_short_ion_filtering_before_top_k() {
     ];
 
     // When: the short ions are filtered out and the top 3 fragments are kept
-    let (mz, _, _, _, _, _, _, _, _) = filter_sort_fragments(
+    let selected = selected_fragments(
         &fragment_mz,
-        &fragment_mz_library,
         &fragment_intensity,
-        &fragment_cardinality,
-        &fragment_charge,
-        &fragment_loss_type,
         &fragment_number,
-        &fragment_position,
         &fragment_type,
         false,
         false,
         true,
         3,
     );
+    let mz = gather(&selected, &fragment_mz);
 
     // Then: the top 3 come from b3, y3 and a2, as the short b and y ions are dropped before the top-k choice
     assert_eq!(mz, vec![500.0, 600.0, 700.0]);
@@ -705,21 +587,17 @@ fn test_filter_sort_fragments_keeps_short_ions_without_the_filter() {
     let fragment_type = vec![FragmentType::B, FragmentType::Y, FragmentType::B];
 
     // When: the fragments are filtered without the short ion filter
-    let (mz, _, _, _, _, _, _, _, _) = filter_sort_fragments(
-        &fragment_mz,
+    let selected = selected_fragments(
         &fragment_mz,
         &[30.0, 20.0, 10.0],
-        &[1u8; 3],
-        &[1u8; 3],
-        &[Loss::NONE; 3],
         &[1, 2, 3],
-        &[1u8; 3],
         &fragment_type,
         false,
         false,
         false,
         usize::MAX,
     );
+    let mz = gather(&selected, &fragment_mz);
 
     // Then: all fragments are kept
     assert_eq!(mz, vec![100.0, 200.0, 300.0]);
