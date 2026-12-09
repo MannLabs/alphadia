@@ -1,5 +1,6 @@
 use crate::traits::{DIADataTrait, QuadrupoleObservationTrait};
 use numpy::ndarray::Array2;
+use std::ops::Range;
 
 /// The quadrupole observations of one precursor m/z and the cycles of one candidate, for the XICs of any list of m/z.
 pub struct XicExtractor<'a, T: DIADataTrait> {
@@ -40,39 +41,53 @@ impl<'a, T: DIADataTrait> XicExtractor<'a, T> {
     /// Adds the XIC at each (row, m/z) pair of `rows` to that row of `xic` (rows x cycles).
     pub fn fill_rows<I>(&self, xic: &mut Array2<f32>, rows: I)
     where
-        I: IntoIterator<Item = (usize, f32)> + Clone,
+        I: IntoIterator<Item = (usize, f32)>,
     {
-        for &obs_idx in &self.obs_indices {
-            let obs = &self.dia_data.quadrupole_observations()[obs_idx];
-            for (row, mz) in rows.clone() {
-                obs.fill_xic_slice(
-                    self.dia_data.mz_index(),
-                    &mut xic.row_mut(row),
-                    self.cycle_start_idx,
-                    self.cycle_stop_idx,
-                    self.mass_tolerance,
-                    mz,
-                );
-            }
-        }
+        self.for_each_row_peak(rows, |row, cycle, intensity, _| {
+            xic[[row, cycle]] += intensity;
+        });
     }
 
-    /// Like `fill_rows`, and also fills the observed m/z of each row into `dense_mz`.
+    /// Like `fill_rows`, and also sets `dense_mz` to the intensity-weighted mean m/z of the peaks of each cycle.
     pub fn fill_rows_with_mz<I>(&self, xic: &mut Array2<f32>, dense_mz: &mut Array2<f32>, rows: I)
     where
-        I: IntoIterator<Item = (usize, f32)> + Clone,
+        I: IntoIterator<Item = (usize, f32)>,
     {
+        let mz_values = &self.dia_data.mz_index().mz;
+        self.for_each_row_peak(rows, |row, cycle, intensity, mz_idx| {
+            xic[[row, cycle]] += intensity;
+            if intensity > 0.0 {
+                let previous_intensity = xic[[row, cycle]] - intensity;
+                dense_mz[[row, cycle]] = if previous_intensity == 0.0 {
+                    mz_values[mz_idx]
+                } else {
+                    (dense_mz[[row, cycle]] * previous_intensity + mz_values[mz_idx] * intensity)
+                        / xic[[row, cycle]]
+                };
+            }
+        });
+    }
+
+    /// Calls `add_peak(row, cycle - cycle_start_idx, intensity, mz_idx)` for every peak within the mass tolerance of
+    /// each (row, m/z) pair of `rows`, in the cycles and quadrupole observations of the extractor.
+    fn for_each_row_peak<I>(&self, rows: I, mut add_peak: impl FnMut(usize, usize, f32, usize))
+    where
+        I: IntoIterator<Item = (usize, f32)>,
+    {
+        let mz_index = self.dia_data.mz_index();
+        let rows: Vec<(usize, Range<usize>)> = rows
+            .into_iter()
+            .map(|(row, mz)| (row, mz_index.tolerance_range(mz, self.mass_tolerance)))
+            .collect();
         for &obs_idx in &self.obs_indices {
             let obs = &self.dia_data.quadrupole_observations()[obs_idx];
-            for (row, mz) in rows.clone() {
-                obs.fill_xic_and_mz_slice(
-                    self.dia_data.mz_index(),
-                    &mut xic.row_mut(row),
-                    &mut dense_mz.row_mut(row),
+            for (row, mz_indices) in &rows {
+                let row = *row;
+                obs.for_each_peak(
+                    mz_indices.clone(),
                     self.cycle_start_idx,
                     self.cycle_stop_idx,
-                    self.mass_tolerance,
-                    mz,
+                    |cycle, intensity, mz_idx| add_peak(row, cycle, intensity, mz_idx),
                 );
             }
         }

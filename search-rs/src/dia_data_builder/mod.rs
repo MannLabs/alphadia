@@ -109,7 +109,7 @@ impl DIADataBuilder {
         }
 
         // Sort peaks by (mz_idx, cycle_idx) to preserve temporal order within each mz_idx
-        // This is critical for binary search correctness in fill_xic_slice
+        // for_each_peak relies on the cycle order within each mz_idx
         all_peaks.sort_by_key(|(mz_idx, cycle_idx, _)| (*mz_idx, *cycle_idx));
 
         // Build observation with sorted peaks

@@ -82,8 +82,27 @@ fn test_peak_data_building() {
     assert_eq!(intensities1, &[2200.0, 2300.0, 2500.0, 2700.0]);
 }
 
+/// The XIC of the m/z within `mass_tolerance` (ppm) of `mz` in the cycles from `cycle_start_idx` to `cycle_stop_idx`.
+fn xic_of(
+    obs: &QuadrupoleObservation,
+    mz_index: &MZIndex,
+    cycle_start_idx: usize,
+    cycle_stop_idx: usize,
+    mass_tolerance: f32,
+    mz: f32,
+) -> Array1<f32> {
+    let mut xic = Array1::<f32>::zeros(cycle_stop_idx - cycle_start_idx);
+    obs.for_each_peak(
+        mz_index.tolerance_range(mz, mass_tolerance),
+        cycle_start_idx,
+        cycle_stop_idx,
+        |cycle, intensity, _| xic[cycle] += intensity,
+    );
+    xic
+}
+
 #[test]
-fn test_fill_xic_slice_basic() {
+fn test_xic_basic() {
     // Create a mock MZIndex to avoid index out of bounds issues
     let mz_index = MZIndex::new();
 
@@ -102,26 +121,15 @@ fn test_fill_xic_slice_basic() {
         obs.finalize_slice();
     }
 
-    // Create XIC array for 5 cycles
-    let mut xic_array = Array1::<f32>::zeros(5);
-    let mut xic_view = xic_array.view_mut();
-
-    // Test fill_xic_slice with very narrow tolerance to only hit a few indices
-    obs.fill_xic_slice(
-        &mz_index,
-        &mut xic_view,
-        0,              // cycle_start_idx
-        5,              // cycle_stop_idx
-        0.1,            // very narrow tolerance to minimize range
-        mz_index.mz[0], // Use first m/z value
-    );
+    // very narrow tolerance to only hit a few indices
+    let xic_array = xic_of(&obs, &mz_index, 0, 5, 0.1, mz_index.mz[0]);
 
     // Should have some intensity in the first cycle (index 0)
     assert_eq!(xic_array[0], 100.0);
 }
 
 #[test]
-fn test_fill_xic_slice_cycle_range() {
+fn test_xic_cycle_range() {
     let mz_index = MZIndex::new();
 
     // Create observation with enough slices
@@ -140,17 +148,7 @@ fn test_fill_xic_slice_cycle_range() {
     }
 
     // Test partial cycle range [2, 6)
-    let mut xic_array = Array1::<f32>::zeros(4); // 4 cycles: 2, 3, 4, 5
-    let mut xic_view = xic_array.view_mut();
-
-    obs.fill_xic_slice(
-        &mz_index,
-        &mut xic_view,
-        2,              // cycle_start_idx
-        6,              // cycle_stop_idx
-        0.1,            // narrow tolerance to hit only first few mz indices
-        mz_index.mz[0], // Use first m/z value
-    );
+    let xic_array = xic_of(&obs, &mz_index, 2, 6, 0.1, mz_index.mz[0]);
 
     // Should get cycles 2, 3, 4, 5 with intensities 200, 300, 400, 500
     let expected = vec![200.0, 300.0, 400.0, 500.0];
@@ -158,7 +156,7 @@ fn test_fill_xic_slice_cycle_range() {
 }
 
 #[test]
-fn test_fill_xic_slice_mass_tolerance() {
+fn test_xic_mass_tolerance() {
     let mut obs = QuadrupoleObservation::new_with_capacity([100.0, 150.0], 3, 5, 6);
 
     // Add data to different slices
@@ -170,18 +168,8 @@ fn test_fill_xic_slice_mass_tolerance() {
     // Create MZIndex using default constructor
     let mz_index = MZIndex::new();
 
-    let mut xic_array = Array1::<f32>::zeros(3);
-    let mut xic_view = xic_array.view_mut();
-
-    // Test with narrow tolerance - should only hit specific m/z indices
-    obs.fill_xic_slice(
-        &mz_index,
-        &mut xic_view,
-        0,
-        3,
-        0.1,            // very narrow tolerance (0.1 ppm)
-        mz_index.mz[2], // Use actual m/z value from index 2
-    );
+    // very narrow tolerance (0.1 ppm), so only the m/z index 2 is hit
+    let xic_array = xic_of(&obs, &mz_index, 0, 3, 0.1, mz_index.mz[2]);
 
     // Should only get intensity from slice 2 (300.0)
     assert_eq!(xic_array[1], 300.0);
@@ -264,4 +252,68 @@ fn test_memory_footprint() {
         + std::mem::size_of::<usize>()
         + 3 * std::mem::size_of::<Vec<u32>>(); // 3 Vec overheads
     assert!(memory_bytes >= expected_min_size);
+}
+
+/// An observation with the peaks `(cycle, intensity)` of each m/z index.
+fn observation_with_peaks(peaks_per_mz_index: &[&[(u16, f32)]]) -> QuadrupoleObservation {
+    let num_peaks = peaks_per_mz_index.iter().map(|peaks| peaks.len()).sum();
+    let mut obs = QuadrupoleObservation::new_with_capacity(
+        [100.0, 150.0],
+        100,
+        peaks_per_mz_index.len(),
+        num_peaks,
+    );
+    for peaks in peaks_per_mz_index {
+        for &(cycle, intensity) in *peaks {
+            obs.add_peak_data(cycle, intensity);
+        }
+        obs.finalize_slice();
+    }
+    obs
+}
+
+#[test]
+fn test_for_each_peak_gives_the_peaks_of_the_mz_indices_and_cycles() {
+    // Given: three m/z indices with peaks before, in and after the cycles 10 to 20
+    let obs = observation_with_peaks(&[
+        &[(5, 1.0), (10, 2.0), (19, 3.0), (20, 4.0)],
+        &[],
+        &[(12, 5.0)],
+    ]);
+
+    // When: the peaks of the m/z indices 0 to 2 in the cycles 10 to 20 are read
+    let mut peaks = Vec::new();
+    obs.for_each_peak(0..3, 10, 20, |cycle, intensity, mz_idx| {
+        peaks.push((cycle, intensity, mz_idx))
+    });
+
+    // Then: each peak has its cycle from the first cycle, its intensity and its m/z index
+    assert_eq!(peaks, vec![(0, 2.0, 0), (9, 3.0, 0), (2, 5.0, 2)]);
+}
+
+#[test]
+fn test_for_each_peak_gives_all_peaks_of_one_cycle() {
+    // Given: an m/z index with two peaks in the first cycle of the range
+    let obs = observation_with_peaks(&[&[(9, 1.0), (10, 2.0), (10, 3.0), (11, 4.0)]]);
+
+    // When: the XIC of the cycles 10 to 12 is extracted
+    let mut xic = [0.0f32; 2];
+    obs.for_each_peak(0..1, 10, 12, |cycle, intensity, _| xic[cycle] += intensity);
+
+    // Then: the first cycle has the intensity of both peaks
+    assert_eq!(xic, [5.0, 4.0]);
+}
+
+#[test]
+fn test_for_each_peak_searches_many_peaks_of_one_mz_index() {
+    // Given: an m/z index with one peak in each of 100 cycles
+    let peaks: Vec<(u16, f32)> = (0..100).map(|cycle| (cycle, cycle as f32)).collect();
+    let obs = observation_with_peaks(&[&peaks]);
+
+    // When: the peaks of the cycles 60 to 63 are read
+    let mut intensities = Vec::new();
+    obs.for_each_peak(0..1, 60, 63, |_, intensity, _| intensities.push(intensity));
+
+    // Then: only the peaks of these cycles are given
+    assert_eq!(intensities, vec![60.0, 61.0, 62.0]);
 }

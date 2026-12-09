@@ -1,5 +1,6 @@
 use numpy::ndarray::Array1;
 use once_cell::sync::Lazy;
+use std::ops::Range;
 
 pub const RESOLUTION_PPM: f32 = 1.0;
 pub const MZ_START: f32 = 150.0;
@@ -89,41 +90,21 @@ impl MZIndex {
         }
     }
 
-    /// Returns an iterator over the indices of m/z values in the range [lower_mz, upper_mz]
-    ///
-    /// This finds the first index with m/z >= lower_mz and iterates until the last index with m/z <= upper_mz
-    pub fn mz_range_indices(
-        &self,
-        lower_mz: f32,
-        upper_mz: f32,
-    ) -> impl Iterator<Item = usize> + '_ {
-        // Find the first index where mz >= lower_mz
-        let mut start_idx = 0;
-        let mut right = self.mz.len();
-
-        while start_idx < right {
-            let mid = start_idx + (right - start_idx) / 2;
-
-            if self.mz[mid] < lower_mz {
-                start_idx = mid + 1;
-            } else {
-                right = mid;
-            }
+    /// The indices of the m/z values in the range [lower_mz, upper_mz].
+    pub fn mz_range_indices(&self, lower_mz: f32, upper_mz: f32) -> Range<usize> {
+        let values = self.mz.as_slice().expect("the m/z values are contiguous");
+        let start_idx = values.partition_point(|&value| value < lower_mz);
+        let mut end_idx = start_idx;
+        while end_idx < values.len() && values[end_idx] <= upper_mz {
+            end_idx += 1;
         }
-
-        // Find the end index by counting up from start_idx
-        let end_idx = if start_idx < self.mz.len() {
-            let mut idx = start_idx;
-            while idx < self.mz.len() && self.mz[idx] <= upper_mz {
-                idx += 1;
-            }
-            idx
-        } else {
-            start_idx
-        };
-
-        // Return an iterator over the range of indices
         start_idx..end_idx
+    }
+
+    /// The indices of the m/z values within `mass_tolerance` (ppm) of `mz`.
+    pub fn tolerance_range(&self, mz: f32, mass_tolerance: f32) -> Range<usize> {
+        let delta_mz = mz * mass_tolerance * 1e-6;
+        self.mz_range_indices(mz - delta_mz, mz + delta_mz)
     }
 }
 

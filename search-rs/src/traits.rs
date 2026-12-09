@@ -1,6 +1,6 @@
 use crate::mz_index::MZIndex;
 use crate::rt_index::RTIndex;
-use numpy::ndarray::ArrayViewMut1;
+use std::ops::Range;
 
 /// Trait for DIA data structures that support peak group scoring
 pub trait DIADataTrait {
@@ -23,26 +23,15 @@ pub trait DIADataTrait {
     }
 }
 
-/// Trait for quadrupole observation types that support XIC slice filling
+/// Trait for quadrupole observation types that give the peaks of a range of m/z indices and cycles
 pub trait QuadrupoleObservationTrait {
-    fn fill_xic_slice(
+    /// Calls `add_peak(cycle - cycle_start_idx, intensity, mz_idx)` for every peak of the m/z indices `mz_indices`
+    /// in the cycles from `cycle_start_idx` to `cycle_stop_idx` (exclusive).
+    fn for_each_peak(
         &self,
-        mz_index: &MZIndex,
-        dense_xic: &mut ArrayViewMut1<f32>,
+        mz_indices: Range<usize>,
         cycle_start_idx: usize,
         cycle_stop_idx: usize,
-        mass_tolerance: f32,
-        mz: f32,
-    );
-
-    fn fill_xic_and_mz_slice(
-        &self,
-        mz_index: &MZIndex,
-        dense_xic: &mut ArrayViewMut1<f32>,
-        dense_mz: &mut ArrayViewMut1<f32>,
-        cycle_start_idx: usize,
-        cycle_stop_idx: usize,
-        mass_tolerance: f32,
-        mz: f32,
+        add_peak: impl FnMut(usize, f32, usize),
     );
 }

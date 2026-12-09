@@ -1,8 +1,11 @@
-use crate::mz_index::MZIndex;
-use numpy::ndarray::ArrayViewMut1;
+use crate::traits::QuadrupoleObservationTrait;
+use std::ops::Range;
 
 #[cfg(test)]
 mod tests;
+
+/// Number of peaks of one m/z index up to which the first peak of a cycle range is searched from the start
+const MAX_PEAKS_FOR_LINEAR_SEARCH: usize = 16;
 
 /// Optimized QuadrupoleObservation structure
 ///
@@ -66,42 +69,50 @@ impl QuadrupoleObservation {
         self.slice_starts.push(self.cycle_indices.len() as u32);
     }
 
-    /// Optimized fill_xic_slice method using direct array access
-    pub fn fill_xic_slice(
+    /// Calls `add_peak(cycle - cycle_start_idx, intensity, mz_idx)` for every peak of the m/z indices `mz_indices`
+    /// in the cycles from `cycle_start_idx` to `cycle_stop_idx` (exclusive).
+    #[inline(always)]
+    pub fn for_each_peak(
         &self,
-        mz_index: &MZIndex,
-        dense_xic: &mut ArrayViewMut1<f32>,
+        mz_indices: Range<usize>,
         cycle_start_idx: usize,
         cycle_stop_idx: usize,
-        mass_tolerance: f32,
-        mz: f32,
+        mut add_peak: impl FnMut(usize, f32, usize),
     ) {
-        let delta_mz = mz * mass_tolerance * 1e-6;
-        let lower_mz = mz - delta_mz;
-        let upper_mz = mz + delta_mz;
-
-        for mz_idx in mz_index.mz_range_indices(lower_mz, upper_mz) {
-            // Direct slice access using optimized indexing
-            let start = self.slice_starts[mz_idx] as usize;
-            let stop = self.slice_starts[mz_idx + 1] as usize;
-
+        if mz_indices.is_empty() {
+            return;
+        }
+        // The peaks of consecutive m/z indices are consecutive, and the peaks of one m/z index are in cycle order.
+        let slice_starts = &self.slice_starts[mz_indices.start..=mz_indices.end];
+        if slice_starts[0] == slice_starts[slice_starts.len() - 1] {
+            return;
+        }
+        let cycle_start = cycle_start_idx as u16;
+        for (offset, limits) in slice_starts.windows(2).enumerate() {
+            let (start, stop) = (limits[0] as usize, limits[1] as usize);
             let cycle_indices = &self.cycle_indices[start..stop];
-            let intensities = &self.intensities[start..stop];
-
-            // Binary search for start position
-            let start_pos = cycle_indices
-                .binary_search(&(cycle_start_idx as u16))
-                .unwrap_or_else(|idx| idx);
-
-            // Process cycles within range
-            for i in start_pos..cycle_indices.len() {
-                let cycle_idx = cycle_indices[i] as usize;
-
-                if cycle_idx >= cycle_stop_idx {
+            // Most m/z indices have few peaks, for which a search from the start is the fastest.
+            let first = if cycle_indices.len() <= MAX_PEAKS_FOR_LINEAR_SEARCH {
+                cycle_indices
+                    .iter()
+                    .position(|&cycle| cycle >= cycle_start)
+                    .unwrap_or(cycle_indices.len())
+            } else {
+                cycle_indices.partition_point(|&cycle| cycle < cycle_start)
+            };
+            for (&cycle, &intensity) in cycle_indices[first..]
+                .iter()
+                .zip(&self.intensities[start + first..stop])
+            {
+                let cycle = cycle as usize;
+                if cycle >= cycle_stop_idx {
                     break;
                 }
-
-                dense_xic[cycle_idx - cycle_start_idx] += intensities[i];
+                add_peak(
+                    cycle - cycle_start_idx,
+                    intensity,
+                    mz_indices.start + offset,
+                );
             }
         }
     }
@@ -128,85 +139,15 @@ impl QuadrupoleObservation {
     }
 }
 
-// Implement the QuadrupoleObservationTrait for QuadrupoleObservation
-impl crate::traits::QuadrupoleObservationTrait for QuadrupoleObservation {
-    fn fill_xic_slice(
+impl QuadrupoleObservationTrait for QuadrupoleObservation {
+    #[inline(always)]
+    fn for_each_peak(
         &self,
-        mz_index: &crate::mz_index::MZIndex,
-        dense_xic: &mut numpy::ndarray::ArrayViewMut1<f32>,
+        mz_indices: Range<usize>,
         cycle_start_idx: usize,
         cycle_stop_idx: usize,
-        mass_tolerance: f32,
-        mz: f32,
+        add_peak: impl FnMut(usize, f32, usize),
     ) {
-        self.fill_xic_slice(
-            mz_index,
-            dense_xic,
-            cycle_start_idx,
-            cycle_stop_idx,
-            mass_tolerance,
-            mz,
-        )
-    }
-
-    fn fill_xic_and_mz_slice(
-        &self,
-        mz_index: &crate::mz_index::MZIndex,
-        dense_xic: &mut numpy::ndarray::ArrayViewMut1<f32>,
-        dense_mz: &mut numpy::ndarray::ArrayViewMut1<f32>,
-        cycle_start_idx: usize,
-        cycle_stop_idx: usize,
-        mass_tolerance: f32,
-        mz: f32,
-    ) {
-        let delta_mz = mz * mass_tolerance * 1e-6;
-        let lower_mz = mz - delta_mz;
-        let upper_mz = mz + delta_mz;
-
-        for mz_idx in mz_index.mz_range_indices(lower_mz, upper_mz) {
-            let actual_mz = mz_index.mz[mz_idx];
-
-            // Direct slice access using optimized indexing
-            let start = self.slice_starts[mz_idx] as usize;
-            let stop = self.slice_starts[mz_idx + 1] as usize;
-
-            let cycle_indices = &self.cycle_indices[start..stop];
-            let intensities = &self.intensities[start..stop];
-
-            // Binary search for start position
-            let start_pos = cycle_indices
-                .binary_search(&(cycle_start_idx as u16))
-                .unwrap_or_else(|idx| idx);
-
-            // Process cycles within range
-            for i in start_pos..cycle_indices.len() {
-                let cycle_idx = cycle_indices[i] as usize;
-
-                if cycle_idx >= cycle_stop_idx {
-                    break;
-                }
-
-                let relative_idx = cycle_idx - cycle_start_idx;
-                let intensity = intensities[i];
-
-                // Always accumulate intensity (even if zero)
-                dense_xic[relative_idx] += intensity;
-
-                // Update m/z weighted average only for non-zero intensities
-                if intensity > 0.0 {
-                    let prev_total_intensity = dense_xic[relative_idx] - intensity;
-
-                    if prev_total_intensity == 0.0 {
-                        // First non-zero intensity at this position
-                        dense_mz[relative_idx] = actual_mz;
-                    } else {
-                        // Update running weighted average
-                        dense_mz[relative_idx] = (dense_mz[relative_idx] * prev_total_intensity
-                            + actual_mz * intensity)
-                            / dense_xic[relative_idx];
-                    }
-                }
-            }
-        }
+        self.for_each_peak(mz_indices, cycle_start_idx, cycle_stop_idx, add_peak)
     }
 }
