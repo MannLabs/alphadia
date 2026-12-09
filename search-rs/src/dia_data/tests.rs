@@ -298,3 +298,104 @@ fn test_cycle() {
         assert_eq!(cycle_array.shape(), [0, 0, 0, 0]);
     });
 }
+
+#[test]
+fn test_ms1_scans_become_ms1_data_on_their_own_time_axis() {
+    use crate::dia_data_builder::DIADataBuilder;
+
+    // one MS1 survey scan (isolation [-1, -1]) and one MS2 window per cycle, two cycles
+    let spectrum_delta_scan_idx = [0i64, 1, 0, 1];
+    let isolation_lower_mz = [-1.0f32, 400.0, -1.0, 400.0];
+    let isolation_upper_mz = [-1.0f32, 600.0, -1.0, 600.0];
+    let spectrum_peak_start_idx = [0i64, 2, 3, 5];
+    let spectrum_peak_stop_idx = [2i64, 3, 5, 6];
+    let spectrum_cycle_idx = [0i64, 0, 1, 1];
+    let spectrum_rt = [1.0f32, 1.1, 2.0, 2.1];
+    let peak_mz = [500.0f32, 500.5017, 300.0, 500.0, 500.5017, 300.0];
+    let peak_intensity = [100.0f32, 60.0, 5.0, 200.0, 120.0, 7.0];
+    let cycle_data = [2.0f32];
+    let alpha_raw_view = create_mock_alpha_raw_view(
+        &spectrum_delta_scan_idx,
+        &isolation_lower_mz,
+        &isolation_upper_mz,
+        &spectrum_peak_start_idx,
+        &spectrum_peak_stop_idx,
+        &spectrum_cycle_idx,
+        &spectrum_rt,
+        &peak_mz,
+        &peak_intensity,
+        &cycle_data,
+    );
+
+    let dia_data = DIADataBuilder::from_alpha_raw(&alpha_raw_view);
+
+    assert!(dia_data.has_ms1());
+    // the MS1 scans are not an MS2 window; the MS2 window keeps its slot of the cycle
+    assert_eq!(dia_data.quadrupole_observations.len(), 1);
+    assert_eq!(dia_data.observation_slots, vec![1]);
+    assert_eq!(dia_data.get_valid_observations(500.0), vec![0]);
+    // the cycle RT is that of the cycle's first spectrum, as without MS1 data
+    assert_eq!(dia_data.rt_index.rt.to_vec(), vec![1.0, 2.0]);
+    let ms1 = dia_data.ms1.as_ref().unwrap();
+    assert_eq!(ms1.rt_values.to_vec(), vec![1.0, 2.0]);
+    assert_eq!(ms1.scan_range(1.5, 10.0), (1, 2));
+    let mut m0 = numpy::ndarray::Array1::<f32>::zeros(2);
+    let mut m1 = numpy::ndarray::Array1::<f32>::zeros(2);
+    ms1.quadrupole_observation.fill_xic_slice(
+        crate::mz_index::MZIndex::global(),
+        &mut m0.view_mut(),
+        0,
+        2,
+        5.0,
+        500.0,
+    );
+    ms1.quadrupole_observation.fill_xic_slice(
+        crate::mz_index::MZIndex::global(),
+        &mut m1.view_mut(),
+        0,
+        2,
+        5.0,
+        500.5017,
+    );
+    assert_eq!(m0.to_vec(), vec![100.0, 200.0]);
+    assert_eq!(m1.to_vec(), vec![60.0, 120.0]);
+}
+
+#[test]
+fn test_ms1_data_needs_one_ascending_retention_time_per_scan() {
+    use crate::dia_data::Ms1Data;
+    use crate::dia_data_builder::DIADataBuilder;
+    use numpy::ndarray::Array1;
+
+    let peak_mz = Array1::from(vec![500.0f32, 500.0]);
+    let peak_intensity = Array1::from(vec![1.0f32, 2.0]);
+    let built = DIADataBuilder::build_ms1(
+        &[1.0, 2.0],
+        &[0, 1],
+        &[1, 2],
+        peak_mz.view(),
+        peak_intensity.view(),
+    )
+    .unwrap()
+    .unwrap();
+    assert_eq!(built.rt_values.to_vec(), vec![1.0, 2.0]);
+    assert!(
+        DIADataBuilder::build_ms1(&[], &[], &[], peak_mz.view(), peak_intensity.view())
+            .unwrap()
+            .is_none()
+    );
+    assert_eq!(
+        DIADataBuilder::build_ms1(
+            &[2.0, 1.0],
+            &[0, 1],
+            &[1, 2],
+            peak_mz.view(),
+            peak_intensity.view()
+        )
+        .err(),
+        Some("MS1 retention times must be ascending".to_string())
+    );
+
+    let observation = built.quadrupole_observation;
+    assert!(Ms1Data::new(observation, Array1::from(vec![2.0f32, 1.0])).is_err());
+}

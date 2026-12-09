@@ -37,6 +37,9 @@ fn numbered_calibration_feature() -> CandidateFeature {
         library_agreement: None,
         window_share: None,
         fragment_isotope: None,
+        ms1: None,
+        detection: None,
+        ms1_apex: None,
     }
 }
 
@@ -46,6 +49,7 @@ fn numbered_full_feature() -> CandidateFeature {
         precursor_idx: 5,
         rank: 2,
         core: numbered_core(),
+        ms1_apex: None,
         ion_coverage: Some(IonCoverageFeatures {
             ion_position_mean: 21.0,
             short_ion_intensity_share: 22.0,
@@ -85,6 +89,23 @@ fn numbered_full_feature() -> CandidateFeature {
             mminus1_lib_share: 50.0,
             mminus1_count: 51.0,
             mminus1_intensity_share: 52.0,
+        }),
+        ms1: Some(Ms1Features {
+            ms1_signal_at_apex: 53.0,
+            ms1_isotope_correlation: 54.0,
+            ms1_isotope_cosine: 55.0,
+            ms1_m_minus_1_frac: 56.0,
+            ms1_log_intensity: 57.0,
+            ms1_iso_m1_err: 58.0,
+            ms1_m0_accurate_share: 59.0,
+            ms1_m1_accurate_share: 60.0,
+            ms1_fine_shape: 61.0,
+            ms1_fine_iso_corr: 62.0,
+        }),
+        detection: Some(DetectionFeatures {
+            shadow_lib_share: 63.0,
+            det_faint_hits: 64.0,
+            det_faint_miss: 65.0,
         }),
     }
 }
@@ -134,7 +155,7 @@ fn test_calibration_feature_names_are_the_core_block() {
 }
 
 #[test]
-fn test_full_feature_names_are_core_ion_coverage_library_agreement_window_share_and_fragment_isotope(
+fn test_full_feature_names_are_core_ion_coverage_library_agreement_window_share_fragment_isotope_ms1_and_detection(
 ) {
     // given / when
     let names = FeatureSet::Full.feature_names();
@@ -147,7 +168,9 @@ fn test_full_feature_names_are_core_ion_coverage_library_agreement_window_share_
             IonCoverageFeatures::NAMES,
             LibraryAgreementFeatures::NAMES,
             WindowShareFeatures::NAMES,
-            FragmentIsotopeFeatures::NAMES
+            FragmentIsotopeFeatures::NAMES,
+            Ms1Features::NAMES,
+            DetectionFeatures::NAMES
         ]
         .concat()
     );
@@ -155,8 +178,7 @@ fn test_full_feature_names_are_core_ion_coverage_library_agreement_window_share_
 }
 
 #[test]
-fn test_calibration_leaves_out_the_ion_coverage_library_agreement_window_share_and_fragment_isotope_features(
-) {
+fn test_calibration_leaves_out_all_blocks_but_core() {
     // given / when
     let names = FeatureSet::Calibration.feature_names();
 
@@ -166,6 +188,8 @@ fn test_calibration_leaves_out_the_ion_coverage_library_agreement_window_share_a
         LibraryAgreementFeatures::NAMES,
         WindowShareFeatures::NAMES,
         FragmentIsotopeFeatures::NAMES,
+        Ms1Features::NAMES,
+        DetectionFeatures::NAMES,
     ]
     .concat()
     {
@@ -207,6 +231,42 @@ fn test_block_column_names_are_the_field_names() {
     assert_eq!(
         value_of("mminus1_intensity_share"),
         feature.fragment_isotope.unwrap().mminus1_intensity_share
+    );
+    assert_eq!(
+        value_of("ms1_fine_iso_corr"),
+        feature.ms1.unwrap().ms1_fine_iso_corr
+    );
+    assert_eq!(
+        value_of("det_faint_miss"),
+        feature.detection.unwrap().det_faint_miss
+    );
+}
+
+#[test]
+fn test_full_appends_the_ms1_and_detection_blocks_after_the_fragment_isotope_block() {
+    // given / when
+    let names = FeatureSet::Full.feature_names();
+
+    // then: the columns before them keep their positions
+    let num_before = names.len() - 13;
+    assert_eq!(names[num_before - 1], "mminus1_intensity_share");
+    assert_eq!(
+        names[num_before..],
+        [
+            "ms1_signal_at_apex",
+            "ms1_isotope_correlation",
+            "ms1_isotope_cosine",
+            "ms1_m_minus_1_frac",
+            "ms1_log_intensity",
+            "ms1_iso_m1_err",
+            "ms1_m0_accurate_share",
+            "ms1_m1_accurate_share",
+            "ms1_fine_shape",
+            "ms1_fine_iso_corr",
+            "shadow_lib_share",
+            "det_faint_hits",
+            "det_faint_miss",
+        ]
     );
 }
 

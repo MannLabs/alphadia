@@ -8,7 +8,7 @@
 
 use crate::calibration::CalibrationEstimator;
 use crate::isotope::MONOISOTOPIC;
-use crate::precursor::Precursor;
+use crate::precursor::{Precursor, PrecursorIsotopes};
 use numpy::{Element, IntoPyArray, PyReadonlyArray1};
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
@@ -48,6 +48,12 @@ pub struct LibraryColumns {
     pub fragment_number: Vec<u8>,
     pub fragment_position: Vec<u8>,
     pub fragment_type: Vec<u8>,
+    /// Library isotope abundances M0, M+1, .. of the precursors for the MS1 features, `num_isotopes` per
+    /// precursor, row-major [precursor, isotope]: the alphabase columns `i_0`, `i_1`, ... Empty if the
+    /// library has none.
+    pub precursor_isotope_intensity: Vec<f32>,
+    /// Number of isotope abundances per precursor in `precursor_isotope_intensity`, 0 if the library has none.
+    pub num_isotopes: usize,
 }
 
 /// Search fragment m/z values that differ from the library values.
@@ -186,8 +192,9 @@ impl SpecLibFlat {
     /// Creates a library from the columns of an alphabase flat library.
     ///
     /// `precursors` and `fragments` hold the alphabase columns as 1-dimensional numpy arrays. Each field
-    /// of `LibraryColumns` needs its column, with the same element type. Other keys are ignored. The
-    /// library values are the search values.
+    /// of `LibraryColumns` needs its column, with the same element type, except the isotope abundances:
+    /// the precursor columns `i_0`, `i_1`, ... (f32) are read up to the first that is missing; without
+    /// `i_0` the library has none. Other keys are ignored. The library values are the search values.
     ///
     /// Raises `ValueError` if a column is missing or has another type, or if the columns do not form a
     /// valid library, see `LibraryColumns`.
@@ -216,7 +223,20 @@ impl SpecLibFlat {
             fragment_number: dict_column(fragments, f, "number")?,
             fragment_position: dict_column(fragments, f, "position")?,
             fragment_type: dict_column(fragments, f, "type")?,
+            precursor_isotope_intensity: Vec::new(),
+            num_isotopes: 0,
         };
+        let mut isotopes: Vec<Vec<f32>> = Vec::new();
+        while precursors.contains(format!("i_{}", isotopes.len()))? {
+            isotopes.push(dict_column(
+                precursors,
+                p,
+                &format!("i_{}", isotopes.len()),
+            )?);
+        }
+        let columns = columns
+            .with_isotopes(&isotopes)
+            .map_err(PyValueError::new_err)?;
         Self::new(columns).map_err(PyValueError::new_err)
     }
 
@@ -419,6 +439,12 @@ impl SpecLibFlat {
     #[getter]
     fn is_precursor_mz_calibrated(&self) -> bool {
         self.precursor_mz_calibrated
+    }
+
+    /// Whether the library has isotope abundances, i.e. whether the MS1 features are extracted.
+    #[getter]
+    pub fn has_isotopes(&self) -> bool {
+        self.data.num_isotopes > 0
     }
 
     /// Number of target precursors of this view.
@@ -640,6 +666,15 @@ impl LibraryColumns {
                 ("flat_frag_stop_idx", self.flat_frag_stop_idx.len()),
             ],
         )?;
+        if self.precursor_isotope_intensity.len() != num_precursors * self.num_isotopes {
+            return Err(format!(
+                "expected {} isotope abundances for {} precursors with {} isotopes, got {}",
+                num_precursors * self.num_isotopes,
+                num_precursors,
+                self.num_isotopes,
+                self.precursor_isotope_intensity.len()
+            ));
+        }
         let num_fragments = self.fragment_mz_library.len();
         check_lengths(
             "fragment",
@@ -698,6 +733,37 @@ impl LibraryColumns {
             precursor_channel: gather(&order, &self.precursor_channel),
             flat_frag_start_idx: gather(&order, &self.flat_frag_start_idx),
             flat_frag_stop_idx: gather(&order, &self.flat_frag_stop_idx),
+            precursor_isotope_intensity: order
+                .iter()
+                .flat_map(|&i| {
+                    self.precursor_isotope_intensity
+                        [i * self.num_isotopes..(i + 1) * self.num_isotopes]
+                        .iter()
+                        .copied()
+                })
+                .collect(),
+            ..self
+        })
+    }
+
+    /// Returns the columns with the isotope abundances `isotopes`, one column per isotope (M0, M+1, ..)
+    /// with one value per precursor, or `Err` if a column has another length.
+    pub fn with_isotopes(self, isotopes: &[Vec<f32>]) -> Result<Self, String> {
+        let num_precursors = self.precursor_idx.len();
+        for (isotope, column) in isotopes.iter().enumerate() {
+            if column.len() != num_precursors {
+                return Err(format!(
+                    "The precursor column 'i_{isotope}' has {} values, expected {num_precursors}",
+                    column.len()
+                ));
+            }
+        }
+        let precursor_isotope_intensity = (0..num_precursors)
+            .flat_map(|precursor| isotopes.iter().map(move |column| column[precursor]))
+            .collect();
+        Ok(Self {
+            precursor_isotope_intensity,
+            num_isotopes: isotopes.len(),
             ..self
         })
     }
@@ -865,6 +931,22 @@ impl SpecLibFlat {
         })
     }
 
+    /// The MS1 isotopes of precursor `index` of this view. None if the library has no isotope abundances or the
+    /// precursor no charge.
+    fn isotopes_at(&self, index: usize) -> Option<PrecursorIsotopes> {
+        let data = &self.data;
+        let row = self.rows[index];
+        let charge = data.precursor_charge[row];
+        if data.num_isotopes == 0 || charge == 0 {
+            return None;
+        }
+        let start = row * data.num_isotopes;
+        Some(PrecursorIsotopes {
+            charge,
+            abundance: data.precursor_isotope_intensity[start..start + data.num_isotopes].to_vec(),
+        })
+    }
+
     /// Position in this view of the precursor `precursor_idx`, or None if it is not in this view.
     fn position_of(&self, precursor_idx: usize) -> Option<usize> {
         self.rows
@@ -925,6 +1007,7 @@ impl SpecLibFlat {
             fragment_position: data.fragment_position[range.clone()].to_vec(),
             fragment_type: data.fragment_type[range.clone()].to_vec(),
             fragment_isotope: vec![MONOISOTOPIC; range.len()],
+            isotopes: self.isotopes_at(index),
         }
     }
 
@@ -983,6 +1066,7 @@ impl SpecLibFlat {
             fragment_position,
             fragment_isotope: vec![MONOISOTOPIC; fragment_type.len()],
             fragment_type,
+            isotopes: self.isotopes_at(index),
         }
     }
 
