@@ -1452,6 +1452,20 @@ fn window_share_entry(
     }
 }
 
+/// The window-share features of each candidate of `entries`, compared with all of them.
+fn compare_window_shares(
+    entries: &[super::window_share::WindowShareEntry],
+    radius: u32,
+) -> Vec<super::window_share::WindowShareFeatures> {
+    use rayon::prelude::*;
+    let comparison =
+        super::window_share::WindowShareComparison::new(entries.par_iter().copied(), radius);
+    entries
+        .iter()
+        .map(|entry| comparison.features(entry))
+        .collect()
+}
+
 #[test]
 fn test_window_share_feature_names() {
     use super::feature_block::FeatureBlock;
@@ -1550,7 +1564,6 @@ fn test_window_share_entry_without_signal_uses_the_cycle_center() {
 
 #[test]
 fn test_window_share_features_compare_within_window_group_and_cycle_radius() {
-    use super::window_share::window_share_features;
     let entries = [
         window_share_entry(1, 10, 0.1),
         window_share_entry(1, 11, 0.3),
@@ -1561,7 +1574,7 @@ fn test_window_share_features_compare_within_window_group_and_cycle_radius() {
         window_share_entry(2, 10, 0.5),
     ];
 
-    let features = window_share_features(&entries, 1);
+    let features = compare_window_shares(&entries, 1);
 
     for (feature, entry) in features.iter().zip(&entries) {
         assert_eq!(feature.apex_window_signal_frac, entry.frac);
@@ -1580,9 +1593,8 @@ fn test_window_share_features_compare_within_window_group_and_cycle_radius() {
 
 #[test]
 fn test_window_share_features_do_not_compare_candidates_outside_every_window() {
-    use super::window_share::window_share_features;
     use crate::window_groups::NO_WINDOW_GROUP;
-    let features = window_share_features(
+    let features = compare_window_shares(
         &[
             window_share_entry(NO_WINDOW_GROUP, 5, 0.0),
             window_share_entry(NO_WINDOW_GROUP, 5, 0.0),
@@ -1601,8 +1613,7 @@ fn test_window_share_features_do_not_compare_candidates_outside_every_window() {
 
 #[test]
 fn test_window_share_zscore_leaves_the_candidate_out() {
-    use super::window_share::window_share_features;
-    let features = window_share_features(
+    let features = compare_window_shares(
         &[
             window_share_entry(1, 5, 0.1),
             window_share_entry(1, 5, 0.2),
@@ -1624,8 +1635,7 @@ fn test_window_share_zscore_leaves_the_candidate_out() {
 
 #[test]
 fn test_window_share_features_count_ties_half() {
-    use super::window_share::window_share_features;
-    let features = window_share_features(
+    let features = compare_window_shares(
         &[
             window_share_entry(1, 5, 0.2),
             window_share_entry(1, 5, 0.2),
