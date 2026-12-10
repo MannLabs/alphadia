@@ -12,6 +12,8 @@ pub struct ScoringParameters {
     pub top_k_fragments: usize,
     #[pyo3(get)]
     pub feature_set: FeatureSet,
+    #[pyo3(get)]
+    pub ms1_mass_tolerance: f32,
 }
 
 #[pymethods]
@@ -24,6 +26,8 @@ impl ScoringParameters {
             // maximum number of fragments to use for scoring per precursor. depends on the number of fragments in the precursor.
             top_k_fragments: 100,
             feature_set: FeatureSet::Full,
+            // maximum mass error for matching precursor isotopes in the MS1 scans, in ppm (MS1 and MS1 apex block only)
+            ms1_mass_tolerance: 10.0,
         }
     }
 
@@ -36,6 +40,9 @@ impl ScoringParameters {
         }
         if let Some(value) = config.get_item("feature_set")? {
             self.feature_set = value.extract::<FeatureSet>()?;
+        }
+        if let Some(value) = config.get_item("ms1_mass_tolerance")? {
+            self.ms1_mass_tolerance = value.extract::<f32>()?;
         }
         Ok(())
     }

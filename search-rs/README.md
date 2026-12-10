@@ -78,6 +78,23 @@ Omit the `--release` extension for a developer build.
    cargo test
    ```
 
+## Testing
+
+`cargo test` runs the unit tests. The numerical tests use the smallest data that still
+checks the result: a few thousand rows, low noise and a few random draws. They must stay fast in
+a debug build.
+
+Tests at realistic data sizes are benchmarks. Mark them with `#[ignore = "benchmark"]` and give
+their names the prefix `bench_`. Run them in a release build:
+
+```bash
+cargo test --release -- --ignored bench_ --nocapture
+```
+
+Tests that compare the SIMD backends pass each backend explicitly (`simd::available_backends()`).
+They do not change the process-wide backend with `simd::set_backend`, so they need no
+`#[serial]` and run in parallel with the other tests.
+
 ## CLI Benchmarking
 
 ### Score Benchmark Tool

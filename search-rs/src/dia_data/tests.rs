@@ -185,3 +185,74 @@ fn test_array_getters() {
         assert_eq!(dia_data.cycle(py).shape(), [1, 3, 1, 2]);
     });
 }
+
+#[test]
+fn test_ms1_scans_become_ms1_data_on_their_own_time_axis() {
+    // Given: one MS1 survey scan (isolation [-1, -1]) and one MS2 window per cycle, two cycles
+    let windows = [[-1.0f32, -1.0], [400.0, 600.0]];
+    let spectra = [
+        (1.0, vec![(500.0, 100.0), (500.5017, 60.0)]),
+        (1.1, vec![(300.0, 5.0)]),
+        (2.0, vec![(500.0, 200.0), (500.5017, 120.0)]),
+        (2.1, vec![(300.0, 7.0)]),
+    ];
+
+    // When
+    let dia_data = DIAData::from_spectra(&windows, &spectra);
+
+    // Then: the MS1 scans are not an MS2 window; the MS2 window keeps its scan of the cycle
+    assert!(dia_data.has_ms1());
+    assert_eq!(dia_data.quadrupole_observations.len(), 1);
+    assert_eq!(dia_data.observation_slots, vec![1]);
+    assert_eq!(dia_data.get_valid_observations(500.0), vec![0]);
+    // the cycle RT is that of the cycle's first spectrum, as without MS1 data
+    assert_eq!(dia_data.rt_index.rt.to_vec(), vec![1.0, 2.0]);
+    let ms1 = dia_data.ms1.as_ref().unwrap();
+    assert_eq!(ms1.rt_values.to_vec(), vec![1.0, 2.0]);
+    assert_eq!(ms1.scan_range(1.5, 10.0), (1, 2));
+    let mut m0 = numpy::ndarray::Array1::<f32>::zeros(2);
+    let mut m1 = numpy::ndarray::Array1::<f32>::zeros(2);
+    ms1.quadrupole_observation.fill_xic_slice(
+        crate::mz_index::MZIndex::global(),
+        &mut m0.view_mut(),
+        0,
+        2,
+        5.0,
+        500.0,
+    );
+    ms1.quadrupole_observation.fill_xic_slice(
+        crate::mz_index::MZIndex::global(),
+        &mut m1.view_mut(),
+        0,
+        2,
+        5.0,
+        500.5017,
+    );
+    assert_eq!(m0.to_vec(), vec![100.0, 200.0]);
+    assert_eq!(m1.to_vec(), vec![60.0, 120.0]);
+}
+
+#[test]
+fn test_ms1_data_needs_one_ascending_retention_time_per_scan() {
+    use crate::dia_data::{build_ms1, Ms1Data};
+    use numpy::ndarray::Array1;
+
+    // Given: two peaks, one per MS1 scan
+    let (peak_mz, peak_intensity) = ([500.0f32, 500.0], [1.0f32, 2.0]);
+
+    // When / Then: ascending retention times build, no scans give no MS1 data, descending ones fail
+    let built = build_ms1(&[1.0, 2.0], &[0, 1], &[1, 2], &peak_mz, &peak_intensity)
+        .unwrap()
+        .unwrap();
+    assert_eq!(built.rt_values.to_vec(), vec![1.0, 2.0]);
+    assert!(build_ms1(&[], &[], &[], &peak_mz, &peak_intensity)
+        .unwrap()
+        .is_none());
+    assert_eq!(
+        build_ms1(&[2.0, 1.0], &[0, 1], &[1, 2], &peak_mz, &peak_intensity).err(),
+        Some("MS1 retention times must be ascending".to_string())
+    );
+
+    let observation = built.quadrupole_observation;
+    assert!(Ms1Data::new(observation, Array1::from(vec![2.0f32, 1.0])).is_err());
+}

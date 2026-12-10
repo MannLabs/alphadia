@@ -125,6 +125,27 @@ pub fn transform(
     n_quantiles: usize,
     mid_rank_bounds: bool,
 ) -> Result<Vec<f32>, String> {
+    transform_with_backend(
+        crate::simd::get_backend(),
+        x,
+        n_rows,
+        n_features,
+        quantiles,
+        n_quantiles,
+        mid_rank_bounds,
+    )
+}
+
+/// `transform` with the kernels of `backend` instead of the selected SIMD backend.
+pub(crate) fn transform_with_backend(
+    backend: &dyn crate::simd::SimdBackend,
+    x: &[f32],
+    n_rows: usize,
+    n_features: usize,
+    quantiles: &[f64],
+    n_quantiles: usize,
+    mid_rank_bounds: bool,
+) -> Result<Vec<f32>, String> {
     if quantiles.len() != n_features * n_quantiles {
         return Err(format!(
             "quantiles have {} values, expected {n_features} features x {n_quantiles}",
@@ -139,7 +160,6 @@ pub fn transform(
     }
     require_finite(x, n_features)?;
     let clip = clip_bounds();
-    let backend = crate::simd::get_backend();
     let maps: Vec<FeatureMap> = quantiles
         .chunks_exact(n_quantiles)
         .map(|q| FeatureMap::new(q.to_vec(), clip, mid_rank_bounds))
