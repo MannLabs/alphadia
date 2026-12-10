@@ -171,13 +171,13 @@ pub(super) fn search_generic<T: DIADataTrait + Sync>(
     search_all_precursors(params, dia_data, lib, &admission, &Preselected::default())
 }
 
-/// Selects the candidates of all precursors and keeps about as many as have a score above `score_cutoff`: those
-/// that an admission rule admits, see `candidate_admission`.
+/// Selects the candidates of all precursors and keeps those that an admission rule admits, see
+/// `candidate_admission`.
 ///
 /// The rule is fitted on the candidates of a sample of the library, which are selected first: about
 /// `NUM_REPRESENTATIVE_PRECURSORS` precursors at a fixed stride, and the precursors in `identified_precursor_idx`.
 /// The best candidates of the identified precursors and the candidates of the decoys at the stride are the
-/// examples. If they are too few for a rule, the candidates with a score above `score_cutoff` are kept.
+/// examples. If no rule can be fitted on them, the candidates with a score above `score_cutoff` are kept.
 ///
 /// Only the candidates of the sample are held before the admission. The rule is applied to the candidates of the
 /// other precursors as soon as they are found.
@@ -238,13 +238,7 @@ pub(super) fn search_with_admission_generic<T: DIADataTrait + Sync>(
         .map(|&index| is_at_stride(index))
         .collect();
 
-    let rule = AdmissionRule::fit(
-        &sample.candidates,
-        &examples,
-        &folds,
-        &is_representative,
-        score_cutoff,
-    );
+    let rule = AdmissionRule::fit(&sample.candidates, &examples, &folds, &is_representative);
     let admission = match &rule {
         Some(rule) => Admission::ByEvidence(rule),
         None => Admission::ScoreAbove(score_cutoff),

@@ -23,9 +23,9 @@ impl PeakGroupSelection {
     /// Selects the candidates of the precursors of `lib`.
     ///
     /// With a score cutoff in the parameters, only the candidates with a score above it are kept. If
-    /// `identified_precursor_idx` is given too, about as many candidates are kept, chosen by their evidence
-    /// weight instead of by their score, see `candidate_admission`: the precursors in `identified_precursor_idx`
-    /// are the examples of precursors that can be identified. Those that are not in `lib` are ignored.
+    /// `identified_precursor_idx` is given too, the candidates are kept by their evidence weight instead of by
+    /// their score, see `candidate_admission`: the precursors in `identified_precursor_idx` are the examples of
+    /// precursors that can be identified. Those that are not in `lib` are ignored.
     #[pyo3(signature = (dia_data, lib, identified_precursor_idx=None))]
     pub fn search(
         &self,
