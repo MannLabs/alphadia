@@ -755,6 +755,8 @@ fn three_precursor_columns() -> LibraryColumns {
             FragmentType::B,
             FragmentType::Y,
         ],
+        precursor_isotope_intensity: Vec::new(),
+        num_isotopes: 0,
     }
 }
 
@@ -1018,6 +1020,76 @@ fn test_with_calibration_applies_the_estimators_to_the_library_values() {
     assert!(calibrated.is_rt_calibrated() && calibrated.is_precursor_mz_calibrated());
     assert!(calibrated.subset_by_idx(&[30]).unwrap().is_rt_calibrated());
     assert!(!view.is_rt_calibrated() && !view.is_precursor_mz_calibrated());
+}
+
+/// The three precursors with two isotope abundances each: precursor 10 has (0.1, 0.01), 20 has (0.2, 0.02)
+/// and 30 has (0.3, 0.03).
+fn three_precursor_library_with_isotopes() -> SpecLibFlat {
+    let columns = three_precursor_columns()
+        .with_isotopes(&[vec![0.3, 0.1, 0.2], vec![0.03, 0.01, 0.02]])
+        .unwrap();
+    SpecLibFlat::new(columns).unwrap()
+}
+
+#[test]
+fn test_isotopes_stay_with_their_precursor_when_the_columns_are_sorted() {
+    // Given: columns in the order 30, 10, 20 with isotope abundances
+    // When: the library is built, which sorts the precursors by precursor_idx
+    let library = three_precursor_library_with_isotopes();
+
+    // Then: each precursor has its own abundances and charge
+    assert!(library.has_isotopes());
+    let isotopes = library.get_precursor(0).isotopes.unwrap();
+    assert_eq!(isotopes.abundance, vec![0.1, 0.01]);
+    assert_eq!(isotopes.charge, 1);
+    assert_eq!(
+        library.get_precursor(2).isotopes.unwrap().abundance,
+        vec![0.3, 0.03]
+    );
+}
+
+#[test]
+fn test_without_isotope_columns_the_precursors_have_no_isotopes() {
+    let library = three_precursor_library();
+
+    assert!(!library.has_isotopes());
+    assert!(library.get_precursor(0).isotopes.is_none());
+}
+
+#[test]
+fn test_with_isotopes_with_a_short_column_is_an_error() {
+    let result = three_precursor_columns().with_isotopes(&[vec![1.0, 1.0]]);
+
+    assert_eq!(
+        result.unwrap_err(),
+        "The precursor column 'i_0' has 2 values, expected 3"
+    );
+}
+
+#[test]
+fn test_isotopes_are_extracted_at_the_calibrated_precursor_mz() {
+    // Given: an estimator fitted on a shift of 1
+    let input: Vec<f32> = (0..200).map(|i| i as f32 * 5.0).collect();
+    let target: Vec<f32> = input.iter().map(|&x| x + 1.0).collect();
+    let estimator = crate::calibration::CalibrationEstimator::fitted(2, &input, &target);
+    let view = three_precursor_library_with_isotopes();
+
+    // When: the precursor m/z is calibrated
+    let calibrated = view.with_calibration(None, Some(&estimator), None).unwrap();
+
+    // Then: the precursor m/z, at which the MS1 isotopes are extracted, is the search m/z
+    let ms1_mz = |library: &SpecLibFlat, index: usize| {
+        let precursor = library.get_precursor(index);
+        assert!(precursor.isotopes.is_some());
+        precursor.mz
+    };
+    assert_eq!(ms1_mz(&view, 1), view.precursor_mz[1]);
+    assert_eq!(ms1_mz(&calibrated, 1), calibrated.precursor_mz[1]);
+    assert_relative_eq!(
+        ms1_mz(&calibrated, 1),
+        view.precursor_mz[1] + 1.0,
+        epsilon = 0.2
+    );
 }
 
 /// Path in the temporary directory that is unique for this test process and `name`.

@@ -1,4 +1,6 @@
-use super::algorithm::{add_rt_log_prior, candidate_cycle_limits, find_local_maxima};
+use super::algorithm::{
+    add_rt_log_prior, candidate_cycle_limits, find_local_maxima, separate_peaks,
+};
 use super::parameters::SelectionParameters;
 use numpy::ndarray::arr1;
 use pyo3::types::{PyDict, PyDictMethods};
@@ -229,4 +231,89 @@ fn test_search_keeps_only_candidates_above_the_score_cutoff() {
     assert!(at_best.is_empty());
     let ranks: Vec<usize> = below_best.iter().map(|c| c.rank).collect();
     assert_eq!(ranks, vec![0]);
+}
+
+/// The maxima of `score` that are separate peaks, as indices into `score`.
+fn separate_peaks_of(score: &[f32], min_prominence: f32, count: usize) -> Vec<usize> {
+    let score = arr1(score);
+    let (maxima_indices, _) = find_local_maxima(&score, 0);
+    separate_peaks(&score, &maxima_indices, 0, min_prominence, count)
+}
+
+#[test]
+fn test_separate_peaks_drops_a_ripple_on_the_tail_of_a_peak() {
+    // Given: a peak at index 2 with a slowly falling tail, and a small maximum on the tail at index 6
+    let score = [1.0, 20.0, 30.0, 24.0, 21.0, 19.0, 19.5, 18.0, 16.0, 1.0];
+
+    // When: the separate peaks are selected with a prominence of 2
+    let peaks = separate_peaks_of(&score, 2.0, 3);
+
+    // Then: the maximum on the tail is not a peak, because the score falls only 0.5 below it towards the peak
+    assert_eq!(peaks, vec![2]);
+}
+
+#[test]
+fn test_separate_peaks_keeps_a_second_peak_after_a_valley() {
+    // Given: a peak at index 2 and a lower peak at index 7, with a deep valley between them
+    let score = [1.0, 20.0, 30.0, 12.0, 3.0, 4.0, 15.0, 22.0, 10.0, 1.0];
+
+    // When: the separate peaks are selected with a prominence of 2
+    let peaks = separate_peaks_of(&score, 2.0, 3);
+
+    // Then: both peaks are candidates, the better one first
+    assert_eq!(peaks, vec![2, 7]);
+}
+
+#[test]
+fn test_separate_peaks_compares_with_every_better_peak() {
+    // Given: two separate peaks at index 1 and 9, and a small maximum at index 7 on the rising side of the second
+    let score = [1.0, 30.0, 2.0, 1.0, 2.0, 10.0, 17.0, 17.5, 17.0, 25.0, 1.0];
+
+    // When: the separate peaks are selected with a prominence of 2
+    let peaks = separate_peaks_of(&score, 2.0, 3);
+
+    // Then: the small maximum has a valley towards the first peak but not towards the second, so it is no peak
+    assert_eq!(peaks, vec![1, 9]);
+}
+
+#[test]
+fn test_separate_peaks_without_prominence_keeps_the_best_maxima() {
+    // Given: a peak with a small maximum on its tail
+    let score = [1.0, 20.0, 30.0, 24.0, 21.0, 19.0, 19.5, 18.0, 16.0, 1.0];
+
+    // When: the separate peaks are selected with a prominence of 0 and a count of 2
+    let peaks = separate_peaks_of(&score, 0.0, 2);
+
+    // Then: the two best local maxima are the result
+    assert_eq!(peaks, vec![2, 6]);
+}
+
+#[test]
+fn test_separate_peaks_stops_at_the_count() {
+    // Given: three separate peaks
+    let score = [1.0, 30.0, 1.0, 20.0, 1.0, 10.0, 1.0];
+
+    // When: the separate peaks are selected with a count of 2
+    let peaks = separate_peaks_of(&score, 2.0, 2);
+
+    // Then: the two best peaks are the result
+    assert_eq!(peaks, vec![1, 3]);
+}
+
+#[test]
+fn test_min_prominence_default_and_update() {
+    pyo3::Python::initialize();
+    Python::attach(|py| {
+        // Given: the default parameters
+        let mut params = SelectionParameters::new();
+        assert_eq!(params.min_prominence, 2.0);
+
+        // When: the prominence is updated
+        let dict = PyDict::new(py);
+        dict.set_item("min_prominence", 0.0).unwrap();
+        params.update(&dict).unwrap();
+
+        // Then: the parameter has the new value
+        assert_eq!(params.min_prominence, 0.0);
+    });
 }

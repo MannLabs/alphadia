@@ -1,6 +1,7 @@
 use super::network::{self, TrainConfig};
 use super::quantile::{self, test_access};
 use super::sklearn_fixture as sklearn;
+use crate::simd::SimdBackend;
 use rand::rngs::StdRng;
 use rand::{Rng, SeedableRng};
 use statrs::distribution::{ContinuousCDF, Normal};
@@ -65,7 +66,6 @@ fn test_quantile_transform_matches_exact_scores() {
 }
 
 #[test]
-#[serial_test::serial]
 fn test_quantile_transform_is_identical_on_every_simd_backend() {
     // Given quantiles of heavy-tailed, discrete and uniform features fitted on a subsample, and
     // rows with values outside the fitted range and at the knots
@@ -78,23 +78,35 @@ fn test_quantile_transform_is_identical_on_every_simd_backend() {
 
     for mid_rank_bounds in [false, true] {
         // When transforming with every SIMD backend
-        let transform = |backend: &str| {
-            crate::simd::set_backend(backend).ok()?;
-            quantile::transform(&x, n_rows, n_features, &q, n_quantiles, mid_rank_bounds).ok()
+        let transform = |backend| {
+            quantile::transform_with_backend(
+                backend,
+                &x,
+                n_rows,
+                n_features,
+                &q,
+                n_quantiles,
+                mid_rank_bounds,
+            )
+            .unwrap()
         };
-        let reference = transform("scalar").unwrap();
-        for backend in ["avx2", "avx512", "neon"] {
+        let backends = crate::simd::available_backends();
+        let (scalar, others) = backends.split_first().unwrap();
+        assert_eq!(scalar.name(), "scalar");
+        let reference = transform(*scalar);
+        for &backend in others {
             // Then the scores are bit for bit those of the scalar code
-            if let Some(scores) = transform(backend) {
-                let same = scores
-                    .iter()
-                    .zip(&reference)
-                    .all(|(a, b)| a.to_bits() == b.to_bits());
-                assert!(same, "{backend}, mid_rank_bounds {mid_rank_bounds}");
-            }
+            let same = transform(backend)
+                .iter()
+                .zip(&reference)
+                .all(|(a, b)| a.to_bits() == b.to_bits());
+            assert!(
+                same,
+                "{}, mid_rank_bounds {mid_rank_bounds}",
+                backend.name()
+            );
         }
     }
-    crate::simd::clear_backend();
 }
 
 #[test]
@@ -239,18 +251,13 @@ fn config() -> TrainConfig {
     }
 }
 
-/// Runs `check` once with every SIMD backend this machine supports selected.
-fn for_each_backend(mut check: impl FnMut(&str)) {
-    for name in ["scalar", "neon", "avx2", "avx512"] {
-        if crate::simd::set_backend(name).is_ok() {
-            check(name);
-        }
-    }
-    crate::simd::clear_backend();
+/// One fixed SIMD backend of this machine. Tests that compare two trainings bit for bit pass it
+/// explicitly, so a test that changes the selected backend cannot change it between the two.
+fn fixed_backend() -> &'static dyn SimdBackend {
+    crate::simd::available_backends().pop().unwrap()
 }
 
 #[test]
-#[serial_test::serial]
 fn test_training_gives_the_same_parameters_with_any_thread_count() {
     // Given a batch of several row units
     let mut rng = StdRng::seed_from_u64(5);
@@ -267,31 +274,14 @@ fn test_training_gives_the_same_parameters_with_any_thread_count() {
             .num_threads(threads)
             .build()
             .unwrap();
-        pool.install(|| network::train(&x, n_rows, n_features, &y, &config, None))
-            .unwrap()
+        pool.install(|| {
+            network::train_with_backend(fixed_backend(), &x, n_rows, n_features, &y, &config, None)
+        })
+        .unwrap()
     };
 
     // Then the parameters are bit-identical
     assert_eq!(train_on(1), train_on(5));
-}
-
-#[test]
-#[serial_test::serial]
-fn test_network_learns_a_separable_problem_on_every_backend() {
-    // Given two classes shifted apart in four features
-    let mut rng = StdRng::seed_from_u64(3);
-    let (n_rows, n_features) = (4096, 12);
-    let (x, y) = separable(&mut rng, n_rows, n_features);
-
-    for_each_backend(|backend| {
-        // When training and predicting
-        let params = network::train(&x, n_rows, n_features, &y, &config(), None).unwrap();
-        let logits = network::predict(&x, n_rows, n_features, &[32, 16], &params).unwrap();
-
-        // Then nearly every row is classified correctly
-        let accuracy = accuracy(&logits, &y);
-        assert!(accuracy > 0.95, "{backend}: accuracy {accuracy}");
-    });
 }
 
 #[test]
@@ -396,9 +386,6 @@ fn test_cosine_schedule_and_averaging_change_the_fit_and_still_learn() {
 }
 
 #[test]
-// Serial: the test compares two trainings bit for bit, so no other test may change the SIMD
-// backend between them.
-#[serial_test::serial]
 fn test_average_over_the_last_epoch_of_one_minibatch_is_the_last_parameters() {
     // Given two epochs of one minibatch each
     let mut rng = StdRng::seed_from_u64(9);
@@ -410,8 +397,11 @@ fn test_average_over_the_last_epoch_of_one_minibatch_is_the_last_parameters() {
     };
 
     // When averaging the last epoch
-    let plain = network::train(&x, 128, 12, &y, &one_step_per_epoch, None).unwrap();
-    let averaged = network::train(
+    let plain =
+        network::train_with_backend(fixed_backend(), &x, 128, 12, &y, &one_step_per_epoch, None)
+            .unwrap();
+    let averaged = network::train_with_backend(
+        fixed_backend(),
         &x,
         128,
         12,

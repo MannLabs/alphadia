@@ -32,6 +32,15 @@ impl Dataframe {
             .map_err(|e| format!("Could not read column '{name}' of '{}': {e}", self.path))
     }
 
+    /// Returns `true` if the group holds a dataset `name`.
+    fn has_column(&self, name: &str) -> Result<bool, String> {
+        let names = self
+            .group
+            .datasets()
+            .map_err(|e| format!("Could not list the columns of '{}': {e}", self.path))?;
+        Ok(names.iter().any(|column| column == name))
+    }
+
     /// Reads an index column. Returns `Err` if a value is negative.
     fn index_column(&self, name: &str) -> Result<Vec<usize>, String> {
         self.column::<i64>(name)?
@@ -50,7 +59,8 @@ impl Dataframe {
 
 /// Reads the flat spectral library in `path`.
 ///
-/// The library values are the search values. All columns of `LibraryColumns` are required.
+/// The library values are the search values. All columns of `LibraryColumns` are required, except the
+/// isotope abundances `i_0`, `i_1`, ..., which are read up to the first that is missing.
 pub fn read_flat_hdf(path: &Path) -> Result<SpecLibFlat, String> {
     let file = File::open(path).map_err(|e| format!("Could not open '{}': {e}", path.display()))?;
     let dataframe = |name: &'static str| {
@@ -80,7 +90,14 @@ pub fn read_flat_hdf(path: &Path) -> Result<SpecLibFlat, String> {
         fragment_number: fragments.column("number")?,
         fragment_position: fragments.column("position")?,
         fragment_type: fragments.column("type")?,
+        precursor_isotope_intensity: Vec::new(),
+        num_isotopes: 0,
     };
+    let mut isotopes: Vec<Vec<f32>> = Vec::new();
+    while precursors.has_column(&format!("i_{}", isotopes.len()))? {
+        isotopes.push(precursors.column(&format!("i_{}", isotopes.len()))?);
+    }
+    let columns = columns.with_isotopes(&isotopes)?;
     SpecLibFlat::new(columns)
         .map_err(|e| format!("The library in '{}' is not valid: {e}", path.display()))
 }
