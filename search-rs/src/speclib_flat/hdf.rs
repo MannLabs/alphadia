@@ -38,7 +38,8 @@ fn read_index_column(group: &Group, name: &str) -> Result<Vec<usize>, String> {
 
 /// Reads the flat spectral library in `path`.
 ///
-/// The library values are the search values. All columns of `LibraryColumns` are required.
+/// The library values are the search values. All columns of `LibraryColumns` are required, except the
+/// isotope abundances `i_0`, `i_1`, ..., which are read up to the first that is missing.
 pub fn read_flat_hdf(path: &Path) -> Result<SpecLibFlat, String> {
     let file = File::open(path).map_err(|e| format!("Could not open '{}': {e}", path.display()))?;
     let group = |name: &str| {
@@ -67,7 +68,14 @@ pub fn read_flat_hdf(path: &Path) -> Result<SpecLibFlat, String> {
         fragment_number: read_column(&fragments, "number")?,
         fragment_position: read_column(&fragments, "position")?,
         fragment_type: read_column(&fragments, "type")?,
+        precursor_isotope_intensity: Vec::new(),
+        num_isotopes: 0,
     };
+    let mut isotopes: Vec<Vec<f32>> = Vec::new();
+    while precursors.link_exists(&format!("i_{}", isotopes.len())) {
+        isotopes.push(read_column(&precursors, &format!("i_{}", isotopes.len()))?);
+    }
+    let columns = columns.with_isotopes(&isotopes)?;
     SpecLibFlat::new(columns)
         .map_err(|e| format!("The library in '{}' is not valid: {e}", path.display()))
 }

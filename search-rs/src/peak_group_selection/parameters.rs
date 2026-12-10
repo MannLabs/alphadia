@@ -22,6 +22,8 @@ pub struct SelectionParameters {
     pub rt_prior: Option<(f32, f32)>,
     #[pyo3(get)]
     pub score_cutoff: Option<f32>,
+    #[pyo3(get)]
+    pub min_prominence: f32,
 }
 
 #[pymethods]
@@ -50,6 +52,10 @@ impl SelectionParameters {
             // If set, selection keeps only the peak groups with a score above this value, or about as many chosen by
             // their evidence weight, see `PeakGroupSelection::search`.
             score_cutoff: None,
+            // The score must fall by this value between a candidate and each better candidate. 0 keeps all local maxima.
+            // With 2, the main search chose the tail of an abundant precursor less often, and the identifications
+            // stayed the same.
+            min_prominence: 2.0,
         }
     }
 
@@ -80,6 +86,9 @@ impl SelectionParameters {
         }
         if let Some(value) = config.get_item("score_cutoff")? {
             self.score_cutoff = value.extract::<Option<f32>>()?;
+        }
+        if let Some(value) = config.get_item("min_prominence")? {
+            self.min_prominence = value.extract::<f32>()?;
         }
         Ok(())
     }

@@ -158,6 +158,38 @@ impl Preselected {
     }
 }
 
+/// The first `count` maxima that are separate peaks, in the order of `maxima_indices`.
+///
+/// `maxima_indices` holds the local maxima of `score` in descending score order (see `find_local_maxima`).
+/// The value `score[j]` belongs to the index `offset + j`. A maximum is a separate peak if the score falls by
+/// `min_prominence` or more below it between it and each better separate peak.
+///
+/// The tail of an abundant peptide gives small maxima on a slowly falling score. They have no such valley towards
+/// the peak, so they are not candidates of their own.
+pub(super) fn separate_peaks(
+    score: &Array1<f32>,
+    maxima_indices: &[usize],
+    offset: usize,
+    min_prominence: f32,
+    count: usize,
+) -> Vec<usize> {
+    let mut peaks: Vec<usize> = Vec::with_capacity(count.min(maxima_indices.len()));
+    for &index in maxima_indices {
+        if peaks.len() == count {
+            break;
+        }
+        let valley_limit = score[index - offset] - min_prominence;
+        let is_separate = peaks.iter().all(|&better| {
+            let (from, to) = (index.min(better) - offset, index.max(better) - offset);
+            (from + 1..to).any(|between| score[between] <= valley_limit)
+        });
+        if is_separate {
+            peaks.push(index);
+        }
+    }
+    peaks
+}
+
 /// Generic search function that works with any type implementing DIADataTrait
 pub(super) fn search_generic<T: DIADataTrait + Sync>(
     params: &SelectionParameters,
@@ -349,17 +381,20 @@ fn search_precursor<T: DIADataTrait>(
         );
     }
 
-    let (local_maxima_indices, local_maxima_values) = find_local_maxima(&score, cycle_start_idx);
-
-    // Take top maxima (they're already sorted by value in descending order)
-    let max_count = std::cmp::min(params.candidate_count, local_maxima_indices.len());
+    let (local_maxima_indices, _) = find_local_maxima(&score, cycle_start_idx);
+    let peak_indices = separate_peaks(
+        &score,
+        &local_maxima_indices,
+        cycle_start_idx,
+        params.min_prominence,
+        params.candidate_count,
+    );
     let fold = fold_of(lib.elution_group_idx(index));
 
     let mut candidates = Vec::new();
 
-    for i in 0..max_count {
-        let cycle_center_idx = local_maxima_indices[i];
-        let score = local_maxima_values[i];
+    for (i, &cycle_center_idx) in peak_indices.iter().enumerate() {
+        let score = score[cycle_center_idx - cycle_start_idx];
         // The maxima are in descending score order. Thus the candidates above the cutoff come first, and
         // their ranks start at 0 without gaps.
         if let Admission::ScoreAbove(score_cutoff) = admission {
