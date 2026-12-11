@@ -1,17 +1,17 @@
 //! These tests cover the two competition criteria (shared ions and retention time), the
 //! tolerance and threshold limits, the winner of a conflict, and the rejected inputs.
 
-use super::algorithm::{compete_for_fragments, window_groups_from_cycle};
-use numpy::ndarray::{Array4, ArrayView4};
+use super::algorithm::compete_for_fragments;
+use crate::window_groups::WindowGroups;
 
 /// One window that contains all candidates. Only RT and overlap decide the result.
-fn single_window() -> Array4<f32> {
-    Array4::from_shape_vec((1, 1, 1, 2), vec![0.0, 10_000.0]).unwrap()
+fn single_window() -> Vec<[f32; 2]> {
+    vec![[0.0, 10_000.0]]
 }
 
 /// Two windows, `[90, 110)` and `[190, 210)`.
-fn two_windows() -> Array4<f32> {
-    Array4::from_shape_vec((1, 2, 1, 2), vec![90.0, 110.0, 190.0, 210.0]).unwrap()
+fn two_windows() -> Vec<[f32; 2]> {
+    vec![[90.0, 110.0], [190.0, 210.0]]
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -23,9 +23,9 @@ fn compete(
     frag_start_idx: &[i64],
     frag_stop_idx: &[i64],
     fragment_mz: &[f32],
-    cycle: ArrayView4<'_, f32>,
+    windows: &[[f32; 2]],
 ) -> Result<Vec<bool>, String> {
-    let window_groups = window_groups_from_cycle(cycle)?;
+    let window_groups = WindowGroups::new(windows);
     compete_for_fragments(
         precursor_mz,
         precursor_idx,
@@ -47,7 +47,7 @@ fn shared_fragments(n: usize) -> Vec<f32> {
 
 #[test]
 fn test_fragment_overlap() {
-    let cycle = single_window();
+    let windows = single_window();
 
     // All ten ions are shared. The worse candidate loses.
     let valid = compete(
@@ -58,7 +58,7 @@ fn test_fragment_overlap() {
         &[0, 10],
         &[10, 20],
         &shared_fragments(2),
-        cycle.view(),
+        &windows,
     )
     .unwrap();
     assert_eq!(valid, vec![true, false]);
@@ -75,7 +75,7 @@ fn test_fragment_overlap() {
             .map(|v| v as f32)
             .chain([100.0])
             .collect::<Vec<_>>(),
-        cycle.view(),
+        &windows,
     )
     .unwrap();
     assert_eq!(valid, vec![true, true]);
@@ -92,7 +92,7 @@ fn test_fragment_overlap() {
             .chain(200..210)
             .map(|v| v as f32)
             .collect::<Vec<_>>(),
-        cycle.view(),
+        &windows,
     )
     .unwrap();
     assert_eq!(valid, vec![true, true]);
@@ -109,7 +109,7 @@ fn test_compete_for_fragments() {
         &[0, 10, 20, 30, 40, 50],
         &[10, 20, 30, 40, 50, 60],
         &shared_fragments(6),
-        two_windows().view(),
+        &two_windows(),
     )
     .unwrap();
     assert_eq!(valid, vec![true, true, false, true, false, true]);
@@ -126,7 +126,7 @@ fn test_result_order_is_independent_of_input_order() {
         &[0, 10, 20, 30, 40, 50],
         &[10, 20, 30, 40, 50, 60],
         &shared_fragments(6),
-        two_windows().view(),
+        &two_windows(),
     )
     .unwrap();
     // The candidate order is reversed, so the expected mask is also reversed.
@@ -144,7 +144,7 @@ fn test_priority_decides_the_winner_not_position() {
         &[0, 10],
         &[10, 20],
         &shared_fragments(2),
-        single_window().view(),
+        &single_window(),
     )
     .unwrap();
     assert_eq!(valid, vec![false, true]);
@@ -161,7 +161,7 @@ fn test_proba_ties_broken_by_precursor_idx() {
         &[0, 10],
         &[10, 20],
         &shared_fragments(2),
-        single_window().view(),
+        &single_window(),
     )
     .unwrap();
     assert_eq!(valid, vec![false, true]);
@@ -178,7 +178,7 @@ fn test_candidates_in_different_windows_do_not_compete() {
         &[0, 10],
         &[10, 20],
         &shared_fragments(2),
-        two_windows().view(),
+        &two_windows(),
     )
     .unwrap();
     assert_eq!(valid, vec![true, true]);
@@ -187,7 +187,7 @@ fn test_candidates_in_different_windows_do_not_compete() {
 #[test]
 fn test_candidates_in_a_window_overlap_compete_only_with_each_other() {
     // windows [90, 110) and [105, 130): 107 and 108 are in both, 100 and 120 in one each
-    let cycle = Array4::from_shape_vec((1, 2, 1, 2), vec![90.0, 110.0, 105.0, 130.0]).unwrap();
+    let windows = [[90.0, 110.0], [105.0, 130.0]];
     let valid = compete(
         &[100.0, 107.0, 108.0, 120.0],
         &[0, 1, 2, 3],
@@ -196,7 +196,7 @@ fn test_candidates_in_a_window_overlap_compete_only_with_each_other() {
         &[0, 10, 20, 30],
         &[10, 20, 30, 40],
         &shared_fragments(4),
-        cycle.view(),
+        &windows,
     )
     .unwrap();
     assert_eq!(valid, vec![true, true, false, true]);
@@ -204,7 +204,7 @@ fn test_candidates_in_a_window_overlap_compete_only_with_each_other() {
 
 #[test]
 fn test_compete_for_fragments_empty() {
-    let valid = compete(&[], &[], &[], &[], &[], &[], &[], single_window().view()).unwrap();
+    let valid = compete(&[], &[], &[], &[], &[], &[], &[], &single_window()).unwrap();
     assert!(valid.is_empty());
 }
 
@@ -218,7 +218,7 @@ fn test_compete_for_fragments_mismatched_lengths() {
         &[0, 1],
         &[1, 2],
         &[100.0],
-        single_window().view(),
+        &single_window(),
     );
     assert!(result.is_err());
 }
@@ -234,7 +234,7 @@ fn test_compete_for_fragments_out_of_bounds_fragment_range() {
         &[0, 1],
         &[1, 11],
         &[100.0; 10],
-        single_window().view(),
+        &single_window(),
     );
     assert!(result.is_err());
 
@@ -247,7 +247,7 @@ fn test_compete_for_fragments_out_of_bounds_fragment_range() {
         &[5, 0],
         &[3, 1],
         &[100.0; 10],
-        single_window().view(),
+        &single_window(),
     );
     assert!(result.is_err());
 }
@@ -262,7 +262,7 @@ fn test_nan_precursor_mz_is_rejected() {
         &[0, 10],
         &[10, 20],
         &shared_fragments(2),
-        single_window().view(),
+        &single_window(),
     )
     .unwrap_err();
     assert!(error.contains("precursor_mz"), "{error}");
@@ -278,7 +278,7 @@ fn test_nan_proba_is_rejected() {
         &[0, 10],
         &[10, 20],
         &shared_fragments(2),
-        single_window().view(),
+        &single_window(),
     )
     .unwrap_err();
     assert!(error.contains("proba"), "{error}");
@@ -294,7 +294,7 @@ fn test_nan_rt_observed_is_rejected() {
         &[0, 10],
         &[10, 20],
         &shared_fragments(2),
-        single_window().view(),
+        &single_window(),
     )
     .unwrap_err();
     assert!(error.contains("rt_observed"), "{error}");
@@ -312,32 +312,15 @@ fn test_nan_fragment_mz_is_rejected() {
         &[0, 10],
         &[10, 20],
         &fragment_mz,
-        single_window().view(),
+        &single_window(),
     )
     .unwrap_err();
     assert!(error.contains("fragment_mz"), "{error}");
 }
 
 #[test]
-fn test_nan_cycle_is_rejected() {
-    let cycle = Array4::from_shape_vec((1, 1, 1, 2), vec![0.0, f32::NAN]).unwrap();
-    let error = compete(
-        &[500.0, 500.0],
-        &[0, 1],
-        &[0.1, 0.2],
-        &[10.0, 10.0],
-        &[0, 10],
-        &[10, 20],
-        &shared_fragments(2),
-        cycle.view(),
-    )
-    .unwrap_err();
-    assert!(error.contains("cycle"), "{error}");
-}
-
-#[test]
 fn test_overlap_threshold_boundary() {
-    let cycle = single_window();
+    let windows = single_window();
 
     // Two shared ions. This is one less than the threshold.
     let valid = compete(
@@ -348,7 +331,7 @@ fn test_overlap_threshold_boundary() {
         &[0, 3],
         &[3, 6],
         &[100.0, 101.0, 102.0, 100.0, 101.0, 999.0],
-        cycle.view(),
+        &windows,
     )
     .unwrap();
     assert_eq!(valid, vec![true, true]);
@@ -362,7 +345,7 @@ fn test_overlap_threshold_boundary() {
         &[0, 3],
         &[3, 6],
         &[100.0, 101.0, 102.0, 100.0, 101.0, 102.0],
-        cycle.view(),
+        &windows,
     )
     .unwrap();
     assert_eq!(valid, vec![true, false]);
@@ -370,7 +353,7 @@ fn test_overlap_threshold_boundary() {
 
 #[test]
 fn test_rt_tolerance_boundary() {
-    let cycle = single_window();
+    let windows = single_window();
     let fragment_mz = shared_fragments(2);
 
     // Exactly at the tolerance. The tolerance is exclusive.
@@ -382,7 +365,7 @@ fn test_rt_tolerance_boundary() {
         &[0, 10],
         &[10, 20],
         &fragment_mz,
-        cycle.view(),
+        &windows,
     )
     .unwrap();
     assert_eq!(valid, vec![true, true]);
@@ -396,7 +379,7 @@ fn test_rt_tolerance_boundary() {
         &[0, 10],
         &[10, 20],
         &fragment_mz,
-        cycle.view(),
+        &windows,
     )
     .unwrap();
     assert_eq!(valid, vec![true, false]);
@@ -404,7 +387,7 @@ fn test_rt_tolerance_boundary() {
 
 #[test]
 fn test_mass_tolerance_boundary() {
-    let cycle = single_window();
+    let windows = single_window();
     let bases = [1_000_000.0_f32, 2_000_000.0, 3_000_000.0];
 
     // Three pairs at approximately 20 ppm. This is outside the 15 ppm tolerance.
@@ -421,7 +404,7 @@ fn test_mass_tolerance_boundary() {
         &[0, 3],
         &[3, 6],
         &above,
-        cycle.view(),
+        &windows,
     )
     .unwrap();
     assert_eq!(valid, vec![true, true]);
@@ -440,7 +423,7 @@ fn test_mass_tolerance_boundary() {
         &[0, 3],
         &[3, 6],
         &below,
-        cycle.view(),
+        &windows,
     )
     .unwrap();
     assert_eq!(valid, vec![true, false]);
