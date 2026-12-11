@@ -278,7 +278,6 @@ def test_quantify_candidates_sets_the_fragment_isotopes_of_the_quantification(
     with (
         patch(f"{module}.QuantificationParameters") as mock_params_cls,
         patch(f"{module}.PeakGroupQuantification"),
-        patch(f"{module}.candidates_to_rust"),
         patch(
             f"{module}.parse_quantification", return_value=(MagicMock(), MagicMock())
         ),
