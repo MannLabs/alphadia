@@ -324,11 +324,13 @@ def test_calibration_refits_the_classifier_until_identifications_stop_increasing
     ) as recalibration_handler:
         result = handler.search_parameter_optimization()
 
-    # Then: the third refit stops the refits and the last calibration uses the 50 identifications of the second
+    # Then: the third refit stops the refits and the last calibration uses the 50 identifications of the second. The
+    # main search gets them as its identified precursors.
     assert handler._process_batch.call_count == 3
     assert handler._refit_classifier.call_count == 3
     last_call = recalibration_handler.return_value.recalibrate.call_args_list[-1]
     assert len(last_call.args[0]) == 50
+    assert list(optimization_manager.identified_precursor_idx) == list(range(50))
     assert result.tolerances[SearchTolerance.RT_ERROR] == pytest.approx(
         RT_TOLERANCE_FACTOR * 70.0
     )
