@@ -4,6 +4,7 @@
 
 use pyo3::prelude::*;
 
+use crate::peak_group_scoring::apex_coincidence::ApexCoincidenceFeatures;
 use crate::peak_group_scoring::core::CoreFeatures;
 use crate::peak_group_scoring::detection::DetectionFeatures;
 use crate::peak_group_scoring::feature_block::FeatureBlock;
@@ -32,6 +33,7 @@ pub enum FeatureBlockId {
     Ms1,
     Detection,
     Ms1Apex,
+    ApexCoincidence,
 }
 
 impl FeatureSet {
@@ -48,6 +50,7 @@ impl FeatureSet {
                 FeatureBlockId::FragmentIsotope,
                 FeatureBlockId::Ms1,
                 FeatureBlockId::Detection,
+                FeatureBlockId::ApexCoincidence,
             ],
         }
     }
@@ -82,6 +85,7 @@ impl FeatureBlockId {
             FeatureBlockId::Ms1 => Ms1Features::NAMES,
             FeatureBlockId::Detection => DetectionFeatures::NAMES,
             FeatureBlockId::Ms1Apex => Ms1ApexFeatures::NAMES,
+            FeatureBlockId::ApexCoincidence => ApexCoincidenceFeatures::NAMES,
         }
     }
 }

@@ -5,6 +5,7 @@ use crate::candidate::{Candidate, CandidateCollection};
 use crate::dia_data::DIAData;
 use crate::dia_data::Ms1Data;
 use crate::isotope::isotope_eligible_fragments;
+use crate::peak_group_scoring::apex_coincidence::calculate_apex_coincidence_features;
 use crate::peak_group_scoring::core::calculate_core_features;
 use crate::peak_group_scoring::cross_candidate::{
     has_cross_candidate_blocks, set_cross_candidate_features, CrossCandidateInput,
@@ -196,6 +197,8 @@ fn score_candidate_generic<T: DIADataTrait + Sync>(
     run: &RunInputs,
     background_sample: bool,
 ) -> Option<(CandidateFeature, CrossCandidateInput)> {
+    let feature_set = params.feature_set;
+
     let observation = PeakGroupObservation::for_feature_set(
         dia_data,
         precursor,
@@ -218,8 +221,6 @@ fn score_candidate_generic<T: DIADataTrait + Sync>(
         &dia_data.rt_index().rt,
         fwhm_rt,
     );
-
-    let feature_set = params.feature_set;
 
     let mut cross_candidate_input = CrossCandidateInput::default();
 
@@ -268,6 +269,13 @@ fn score_candidate_generic<T: DIADataTrait + Sync>(
             window_share_run.window_groups.group_of(precursor.mz),
         );
     }
+    let apex_coincidence = observation.context_xic.as_ref().map(|context| {
+        calculate_apex_coincidence_features(
+            &context.dense_xic,
+            candidate.cycle_center - context.cycle_start,
+            &precursor.fragment_intensity,
+        )
+    });
 
     // the MS1 slice with the precursor's isotopes, read by the MS1 and the MS1 apex block; None without MS1 data
     let ms1_slice = observation.ms1.as_ref().zip(precursor.isotopes.as_ref());
@@ -337,6 +345,7 @@ fn score_candidate_generic<T: DIADataTrait + Sync>(
         // faint terms set by set_cross_candidate_features
         detection,
         ms1_apex,
+        apex_coincidence,
     };
     Some((feature, cross_candidate_input))
 }
