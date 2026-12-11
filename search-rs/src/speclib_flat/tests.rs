@@ -1097,50 +1097,65 @@ fn temp_hdf_path(name: &str) -> std::path::PathBuf {
     std::env::temp_dir().join(format!("speclib_flat_{}_{name}.hdf", std::process::id()))
 }
 
-/// Writes `values` like alphabase does: chunked, with shuffle and LZF compression.
-fn write_column<T: hdf5::H5Type>(group: &hdf5::Group, name: &str, values: &[T]) {
-    group
-        .new_dataset_builder()
-        .chunk(values.len().max(1))
-        .shuffle()
-        .lzf()
-        .with_data(values)
-        .create(name)
-        .unwrap();
+/// The columns of a dataframe group, written like alphabase does: chunked, with shuffle and LZF
+/// compression. The column named `skip` is not written.
+struct DataframeWriter<'a> {
+    group: hdf5_pure::GroupBuilder,
+    skip: Option<&'a str>,
+}
+
+impl DataframeWriter<'_> {
+    fn column<T: hdf5_pure::H5Element>(&mut self, name: &str, values: &[T]) {
+        if self.skip == Some(name) {
+            return;
+        }
+        self.group
+            .create_dataset(name)
+            .with_data(values)
+            .with_chunks(&[values.len().max(1) as u64])
+            .with_shuffle()
+            .with_lzf();
+    }
 }
 
 /// Writes the columns of `three_precursor_columns` with the column types that alphabase uses.
 fn write_three_precursor_hdf(path: &std::path::Path) {
-    let file = hdf5::File::create(path).unwrap();
-    let library = file.create_group("library").unwrap();
-    let precursors = library.create_group("precursor_df").unwrap();
-    write_column(&precursors, "precursor_idx", &[30i64, 10, 20]);
-    write_column(&precursors, "mz_library", &[700.0f64, 300.0, 500.0]);
-    write_column(&precursors, "rt_library", &[1.0f64, 0.0, 0.5]);
-    write_column(&precursors, "nAA", &[7i64, 8, 9]);
-    write_column(&precursors, "charge", &[3i64, 1, 2]);
-    write_column(&precursors, "decoy", &[1i8, 0, 0]);
-    write_column(&precursors, "elution_group_idx", &[5i64, 5, 6]);
-    write_column(&precursors, "channel", &[0i64, 0, 4]);
-    write_column(&precursors, "flat_frag_start_idx", &[3i64, 0, 2]);
-    write_column(&precursors, "flat_frag_stop_idx", &[6i64, 2, 3]);
-    // alphabase writes more columns than a flat library needs
-    write_column(&precursors, "mobility_library", &[0.0f64; 3]);
+    write_three_precursor_hdf_without(path, None);
+}
 
-    let fragments = library.create_group("fragment_df").unwrap();
-    write_column(
-        &fragments,
-        "mz_library",
-        &[100.0f64, 110.0, 200.0, 300.0, 310.0, 320.0],
-    );
-    write_column(&fragments, "intensity", &[1.0f32, 2.0, 3.0, 4.0, 5.0, 6.0]);
-    write_column(&fragments, "cardinality", &[1u8; 6]);
-    write_column(&fragments, "charge", &[1u8, 1, 2, 1, 1, 2]);
-    write_column(&fragments, "loss_type", &[0i16; 6]);
-    write_column(&fragments, "number", &[1u32, 2, 3, 4, 5, 6]);
-    write_column(&fragments, "position", &[0u32, 1, 2, 3, 4, 5]);
-    write_column(
-        &fragments,
+/// `write_three_precursor_hdf` without the column `skip`.
+fn write_three_precursor_hdf_without(path: &std::path::Path, skip: Option<&str>) {
+    let mut file = hdf5_pure::FileBuilder::new();
+    let mut library = file.create_group("library");
+    let mut precursors = DataframeWriter {
+        group: library.create_group("precursor_df"),
+        skip,
+    };
+    precursors.column("precursor_idx", &[30i64, 10, 20]);
+    precursors.column("mz_library", &[700.0f64, 300.0, 500.0]);
+    precursors.column("rt_library", &[1.0f64, 0.0, 0.5]);
+    precursors.column("nAA", &[7i64, 8, 9]);
+    precursors.column("charge", &[3i64, 1, 2]);
+    precursors.column("decoy", &[1i8, 0, 0]);
+    precursors.column("elution_group_idx", &[5i64, 5, 6]);
+    precursors.column("channel", &[0i64, 0, 4]);
+    precursors.column("flat_frag_start_idx", &[3i64, 0, 2]);
+    precursors.column("flat_frag_stop_idx", &[6i64, 2, 3]);
+    // alphabase writes more columns than a flat library needs
+    precursors.column("mobility_library", &[0.0f64; 3]);
+
+    let mut fragments = DataframeWriter {
+        group: library.create_group("fragment_df"),
+        skip,
+    };
+    fragments.column("mz_library", &[100.0f64, 110.0, 200.0, 300.0, 310.0, 320.0]);
+    fragments.column("intensity", &[1.0f32, 2.0, 3.0, 4.0, 5.0, 6.0]);
+    fragments.column("cardinality", &[1u8; 6]);
+    fragments.column("charge", &[1u8, 1, 2, 1, 1, 2]);
+    fragments.column("loss_type", &[0i16; 6]);
+    fragments.column("number", &[1u32, 2, 3, 4, 5, 6]);
+    fragments.column("position", &[0u32, 1, 2, 3, 4, 5]);
+    fragments.column(
         "type",
         &[
             FragmentType::B as i8,
@@ -1151,6 +1166,10 @@ fn write_three_precursor_hdf(path: &std::path::Path) {
             FragmentType::Y as i8,
         ],
     );
+    library.add_group(precursors.group.finish());
+    library.add_group(fragments.group.finish());
+    file.add_group(library.finish());
+    file.write(path).unwrap();
 }
 
 #[test]
@@ -1174,11 +1193,7 @@ fn test_read_flat_hdf_gives_the_same_library_as_new() {
 fn test_read_flat_hdf_with_missing_column_is_an_error() {
     // Given: a flat HDF file without the precursor channels
     let path = temp_hdf_path("missing_column");
-    write_three_precursor_hdf(&path);
-    {
-        let file = hdf5::File::append(&path).unwrap();
-        file.unlink("library/precursor_df/channel").unwrap();
-    }
+    write_three_precursor_hdf_without(&path, Some("channel"));
 
     // When: the file is read
     let result = read_flat_hdf(&path);
