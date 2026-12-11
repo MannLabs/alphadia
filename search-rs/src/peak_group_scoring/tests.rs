@@ -2069,6 +2069,7 @@ pub(crate) mod feature_sets {
         assert!(apex.apex_coincidence.unwrap().apex_lib_excess > 0.0);
         // the two candidates have different apex cycles, so each is alone in its apex scan
         assert_eq!(apex.scan_context.unwrap().scan_log_candidates, 0.0);
+        assert!(apex.scan_context.unwrap().claim_rarity > 0.0);
     }
 
     #[test]
@@ -2724,6 +2725,7 @@ fn test_set_cross_candidate_features_fits_noise_model_on_non_best_candidates() {
             ion_evidence: ion_evidence.clone(),
             window_share: window_share_entry(1, 0, 0.0),
             detection: detection_evidence(0.0),
+            ..Default::default()
         })
         .collect();
 

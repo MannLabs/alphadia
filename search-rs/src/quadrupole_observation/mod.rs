@@ -1,3 +1,4 @@
+use crate::constants::PPM;
 use crate::mz_index::MZIndex;
 use numpy::ndarray::ArrayViewMut1;
 
@@ -76,7 +77,7 @@ impl QuadrupoleObservation {
         mass_tolerance: f32,
         mz: f32,
     ) {
-        let delta_mz = mz * mass_tolerance * 1e-6;
+        let delta_mz = mz * mass_tolerance * PPM;
         let lower_mz = mz - delta_mz;
         let upper_mz = mz + delta_mz;
 
@@ -167,6 +168,30 @@ impl QuadrupoleObservation {
 
 // Implement the QuadrupoleObservationTrait for QuadrupoleObservation
 impl crate::traits::QuadrupoleObservationTrait for QuadrupoleObservation {
+    fn closest_peak_in_cycle(
+        &self,
+        mz_index: &crate::mz_index::MZIndex,
+        cycle_idx: usize,
+        mass_tolerance: f32,
+        mz: f32,
+    ) -> Option<usize> {
+        let delta_mz = mz * mass_tolerance * PPM;
+        mz_index
+            .mz_range_indices(mz - delta_mz, mz + delta_mz)
+            .filter(|&mz_idx| {
+                let start = self.slice_starts[mz_idx] as usize;
+                let stop = self.slice_starts[mz_idx + 1] as usize;
+                self.cycle_indices[start..stop]
+                    .binary_search(&(cycle_idx as u16))
+                    .is_ok()
+            })
+            .min_by(|&a, &b| {
+                (mz_index.mz[a] - mz)
+                    .abs()
+                    .total_cmp(&(mz_index.mz[b] - mz).abs())
+            })
+    }
+
     fn fill_xic_slice(
         &self,
         mz_index: &crate::mz_index::MZIndex,
@@ -196,7 +221,7 @@ impl crate::traits::QuadrupoleObservationTrait for QuadrupoleObservation {
         mass_tolerance: f32,
         mz: f32,
     ) {
-        let delta_mz = mz * mass_tolerance * 1e-6;
+        let delta_mz = mz * mass_tolerance * PPM;
         let lower_mz = mz - delta_mz;
         let upper_mz = mz + delta_mz;
 

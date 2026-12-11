@@ -21,10 +21,11 @@ use crate::peak_group_scoring::ms1::{
     Ms1Features,
 };
 use crate::peak_group_scoring::observation::PeakGroupObservation;
+use crate::peak_group_scoring::scan_context::{distinct_peaks, Peak};
 use crate::peak_group_scoring::utils::calculate_fwhm_rt;
 use crate::peak_group_scoring::window_share::{window_share_entry, WindowShareRunInputs};
 use crate::precursor::Precursor;
-use crate::traits::DIADataTrait;
+use crate::traits::{DIADataTrait, QuadrupoleObservationTrait};
 use crate::SpecLibFlat;
 
 use super::ScoringParameters;
@@ -270,6 +271,16 @@ fn score_candidate_generic<T: DIADataTrait + Sync>(
             window_share_run.window_groups.group_of(precursor.mz),
         );
     }
+    if feature_set.has_block(FeatureBlockId::ScanContext) {
+        cross_candidate_input.matched_peaks = matched_peaks(
+            params,
+            dia_data,
+            precursor,
+            &observation.quadrupole_observation_indices,
+            cross_candidate_input.window_share.apex_cycle as usize,
+        );
+    }
+
     let apex_coincidence = observation.context_xic.as_ref().map(|context| {
         calculate_apex_coincidence_features(
             &context.dense_xic,
@@ -351,4 +362,28 @@ fn score_candidate_generic<T: DIADataTrait + Sync>(
         scan_context: None,
     };
     Some((feature, cross_candidate_input))
+}
+
+/// The distinct peaks that the fragments match in the cycle `apex_cycle` of the quadrupole observations
+/// `observations`. A fragment matches its closest peak in the first observation that has one.
+fn matched_peaks<T: DIADataTrait>(
+    params: &ScoringParameters,
+    dia_data: &T,
+    precursor: &Precursor,
+    observations: &[usize],
+    apex_cycle: usize,
+) -> Vec<Peak> {
+    let matched_peak = |mz: f32| {
+        observations.iter().find_map(|&observation| {
+            dia_data.quadrupole_observations()[observation]
+                .closest_peak_in_cycle(dia_data.mz_index(), apex_cycle, params.mass_tolerance, mz)
+                .map(|mz_idx| Peak::new(observation, apex_cycle, mz_idx))
+        })
+    };
+    distinct_peaks(
+        precursor
+            .fragment_mz
+            .iter()
+            .filter_map(|&mz| matched_peak(mz)),
+    )
 }

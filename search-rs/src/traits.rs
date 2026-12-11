@@ -25,6 +25,15 @@ pub trait DIADataTrait {
 
 /// Trait for quadrupole observation types that support XIC slice filling
 pub trait QuadrupoleObservationTrait {
+    /// The m/z index of the peak of `cycle_idx` closest to `mz` within the mass tolerance, or `None` without a peak
+    fn closest_peak_in_cycle(
+        &self,
+        mz_index: &MZIndex,
+        cycle_idx: usize,
+        mass_tolerance: f32,
+        mz: f32,
+    ) -> Option<usize>;
+
     fn fill_xic_slice(
         &self,
         mz_index: &MZIndex,

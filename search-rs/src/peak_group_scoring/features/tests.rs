@@ -116,6 +116,7 @@ fn numbered_full_feature() -> CandidateFeature {
         }),
         scan_context: Some(ScanContextFeatures {
             scan_log_candidates: 69.0,
+            claim_rarity: 70.0,
         }),
     }
 }

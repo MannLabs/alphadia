@@ -357,3 +357,61 @@ fn test_fill_closest_mz_slice_keeps_the_peak_closest_to_the_mz() {
     assert_eq!(closest.to_vec(), vec![mz, mz_index.mz[mz_idx + 10], 0.0]);
     assert!((weighted[0] - mz) / mz * 1e6 > 7.0);
 }
+
+/// An observation with peaks in cycle PEAK_CYCLE at the m/z indices `peak_mz_idxs`, of NUM_SLICES m/z indices
+fn observation_with_peaks_at(peak_mz_idxs: &[usize]) -> QuadrupoleObservation {
+    let mut observation =
+        QuadrupoleObservation::new_with_capacity([100.0, 150.0], 5, NUM_SLICES, 20);
+    for mz_idx in 0..NUM_SLICES {
+        if peak_mz_idxs.contains(&mz_idx) {
+            observation.add_peak_data(PEAK_CYCLE as u16, 100.0);
+        }
+        observation.finalize_slice();
+    }
+    observation
+}
+
+const NUM_SLICES: usize = 10;
+const PEAK_CYCLE: usize = 3;
+/// About 2.5 m/z indices on each side, as the m/z index has about one index per ppm
+const MASS_TOLERANCE_PPM: f32 = 2.5;
+
+#[test]
+fn test_closest_peak_in_cycle_is_the_m_z_index_nearest_to_the_m_z() {
+    use crate::traits::QuadrupoleObservationTrait;
+
+    // Given: peaks in one cycle at the m/z indices 2 and 5, and an m/z at index 4, within the tolerance of both
+    let mz_index = MZIndex::new();
+    let observation = observation_with_peaks_at(&[2, 5]);
+    let mz = mz_index.mz[4];
+
+    // When: the closest peak is looked up in the cycle of the peaks and in a cycle without peaks
+    let in_cycle_with_peaks =
+        observation.closest_peak_in_cycle(&mz_index, PEAK_CYCLE, MASS_TOLERANCE_PPM, mz);
+    let in_cycle_without_peaks =
+        observation.closest_peak_in_cycle(&mz_index, 0, MASS_TOLERANCE_PPM, mz);
+
+    // Then: the peak nearest to the m/z is found, and only in its cycle
+    assert_eq!(in_cycle_with_peaks, Some(5));
+    assert_eq!(in_cycle_without_peaks, None);
+}
+
+#[test]
+fn test_closest_peak_in_cycle_ignores_a_peak_outside_the_mass_tolerance() {
+    use crate::traits::QuadrupoleObservationTrait;
+
+    // Given: a peak at m/z index 2, and an m/z at index 6, about 4 ppm away
+    let mz_index = MZIndex::new();
+    let observation = observation_with_peaks_at(&[2]);
+
+    // When: the closest peak is looked up
+    let peak = observation.closest_peak_in_cycle(
+        &mz_index,
+        PEAK_CYCLE,
+        MASS_TOLERANCE_PPM,
+        mz_index.mz[6],
+    );
+
+    // Then: no peak is found
+    assert_eq!(peak, None);
+}
