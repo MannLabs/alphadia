@@ -10,6 +10,7 @@ from alphadia_search_rs import DIAData as DiaDataRust
 from alphadia_search_rs import SpecLibFlat as SpecLibFlatRust
 
 from alphadia.constants.keys import CalibCols
+from alphadia.utils import get_isotope_columns
 from alphadia.workflow.managers.calibration_manager import (
     CalibrationEstimators,
     CalibrationGroups,
@@ -33,6 +34,23 @@ RUST_PRECURSOR_COLUMNS = {
     "flat_frag_start_idx": np.uint64,
     "flat_frag_stop_idx": np.uint64,
 }
+
+
+def build_rust_precursor_columns(precursor_df: pd.DataFrame) -> dict[str, np.ndarray]:
+    """Return the precursor columns of `precursor_df` that `SpecLibFlatRust.from_columns` takes.
+
+    These are the columns of `RUST_PRECURSOR_COLUMNS` and the optional isotope abundances `i_0`, `i_1`, ... for the
+    MS1 features, which are 0 without them.
+    """
+    dtypes = {
+        **RUST_PRECURSOR_COLUMNS,
+        **{f"i_{i}": np.float32 for i in get_isotope_columns(precursor_df.columns)},
+    }
+    return {
+        column: precursor_df[column].to_numpy(dtype=dtype)
+        for column, dtype in dtypes.items()
+    }
+
 
 # Fragment columns of the Rust library, with the types that `SpecLibFlatRust.from_columns` takes.
 RUST_FRAGMENT_COLUMNS = {
@@ -89,10 +107,7 @@ class RustSpectralLibrary:
         precursor_df = speclib.precursor_df
         fragment_df = speclib.fragment_df
         speclib_rust = SpecLibFlatRust.from_columns(
-            {
-                column: precursor_df[column].to_numpy(dtype=dtype)
-                for column, dtype in RUST_PRECURSOR_COLUMNS.items()
-            },
+            build_rust_precursor_columns(precursor_df),
             {
                 column: fragment_df[column].to_numpy(dtype=dtype)
                 for column, dtype in RUST_FRAGMENT_COLUMNS.items()
@@ -138,6 +153,11 @@ class RustSpectralLibrary:
             if c not in RUST_PRECURSOR_COLUMNS
         ]
         return [*RUST_PRECURSOR_COLUMNS, *search_columns, *self._annotations.columns]
+
+    @property
+    def has_isotopes(self) -> bool:
+        """Whether the library has isotope abundances, which the MS1 features need."""
+        return self._speclib.has_isotopes
 
     @property
     def num_precursors(self) -> int:
