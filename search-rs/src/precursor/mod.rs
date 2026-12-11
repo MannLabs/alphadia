@@ -18,6 +18,9 @@ pub struct Precursor {
     pub fragment_type: Vec<u8>,
     /// Isotope peak of every fragment row. Library fragments are monoisotopic.
     pub fragment_isotope: Vec<IsotopeOffset>,
+    /// MS1 isotopes of the precursor, `None` if the library has no isotope abundances (`i_0`, `i_1`, ...) or the
+    /// precursor no charge
+    pub isotopes: Option<PrecursorIsotopes>,
 }
 
 impl Precursor {
@@ -46,6 +49,15 @@ impl Precursor {
         }
         self
     }
+}
+
+/// What the MS1 blocks read of a precursor's isotopes, which they extract at the precursor's search m/z
+/// (`Precursor::mz`).
+#[derive(Debug, Clone, PartialEq)]
+pub struct PrecursorIsotopes {
+    pub charge: u8,
+    /// library isotope abundances M0..
+    pub abundance: Vec<f32>,
 }
 
 #[cfg(test)]

@@ -31,6 +31,7 @@ fn precursor() -> Precursor {
         fragment_position: (2..2 + n as u8).collect(),
         fragment_type: vec![FragmentType::Y; n],
         fragment_isotope: vec![MONOISOTOPIC; n],
+        isotopes: None,
     }
 }
 

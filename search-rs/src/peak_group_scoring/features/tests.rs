@@ -37,6 +37,9 @@ fn numbered_calibration_feature() -> CandidateFeature {
         library_agreement: None,
         window_share: None,
         fragment_isotope: None,
+        ms1: None,
+        detection: None,
+        ms1_apex: None,
         apex_coincidence: None,
     }
 }
@@ -47,6 +50,7 @@ fn numbered_full_feature() -> CandidateFeature {
         precursor_idx: 5,
         rank: 2,
         core: numbered_core(),
+        ms1_apex: None,
         ion_coverage: Some(IonCoverageFeatures {
             ion_position_mean: 21.0,
             short_ion_intensity_share: 22.0,
@@ -87,10 +91,27 @@ fn numbered_full_feature() -> CandidateFeature {
             mminus1_count: 51.0,
             mminus1_intensity_share: 52.0,
         }),
+        ms1: Some(Ms1Features {
+            ms1_signal_at_apex: 53.0,
+            ms1_isotope_correlation: 54.0,
+            ms1_isotope_cosine: 55.0,
+            ms1_m_minus_1_frac: 56.0,
+            ms1_log_intensity: 57.0,
+            ms1_iso_m1_err: 58.0,
+            ms1_m0_accurate_share: 59.0,
+            ms1_m1_accurate_share: 60.0,
+            ms1_fine_shape: 61.0,
+            ms1_fine_iso_corr: 62.0,
+        }),
+        detection: Some(DetectionFeatures {
+            shadow_lib_share: 63.0,
+            det_faint_hits: 64.0,
+            det_faint_miss: 65.0,
+        }),
         apex_coincidence: Some(ApexCoincidenceFeatures {
-            apex_coincidence: 53.0,
-            apex_lib_excess: 54.0,
-            flank_hit_rate: 55.0,
+            apex_coincidence: 66.0,
+            apex_lib_excess: 67.0,
+            flank_hit_rate: 68.0,
         }),
     }
 }
@@ -153,6 +174,8 @@ fn test_full_feature_names_are_the_names_of_its_blocks_in_order() {
             LibraryAgreementFeatures::NAMES,
             WindowShareFeatures::NAMES,
             FragmentIsotopeFeatures::NAMES,
+            Ms1Features::NAMES,
+            DetectionFeatures::NAMES,
             ApexCoincidenceFeatures::NAMES
         ]
         .concat()
@@ -171,6 +194,8 @@ fn test_calibration_leaves_out_the_features_of_the_other_blocks() {
         LibraryAgreementFeatures::NAMES,
         WindowShareFeatures::NAMES,
         FragmentIsotopeFeatures::NAMES,
+        Ms1Features::NAMES,
+        DetectionFeatures::NAMES,
         ApexCoincidenceFeatures::NAMES,
     ]
     .concat()
@@ -213,6 +238,47 @@ fn test_block_column_names_are_the_field_names() {
     assert_eq!(
         value_of("mminus1_intensity_share"),
         feature.fragment_isotope.unwrap().mminus1_intensity_share
+    );
+    assert_eq!(
+        value_of("ms1_fine_iso_corr"),
+        feature.ms1.unwrap().ms1_fine_iso_corr
+    );
+    assert_eq!(
+        value_of("det_faint_miss"),
+        feature.detection.unwrap().det_faint_miss
+    );
+}
+
+#[test]
+fn test_full_appends_the_ms1_and_detection_blocks_after_the_fragment_isotope_block() {
+    // given / when
+    let names = FeatureSet::Full.feature_names();
+
+    // then: the columns before them keep their positions, and the apex-coincidence block follows them
+    let num_after = ApexCoincidenceFeatures::NAMES.len();
+    let num_before = names.len() - 13 - num_after;
+    assert_eq!(names[num_before - 1], "mminus1_intensity_share");
+    assert_eq!(
+        names[names.len() - num_after..],
+        *ApexCoincidenceFeatures::NAMES
+    );
+    assert_eq!(
+        names[num_before..names.len() - num_after],
+        [
+            "ms1_signal_at_apex",
+            "ms1_isotope_correlation",
+            "ms1_isotope_cosine",
+            "ms1_m_minus_1_frac",
+            "ms1_log_intensity",
+            "ms1_iso_m1_err",
+            "ms1_m0_accurate_share",
+            "ms1_m1_accurate_share",
+            "ms1_fine_shape",
+            "ms1_fine_iso_corr",
+            "shadow_lib_share",
+            "det_faint_hits",
+            "det_faint_miss",
+        ]
     );
 }
 

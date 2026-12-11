@@ -265,3 +265,95 @@ fn test_memory_footprint() {
         + 3 * std::mem::size_of::<Vec<u32>>(); // 3 Vec overheads
     assert!(memory_bytes >= expected_min_size);
 }
+
+/// An observation with one m/z bin holding several peaks in the same cycles, as when a spectrum has more than one peak
+/// in one bin: cycle 3 x4 (1 + 2 + 4 + 8) and cycle 4 x1 (16).
+fn observation_with_repeated_cycles() -> (QuadrupoleObservation, f32) {
+    let mz_index = MZIndex::global();
+    let mz_idx = mz_index.mz.len() / 2;
+    let mut obs = QuadrupoleObservation::new_with_capacity([100.0, 150.0], 6, mz_index.mz.len(), 5);
+    for idx in 0..mz_index.mz.len() {
+        if idx == mz_idx {
+            for (cycle, intensity) in [(3u16, 1.0f32), (3, 2.0), (3, 4.0), (3, 8.0), (4, 16.0)] {
+                obs.add_peak_data(cycle, intensity);
+            }
+        }
+        obs.finalize_slice();
+    }
+    (obs, mz_index.mz[mz_idx])
+}
+
+#[test]
+fn test_fill_xic_slice_sums_every_peak_of_the_first_cycle() {
+    // given
+    let (obs, mz) = observation_with_repeated_cycles();
+    let mut xic = Array1::<f32>::zeros(2);
+
+    // when: the extraction starts at the repeated cycle
+    obs.fill_xic_slice(MZIndex::global(), &mut xic.view_mut(), 3, 5, 0.1, mz);
+
+    // then
+    assert_eq!(xic.to_vec(), vec![15.0, 16.0]);
+}
+
+#[test]
+fn test_fill_xic_and_mz_slice_sums_every_peak_of_the_first_cycle() {
+    // given
+    let (obs, mz) = observation_with_repeated_cycles();
+    let mut xic = Array1::<f32>::zeros(2);
+    let mut xic_mz = Array1::<f32>::zeros(2);
+
+    // when
+    crate::traits::QuadrupoleObservationTrait::fill_xic_and_mz_slice(
+        &obs,
+        MZIndex::global(),
+        &mut xic.view_mut(),
+        &mut xic_mz.view_mut(),
+        3,
+        5,
+        0.1,
+        mz,
+    );
+
+    // then
+    assert_eq!(xic.to_vec(), vec![15.0, 16.0]);
+}
+
+#[test]
+fn test_fill_closest_mz_slice_keeps_the_peak_closest_to_the_mz() {
+    // given: in cycle 0 a peak at the m/z and a 4x stronger one 10 bins (ppm) above, in cycle 1 only the strong one
+    let mz_index = MZIndex::global();
+    let mz_idx = mz_index.mz.len() / 2;
+    let mut obs = QuadrupoleObservation::new_with_capacity([100.0, 150.0], 2, mz_index.mz.len(), 3);
+    for idx in 0..mz_index.mz.len() {
+        if idx == mz_idx {
+            obs.add_peak_data(0, 1.0);
+        }
+        if idx == mz_idx + 10 {
+            obs.add_peak_data(0, 4.0);
+            obs.add_peak_data(1, 4.0);
+        }
+        obs.finalize_slice();
+    }
+    let mz = mz_index.mz[mz_idx];
+    let mut closest = Array1::<f32>::zeros(3);
+    let mut xic = Array1::<f32>::zeros(3);
+    let mut weighted = Array1::<f32>::zeros(3);
+
+    // when
+    obs.fill_closest_mz_slice(mz_index, &mut closest.view_mut(), 0, 3, 20.0, mz);
+    crate::traits::QuadrupoleObservationTrait::fill_xic_and_mz_slice(
+        &obs,
+        mz_index,
+        &mut xic.view_mut(),
+        &mut weighted.view_mut(),
+        0,
+        3,
+        20.0,
+        mz,
+    );
+
+    // then: the closest peak is the one at the m/z, where the weighted m/z is pulled 8 ppm up; no peak gives 0
+    assert_eq!(closest.to_vec(), vec![mz, mz_index.mz[mz_idx + 10], 0.0]);
+    assert!((weighted[0] - mz) / mz * 1e6 > 7.0);
+}
