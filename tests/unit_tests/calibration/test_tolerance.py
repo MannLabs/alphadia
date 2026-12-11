@@ -185,3 +185,35 @@ def test_true_match_distribution_interval_is_the_central_interval_of_its_t_distr
     # When / Then: the 99% interval is the 99.5% quantile, and an interval wider than the window is None
     assert distribution.interval(0.99) == pytest.approx(stats.t(5).ppf(0.995) * 20)
     assert TrueMatchDistribution(scale=20.0, df=5.0, window=50.0).interval(0.99) is None
+
+
+@pytest.mark.parametrize("background_share", [0.0, 0.4, 0.7])
+def test_fit_with_background_recovers_the_true_matches_and_the_background_share(
+    background_share,
+):
+    # Given: true matches with a spread of 1.5 and a share of false matches spread uniformly over a window of 30
+    rng = np.random.default_rng(3)
+    n_false = int(2000 * background_share)
+    residuals = np.concatenate(
+        [rng.normal(0, 1.5, 2000 - n_false), rng.uniform(-30, 30, n_false)]
+    )
+
+    # When: the distribution is fitted with a background share
+    distribution, fitted_share = TrueMatchDistribution.fit_with_background(
+        residuals, 30.0
+    )
+
+    # Then: the true matches are normal with their interval, and the background share is recovered
+    assert distribution.df == np.inf
+    assert distribution.interval(0.99) == pytest.approx(
+        stats.norm.ppf(0.995) * 1.5, rel=0.1
+    )
+    assert fitted_share == pytest.approx(background_share, abs=0.03)
+
+
+def test_fit_with_background_needs_residuals_in_the_window():
+    # Given: residuals outside the window of 30
+    residuals = np.array([40.0, 50.0])
+
+    # When / Then: nothing is fitted
+    assert TrueMatchDistribution.fit_with_background(residuals, 30.0) is None

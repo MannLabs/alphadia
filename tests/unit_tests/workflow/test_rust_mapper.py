@@ -1,10 +1,15 @@
 """Unit tests for the alphadia-search-rs mapper."""
 
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, patch
 
+import numpy as np
 import pandas as pd
 
-from alphadia.workflow.peptidecentric.rust.mapper import to_features_df
+from alphadia.workflow.peptidecentric.rust.mapper import (
+    dia_data_to_rust,
+    observed_ms1_mz,
+    to_features_df,
+)
 
 
 def test_to_features_df_sets_the_library_mz_as_observed_mz():
@@ -93,4 +98,72 @@ def test_candidates_of_selects_the_candidates_of_the_psms():
     assert list(zip(precursor_idx.tolist(), rank.tolist(), strict=True)) == [
         (1, 1),
         (2, 0),
+    ]
+
+
+def _dia_data() -> MagicMock:
+    """Raw data with one MS2 window per cycle and two cycles."""
+    dia_data = MagicMock(name="dia_data")
+    dia_data.cycle = np.array([[[[400.0, 600.0]]]], dtype=np.float32)
+    dia_data.spectrum_df = pd.DataFrame(
+        {
+            "isolation_lower_mz": [400.0, 400.0],
+            "isolation_upper_mz": [600.0, 600.0],
+            "peak_start_idx": [0, 1],
+            "peak_stop_idx": [1, 2],
+            "rt": [1.0, 2.0],
+        }
+    )
+    dia_data.peak_df = pd.DataFrame(
+        {"mz": [300.0, 300.0, 500.0, 500.0], "intensity": [1.0, 2.0, 3.0, 4.0]}
+    )
+    return dia_data
+
+
+@patch("alphadia.workflow.peptidecentric.rust.mapper.DiaDataRust")
+def test_dia_data_to_rust_passes_the_alpharaw_columns(mock_dia_data_rust):
+    # Given: raw data with one MS2 window per cycle and two cycles
+    dia_data = _dia_data()
+
+    # When: the raw data is converted
+    dia_data_rust = dia_data_to_rust(dia_data)
+
+    # Then: the spectrum and peak columns are passed with the types of alphadia-search-rs, the RT in minutes
+    assert dia_data_rust is mock_dia_data_rust.from_alpharaw.return_value
+    spectra, peaks, cycle = mock_dia_data_rust.from_alpharaw.call_args.args
+    assert set(spectra) == {
+        "rt",
+        "isolation_lower_mz",
+        "isolation_upper_mz",
+        "peak_start_idx",
+        "peak_stop_idx",
+    }
+    np.testing.assert_allclose(spectra["rt"], [1.0, 2.0])
+    assert spectra["rt"].dtype == np.float32
+    assert spectra["peak_start_idx"].tolist() == [0, 1]
+    assert spectra["peak_stop_idx"].dtype == np.int64
+    assert set(peaks) == {"mz", "intensity"}
+    assert peaks["mz"].tolist() == [300.0, 300.0, 500.0, 500.0]
+    assert peaks["intensity"].dtype == np.float32
+    assert cycle.dtype == np.float32
+    np.testing.assert_array_equal(cycle, dia_data.cycle)
+
+
+def test_observed_ms1_mz_shifts_the_search_mz_by_the_ms1_mass_error():
+    # Given: MS1 calibration features of two precursors and a library calibrated at their m/z
+    features_df = pd.DataFrame(
+        {"precursor_idx": [2, 1], "rank": [0, 0], "ms1_ppm_signed": [10.0, -5.0]}
+    )
+    spectral_library = MagicMock(precursor_mz_column="mz_calibrated")
+    spectral_library.get_precursor_df.return_value = pd.DataFrame(
+        {"precursor_idx": [1, 2], "mz_calibrated": [500.0, 600.0]}
+    )
+
+    # When: the observed MS1 m/z is computed
+    mz_observed = observed_ms1_mz(features_df, spectral_library)
+
+    # Then: it is the search m/z shifted by the signed mass error of each precursor
+    np.testing.assert_allclose(mz_observed, [600.0 * (1 + 10e-6), 500.0 * (1 - 5e-6)])
+    assert spectral_library.get_precursor_df.call_args.kwargs["columns"] == [
+        "mz_calibrated"
     ]

@@ -34,7 +34,11 @@ RUST_PEAK_COLUMNS = {"mz": np.float32, "intensity": np.float32}
 
 
 def dia_data_to_rust(dia_data: DiaData) -> "DiaDataRust":  # noqa: F821
-    """Convert DIA data to the alphadia-search-rs format, see `DiaDataRust.from_alpharaw`."""
+    """Convert DIA data to the alphadia-search-rs format, see `DiaDataRust.from_alpharaw`.
+
+    All spectra go to alphadia-search-rs, MS1 scans included. alphadia-search-rs keeps the MS1 scans on their own time
+    axis, apart from the MS2 cycle.
+    """
     return DiaDataRust.from_alpharaw(
         {
             column: dia_data.spectrum_df[column].to_numpy(dtype=dtype)
@@ -120,6 +124,26 @@ def to_features_df(
     features_df[CalibCols.MZ_OBSERVED] = features_df[CalibCols.MZ_LIBRARY]
 
     return features_df
+
+
+def observed_ms1_mz(
+    features_df: pd.DataFrame, spectral_library: RustSpectralLibrary
+) -> np.ndarray:
+    """Return the observed MS1 m/z of each candidate.
+
+    It is the search precursor m/z of `spectral_library` shifted by `ms1_ppm_signed`, the mass error of M0 at the apex
+    of `FeatureSet.Ms1Calibration`. Without M0 signal at the apex it is the search m/z.
+    """
+    search_mz = (
+        spectral_library.get_precursor_df(
+            features_df["precursor_idx"].to_numpy(),
+            columns=[spectral_library.precursor_mz_column],
+        )
+        .set_index("precursor_idx")[spectral_library.precursor_mz_column]
+        .reindex(features_df["precursor_idx"].to_numpy())
+        .to_numpy()
+    )
+    return search_mz * (1 + features_df["ms1_ppm_signed"].to_numpy() * 1e-6)
 
 
 def parse_quantification(

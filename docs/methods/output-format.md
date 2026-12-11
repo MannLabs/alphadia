@@ -112,7 +112,7 @@ Format: one row per identified precursor per run.
 
 **Notes:**
 - Mobility columns are only present for ion mobility data
-- `precursor.mz.calibrated` is currently not calculated: the `python` extraction backend does not read the MS1 spectra, and the `rust` extraction backend does not calculate it yet.
+- `precursor.mz.calibrated` is calculated only with the `rust` extraction backend and only if the raw file has MS1 spectra.
 - LFQ intensities are only present when label-free quantification is enabled
 - Decoy precursors (`decoy=1`) are typically filtered out unless `keep_decoys` is enabled
 - The `precursor.proba` value represents the decoy probability score (lower is better for target hits)
