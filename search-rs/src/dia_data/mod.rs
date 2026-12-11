@@ -23,7 +23,7 @@ pub struct DIAData {
     pub quadrupole_observations: Vec<QuadrupoleObservation>,
     /// slot of each quadrupole observation within the DIA cycle (its `spectrum_delta_scan_idx`)
     pub observation_slots: Vec<usize>,
-    /// retention time of each spectrum in seconds, [n_spectra]
+    /// retention time of each spectrum in the DIA cycle in seconds, [n_cycle_spectra]
     pub rt_values: Array1<f32>,
     /// isolation windows of the slots of the DIA cycle, (1, n_slots, n_scans, 2), as alphaDIA passes it
     pub cycle: Array4<f32>,
@@ -51,81 +51,34 @@ impl DIAData {
         }
     }
 
-    /// Replace the MS1 scans by MS1 scans acquired outside the DIA cycle, e.g. at a time-based interval that the
-    /// MS2 cycle does not follow. `spectrum_rt` (ascending) and the peak ranges `spectrum_peak_start_idx` ..
-    /// `spectrum_peak_stop_idx` into `peak_mz` / `peak_intensity` have one entry per MS1 scan. Raises a ValueError
-    /// for invalid scans. More scans than an observation can index (65 536) are not used, with a warning, and the run
-    /// then has no MS1 scans.
-    pub fn set_ms1_scans<'py>(
-        &mut self,
-        spectrum_rt: PyReadonlyArray1<'py, f32>,
-        spectrum_peak_start_idx: PyReadonlyArray1<'py, i64>,
-        spectrum_peak_stop_idx: PyReadonlyArray1<'py, i64>,
-        peak_mz: PyReadonlyArray1<'py, f32>,
-        peak_intensity: PyReadonlyArray1<'py, f32>,
-    ) -> PyResult<()> {
-        let to_usize = |idx: PyReadonlyArray1<'py, i64>| -> Vec<usize> {
-            idx.as_array().iter().map(|&i| i as usize).collect()
-        };
-        let rt = spectrum_rt.as_array().to_vec();
-        let start = to_usize(spectrum_peak_start_idx);
-        let stop = to_usize(spectrum_peak_stop_idx);
-        let num_peaks = peak_mz.as_array().len();
-        if rt.is_empty()
-            || start.len() != rt.len()
-            || stop.len() != rt.len()
-            || peak_intensity.as_array().len() != num_peaks
-            || start
-                .iter()
-                .zip(&stop)
-                .any(|(&a, &b)| a > b || b > num_peaks)
-        {
-            return Err(pyo3::exceptions::PyValueError::new_err(
-                "expected at least one MS1 scan, one retention time and one peak range within the peaks per MS1 scan, and one intensity per peak",
-            ));
-        }
-        self.ms1 = DIADataBuilder::build_ms1(
-            &rt,
-            &start,
-            &stop,
-            peak_mz.as_array(),
-            peak_intensity.as_array(),
-        )
-        .map_err(pyo3::exceptions::PyValueError::new_err)?;
-        Ok(())
-    }
-
+    /// The DIAData of all spectra of a run in acquisition order, MS1 and MS2 scans mixed, with the MS2 cycle `cycle`
+    /// (1, L, 1, 2). The MS2 scans are assigned to the cycle in order, the MS1 scans (isolation window [-1, -1]) are
+    /// kept on their own time axis. Raises a ValueError if an MS2 scan does not fit its slot of the cycle, see
+    /// `DIADataBuilder::from_spectra`.
     #[staticmethod]
     #[allow(clippy::too_many_arguments)]
     pub fn from_arrays<'py>(
-        spectrum_delta_scan_idx: PyReadonlyArray1<'py, i64>,
         isolation_lower_mz: PyReadonlyArray1<'py, f32>,
         isolation_upper_mz: PyReadonlyArray1<'py, f32>,
         spectrum_peak_start_idx: PyReadonlyArray1<'py, i64>,
         spectrum_peak_stop_idx: PyReadonlyArray1<'py, i64>,
-        spectrum_cycle_idx: PyReadonlyArray1<'py, i64>,
         spectrum_rt: PyReadonlyArray1<'py, f32>,
         peak_mz: PyReadonlyArray1<'py, f32>,
         peak_intensity: PyReadonlyArray1<'py, f32>,
         cycle: PyReadonlyArray4<'py, f32>,
         _py: Python<'py>,
     ) -> PyResult<Self> {
-        let alpha_raw_view = AlphaRawView::new(
-            spectrum_delta_scan_idx.as_array(),
+        DIADataBuilder::from_spectra(
             isolation_lower_mz.as_array(),
             isolation_upper_mz.as_array(),
             spectrum_peak_start_idx.as_array(),
             spectrum_peak_stop_idx.as_array(),
-            spectrum_cycle_idx.as_array(),
             spectrum_rt.as_array(),
             peak_mz.as_array(),
             peak_intensity.as_array(),
             cycle.as_array(),
-        );
-
-        // Use optimized builder
-        let dia_data = DIADataBuilder::from_alpha_raw(&alpha_raw_view);
-        Ok(dia_data)
+        )
+        .map_err(pyo3::exceptions::PyValueError::new_err)
     }
 
     #[getter]

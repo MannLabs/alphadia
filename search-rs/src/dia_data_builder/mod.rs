@@ -1,10 +1,19 @@
-use numpy::ndarray::{Array1, ArrayView1};
+use numpy::ndarray::{Array1, ArrayView1, ArrayView4};
 
 use crate::dia_data::AlphaRawView;
 use crate::dia_data::{DIAData, Ms1Data};
 use crate::mz_index::MZIndex;
 use crate::quadrupole_observation::QuadrupoleObservation;
 use crate::rt_index::RTIndex;
+
+/// Slot of the MS1 survey scans that do not sit in the DIA cycle (see `DIADataBuilder::from_spectra`).
+pub const MS1_OUTSIDE_CYCLE_SLOT: i64 = -1;
+
+/// Whether a spectrum with this upper isolation limit is an MS1 survey scan: alpharaw gives MS1 scans the isolation
+/// window [-1, -1].
+fn is_ms1_scan(isolation_upper_mz: f32) -> bool {
+    isolation_upper_mz < 0.0
+}
 
 /// One spectrum as the observation builder reads it: its peaks `peak_start..peak_stop` in the peak arrays and the
 /// index (MS2 cycle or MS1 scan) its peaks are stored under.
@@ -18,19 +27,87 @@ struct SpectrumPeaks {
 pub struct DIADataBuilder;
 
 impl DIADataBuilder {
+    /// The DIAData of all spectra of a run in acquisition order, MS1 and MS2 scans mixed, as alphaDIA passes them.
+    /// `cycle` is the MS2 cycle, (1, L, 1, 2): the k-th MS2 scan is slot `k % L` of cycle `k / L`. The MS1 scans get
+    /// the slot `MS1_OUTSIDE_CYCLE_SLOT` and become `Ms1Data` on their own time axis, so their spacing does not need
+    /// to follow the MS2 cycle. Fails if the cycle holds an MS1 slot or if an MS2 scan has another isolation window
+    /// than its slot of the cycle, e.g. if the spectra do not start at the first slot.
+    #[allow(clippy::too_many_arguments)]
+    pub fn from_spectra(
+        isolation_lower_mz: ArrayView1<f32>,
+        isolation_upper_mz: ArrayView1<f32>,
+        spectrum_peak_start_idx: ArrayView1<i64>,
+        spectrum_peak_stop_idx: ArrayView1<i64>,
+        spectrum_rt: ArrayView1<f32>,
+        peak_mz: ArrayView1<f32>,
+        peak_intensity: ArrayView1<f32>,
+        cycle: ArrayView4<f32>,
+    ) -> Result<DIAData, String> {
+        let cycle_len = cycle.shape()[1];
+        if cycle_len == 0 {
+            return Err("the cycle has no slots".to_string());
+        }
+        if (0..cycle_len).any(|slot| is_ms1_scan(cycle[[0, slot, 0, 1]])) {
+            return Err(
+                "the cycle holds an MS1 slot, but it must hold the MS2 isolation windows only"
+                    .to_string(),
+            );
+        }
+
+        let num_spectra = isolation_upper_mz.len();
+        let mut delta_scan_idx = Vec::with_capacity(num_spectra);
+        let mut cycle_idx = Vec::with_capacity(num_spectra);
+        let mut num_ms2_scans = 0;
+        for spectrum_idx in 0..num_spectra {
+            cycle_idx.push((num_ms2_scans / cycle_len) as i64);
+            if is_ms1_scan(isolation_upper_mz[spectrum_idx]) {
+                delta_scan_idx.push(MS1_OUTSIDE_CYCLE_SLOT);
+                continue;
+            }
+            let slot = num_ms2_scans % cycle_len;
+            let window = [
+                isolation_lower_mz[spectrum_idx],
+                isolation_upper_mz[spectrum_idx],
+            ];
+            let slot_window = [cycle[[0, slot, 0, 0]], cycle[[0, slot, 0, 1]]];
+            if window != slot_window {
+                return Err(format!(
+                    "MS2 spectrum {spectrum_idx} has the isolation window {window:?}, but its slot {slot} of the cycle has {slot_window:?}"
+                ));
+            }
+            delta_scan_idx.push(slot as i64);
+            num_ms2_scans += 1;
+        }
+
+        let delta_scan_idx = Array1::from_vec(delta_scan_idx);
+        let cycle_idx = Array1::from_vec(cycle_idx);
+        Ok(Self::from_alpha_raw(&AlphaRawView::new(
+            delta_scan_idx.view(),
+            isolation_lower_mz.view(),
+            isolation_upper_mz.view(),
+            spectrum_peak_start_idx.view(),
+            spectrum_peak_stop_idx.view(),
+            cycle_idx.view(),
+            spectrum_rt.view(),
+            peak_mz.view(),
+            peak_intensity.view(),
+            cycle.view(),
+        )))
+    }
+
     /// The MS2 isolation windows of the DIA cycle become one `QuadrupoleObservation` each, indexed by MS2 cycle. The
-    /// MS1 survey scans (isolation window [-1, -1] in alpharaw) become `Ms1Data`, indexed by MS1 scan, wherever they
-    /// sit in the cycle. The cycle RT (`rt_index`), `rt_values` and `cycle` are those of the whole acquisition cycle.
+    /// MS1 survey scans (isolation window [-1, -1] in alpharaw) become `Ms1Data`, indexed by MS1 scan, whether they
+    /// sit in a slot of the cycle or outside it (`MS1_OUTSIDE_CYCLE_SLOT`). The cycle RT (`rt_index`), `rt_values` and
+    /// `cycle` are those of the spectra in the cycle.
     pub fn from_alpha_raw(alpha_raw_view: &AlphaRawView) -> DIAData {
         let rt_index = RTIndex::from_alpha_raw(alpha_raw_view);
 
         let (quadrupole_observations, observation_slots) =
             Self::build_ms2_observations(alpha_raw_view);
 
-        // MS1 scans have the isolation window [-1, -1]
         let (ms1_rt, (ms1_start, ms1_stop)): (Vec<f32>, (Vec<usize>, Vec<usize>)) = (0
             ..alpha_raw_view.spectrum_rt.len())
-            .filter(|&i| alpha_raw_view.isolation_upper_mz[i] < 0.0)
+            .filter(|&i| is_ms1_scan(alpha_raw_view.isolation_upper_mz[i]))
             .map(|i| {
                 (
                     alpha_raw_view.spectrum_rt[i],
@@ -57,7 +134,13 @@ impl DIADataBuilder {
             rt_index,
             quadrupole_observations,
             observation_slots,
-            rt_values: alpha_raw_view.spectrum_rt.to_owned(),
+            rt_values: alpha_raw_view
+                .spectrum_rt
+                .iter()
+                .zip(alpha_raw_view.spectrum_delta_scan_idx.iter())
+                .filter(|(_, &slot)| slot != MS1_OUTSIDE_CYCLE_SLOT)
+                .map(|(&rt, _)| rt)
+                .collect(),
             cycle: alpha_raw_view.cycle.to_owned(),
             ms1,
         }
@@ -155,7 +238,7 @@ impl DIADataBuilder {
         let first_spectrum_idx = matching_spectra[0];
         let isolation_lower = alpha_raw_view.isolation_lower_mz[first_spectrum_idx];
         let isolation_upper = alpha_raw_view.isolation_upper_mz[first_spectrum_idx];
-        if isolation_upper < 0.0 {
+        if is_ms1_scan(isolation_upper) {
             // MS1 survey scans, see `from_alpha_raw`
             return None;
         }

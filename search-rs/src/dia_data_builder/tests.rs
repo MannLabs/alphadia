@@ -267,3 +267,162 @@ fn test_cycle_ordering_preservation() {
     assert_eq!(intensities[1], 3000.0); // Intensity from cycle 1
     assert_eq!(intensities[2], 1000.0); // Intensity from cycle 2
 }
+
+/// Spectra of a run with the MS2 windows `windows` cycling and, with `ms1_spacing`, an MS1 scan (isolation [-1, -1])
+/// before every `ms1_spacing - 1` MS2 scans, `num_spectra` in all. Each spectrum has one peak at 500 m/z with its spectrum index as
+/// intensity, and its index as RT.
+struct MixedSpectra {
+    isolation_lower_mz: Vec<f32>,
+    isolation_upper_mz: Vec<f32>,
+    peak_start: Vec<i64>,
+    peak_stop: Vec<i64>,
+    rt: Vec<f32>,
+    peak_mz: Vec<f32>,
+    peak_intensity: Vec<f32>,
+    cycle: Vec<f32>,
+}
+
+impl MixedSpectra {
+    fn new(windows: &[[f32; 2]], ms1_spacing: Option<usize>, num_spectra: usize) -> Self {
+        let mut spectra = Self {
+            isolation_lower_mz: Vec::new(),
+            isolation_upper_mz: Vec::new(),
+            peak_start: Vec::new(),
+            peak_stop: Vec::new(),
+            rt: Vec::new(),
+            peak_mz: Vec::new(),
+            peak_intensity: Vec::new(),
+            cycle: windows.iter().flatten().copied().collect(),
+        };
+        let mut num_ms2_scans = 0;
+        for spectrum_idx in 0..num_spectra {
+            let window = if ms1_spacing.is_some_and(|spacing| spectrum_idx % spacing == 0) {
+                [-1.0, -1.0]
+            } else {
+                num_ms2_scans += 1;
+                windows[(num_ms2_scans - 1) % windows.len()]
+            };
+            spectra.isolation_lower_mz.push(window[0]);
+            spectra.isolation_upper_mz.push(window[1]);
+            spectra.peak_start.push(spectrum_idx as i64);
+            spectra.peak_stop.push(spectrum_idx as i64 + 1);
+            spectra.rt.push(spectrum_idx as f32);
+            spectra.peak_mz.push(500.0);
+            spectra.peak_intensity.push(spectrum_idx as f32);
+        }
+        spectra
+    }
+
+    fn build(&self) -> Result<DIAData, String> {
+        let num_slots = self.cycle.len() / 2;
+        DIADataBuilder::from_spectra(
+            ArrayView1::from(&self.isolation_lower_mz),
+            ArrayView1::from(&self.isolation_upper_mz),
+            ArrayView1::from(&self.peak_start),
+            ArrayView1::from(&self.peak_stop),
+            ArrayView1::from(&self.rt),
+            ArrayView1::from(&self.peak_mz),
+            ArrayView1::from(&self.peak_intensity),
+            ArrayView4::from_shape([1, num_slots, 1, 2], &self.cycle).unwrap(),
+        )
+    }
+}
+
+const THREE_WINDOWS: [[f32; 2]; 3] = [[400.0, 425.0], [425.0, 450.0], [450.0, 475.0]];
+
+#[test]
+fn test_from_spectra_puts_ms1_scans_off_the_ms2_cycle_on_their_own_time_axis() {
+    // given: three MS2 windows and an MS1 scan every third scan, so two MS2 scans lie between two MS1 scans and the
+    // MS1 scans do not follow the MS2 cycle
+    //   spectrum: 0    1   2   3    4   5   6    7   8   9    10  11
+    //   window:   MS1  W0  W1  MS1  W2  W0  MS1  W1  W2  MS1  W0  W1
+    let spectra = MixedSpectra::new(&THREE_WINDOWS, Some(3), 12);
+
+    // when
+    let dia_data = spectra.build().unwrap();
+
+    // then: one observation per MS2 window, each in the slot of the MS2 cycle
+    assert_eq!(dia_data.observation_slots, vec![0, 1, 2]);
+    for (observation, window) in dia_data
+        .quadrupole_observations
+        .iter()
+        .zip(THREE_WINDOWS.iter())
+    {
+        assert_eq!(observation.isolation_window, *window);
+    }
+    // the MS2 cycles start at the spectra 1, 5 and 10
+    assert_eq!(dia_data.rt_index.rt.to_vec(), vec![1.0, 5.0, 10.0]);
+    assert_eq!(
+        dia_data.rt_values.to_vec(),
+        vec![1.0, 2.0, 4.0, 5.0, 7.0, 8.0, 10.0, 11.0]
+    );
+    // the window W1 holds the spectra 2, 7 and 11 as cycles 0, 1 and 2
+    let mut w1 = numpy::ndarray::Array1::<f32>::zeros(3);
+    dia_data.quadrupole_observations[1].fill_xic_slice(
+        MZIndex::global(),
+        &mut w1.view_mut(),
+        0,
+        3,
+        5.0,
+        500.0,
+    );
+    assert_eq!(w1.to_vec(), vec![2.0, 7.0, 11.0]);
+    // every MS1 scan is in the MS1 data, at its own RT
+    let ms1 = dia_data.ms1.as_ref().unwrap();
+    assert_eq!(ms1.rt_values.to_vec(), vec![0.0, 3.0, 6.0, 9.0]);
+    let mut m0 = numpy::ndarray::Array1::<f32>::zeros(4);
+    ms1.quadrupole_observation.fill_xic_slice(
+        MZIndex::global(),
+        &mut m0.view_mut(),
+        0,
+        4,
+        5.0,
+        500.0,
+    );
+    assert_eq!(m0.to_vec(), vec![0.0, 3.0, 6.0, 9.0]);
+}
+
+#[test]
+fn test_from_spectra_without_ms1_scans_has_no_ms1_data() {
+    // given: three MS2 windows and no MS1 scan
+    let spectra = MixedSpectra::new(&THREE_WINDOWS, None, 6);
+
+    // when
+    let dia_data = spectra.build().unwrap();
+
+    // then
+    assert!(dia_data.ms1.is_none());
+    assert_eq!(dia_data.rt_index.rt.to_vec(), vec![0.0, 3.0]);
+}
+
+#[test]
+fn test_from_spectra_fails_if_an_ms2_scan_does_not_fit_its_slot() {
+    // given: the spectra start at the second slot of the cycle
+    let mut spectra = MixedSpectra::new(&THREE_WINDOWS, Some(3), 12);
+    spectra.cycle.rotate_left(2);
+
+    // when
+    let result = spectra.build();
+
+    // then
+    assert_eq!(
+        result.err(),
+        Some(
+            "MS2 spectrum 1 has the isolation window [400.0, 425.0], but its slot 0 of the cycle has [425.0, 450.0]"
+                .to_string()
+        )
+    );
+}
+
+#[test]
+fn test_from_spectra_fails_if_the_cycle_holds_an_ms1_slot() {
+    // given: a cycle with the MS1 scan in its first slot
+    let mut spectra = MixedSpectra::new(&THREE_WINDOWS, Some(4), 12);
+    spectra.cycle.splice(0..0, [-1.0, -1.0]);
+
+    // when
+    let result = spectra.build();
+
+    // then
+    assert!(result.err().unwrap().contains("MS1 slot"));
+}
