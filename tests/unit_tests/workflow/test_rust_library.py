@@ -73,6 +73,8 @@ def _dia_data(rt_start: float, rt_stop: float, windows: list[tuple[float, float]
     return DIAData.from_alpharaw(
         {
             "rt": rt_minutes.astype(np.float32),
+            "isolation_lower_mz": np.tile(cycle[0, :, 0, 0], n_cycles),
+            "isolation_upper_mz": np.tile(cycle[0, :, 0, 1], n_cycles),
             "peak_start_idx": np.arange(n_spectra, dtype=np.int64),
             "peak_stop_idx": np.arange(1, n_spectra + 1, dtype=np.int64),
         },

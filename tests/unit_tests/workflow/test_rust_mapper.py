@@ -4,7 +4,6 @@ from unittest.mock import MagicMock, patch
 
 import numpy as np
 import pandas as pd
-import pytest
 
 from alphadia.workflow.peptidecentric.rust.mapper import (
     dia_data_to_rust,
@@ -102,8 +101,8 @@ def test_candidates_of_selects_the_candidates_of_the_psms():
     ]
 
 
-def _dia_data(ms1_spectrum_df: pd.DataFrame | None) -> MagicMock:
-    """Raw data with one MS2 window per cycle, two cycles, and `ms1_spectrum_df` kept apart from the cycle."""
+def _dia_data() -> MagicMock:
+    """Raw data with one MS2 window per cycle and two cycles."""
     dia_data = MagicMock(name="dia_data")
     dia_data.cycle = np.array([[[[400.0, 600.0]]]], dtype=np.float32)
     dia_data.spectrum_df = pd.DataFrame(
@@ -118,14 +117,13 @@ def _dia_data(ms1_spectrum_df: pd.DataFrame | None) -> MagicMock:
     dia_data.peak_df = pd.DataFrame(
         {"mz": [300.0, 300.0, 500.0, 500.0], "intensity": [1.0, 2.0, 3.0, 4.0]}
     )
-    dia_data.ms1_spectrum_df = ms1_spectrum_df
     return dia_data
 
 
 @patch("alphadia.workflow.peptidecentric.rust.mapper.DiaDataRust")
 def test_dia_data_to_rust_passes_the_alpharaw_columns(mock_dia_data_rust):
     # Given: raw data with one MS2 window per cycle and two cycles
-    dia_data = _dia_data(ms1_spectrum_df=None)
+    dia_data = _dia_data()
 
     # When: the raw data is converted
     dia_data_rust = dia_data_to_rust(dia_data)
@@ -133,7 +131,13 @@ def test_dia_data_to_rust_passes_the_alpharaw_columns(mock_dia_data_rust):
     # Then: the spectrum and peak columns are passed with the types of alphadia-search-rs, the RT in minutes
     assert dia_data_rust is mock_dia_data_rust.from_alpharaw.return_value
     spectra, peaks, cycle = mock_dia_data_rust.from_alpharaw.call_args.args
-    assert set(spectra) == {"rt", "peak_start_idx", "peak_stop_idx"}
+    assert set(spectra) == {
+        "rt",
+        "isolation_lower_mz",
+        "isolation_upper_mz",
+        "peak_start_idx",
+        "peak_stop_idx",
+    }
     np.testing.assert_allclose(spectra["rt"], [1.0, 2.0])
     assert spectra["rt"].dtype == np.float32
     assert spectra["peak_start_idx"].tolist() == [0, 1]
@@ -143,54 +147,6 @@ def test_dia_data_to_rust_passes_the_alpharaw_columns(mock_dia_data_rust):
     assert peaks["intensity"].dtype == np.float32
     assert cycle.dtype == np.float32
     np.testing.assert_array_equal(cycle, dia_data.cycle)
-
-
-@pytest.mark.parametrize("has_ms1_apart", [True, False])
-@patch("alphadia.workflow.peptidecentric.rust.mapper.DiaDataRust")
-def test_dia_data_to_rust_passes_the_ms1_scans_apart_from_the_cycle(
-    mock_dia_data_rust, has_ms1_apart
-):
-    # Given: raw data whose MS1 scans do not follow the DIA cycle, or whose MS1 scans are in the cycle
-    ms1_spectrum_df = (
-        pd.DataFrame(
-            {"rt": [0.5, 1.5], "peak_start_idx": [2, 3], "peak_stop_idx": [3, 4]}
-        )
-        if has_ms1_apart
-        else None
-    )
-
-    # When: the raw data is converted
-    dia_data_rust = dia_data_to_rust(_dia_data(ms1_spectrum_df))
-
-    # Then: the MS1 scans apart from the cycle are passed in seconds, with the peaks of the DIA data
-    set_ms1_scans = mock_dia_data_rust.from_alpharaw.return_value.set_ms1_scans
-    assert dia_data_rust is mock_dia_data_rust.from_alpharaw.return_value
-    if not has_ms1_apart:
-        set_ms1_scans.assert_not_called()
-        return
-    rt, start, stop, peak_mz, peak_intensity = set_ms1_scans.call_args.args
-    np.testing.assert_allclose(rt, [30.0, 90.0])
-    assert start.tolist() == [2, 3]
-    assert stop.tolist() == [3, 4]
-    _, peaks, _ = mock_dia_data_rust.from_alpharaw.call_args.args
-    assert peak_mz is peaks["mz"]
-    assert peak_intensity is peaks["intensity"]
-
-
-def test_dia_data_to_rust_builds_the_ms1_scans_apart_from_the_cycle():
-    # Given: raw data with MS1 scans that do not follow the DIA cycle
-    ms1_spectrum_df = pd.DataFrame(
-        {"rt": [0.5, 1.5], "peak_start_idx": [2, 3], "peak_stop_idx": [3, 4]}
-    )
-
-    # When: the raw data is converted with alphadia-search-rs
-    dia_data_rust = dia_data_to_rust(_dia_data(ms1_spectrum_df))
-
-    # Then: the DIA data has the cycle and RT of the MS2 scans, in seconds, and the MS1 scans
-    assert dia_data_rust.cycle_len == 1
-    assert dia_data_rust.rt_range == (60.0, 120.0)
-    assert dia_data_rust.mz_range == (400.0, 600.0)
-    assert dia_data_rust.has_ms1
 
 
 def test_observed_ms1_mz_shifts_the_search_mz_by_the_ms1_mass_error():

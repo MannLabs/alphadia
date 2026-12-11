@@ -13,6 +13,8 @@ def _dia_data_with_two_windows() -> DIAData:
     return DIAData.from_alpharaw(
         {
             "rt": np.arange(n_spectra, dtype=np.float32),
+            "isolation_lower_mz": np.tile(cycle[0, :, 0, 0], 2),
+            "isolation_upper_mz": np.tile(cycle[0, :, 0, 1], 2),
             "peak_start_idx": np.zeros(n_spectra, dtype=np.int64),
             "peak_stop_idx": np.zeros(n_spectra, dtype=np.int64),
         },

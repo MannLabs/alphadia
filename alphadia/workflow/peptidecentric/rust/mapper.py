@@ -25,6 +25,8 @@ def set_thread_count(thread_count: int) -> None:
 # Spectrum and peak columns of alpharaw that `DiaDataRust.from_alpharaw` reads, with their types. `rt` is in minutes.
 RUST_SPECTRUM_COLUMNS = {
     "rt": np.float32,
+    "isolation_lower_mz": np.float32,
+    "isolation_upper_mz": np.float32,
     "peak_start_idx": np.int64,
     "peak_stop_idx": np.int64,
 }
@@ -34,33 +36,20 @@ RUST_PEAK_COLUMNS = {"mz": np.float32, "intensity": np.float32}
 def dia_data_to_rust(dia_data: DiaData) -> "DiaDataRust":  # noqa: F821
     """Convert DIA data to the alphadia-search-rs format, see `DiaDataRust.from_alpharaw`.
 
-    MS1 scans in the DIA cycle are found by alphadia-search-rs by their isolation window. MS1 scans that do not follow
-    the cycle (`ms1_spectrum_df` of the raw data, see `AlphaRaw._preprocess_raw_data`) are passed apart, on their own
-    time axis.
+    All spectra go to alphadia-search-rs, MS1 scans included. alphadia-search-rs keeps the MS1 scans on their own time
+    axis, apart from the MS2 cycle.
     """
-    # the MS1 scans outside the cycle read the same peaks, so the peaks are converted only once
-    peaks = {
-        column: dia_data.peak_df[column].to_numpy(dtype=dtype)
-        for column, dtype in RUST_PEAK_COLUMNS.items()
-    }
-    dia_data_rust = DiaDataRust.from_alpharaw(
+    return DiaDataRust.from_alpharaw(
         {
             column: dia_data.spectrum_df[column].to_numpy(dtype=dtype)
             for column, dtype in RUST_SPECTRUM_COLUMNS.items()
         },
-        peaks,
+        {
+            column: dia_data.peak_df[column].to_numpy(dtype=dtype)
+            for column, dtype in RUST_PEAK_COLUMNS.items()
+        },
         dia_data.cycle.astype(np.float32),
     )
-    ms1_spectrum_df = dia_data.ms1_spectrum_df
-    if ms1_spectrum_df is not None:
-        dia_data_rust.set_ms1_scans(
-            ms1_spectrum_df["rt"].to_numpy(dtype=np.float32) * 60,
-            ms1_spectrum_df["peak_start_idx"].to_numpy(dtype=np.int64),
-            ms1_spectrum_df["peak_stop_idx"].to_numpy(dtype=np.int64),
-            peaks["mz"],
-            peaks["intensity"],
-        )
-    return dia_data_rust
 
 
 def get_feature_names(feature_set: FeatureSet) -> list[str]:
