@@ -83,6 +83,8 @@ def perform_fdr(  # noqa: C901, PLR0912, PLR0913, PLR0915 # too complex, too man
     train_on_best_candidate: bool = False,
     fdr_heuristic: float = 0.1,
     random_state: int | None = None,
+    competition_tie_ratio: float = 1.0,
+    competition_tie_group_of: Callable[[np.ndarray], np.ndarray] | None = None,
 ) -> pd.DataFrame:
     """Performs FDR calculation on a dataframe of target and decoy PSMs.
 
@@ -132,6 +134,13 @@ def perform_fdr(  # noqa: C901, PLR0912, PLR0913, PLR0915 # too complex, too man
 
     random_state : int, optional
         The random state for train-test split reproducibility.
+
+    competition_tie_ratio : float, default=1.0
+        Near-tie ratio of fragment competition, see `compete_for_fragments`. 1 keeps every winner.
+
+    competition_tie_group_of : Callable[[np.ndarray], np.ndarray], optional
+        Gives the group (the peptide sequence) of each `precursor_idx`. PSMs of one group are never a near tie,
+        see `compete_for_fragments`.
 
     Returns
     -------
@@ -252,7 +261,11 @@ def perform_fdr(  # noqa: C901, PLR0912, PLR0913, PLR0915 # too complex, too man
         # make sure fragments are not reused
         if df_fragments is not None:
             psm_df = compete_for_fragments(
-                psm_df.iloc[:start_idx], df_fragments, dia_data
+                psm_df.iloc[:start_idx],
+                df_fragments,
+                dia_data,
+                tie_ratio=competition_tie_ratio,
+                tie_group_of=competition_tie_group_of,
             )
 
     psm_df = keep_best(psm_df, group_columns=group_columns)

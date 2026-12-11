@@ -1,5 +1,6 @@
 import numpy as np
 import pandas as pd
+import pytest
 from alphadia_search_rs import DIAData
 
 from alphadia.fragcomp.fragcomp import compete_for_fragments
@@ -65,6 +66,58 @@ def test_fragment_competition():
             }
         ),
     )
+
+
+@pytest.mark.parametrize(
+    ("tie_ratio", "sequences", "expected_precursor_idx"),
+    [
+        # no near-tie rule: the best PSM wins
+        (1.0, None, [0]),
+        # the second PSM is within 5 times of the winner: the winner is removed as well
+        (5.0, None, []),
+        (5.0, ["PEPTIDEA", "PEPTIDEB", "PEPTIDEC"], []),
+        # the second PSM has the sequence of the winner and the third is not within 5 times: the winner stays
+        (5.0, ["PEPTIDEA", "PEPTIDEA", "PEPTIDEC"], [0]),
+        # a PSM with another sequence within 5 times of the winner still removes it
+        (50.0, ["PEPTIDEA", "PEPTIDEA", "PEPTIDEC"], []),
+    ],
+)
+def test_fragment_competition_near_tie(tie_ratio, sequences, expected_precursor_idx):
+    # Given: three PSMs that share their fragments at one RT in one isolation window; the best PSM is 2 times
+    # better than the second and 10 times better than the third
+    psm_df = pd.DataFrame(
+        {
+            "precursor_idx": np.arange(3, dtype=np.uint32),
+            "rt_observed": np.full(3, 10.0),
+            "mz_observed": np.full(3, 100.0),
+            "proba": np.array([0.01, 0.02, 0.1]),
+            "rank": np.zeros(3, dtype=np.uint8),
+        }
+    )
+    frag_df = pd.DataFrame(
+        {
+            "precursor_idx": np.repeat(np.arange(3, dtype=np.uint32), 10),
+            "mz_observed": np.tile(np.arange(100, 110), 3),
+            "rank": np.zeros(30, dtype=np.uint8),
+        }
+    )
+    tie_group_of = (
+        None
+        if sequences is None
+        else lambda precursor_idx: pd.factorize(np.array(sequences)[precursor_idx])[0]
+    )
+
+    # When: the PSMs compete for their fragments with a near-tie ratio
+    psm_df = compete_for_fragments(
+        psm_df,
+        frag_df,
+        _dia_data_with_two_windows(),
+        tie_ratio=tie_ratio,
+        tie_group_of=tie_group_of,
+    )
+
+    # Then: the winner of a near tie is removed as well, unless the close PSM has its sequence
+    assert psm_df["precursor_idx"].tolist() == expected_precursor_idx
 
 
 def test_candidate_hash():

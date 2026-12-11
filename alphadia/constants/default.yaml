@@ -180,6 +180,11 @@ search:
 
   # whether to enable fragment competition during FDR control
   compete_for_fragments: True
+  # near ties in fragment competition: a winner whose classifier probability is less than this many times that of a
+  # candidate it removes is removed as well, because the scores cannot decide which of the two is correct. 1.0 switches
+  # the rule off: every winner stays. Two candidates with the same peptide sequence (e.g. two localizations of a
+  # modification) are not a near tie: the better one stays.
+  fragment_competition_tie_ratio: 5.0
 
   # the number of most intense fragments to use in the selection
   top_k_fragments_selection: 12

@@ -88,6 +88,7 @@ class FDRManager(BaseManager):
         self._classifiers: dict[str, Classifier] = {}
 
         self._compete_for_fragments = config["search"]["compete_for_fragments"]
+        self._competition_tie_ratio = config["search"]["fragment_competition_tie_ratio"]
 
         self._dia_data = dia_data
 
@@ -105,6 +106,7 @@ class FDRManager(BaseManager):
         fragment_provider: Callable[[pd.DataFrame], pd.DataFrame] | None = None,
         excluded_columns: Collection[str] = (),
         train_on_best_candidate: bool = False,
+        competition_tie_group_of: Callable[[np.ndarray], np.ndarray] | None = None,
     ):
         """Fit the classifier and perform FDR estimation.
 
@@ -128,6 +130,9 @@ class FDRManager(BaseManager):
         train_on_best_candidate: bool
             Train the classifier only on the most target-like candidate of each precursor. Only used with
             decoy_strategy "precursor".
+        competition_tie_group_of: None | Callable[[np.ndarray], np.ndarray]
+            Gives the group (the peptide sequence) of each `precursor_idx` for the near-tie rule of fragment
+            competition, see `fdr.perform_fdr`. Only used with decoy_strategy "precursor".
         """
         available_columns = list(
             set(features_df.columns)
@@ -180,6 +185,8 @@ class FDRManager(BaseManager):
                 else None,
                 dia_data=self._dia_data,
                 train_on_best_candidate=train_on_best_candidate,
+                competition_tie_ratio=self._competition_tie_ratio,
+                competition_tie_group_of=competition_tie_group_of,
                 figure_path=self.figure_path,
                 random_state=random_state,
             )
