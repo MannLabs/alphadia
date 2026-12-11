@@ -1,10 +1,15 @@
 """Peptide-centric workflow on the Python (numba) extraction backend."""
 
+import numpy as np
 import pandas as pd
 from alphabase.spectral_library.flat import SpecLibFlat
 
 from alphadia.fdr.classifiers import BinaryClassifierLegacyNewBatching
 from alphadia.fragcomp.utils import candidate_hash
+from alphadia.outputtransform.quantification.quant_builder import (
+    ISOTOPE_COLUMN,
+    MONOISOTOPIC,
+)
 from alphadia.raw_data import DiaData
 from alphadia.workflow.peptidecentric.peptidecentric import (
     PeptideCentricWorkflow,
@@ -102,6 +107,8 @@ class PythonPeptideCentricWorkflow(PeptideCentricWorkflow):
         fragments_df = add_library_fragment_intensity(
             fragments_df, self.spectral_library
         )
+        # the Python backend quantifies the monoisotopic peaks only
+        fragments_df[ISOTOPE_COLUMN] = np.int8(MONOISOTOPIC)
 
         log_precursor_df(self.reporter, precursor_df)
 

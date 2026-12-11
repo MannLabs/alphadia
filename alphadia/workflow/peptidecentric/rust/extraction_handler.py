@@ -115,32 +115,51 @@ class RustExtractionHandler(ExtractionHandler):
         candidates : CandidateCollection
             Selected candidates
         feature_set : FeatureSet
-            `FeatureSet.Calibration` for the calibration rounds, `FeatureSet.Full` for the final round
+            `FeatureSet.Calibration` for the calibration rounds, `FeatureSet.Ms1Calibration` for the MS1 calibration
+            after them, `FeatureSet.Full` for the final round
+
         Returns
         -------
         pd.DataFrame
             precursors dataframe with results from scoring (= features)
         """
+        if feature_set == FeatureSet.Full:
+            self._log_missing_ms1()
+
         scoring_params = ScoringParameters()
         scoring_params.update(
             {
                 "top_k_fragments": self._config["search"]["top_k_fragments_scoring"],
                 "mass_tolerance": self._optimization_context.ms2_error,
+                "ms1_mass_tolerance": self._optimization_context.ms1_error,
                 "feature_set": feature_set,
             }
         )
-
         candidate_features = PeakGroupScoring(scoring_params).score(
             self._dia_data, self._spectral_library.speclib, candidates
         )
 
         return to_features_df(candidate_features, self._spectral_library)
 
+    def _log_missing_ms1(self) -> None:
+        """Log why the MS1 features are 0, if the raw file has no MS1 scans or the library no isotope abundances."""
+        if not self._dia_data.has_ms1:
+            reason = "the raw file has no MS1 scans"
+        elif not self._spectral_library.has_isotopes:
+            reason = "the library has no isotope abundances (i_0, i_1, ...)"
+        else:
+            return
+        self._reporter.log_string(
+            f"The MS1 features are 0 for this raw file: {reason}.", verbosity="warning"
+        )
+
     def quantify_candidates(
         self,
         candidates: CandidateCollection,
         precursor_fdr_df: pd.DataFrame | None,
         top_k_fragments: int | None = None,
+        *,
+        fragment_isotopes: bool = False,
     ) -> tuple[pd.DataFrame, pd.DataFrame]:
         """Quantify candidates using the Rust backend.
 
@@ -152,6 +171,9 @@ class RustExtractionHandler(ExtractionHandler):
             Post-FDR precursors. If given, the quantified precursors get their FDR columns.
         top_k_fragments : int, optional
             Number of fragments to quantify per precursor. If None, the quantification uses its default.
+        fragment_isotopes : bool
+            If True, each fragment whose M+1 peak cannot overlap a peak of a different ion gets one more fragment row
+            for its M+1 peak. The `isotope` column tells the rows apart.
 
         Returns
         -------
@@ -162,6 +184,7 @@ class RustExtractionHandler(ExtractionHandler):
         quant_params = QuantificationParameters()
         if top_k_fragments is not None:
             quant_params.update({"top_k_fragments": top_k_fragments})
+        quant_params.update({"fragment_isotopes": fragment_isotopes})
 
         quantified_lib = PeakGroupQuantification(quant_params).quantify(
             self._dia_data, self._spectral_library.speclib, candidates

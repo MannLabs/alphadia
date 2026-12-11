@@ -3,11 +3,13 @@ import sys
 from dataclasses import dataclass
 from unittest.mock import patch
 
+import numpy as np
 import pandas as pd
 import pytest
 
 from alphadia.constants.keys import NormalizationMethods
 from alphadia.outputtransform.quantification.quant_builder import (
+    _ion_hash,
     direct_lfq,
     filter_frag_df,
     quantselect_lfq,
@@ -428,6 +430,28 @@ class TestFilterFragDf:
         ].values
         assert len(pg001_ions) == 2
         assert len(pg002_ions) == 2
+
+    def test_counts_the_top_n_per_isotope_peak(self):
+        # Given: one group with two monoisotopic rows and two M+1 rows, all below the correlation threshold
+        precursor_idx = np.array([1, 1, 1, 1], dtype=np.int64)
+        fragment_number = np.array([1, 2, 1, 2], dtype=np.int64)
+        isotope = np.array([0, 0, 1, 1], dtype=np.int64)
+        zeros = np.zeros(4, dtype=np.int64)
+        ions = _ion_hash(precursor_idx, fragment_number, zeros, zeros, zeros, isotope)
+        intensity_df = pd.DataFrame({"ion": ions, "pg": "PG001", "run1": 1.0})
+        correlation_df = intensity_df.assign(run1=[0.8, 0.7, 0.4, 0.3])
+
+        # When: the best row is kept
+        filtered_intensity = filter_frag_df(
+            intensity_df,
+            correlation_df,
+            min_correlation=0.9,
+            top_n=1,
+            group_column="pg",
+        )
+
+        # Then: the best monoisotopic row and the best M+1 row stay
+        assert filtered_intensity["ion"].tolist() == [ions[0], ions[2]]
 
     def test_filters_by_min_correlation(self, filtering_data):
         """Given fragments with varying quality, when filtered by correlation, then keeps high-quality fragments."""

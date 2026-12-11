@@ -4,6 +4,7 @@ import logging
 from abc import ABC
 
 import numpy as np
+import pandas as pd
 from alpharaw.ms_data_base import MSData_Base
 from alpharaw.mzml import MzMLReader
 from alpharaw.sciex import SciexWiffData
@@ -35,6 +36,9 @@ class AlphaRaw(MSData_Base, ABC):
 
         self.has_mobility: bool = False
         self.has_ms1: bool = True
+        # MS1 scans that do not follow the DIA cycle (time-based MS1 interval), kept apart from the cycle for the MS1
+        # features of the Rust backend; None if the MS1 scans follow the cycle or the file has none
+        self.ms1_spectrum_df: pd.DataFrame | None = None
         self._zeroth_frame: int = 0
         self._scan_max_index: int = 1
         self.mobility_values: np.ndarray[tuple[int], np.dtype[np.float32]] = np.array(
@@ -78,11 +82,13 @@ class AlphaRaw(MSData_Base, ABC):
         if not self._is_ms1_dia():
             logger.warning(
                 "The MS1 spectra in the raw file do not follow a DIA cycle.\n"
-                "AlphaDIA will therefore not be able to use the MS1 information.\n"
+                "AlphaDIA will therefore not be able to use the MS1 information, except for the MS1 features of the Rust backend.\n"
                 "While acquiring data, please make sure to use an integer loop count of 1 or 2 over time based loop count in seconds."
             )
 
-            self.spectrum_df = self.spectrum_df[self.spectrum_df["ms_level"] > 1]
+            is_ms1 = self.spectrum_df["ms_level"] == 1
+            self.ms1_spectrum_df = self.spectrum_df[is_ms1] if is_ms1.any() else None
+            self.spectrum_df = self.spectrum_df[~is_ms1]
             self.has_ms1 = False
 
         self.cycle, self._cycle_start, self._cycle_length = determine_dia_cycle(
