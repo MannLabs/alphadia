@@ -286,6 +286,7 @@ fn score_candidate_generic<T: DIADataTrait + Sync>(
             &context.dense_xic,
             candidate.cycle_center - context.cycle_start,
             &precursor.fragment_intensity,
+            context.flank_min_distance,
         )
     });
 

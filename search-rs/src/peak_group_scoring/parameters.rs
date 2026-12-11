@@ -14,6 +14,8 @@ pub struct ScoringParameters {
     pub feature_set: FeatureSet,
     #[pyo3(get)]
     pub ms1_mass_tolerance: f32,
+    #[pyo3(get)]
+    pub fwhm_rt: Option<f32>,
 }
 
 #[pymethods]
@@ -28,6 +30,8 @@ impl ScoringParameters {
             feature_set: FeatureSet::Full,
             // maximum mass error for matching precursor isotopes in the MS1 scans, in ppm (MS1 and MS1 apex block only)
             ms1_mass_tolerance: 10.0,
+            // calibrated peak width of the run in seconds (apex-coincidence block only); None: fixed widths in cycles
+            fwhm_rt: None,
         }
     }
 
@@ -43,6 +47,9 @@ impl ScoringParameters {
         }
         if let Some(value) = config.get_item("ms1_mass_tolerance")? {
             self.ms1_mass_tolerance = value.extract::<f32>()?;
+        }
+        if let Some(value) = config.get_item("fwhm_rt")? {
+            self.fwhm_rt = value.extract::<Option<f32>>()?;
         }
         Ok(())
     }

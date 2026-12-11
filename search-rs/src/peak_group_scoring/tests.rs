@@ -2224,6 +2224,7 @@ pub(crate) mod feature_sets {
     #[test]
     fn test_the_context_cycles_leave_the_xics_of_the_candidate_unchanged() {
         use crate::isotope::isotope_eligible_fragments;
+        use crate::peak_group_scoring::apex_coincidence::FLANK_MIN_DISTANCE;
         use crate::peak_group_scoring::observation::PeakGroupObservation;
 
         // Given: a candidate in a run with isotope peaks, and a context range wider than the candidate on both sides
@@ -2257,7 +2258,7 @@ pub(crate) mod feature_sets {
                 Some(&eligible),
                 start,
                 stop,
-                context_cycles,
+                context_cycles.map(|cycles| (cycles, FLANK_MIN_DISTANCE)),
             )
             .0
         };
@@ -2741,4 +2742,29 @@ fn test_set_cross_candidate_features_fits_noise_model_on_non_best_candidates() {
         assert_eq!(ion_fisher_lib, model.fisher(ion_evidence));
     }
     assert!(features[0].ion_coverage.unwrap().ion_fisher_lib > 0.0);
+}
+
+#[test]
+fn test_scoring_parameters_read_the_calibrated_peak_width() {
+    use super::ScoringParameters;
+    use pyo3::types::PyDictMethods;
+
+    pyo3::Python::initialize();
+    pyo3::Python::attach(|py| {
+        // Given: the default parameters
+        let mut params = ScoringParameters::new();
+        assert_eq!(params.fwhm_rt, None);
+
+        // When: the peak width is set, and then reset with None
+        let dict = pyo3::types::PyDict::new(py);
+        dict.set_item("fwhm_rt", 4.5).unwrap();
+        params.update(&dict).unwrap();
+        let set = params.fwhm_rt;
+        dict.set_item("fwhm_rt", py.None()).unwrap();
+        params.update(&dict).unwrap();
+
+        // Then
+        assert_eq!(set, Some(4.5));
+        assert_eq!(params.fwhm_rt, None);
+    });
 }

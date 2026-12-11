@@ -9,7 +9,7 @@ use crate::dense_xic_observation::{DenseXICObservation, XicExtractor};
 use crate::dia_data::Ms1Data;
 use crate::isotope::{isotope_mz, IsotopeOffset, MMINUS1, MPLUS1};
 use crate::mz_index::MZIndex;
-use crate::peak_group_scoring::apex_coincidence::cycle_range;
+use crate::peak_group_scoring::apex_coincidence::Widths;
 use crate::peak_group_scoring::detection::shadow::shadow_mz;
 use crate::peak_group_scoring::detection::window;
 use crate::peak_group_scoring::feature_set::FeatureBlockId;
@@ -44,6 +44,8 @@ pub struct ContextXic {
     pub dense_xic: Array2<f32>,
     /// the cycle of the first column
     pub cycle_start: usize,
+    /// cycles at least this far from the apex are flank cycles (`Widths::flank_min_distance`)
+    pub flank_min_distance: usize,
 }
 
 pub struct PeakGroupObservation {
@@ -74,8 +76,8 @@ pub struct PeakGroupObservation {
     pub ms1: Option<Ms1Observation>,
     /// detection slice: only with the detection block in the feature set
     pub detection: Option<DetectionObservation>,
-    /// fragment XICs over the cycles of the apex-coincidence block (`apex_coincidence::cycle_range`): only with that
-    /// block in the feature set
+    /// fragment XICs over the cycles of the apex-coincidence block (`Widths::cycle_range`): only with that block in
+    /// the feature set
     pub context_xic: Option<ContextXic>,
 }
 
@@ -91,8 +93,8 @@ impl PeakGroupObservation {
     /// the same XICs as without it; the detection block reads the monoisotopic XICs of the window. With the MS1 or
     /// the MS1 apex block, the MS1 slice is extracted from the MS1 scans `ms1` (None: the run has none, or the
     /// library no isotopes) if the precursor has isotopes; the accurate-mass traces only with the MS1 block. With the
-    /// apex-coincidence block, the extraction also covers `apex_coincidence::cycle_range`, and the observation holds
-    /// the summed fragment XICs over it.
+    /// apex-coincidence block, the extraction also covers `Widths::cycle_range` for `params.fwhm_rt`, and the
+    /// observation holds the summed fragment XICs over it.
     pub fn for_feature_set<T: DIADataTrait>(
         dia_data: &T,
         precursor: &Precursor,
@@ -112,9 +114,16 @@ impl PeakGroupObservation {
         let detection_cycles = feature_set
             .has_block(FeatureBlockId::Detection)
             .then(|| with_candidate(window(candidate.cycle_center, num_cycles)));
-        let context_cycles = feature_set
+        let context = feature_set
             .has_block(FeatureBlockId::ApexCoincidence)
-            .then(|| cycle_range(candidate.cycle_center, num_cycles));
+            .then(|| {
+                let widths = Widths::new(params.fwhm_rt, dia_data.rt_index().delta_t());
+                (
+                    widths.cycle_range(candidate.cycle_center, num_cycles),
+                    widths.flank_min_distance,
+                )
+            });
+        let context_cycles = context.map(|(cycles, _)| cycles);
         let (start, stop) = [detection_cycles, context_cycles]
             .into_iter()
             .flatten()
@@ -130,7 +139,7 @@ impl PeakGroupObservation {
             isotope_eligible,
             start,
             stop,
-            context_cycles,
+            context,
         );
         if let Some((detection_start, detection_stop)) = detection_cycles {
             // the extraction can be wider for the other blocks; the detection block reads its own window only
@@ -163,7 +172,8 @@ impl PeakGroupObservation {
     }
 
     /// The observation of the candidate's cycles, with the XICs extracted over the cycles `start..stop`, which hold
-    /// them and `context_cycles`, and the monoisotopic fragment XICs over `start..stop`.
+    /// them and the context cycles of `context` (cycle range, flank distance), and the monoisotopic fragment XICs over
+    /// `start..stop`.
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn extract<T: DIADataTrait>(
         dia_data: &T,
@@ -173,7 +183,7 @@ impl PeakGroupObservation {
         isotope_eligible: Option<&[bool]>,
         start: usize,
         stop: usize,
-        context_cycles: Option<(usize, usize)>,
+        context: Option<((usize, usize), usize)>,
     ) -> (Self, Array2<f32>) {
         let extractor = XicExtractor::new(dia_data, precursor.mz, start, stop, mass_tolerance);
         let window_shape = (precursor.fragment_mz.len(), extractor.num_cycles());
@@ -197,7 +207,7 @@ impl PeakGroupObservation {
             extractor.fill_rows(&mut mplus1, isotope_rows(precursor, eligible, MPLUS1));
             mplus1
         });
-        let context_xic = context_cycles.map(|(context_start, context_stop)| {
+        let context_xic = context.map(|((context_start, context_stop), flank_min_distance)| {
             let context = s![.., context_start - start..context_stop - start];
             let monoisotopic = window_xic.slice(context);
             ContextXic {
@@ -206,6 +216,7 @@ impl PeakGroupObservation {
                     Some(mplus1) => &monoisotopic + &mplus1.slice(context),
                 },
                 cycle_start: context_start,
+                flank_min_distance,
             }
         });
         let (dense_xic, isotopes) = match (isotope_eligible, window_mplus1) {
