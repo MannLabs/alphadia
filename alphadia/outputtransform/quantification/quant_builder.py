@@ -40,6 +40,14 @@ MIN_RUNS_FOR_FRAGMENT_CENSORING_CORRECTION = 2
 
 # fragment columns consumed by `_ion_hash`, in the order of its signature
 ION_HASH_COLUMNS = [PRECURSOR_IDX_COLUMN, "number", "type", "charge", "loss_type"]
+# isotope peak of a fragment row: 0 is the monoisotopic peak, 1 is the M+1 peak
+ISOTOPE_COLUMN = "isotope"
+MONOISOTOPIC = 0
+# The ion hash keeps the isotope peak in bits 52 to 55, the upper half of the charge byte (bits 48 to 55).
+# Fragment charges are below 16, so the lower half of the byte is enough for the charge.
+ISOTOPE_SHIFT = 52
+# the 4 bits of the isotope peak after the shift, for isotope peaks 0 to 15
+ISOTOPE_MASK = 0xF
 
 
 def get_run_columns(df: pd.DataFrame) -> list[str]:
@@ -73,10 +81,10 @@ class LFQOutputConfig:
 # explicit signature: a uint64 precursor_idx would make numba promote the hash
 # to float64, silently rounding away the lower bits for large hashes.
 @nb.njit(
-    "int64[:](int64[:], int64[:], int64[:], int64[:], int64[:])",
+    "int64[:](int64[:], int64[:], int64[:], int64[:], int64[:], int64[:])",
     cache=USE_NUMBA_CACHING,
 )
-def _ion_hash(precursor_idx, number, type, charge, loss_type):
+def _ion_hash(precursor_idx, number, type, charge, loss_type, isotope):
     """Create a 64-bit hash from fragment ion characteristics.
 
     The hash is only injective if every field stays within its bit range; a field
@@ -91,7 +99,9 @@ def _ion_hash(precursor_idx, number, type, charge, loss_type):
     type : array-like
         Fragment type (next 8 bits, < 256)
     charge : array-like
-        Fragment charge (next 8 bits, < 256)
+        Fragment charge (next 4 bits, < 16)
+    isotope : array-like
+        Isotope peak of the fragment (next 4 bits, < 16)
     loss_type : array-like
         Loss type (last 8 bits, < 256; >= 128 yields a negative hash)
 
@@ -105,6 +115,7 @@ def _ion_hash(precursor_idx, number, type, charge, loss_type):
         + (number << 32)
         + (type << 40)
         + (charge << 48)
+        + (isotope << ISOTOPE_SHIFT)
         + (loss_type << 56)
     )
 
@@ -126,6 +137,11 @@ def precursor_idx_from_ion(ion: np.ndarray) -> np.ndarray:
         Precursor indices as uint32
     """
     return (ion & PRECURSOR_IDX_MASK).astype(np.uint32)
+
+
+def isotope_from_ion(ion: np.ndarray) -> np.ndarray:
+    """Recover the isotope peak from the ion hash created by `_ion_hash`."""
+    return ((ion >> ISOTOPE_SHIFT) & ISOTOPE_MASK).astype(np.uint8)
 
 
 def prepare_df(
@@ -154,6 +170,7 @@ def prepare_df(
         df["type"].values.astype(np.int64),
         df["charge"].values.astype(np.int64),
         df["loss_type"].values.astype(np.int64),
+        df[ISOTOPE_COLUMN].values.astype(np.int64),
     )
     return df[[PRECURSOR_IDX_COLUMN, ION_COLUMN] + columns]
 
@@ -169,8 +186,10 @@ def filter_frag_df(
     """Filter fragment intensities by cross-run correlation.
 
     Keeps fragments that meet either of these criteria:
-    - Among top N fragments per group (by mean correlation across runs)
+    - Among top N fragments per group and isotope peak (by mean correlation across runs)
     - Mean correlation above min_correlation threshold
+
+    The top N are counted per isotope peak, so that M+1 rows add to the monoisotopic rows of a group.
 
     Parameters
     ----------
@@ -181,7 +200,7 @@ def filter_frag_df(
     min_correlation : float
         Minimum mean correlation to keep fragment (if not in top N)
     top_n : int
-        Number of top fragments to keep per group
+        Number of top fragments to keep per group and isotope peak
     group_column : str
         Column to group fragments by (pg, mod_seq_hash, mod_seq_charge_hash)
 
@@ -198,7 +217,8 @@ def filter_frag_df(
         np.mean(correlation_df[run_columns].values, axis=1),
         index=correlation_df.index,
     )
-    rank = mean_correlation.groupby(correlation_df[group_column]).rank(
+    isotope = isotope_from_ion(correlation_df[ION_COLUMN].to_numpy())
+    rank = mean_correlation.groupby([correlation_df[group_column], isotope]).rank(
         ascending=False, method="first"
     )
     mask = (rank.values <= top_n) | (mean_correlation.values > min_correlation)

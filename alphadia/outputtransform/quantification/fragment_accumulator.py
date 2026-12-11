@@ -10,6 +10,7 @@ from alphadia.outputtransform.quantification.quant_builder import (
     DEFAULT_FEATURE_COLUMNS,
     ION_COLUMN,
     ION_HASH_COLUMNS,
+    ISOTOPE_COLUMN,
     precursor_idx_from_ion,
     prepare_df,
 )
@@ -50,7 +51,10 @@ class FragmentQuantLoader:
         # reading them would roughly double the bytes read per file
         self._read_columns = list(
             dict.fromkeys(
-                ION_HASH_COLUMNS + self.columns + self.constant_feature_columns
+                ION_HASH_COLUMNS
+                + [ISOTOPE_COLUMN]
+                + self.columns
+                + self.constant_feature_columns
             )
         )
 

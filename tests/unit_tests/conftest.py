@@ -167,6 +167,7 @@ def mock_fragment_df(n_fragments: int = 10, n_precursor: int = 20):
             "intensity": fragment_intensity,
             "correlation": fragment_correlation,
             "loss_type": fragment_loss_type,
+            "isotope": np.zeros(n_precursor * n_fragments, dtype=np.int8),
         }
     )
 
