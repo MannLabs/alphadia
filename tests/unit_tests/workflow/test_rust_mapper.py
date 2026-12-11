@@ -1,10 +1,15 @@
 """Unit tests for the alphadia-search-rs mapper."""
 
+from types import SimpleNamespace
 from unittest.mock import MagicMock
 
+import numpy as np
 import pandas as pd
 
-from alphadia.workflow.peptidecentric.rust.mapper import to_features_df
+from alphadia.workflow.peptidecentric.rust.mapper import (
+    dia_data_to_rust,
+    to_features_df,
+)
 
 
 def test_to_features_df_sets_the_library_mz_as_observed_mz():
@@ -94,3 +99,35 @@ def test_candidates_of_selects_the_candidates_of_the_psms():
         (1, 1),
         (2, 0),
     ]
+
+
+def test_dia_data_to_rust_keeps_ms1_scans_off_the_ms2_cycle():
+    # given: three MS2 windows and an MS1 scan every third scan, which does not fit the MS2 cycle
+    windows = np.array([[400.0, 425.0], [425.0, 450.0], [450.0, 475.0]])
+    n_scans = 30
+    is_ms1 = np.arange(n_scans) % 3 == 0
+    window = windows[(np.cumsum(~is_ms1) - 1) % len(windows)]
+    spectrum_df = pd.DataFrame(
+        {
+            "isolation_lower_mz": np.where(is_ms1, -1.0, window[:, 0]),
+            "isolation_upper_mz": np.where(is_ms1, -1.0, window[:, 1]),
+            "peak_start_idx": np.arange(n_scans),
+            "peak_stop_idx": np.arange(n_scans) + 1,
+            "rt": np.arange(n_scans) / 60,
+        }
+    )
+    dia_data = SimpleNamespace(
+        spectrum_df=spectrum_df,
+        peak_df=pd.DataFrame(
+            {"mz": np.full(n_scans, 500.0), "intensity": np.ones(n_scans)}
+        ),
+        cycle=windows.reshape(1, 3, 1, 2),
+    )
+
+    # when
+    dia_data_rust = dia_data_to_rust(dia_data)
+
+    # then
+    assert dia_data_rust.has_ms1
+    assert dia_data_rust.cycle.shape == (1, 3, 1, 2)
+    assert np.allclose(dia_data_rust.rt_values, np.flatnonzero(~is_ms1))

@@ -23,28 +23,19 @@ def set_thread_count(thread_count: int) -> None:
 
 
 def dia_data_to_rust(dia_data: DiaData) -> "DiaDataRust":  # noqa: F821
-    """Convert DIA data to the alphadia-search-rs format."""
+    """Convert DIA data to the alphadia-search-rs format.
 
+    All spectra go to alphadia-search-rs as they are, MS1 scans included. alphadia-search-rs assigns the MS2 scans to
+    the MS2 cycle in order and keeps the MS1 scans on their own time axis.
+    """
     spectrum_df = dia_data.spectrum_df
     peak_df = dia_data.peak_df
 
-    cycle_len = dia_data.cycle.shape[1]
-    spectrum_df_len = len(dia_data.spectrum_df)
-
-    delta_scan_idx = np.tile(
-        np.arange(cycle_len), int(spectrum_df_len / cycle_len + 1)
-    )[:spectrum_df_len]
-    cycle_idx = np.repeat(np.arange(int(spectrum_df_len / cycle_len + 1)), cycle_len)[
-        :spectrum_df_len
-    ]
-
     return DiaDataRust.from_arrays(
-        delta_scan_idx.astype(np.int64),
         spectrum_df["isolation_lower_mz"].values.astype(np.float32),
         spectrum_df["isolation_upper_mz"].values.astype(np.float32),
         spectrum_df["peak_start_idx"].values.astype(np.int64),
         spectrum_df["peak_stop_idx"].values.astype(np.int64),
-        cycle_idx.astype(np.int64),
         spectrum_df["rt"].values.astype(np.float32) * 60,
         peak_df["mz"].values.astype(np.float32),
         peak_df["intensity"].values.astype(np.float32),
