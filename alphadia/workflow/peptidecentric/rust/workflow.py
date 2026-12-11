@@ -176,7 +176,7 @@ class RustPeptideCentricWorkflow(PeptideCentricWorkflow):
             candidates, FeatureSet.Full
         )
 
-        # The calibration rounds train on `FeatureSet.Calibration`, the main search on `FeatureSet.Full` without
+        # The calibration rounds train on a calibration feature set, the main search on `FeatureSet.Full` without
         # `FINAL_ROUND_EXCLUDED_FEATURES`. The FDR manager stores classifiers per feature columns, so no calibration
         # classifier fits the main search and its FDR starts from the base classifier.
         precursor_fdr_df = extraction_handler.perform_fdr(

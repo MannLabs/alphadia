@@ -209,6 +209,10 @@ calibration:
   # number of precursors searched and scored per batch
   batch_size: 1000
 
+  # the features that the classifier of the calibration rounds scores (rust backend). CalibrationFragmentIsotope:
+  # the core features and the fragment isotope features of the main search. Calibration: the core features only.
+  feature_set: CalibrationFragmentIsotope
+
   # minimum number of precursors to be found before search parameter optimization begins
   optimization_lock_target: 1000
 
