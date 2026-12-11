@@ -256,3 +256,98 @@ fn test_ms1_data_needs_one_ascending_retention_time_per_scan() {
     let observation = built.quadrupole_observation;
     assert!(Ms1Data::new(observation, Array1::from(vec![2.0f32, 1.0])).is_err());
 }
+
+#[test]
+fn test_build_from_run_keeps_ms1_scans_off_the_ms2_cycle() {
+    // Given: the three WINDOWS and an MS1 scan (isolation [-1, -1]) every third spectrum, so two MS2 scans lie
+    // between two MS1 scans and the MS1 scans do not follow the MS2 cycle. Spectrum i has a peak at 500 m/z with
+    // the intensity i.
+    //   spectrum: 0    1   2   3    4   5   6    7   8
+    //   window:   MS1  W0  W1  MS1  W2  W0  MS1  W1  W2
+    let windows = [
+        None,
+        Some(0),
+        Some(1),
+        None,
+        Some(2),
+        Some(0),
+        None,
+        Some(1),
+        Some(2),
+    ];
+    let window_limit = |side: usize| -> Vec<f32> {
+        windows
+            .iter()
+            .map(|w| w.map_or(-1.0, |w| WINDOWS[w][side]))
+            .collect()
+    };
+    let num_spectra = windows.len();
+    let spectra: Vec<i64> = (0..num_spectra as i64).collect();
+    let intensity: Vec<f32> = (0..num_spectra).map(|i| i as f32).collect();
+    let mut cycle = Array4::zeros((1, 3, 1, 2));
+    for (scan, &[lower, upper]) in WINDOWS.iter().enumerate() {
+        cycle[[0, scan, 0, 0]] = lower;
+        cycle[[0, scan, 0, 1]] = upper;
+    }
+
+    // When
+    let dia_data = DIAData::build_from_run(
+        cycle,
+        intensity.iter().copied().collect(),
+        &window_limit(0),
+        &window_limit(1),
+        &spectra,
+        &spectra.iter().map(|i| i + 1).collect::<Vec<_>>(),
+        &vec![500.0; num_spectra],
+        &intensity,
+    )
+    .unwrap();
+
+    // Then: the MS2 cycles start at the spectra 1 and 5, and W1 holds the spectra 2 and 7 as cycles 0 and 1
+    assert_eq!(dia_data.rt_index.rt.to_vec(), vec![1.0, 5.0]);
+    assert_eq!(
+        dia_data.rt_values.to_vec(),
+        vec![1.0, 2.0, 4.0, 5.0, 7.0, 8.0]
+    );
+    let mut w1 = numpy::ndarray::Array1::<f32>::zeros(2);
+    dia_data.quadrupole_observations[1].fill_xic_slice(
+        MZIndex::global(),
+        &mut w1.view_mut(),
+        0,
+        2,
+        5.0,
+        500.0,
+    );
+    assert_eq!(w1.to_vec(), vec![2.0, 7.0]);
+    // every MS1 scan is in the MS1 data at its own RT
+    assert_eq!(
+        dia_data.ms1.as_ref().unwrap().rt_values.to_vec(),
+        vec![0.0, 3.0, 6.0]
+    );
+}
+
+#[test]
+fn test_build_from_run_rejects_an_ms2_spectrum_outside_its_scan() {
+    // Given: the second MS2 spectrum has the window of the first scan of the cycle
+    let lower = [400.0f32, 400.0];
+    let upper = [425.0f32, 425.0];
+    let cycle = Array4::from_shape_vec((1, 2, 1, 2), vec![400.0, 425.0, 500.0, 525.0]).unwrap();
+
+    // When
+    let result = DIAData::build_from_run(
+        cycle,
+        array![0.0f32, 1.0],
+        &lower,
+        &upper,
+        &[0, 0],
+        &[0, 0],
+        &[],
+        &[],
+    );
+
+    // Then
+    assert_eq!(
+        result.err(),
+        Some("MS2 spectrum 1 has the isolation window [400.0, 425.0], but its scan 1 of the cycle has [500.0, 525.0]".to_string())
+    );
+}

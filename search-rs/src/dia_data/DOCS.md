@@ -145,14 +145,16 @@ the MS2 cycle. All MS1 scans form one `QuadrupoleObservation` built as in steps 
 peaks indexed by MS1 scan instead of by cycle, and `rt_values` holds the retention time of each
 scan. In the example, the scans 120, 123 and 126 become MS1 scans 0, 1 and 2.
 
-An MS1 scan at a fixed scan of the cycle (`scan == 0` above) is found by its isolation window in
-`cycle`. MS1 scans acquired at a time-based interval, which the MS2 cycle does not follow,
-are passed apart with `DIAData::set_ms1_scans`. Either way, the MS1 scans of a candidate are those
-acquired from the start of its first cycle up to the start of the cycle after its last
-(`Ms1Data::scan_range`), and each scan belongs to the last cycle that starts at or before it.
+alphaDIA passes all spectra of a run in acquisition order, MS1 and MS2 scans mixed, with a cycle of
+the MS2 scans only (`DIAData::from_alpharaw`, `DIAData::build_from_run`). The MS1 scans are found by
+their isolation window [-1, -1]. The k-th MS2 scan is scan `k % cycle_len` of cycle `k / cycle_len`.
+Thus the MS1 spacing does not need to fit the MS2 cycle. An MS1 scan every 14 scans with 20 MS2
+windows gives the same cycle as an MS1 scan every 21 scans.
 
-The cycle RT (`rt_index`), `rt_values` and `cycle` stay those of the whole acquisition cycle that
-alphaDIA passes, MS1 scans included.
+`DIAData::build` also finds an MS1 scan at a fixed scan of the cycle (`scan == 0` above) by its
+isolation window in `cycle`. Either way, the MS1 scans of a candidate are those acquired from the
+start of its first cycle up to the start of the cycle after its last (`Ms1Data::scan_range`), and each
+scan belongs to the last cycle that starts at or before it.
 
 # Query Example
 

@@ -1,5 +1,5 @@
 use numpy::ndarray::{Array1, Array4};
-use numpy::{PyArray1, PyArray4, PyReadonlyArray1, PyReadonlyArray4};
+use numpy::{PyArray1, PyArray4, PyReadonlyArray4};
 use pyo3::exceptions::PyValueError;
 use pyo3::types::PyDict;
 use pyo3::{prelude::*, Bound};
@@ -55,13 +55,13 @@ impl DIAData {
         }
     }
 
-    /// Builds the DIA data from the columns of the alpharaw `spectrum_df` and `peak_df`, see `build`.
+    /// Builds the DIA data from the columns of the alpharaw `spectrum_df` and `peak_df`, see `build_from_run`.
     ///
-    /// `spectra` holds `rt` in minutes as float32 and `peak_start_idx` and `peak_stop_idx` as int64.
-    /// `peaks` holds `mz` and `intensity` as float32. Other keys are ignored. The columns are only
-    /// read during the call, so the caller can drop them afterwards.
+    /// `spectra` holds `rt` in minutes, `isolation_lower_mz` and `isolation_upper_mz` as float32 and
+    /// `peak_start_idx` and `peak_stop_idx` as int64. `peaks` holds `mz` and `intensity` as float32. Other keys are
+    /// ignored. The columns are only read during the call, so the caller can drop them afterwards.
     ///
-    /// Raises `ValueError` if a column is missing or has another type, or if `build` fails. Raises
+    /// Raises `ValueError` if a column is missing or has another type, or if `build_from_run` fails. Raises
     /// `TypeError` if a column is not contiguous.
     #[staticmethod]
     pub fn from_alpharaw(
@@ -71,52 +71,23 @@ impl DIAData {
     ) -> PyResult<Self> {
         let (s, p) = ("spectrum", "peak");
         let rt_minutes = dict_array::<f32>(spectra, s, "rt")?;
+        let isolation_lower = dict_array::<f32>(spectra, s, "isolation_lower_mz")?;
+        let isolation_upper = dict_array::<f32>(spectra, s, "isolation_upper_mz")?;
         let peak_start = dict_array::<i64>(spectra, s, "peak_start_idx")?;
         let peak_stop = dict_array::<i64>(spectra, s, "peak_stop_idx")?;
         let mz = dict_array::<f32>(peaks, p, "mz")?;
         let intensity = dict_array::<f32>(peaks, p, "intensity")?;
-        Self::build(
+        Self::build_from_run(
             cycle.as_array().to_owned(),
             rt_minutes.as_array().mapv(|rt| rt * SECONDS_PER_MINUTE),
+            isolation_lower.as_slice()?,
+            isolation_upper.as_slice()?,
             peak_start.as_slice()?,
             peak_stop.as_slice()?,
             mz.as_slice()?,
             intensity.as_slice()?,
         )
         .map_err(PyValueError::new_err)
-    }
-
-    /// Replace the MS1 scans by MS1 scans acquired outside the DIA cycle, e.g. at a time-based interval that the
-    /// MS2 cycle does not follow. `spectrum_rt` (ascending) and the peak ranges `spectrum_peak_start_idx` ..
-    /// `spectrum_peak_stop_idx` into `peak_mz` / `peak_intensity` have one entry per MS1 scan. Raises a ValueError
-    /// for invalid scans. More scans than an observation can index (65 536) are not used, with a warning, and the run
-    /// then has no MS1 scans.
-    pub fn set_ms1_scans<'py>(
-        &mut self,
-        spectrum_rt: PyReadonlyArray1<'py, f32>,
-        spectrum_peak_start_idx: PyReadonlyArray1<'py, i64>,
-        spectrum_peak_stop_idx: PyReadonlyArray1<'py, i64>,
-        peak_mz: PyReadonlyArray1<'py, f32>,
-        peak_intensity: PyReadonlyArray1<'py, f32>,
-    ) -> PyResult<()> {
-        let rt = spectrum_rt.as_array().to_vec();
-        let start = spectrum_peak_start_idx.as_array().to_vec();
-        let stop = spectrum_peak_stop_idx.as_array().to_vec();
-        if rt.is_empty() {
-            return Err(PyValueError::new_err("expected at least one MS1 scan"));
-        }
-        let (peak_mz, peak_intensity) = (peak_mz.as_array(), peak_intensity.as_array());
-        check_peak_ranges(rt.len(), &start, &stop, peak_mz.len(), peak_intensity.len())
-            .map_err(PyValueError::new_err)?;
-        let peak_mz = peak_mz
-            .as_slice()
-            .ok_or_else(|| pyo3::exceptions::PyTypeError::new_err("peak_mz must be contiguous"))?;
-        let peak_intensity = peak_intensity.as_slice().ok_or_else(|| {
-            pyo3::exceptions::PyTypeError::new_err("peak_intensity must be contiguous")
-        })?;
-        self.ms1 = build_ms1(&rt, &start, &stop, peak_mz, peak_intensity)
-            .map_err(PyValueError::new_err)?;
-        Ok(())
     }
 
     #[getter]
@@ -301,6 +272,81 @@ impl DIAData {
             cycle,
             ms1,
         })
+    }
+
+    /// Builds the DIA data from all spectra of a run in acquisition order, MS1 and MS2 scans mixed.
+    ///
+    /// `cycle` holds the MS2 scans of a cycle only. The k-th MS2 spectrum is scan `k % cycle_len` of cycle
+    /// `k / cycle_len`, see `build`. The MS1 spectra (isolation window [-1, -1] in alpharaw) become `Ms1Data` on
+    /// their own time axis, so their spacing does not need to fit the MS2 cycle.
+    ///
+    /// Returns `Err` if an MS2 spectrum has another isolation window than its scan of the cycle, or for the
+    /// input errors of `build`.
+    #[allow(clippy::too_many_arguments)]
+    pub fn build_from_run(
+        cycle: Array4<f32>,
+        rt_values: Array1<f32>,
+        isolation_lower_mz: &[f32],
+        isolation_upper_mz: &[f32],
+        peak_start_idx: &[i64],
+        peak_stop_idx: &[i64],
+        peak_mz: &[f32],
+        peak_intensity: &[f32],
+    ) -> Result<Self, String> {
+        let num_spectra = rt_values.len();
+        if isolation_lower_mz.len() != num_spectra || isolation_upper_mz.len() != num_spectra {
+            return Err(format!(
+                "rt and the isolation limits must have one length, got {num_spectra}, {} and {}",
+                isolation_lower_mz.len(),
+                isolation_upper_mz.len()
+            ));
+        }
+        check_peak_ranges(
+            num_spectra,
+            peak_start_idx,
+            peak_stop_idx,
+            peak_mz.len(),
+            peak_intensity.len(),
+        )?;
+        if cycle.is_empty() {
+            return Err("cycle must not be empty".to_string());
+        }
+        let cycle_len = cycle.shape()[1];
+
+        let (ms1_spectra, ms2_spectra): (Vec<usize>, Vec<usize>) =
+            (0..num_spectra).partition(|&i| isolation_upper_mz[i] < 0.0);
+        for (k, &spectrum) in ms2_spectra.iter().enumerate() {
+            let scan = k % cycle_len;
+            let window = [isolation_lower_mz[spectrum], isolation_upper_mz[spectrum]];
+            let scan_window = [cycle[[0, scan, 0, 0]], cycle[[0, scan, 0, 1]]];
+            if window != scan_window {
+                return Err(format!(
+                    "MS2 spectrum {spectrum} has the isolation window {window:?}, but its scan {scan} of the cycle has {scan_window:?}"
+                ));
+            }
+        }
+
+        let rt_of =
+            |spectra: &[usize]| -> Vec<f32> { spectra.iter().map(|&i| rt_values[i]).collect() };
+        let column = |values: &[i64], spectra: &[usize]| -> Vec<i64> {
+            spectra.iter().map(|&i| values[i]).collect()
+        };
+        let mut dia_data = Self::build(
+            cycle,
+            Array1::from_vec(rt_of(&ms2_spectra)),
+            &column(peak_start_idx, &ms2_spectra),
+            &column(peak_stop_idx, &ms2_spectra),
+            peak_mz,
+            peak_intensity,
+        )?;
+        dia_data.ms1 = build_ms1(
+            &rt_of(&ms1_spectra),
+            &column(peak_start_idx, &ms1_spectra),
+            &column(peak_stop_idx, &ms1_spectra),
+            peak_mz,
+            peak_intensity,
+        )?;
+        Ok(dia_data)
     }
 
     /// Builds the DIA data from one isolation window per scan of the cycle and the RT in seconds and
