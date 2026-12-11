@@ -1,12 +1,18 @@
 use numpy::ndarray::{Array1, Array4};
 use numpy::{PyArray1, PyArray4, PyReadonlyArray1, PyReadonlyArray4};
+use pyo3::exceptions::PyValueError;
+use pyo3::types::PyDict;
 use pyo3::{prelude::*, Bound};
-mod alpha_raw_view;
-use crate::dia_data_builder::DIADataBuilder;
+use rayon::prelude::*;
+
+mod ms1_data;
 use crate::mz_index::MZIndex;
 use crate::quadrupole_observation::QuadrupoleObservation;
 use crate::rt_index::RTIndex;
-pub use alpha_raw_view::AlphaRawView;
+use crate::utils::dict_array;
+pub use ms1_data::Ms1Data;
+
+const SECONDS_PER_MINUTE: f32 = 60.0;
 
 /// DIAData structure using optimized memory layout for peptide-centric querying.
 ///
@@ -15,10 +21,18 @@ pub use alpha_raw_view::AlphaRawView;
 #[doc = include_str!("DOCS.md")]
 #[pyclass]
 pub struct DIAData {
+    /// retention time of each DIA cycle (of its first spectrum) and the mean cycle time
     pub rt_index: RTIndex,
+    /// one observation per MS2 isolation window (scan of the DIA cycle); peaks indexed by cycle
     pub quadrupole_observations: Vec<QuadrupoleObservation>,
+    /// scan of each quadrupole observation within the DIA cycle
+    pub observation_slots: Vec<usize>,
+    /// retention time of each spectrum in seconds, [n_spectra]
     pub rt_values: Array1<f32>,
+    /// isolation windows of the scans of the DIA cycle, (1, cycle_len, n, 2), as alphaDIA passes it
     pub cycle: Array4<f32>,
+    /// MS1 survey scans on their own time axis; None if the run has none
+    pub ms1: Option<Ms1Data>,
 }
 
 impl Default for DIAData {
@@ -34,42 +48,75 @@ impl DIAData {
         Self {
             rt_index: RTIndex::new(),
             quadrupole_observations: Vec::new(),
+            observation_slots: Vec::new(),
             rt_values: Array1::zeros((0,)),
             cycle: Array4::zeros((0, 0, 0, 0)),
+            ms1: None,
         }
     }
 
+    /// Builds the DIA data from the columns of the alpharaw `spectrum_df` and `peak_df`, see `build`.
+    ///
+    /// `spectra` holds `rt` in minutes as float32 and `peak_start_idx` and `peak_stop_idx` as int64.
+    /// `peaks` holds `mz` and `intensity` as float32. Other keys are ignored. The columns are only
+    /// read during the call, so the caller can drop them afterwards.
+    ///
+    /// Raises `ValueError` if a column is missing or has another type, or if `build` fails. Raises
+    /// `TypeError` if a column is not contiguous.
     #[staticmethod]
-    #[allow(clippy::too_many_arguments)]
-    pub fn from_arrays<'py>(
-        spectrum_delta_scan_idx: PyReadonlyArray1<'py, i64>,
-        isolation_lower_mz: PyReadonlyArray1<'py, f32>,
-        isolation_upper_mz: PyReadonlyArray1<'py, f32>,
+    pub fn from_alpharaw(
+        spectra: &Bound<'_, PyDict>,
+        peaks: &Bound<'_, PyDict>,
+        cycle: PyReadonlyArray4<'_, f32>,
+    ) -> PyResult<Self> {
+        let (s, p) = ("spectrum", "peak");
+        let rt_minutes = dict_array::<f32>(spectra, s, "rt")?;
+        let peak_start = dict_array::<i64>(spectra, s, "peak_start_idx")?;
+        let peak_stop = dict_array::<i64>(spectra, s, "peak_stop_idx")?;
+        let mz = dict_array::<f32>(peaks, p, "mz")?;
+        let intensity = dict_array::<f32>(peaks, p, "intensity")?;
+        Self::build(
+            cycle.as_array().to_owned(),
+            rt_minutes.as_array().mapv(|rt| rt * SECONDS_PER_MINUTE),
+            peak_start.as_slice()?,
+            peak_stop.as_slice()?,
+            mz.as_slice()?,
+            intensity.as_slice()?,
+        )
+        .map_err(PyValueError::new_err)
+    }
+
+    /// Replace the MS1 scans by MS1 scans acquired outside the DIA cycle, e.g. at a time-based interval that the
+    /// MS2 cycle does not follow. `spectrum_rt` (ascending) and the peak ranges `spectrum_peak_start_idx` ..
+    /// `spectrum_peak_stop_idx` into `peak_mz` / `peak_intensity` have one entry per MS1 scan. Raises a ValueError
+    /// for invalid scans. More scans than an observation can index (65 536) are not used, with a warning, and the run
+    /// then has no MS1 scans.
+    pub fn set_ms1_scans<'py>(
+        &mut self,
+        spectrum_rt: PyReadonlyArray1<'py, f32>,
         spectrum_peak_start_idx: PyReadonlyArray1<'py, i64>,
         spectrum_peak_stop_idx: PyReadonlyArray1<'py, i64>,
-        spectrum_cycle_idx: PyReadonlyArray1<'py, i64>,
-        spectrum_rt: PyReadonlyArray1<'py, f32>,
         peak_mz: PyReadonlyArray1<'py, f32>,
         peak_intensity: PyReadonlyArray1<'py, f32>,
-        cycle: PyReadonlyArray4<'py, f32>,
-        _py: Python<'py>,
-    ) -> PyResult<Self> {
-        let alpha_raw_view = AlphaRawView::new(
-            spectrum_delta_scan_idx.as_array(),
-            isolation_lower_mz.as_array(),
-            isolation_upper_mz.as_array(),
-            spectrum_peak_start_idx.as_array(),
-            spectrum_peak_stop_idx.as_array(),
-            spectrum_cycle_idx.as_array(),
-            spectrum_rt.as_array(),
-            peak_mz.as_array(),
-            peak_intensity.as_array(),
-            cycle.as_array(),
-        );
-
-        // Use optimized builder
-        let dia_data = DIADataBuilder::from_alpha_raw(&alpha_raw_view);
-        Ok(dia_data)
+    ) -> PyResult<()> {
+        let rt = spectrum_rt.as_array().to_vec();
+        let start = spectrum_peak_start_idx.as_array().to_vec();
+        let stop = spectrum_peak_stop_idx.as_array().to_vec();
+        if rt.is_empty() {
+            return Err(PyValueError::new_err("expected at least one MS1 scan"));
+        }
+        let (peak_mz, peak_intensity) = (peak_mz.as_array(), peak_intensity.as_array());
+        check_peak_ranges(rt.len(), &start, &stop, peak_mz.len(), peak_intensity.len())
+            .map_err(PyValueError::new_err)?;
+        let peak_mz = peak_mz
+            .as_slice()
+            .ok_or_else(|| pyo3::exceptions::PyTypeError::new_err("peak_mz must be contiguous"))?;
+        let peak_intensity = peak_intensity.as_slice().ok_or_else(|| {
+            pyo3::exceptions::PyTypeError::new_err("peak_intensity must be contiguous")
+        })?;
+        self.ms1 = build_ms1(&rt, &start, &stop, peak_mz, peak_intensity)
+            .map_err(PyValueError::new_err)?;
+        Ok(())
     }
 
     #[getter]
@@ -102,6 +149,11 @@ impl DIAData {
             total_size += obs.memory_footprint_bytes();
         }
 
+        total_size += self
+            .ms1
+            .as_ref()
+            .map_or(0, |ms1| ms1.memory_footprint_bytes());
+
         total_size
     }
 
@@ -117,7 +169,7 @@ impl DIAData {
 
     #[getter]
     pub fn has_ms1(&self) -> bool {
-        false
+        self.ms1.is_some()
     }
 
     #[getter]
@@ -134,6 +186,237 @@ impl DIAData {
     pub fn cycle<'py>(&self, py: Python<'py>) -> Bound<'py, PyArray4<f32>> {
         PyArray4::from_array(py, &self.cycle)
     }
+
+    /// Number of spectra per cycle.
+    #[getter]
+    pub fn cycle_len(&self) -> usize {
+        self.cycle.shape()[1]
+    }
+
+    /// First and last RT of the run in seconds, (0, 0) without spectra.
+    #[getter]
+    pub fn rt_range(&self) -> (f32, f32) {
+        match (self.rt_values.first(), self.rt_values.last()) {
+            (Some(&first), Some(&last)) => (first, last),
+            _ => (0.0, 0.0),
+        }
+    }
+
+    /// Smallest and largest isolation window limit of the cycle; zeros are no limits. (0, 0) without limits.
+    #[getter]
+    pub fn mz_range(&self) -> (f32, f32) {
+        self.cycle
+            .iter()
+            .copied()
+            .filter(|&mz| mz > 0.0)
+            .fold(None, |range: Option<(f32, f32)>, mz| {
+                Some(range.map_or((mz, mz), |(lo, hi)| (lo.min(mz), hi.max(mz))))
+            })
+            .unwrap_or_default()
+    }
+}
+
+impl DIAData {
+    /// Builds the DIA data from spectra in acquisition order.
+    ///
+    /// `cycle` has the shape `(1, cycle_len, n, 2)`: the isolation window `[lower, upper)` of each
+    /// of the `cycle_len` spectra of a cycle. Spectrum `i` is scan `i % cycle_len` of cycle
+    /// `i / cycle_len`; the last cycle may be incomplete. `rt_values` is the RT of each spectrum in
+    /// seconds. The peaks of spectrum `i` are `peak_start_idx[i]..peak_stop_idx[i]` in `peak_mz` and
+    /// `peak_intensity`.
+    ///
+    /// Returns `Err` if `cycle` has another shape, if the lengths do not agree, or if a peak range
+    /// is not in the peak columns.
+    pub fn build(
+        cycle: Array4<f32>,
+        rt_values: Array1<f32>,
+        peak_start_idx: &[i64],
+        peak_stop_idx: &[i64],
+        peak_mz: &[f32],
+        peak_intensity: &[f32],
+    ) -> Result<Self, String> {
+        if cycle.is_empty() || cycle.shape()[3] != 2 {
+            return Err(format!(
+                "cycle must have the shape (1, cycle_len, n, 2) without empty axes, got {:?}",
+                cycle.shape()
+            ));
+        }
+        let num_spectra = rt_values.len();
+        check_peak_ranges(
+            num_spectra,
+            peak_start_idx,
+            peak_stop_idx,
+            peak_mz.len(),
+            peak_intensity.len(),
+        )?;
+
+        let cycle_len = cycle.shape()[1];
+        let is_ms1_scan = |scan: usize| cycle[[0, scan, 0, 1]] < 0.0;
+        let observation_slots: Vec<usize> =
+            (0..cycle_len).filter(|&scan| !is_ms1_scan(scan)).collect();
+        let mz_index = MZIndex::global();
+        let quadrupole_observations = observation_slots
+            .par_iter()
+            .map(|&scan| {
+                // Sorted by m/z bin, and by cycle within a bin, because a sort by bin is stable and
+                // the spectra of a scan are visited cycle by cycle.
+                let mut peaks: Vec<(usize, u16, f32)> = (scan..num_spectra)
+                    .step_by(cycle_len)
+                    .enumerate()
+                    .flat_map(|(cycle_idx, spectrum)| {
+                        (peak_start_idx[spectrum] as usize..peak_stop_idx[spectrum] as usize).map(
+                            move |peak| {
+                                let bin = mz_index.find_closest_index(peak_mz[peak]);
+                                (bin, cycle_idx as u16, peak_intensity[peak])
+                            },
+                        )
+                    })
+                    .collect();
+                peaks.sort_by_key(|&(bin, _, _)| bin);
+                observation(
+                    [cycle[[0, scan, 0, 0]], cycle[[0, scan, 0, 1]]],
+                    (scan..num_spectra).step_by(cycle_len).len(),
+                    &peaks,
+                )
+            })
+            .collect();
+
+        let ms1_spectra: Vec<usize> = (0..num_spectra)
+            .filter(|&spectrum| is_ms1_scan(spectrum % cycle_len))
+            .collect();
+        let ms1_rt: Vec<f32> = ms1_spectra.iter().map(|&i| rt_values[i]).collect();
+        let ms1_start: Vec<i64> = ms1_spectra.iter().map(|&i| peak_start_idx[i]).collect();
+        let ms1_stop: Vec<i64> = ms1_spectra.iter().map(|&i| peak_stop_idx[i]).collect();
+        let ms1 = build_ms1(&ms1_rt, &ms1_start, &ms1_stop, peak_mz, peak_intensity)
+            .unwrap_or_else(|e| {
+                eprintln!("Warning: the MS1 scans are not used: {e}");
+                None
+            });
+
+        Ok(Self {
+            rt_index: RTIndex::from_rt(rt_values.view(), cycle_len),
+            quadrupole_observations,
+            observation_slots,
+            rt_values,
+            cycle,
+            ms1,
+        })
+    }
+
+    /// Builds the DIA data from one isolation window per scan of the cycle and the RT in seconds and
+    /// `(mz, intensity)` peaks of each spectrum, in acquisition order.
+    #[cfg(test)]
+    pub(crate) fn from_spectra(windows: &[[f32; 2]], spectra: &[(f32, Vec<(f32, f32)>)]) -> Self {
+        let mut cycle = Array4::zeros((1, windows.len(), 1, 2));
+        for (scan, &[lower, upper]) in windows.iter().enumerate() {
+            cycle[[0, scan, 0, 0]] = lower;
+            cycle[[0, scan, 0, 1]] = upper;
+        }
+        let (mut start, mut stop, mut mz, mut intensity) = (vec![], vec![], vec![], vec![]);
+        for (_, peaks) in spectra {
+            start.push(mz.len() as i64);
+            for &(peak_mz, peak_intensity) in peaks {
+                mz.push(peak_mz);
+                intensity.push(peak_intensity);
+            }
+            stop.push(mz.len() as i64);
+        }
+        let rt = spectra.iter().map(|&(rt, _)| rt).collect();
+        Self::build(cycle, rt, &start, &stop, &mz, &intensity).unwrap()
+    }
+}
+
+/// Returns `Err` unless there are `num_spectra` peak ranges in `peak_start_idx` and `peak_stop_idx`, one intensity
+/// per m/z, and each range `[start, stop)` is in the `num_peaks` peaks.
+fn check_peak_ranges(
+    num_spectra: usize,
+    peak_start_idx: &[i64],
+    peak_stop_idx: &[i64],
+    num_peaks: usize,
+    num_intensities: usize,
+) -> Result<(), String> {
+    if peak_start_idx.len() != num_spectra || peak_stop_idx.len() != num_spectra {
+        return Err(format!(
+            "rt, peak_start_idx and peak_stop_idx must have one length, got {num_spectra}, {} and {}",
+            peak_start_idx.len(),
+            peak_stop_idx.len()
+        ));
+    }
+    if num_peaks != num_intensities {
+        return Err(format!(
+            "peak mz and intensity must have one length, got {num_peaks} and {num_intensities}"
+        ));
+    }
+    if let Some(i) = (0..num_spectra).find(|&i| {
+        !(0 <= peak_start_idx[i]
+            && peak_start_idx[i] <= peak_stop_idx[i]
+            && peak_stop_idx[i] as usize <= num_peaks)
+    }) {
+        return Err(format!(
+            "the peaks [{}, {}) of spectrum {i} are not in the {num_peaks} peaks",
+            peak_start_idx[i], peak_stop_idx[i]
+        ));
+    }
+    Ok(())
+}
+
+/// The MS1 data of the MS1 scans with retention times `rt` (ascending) and peaks `peak_start..peak_stop`, which
+/// must be in the peaks (see `check_peak_ranges`). None without scans, or with more scans than an observation can
+/// index (u16), which is reported; an error if the retention times are not ascending.
+pub(crate) fn build_ms1(
+    rt: &[f32],
+    peak_start: &[i64],
+    peak_stop: &[i64],
+    peak_mz: &[f32],
+    peak_intensity: &[f32],
+) -> Result<Option<Ms1Data>, String> {
+    if rt.is_empty() {
+        return Ok(None);
+    }
+    if rt.len() > u16::MAX as usize + 1 {
+        eprintln!(
+            "Warning: {} MS1 scans are more than the {} an observation can index; the MS1 scans are not used",
+            rt.len(),
+            u16::MAX as usize + 1
+        );
+        return Ok(None);
+    }
+    let mz_index = MZIndex::global();
+    let mut peaks: Vec<(usize, u16, f32)> = (0..rt.len())
+        .flat_map(|scan| {
+            (peak_start[scan] as usize..peak_stop[scan] as usize).map(move |peak| {
+                let bin = mz_index.find_closest_index(peak_mz[peak]);
+                (bin, scan as u16, peak_intensity[peak])
+            })
+        })
+        .collect();
+    peaks.sort_by_key(|&(bin, _, _)| bin);
+    let observation = observation([-1.0, -1.0], rt.len(), &peaks);
+    Ms1Data::new(observation, Array1::from_vec(rt.to_vec())).map(Some)
+}
+
+/// The observation of one isolation window, from its `(m/z bin, cycle, intensity)` peaks sorted
+/// by bin and cycle.
+fn observation(
+    isolation_window: [f32; 2],
+    num_cycles: usize,
+    peaks: &[(usize, u16, f32)],
+) -> QuadrupoleObservation {
+    let num_bins = MZIndex::global().len();
+    let mut observation = QuadrupoleObservation::new_with_capacity(
+        isolation_window,
+        num_cycles,
+        num_bins,
+        peaks.len(),
+    );
+    let mut peaks = peaks.iter().peekable();
+    for bin in 0..num_bins {
+        while let Some(&(_, cycle_idx, intensity)) = peaks.next_if(|&&(b, _, _)| b == bin) {
+            observation.add_peak_data(cycle_idx, intensity);
+        }
+        observation.finalize_slice();
+    }
+    observation
 }
 
 // Implement the DIADataTrait for DIAData
