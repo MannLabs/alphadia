@@ -16,7 +16,7 @@ rayon = "1.10.0"
 cpufeatures = "0.3"
 once_cell = "1.20.2"
 libm = "0.2"
-hdf5 = { package = "hdf5-metno", version = "0.15.1", features = ["static", "lzf"] }
+hdf5-pure = "0.48"
 statrs = { version = "0.18", default-features = false }
 
 [[bin]]
