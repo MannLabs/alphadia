@@ -1777,8 +1777,7 @@ fn test_finite_or_zero_replaces_nan_and_infinity() {
 pub(crate) mod feature_sets {
     use crate::candidate::{Candidate, CandidateCollection};
     use crate::constants::{FragmentType, Loss};
-    use crate::dia_data::{AlphaRawView, DIAData};
-    use crate::dia_data_builder::DIADataBuilder;
+    use crate::dia_data::DIAData;
     use crate::isotope::ISOTOPE_SPACING;
     use crate::peak_group_scoring::detection::window;
     use crate::peak_group_scoring::features::CandidateFeatureCollection;
@@ -1831,10 +1830,6 @@ pub(crate) mod feature_sets {
     /// for MS1), in which the scan's peaks (m/z, intensity, in m/z order) elute as a triangle around APEX_CYCLE,
     /// scaled by the scan's factor.
     fn dia_data_from_scans(scans: &[(f32, f32, &[(f32, f32)], f32)]) -> DIAData {
-        let mut delta_scan_idx = Vec::new();
-        let mut lower = Vec::new();
-        let mut upper = Vec::new();
-        let mut cycle_idx = Vec::new();
         let mut rt = Vec::new();
         let mut peak_mz = Vec::new();
         let mut peak_intensity = Vec::new();
@@ -1842,11 +1837,7 @@ pub(crate) mod feature_sets {
         let mut peak_stop = Vec::new();
         for cycle in 0..NUM_CYCLES {
             let elution = 5.0 - (cycle as f32 - APEX_CYCLE as f32).abs();
-            for (scan, &(scan_lower, scan_upper, peaks, factor)) in scans.iter().enumerate() {
-                delta_scan_idx.push(scan as i64);
-                lower.push(scan_lower);
-                upper.push(scan_upper);
-                cycle_idx.push(cycle as i64);
+            for (scan, &(_, _, peaks, factor)) in scans.iter().enumerate() {
                 rt.push(cycle as f32 * 2.0 + scan as f32 * 0.1);
                 peak_start.push(peak_mz.len() as i64);
                 if elution > 0.0 {
@@ -1858,32 +1849,20 @@ pub(crate) mod feature_sets {
                 peak_stop.push(peak_mz.len() as i64);
             }
         }
-        let (delta_scan_idx, lower, upper) = (
-            Array1::from(delta_scan_idx),
-            Array1::from(lower),
-            Array1::from(upper),
-        );
-        let (peak_start, peak_stop) = (Array1::from(peak_start), Array1::from(peak_stop));
-        let (cycle_idx, rt) = (Array1::from(cycle_idx), Array1::from(rt));
-        let (peak_mz, peak_intensity) = (Array1::from(peak_mz), Array1::from(peak_intensity));
         let mut cycle = Array4::<f32>::zeros((1, scans.len(), 1, 2));
         for (scan, &(scan_lower, scan_upper, _, _)) in scans.iter().enumerate() {
             cycle[[0, scan, 0, 0]] = scan_lower;
             cycle[[0, scan, 0, 1]] = scan_upper;
         }
-        let view = AlphaRawView::new(
-            delta_scan_idx.view(),
-            lower.view(),
-            upper.view(),
-            peak_start.view(),
-            peak_stop.view(),
-            cycle_idx.view(),
-            rt.view(),
-            peak_mz.view(),
-            peak_intensity.view(),
-            cycle.view(),
-        );
-        DIADataBuilder::from_alpha_raw(&view)
+        DIAData::build(
+            cycle,
+            Array1::from(rt),
+            &peak_start,
+            &peak_stop,
+            &peak_mz,
+            &peak_intensity,
+        )
+        .unwrap()
     }
 
     pub(crate) fn library() -> SpecLibFlat {
@@ -2345,23 +2324,16 @@ pub(crate) mod feature_sets {
         for cycle in 0..NUM_CYCLES {
             let elution = 5.0 - (cycle as f32 - APEX_CYCLE as f32).abs();
             rt.push(cycle as f32 * 2.0);
-            peak_start.push(peak_mz.len());
+            peak_start.push(peak_mz.len() as i64);
             if elution > 0.0 {
                 for (mz, abundance) in isotope_peaks() {
                     peak_mz.push(mz);
                     peak_intensity.push(abundance * elution * 1000.0);
                 }
             }
-            peak_stop.push(peak_mz.len());
+            peak_stop.push(peak_mz.len() as i64);
         }
-        DIADataBuilder::build_ms1(
-            &rt,
-            &peak_start,
-            &peak_stop,
-            Array1::from(peak_mz).view(),
-            Array1::from(peak_intensity).view(),
-        )
-        .unwrap()
+        crate::dia_data::build_ms1(&rt, &peak_start, &peak_stop, &peak_mz, &peak_intensity).unwrap()
     }
 
     #[test]

@@ -9,7 +9,6 @@ pub mod constants;
 pub mod convolution;
 mod dense_xic_observation;
 pub mod dia_data;
-pub mod dia_data_builder;
 mod fdr_classifier;
 pub mod fragment_competition;
 pub mod intensity_drift;
