@@ -63,25 +63,23 @@ def _flat_library(n_precursors: int = 40, n_fragments: int = 5) -> SpecLibFlat:
 
 
 def _dia_data(rt_start: float, rt_stop: float, windows: list[tuple[float, float]]):
-    """DIA data in the alphadia-search-rs format with one spectrum per window and cycle."""
+    """DIA data in the alphadia-search-rs format with one spectrum per window and cycle, RT in seconds."""
     n_windows = len(windows)
     n_cycles = 10
     n_spectra = n_windows * n_cycles
     cycle = np.zeros((1, n_windows, 1, 2), dtype=np.float32)
     cycle[0, :, 0, :] = windows
-    lower = np.tile(cycle[0, :, 0, 0], n_cycles)
-    return DIAData.from_arrays(
-        np.tile(np.arange(n_windows), n_cycles).astype(np.int64),
-        lower,
-        np.tile(cycle[0, :, 0, 1], n_cycles),
-        np.arange(n_spectra, dtype=np.int64),
-        np.arange(1, n_spectra + 1, dtype=np.int64),
-        np.repeat(np.arange(n_cycles), n_windows).astype(np.int64),
-        np.repeat(np.linspace(rt_start, rt_stop, n_cycles), n_windows).astype(
-            np.float32
-        ),
-        lower + 1.0,
-        np.ones(n_spectra, dtype=np.float32),
+    rt_minutes = np.repeat(np.linspace(rt_start, rt_stop, n_cycles) / 60, n_windows)
+    return DIAData.from_alpharaw(
+        {
+            "rt": rt_minutes.astype(np.float32),
+            "peak_start_idx": np.arange(n_spectra, dtype=np.int64),
+            "peak_stop_idx": np.arange(1, n_spectra + 1, dtype=np.int64),
+        },
+        {
+            "mz": np.tile(cycle[0, :, 0, 0], n_cycles) + 1.0,
+            "intensity": np.ones(n_spectra, dtype=np.float32),
+        },
         cycle,
     )
 

@@ -187,11 +187,10 @@ class RustSpectralLibrary:
         library RT is scaled to the range from the first to the last RT of `dia_data`. The search values are the
         library values.
         """
-        cycle_mz = dia_data.cycle[dia_data.cycle > 0]
         return self._view(
             self._speclib.for_run(
-                (float(dia_data.rt_values[0]), float(dia_data.rt_values[-1])),
-                (float(cycle_mz.min()), float(cycle_mz.max())),
+                dia_data.rt_range,
+                dia_data.mz_range,
                 channels,
             )
         )

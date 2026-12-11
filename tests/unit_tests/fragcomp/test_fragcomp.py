@@ -1,12 +1,32 @@
 import numpy as np
 import pandas as pd
+from alphadia_search_rs import DIAData
 
 from alphadia.fragcomp.fragcomp import compete_for_fragments
 from alphadia.fragcomp.utils import candidate_hash
 
 
+def _dia_data_with_two_windows() -> DIAData:
+    """DIA data with the isolation windows 90 to 110 and 190 to 210 m/z, two cycles and no peaks."""
+    cycle = np.array([[[[90, 110]], [[190, 210]]]], dtype=np.float32)
+    n_spectra = 4
+    return DIAData.from_alpharaw(
+        {
+            "rt": np.arange(n_spectra, dtype=np.float32),
+            "peak_start_idx": np.zeros(n_spectra, dtype=np.int64),
+            "peak_stop_idx": np.zeros(n_spectra, dtype=np.int64),
+        },
+        {
+            "mz": np.zeros(0, dtype=np.float32),
+            "intensity": np.zeros(0, dtype=np.float32),
+        },
+        cycle,
+    )
+
+
 def test_fragment_competition():
-    cycle = np.array([[[[90, 110]], [[190, 210]]]])
+    # Given: six PSMs that share their fragments, three in each isolation window, at two RTs
+    dia_data = _dia_data_with_two_windows()
 
     psm_df = pd.DataFrame(
         {
@@ -26,9 +46,10 @@ def test_fragment_competition():
         }
     )
 
-    # when
-    psm_df = compete_for_fragments(psm_df, frag_df, cycle)
+    # When: the PSMs compete for their fragments
+    psm_df = compete_for_fragments(psm_df, frag_df, dia_data)
 
+    # Then: in each window and at each RT, only the PSM with the lowest proba keeps its fragments
     pd.testing.assert_frame_equal(
         psm_df.reset_index(drop=True),
         pd.DataFrame(
