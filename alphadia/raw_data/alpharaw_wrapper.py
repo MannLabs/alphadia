@@ -81,20 +81,17 @@ class AlphaRaw(MSData_Base, ABC):
         """Process the raw data to extract relevant information.
 
         The DIA cycle is the cycle of the MS2 scans only, so the MS1 scans do not need to follow it. With `keep_ms1`,
-        `spectrum_df` keeps the MS1 scans between the MS2 scans; the arrays of the cycle (`rt_values`, the peak index
-        lists) hold the MS2 scans only.
+        `spectrum_df` keeps the MS1 scans between the MS2 scans. The arrays of the cycle hold the MS2 scans only.
         """
-        is_ms1 = self.spectrum_df["ms_level"] == 1
         if not self._keep_ms1:
-            self.spectrum_df = self.spectrum_df[~is_ms1]
-            is_ms1 = is_ms1[~is_ms1]
-        self.has_ms1 = bool(is_ms1.any())
+            self.spectrum_df = self.spectrum_df[self.spectrum_df["ms_level"] > 1]
+        is_ms2 = (self.spectrum_df["ms_level"] > 1).to_numpy()
+        self.has_ms1 = not is_ms2.all()
 
-        ms2_df = self.spectrum_df[~is_ms1]
+        ms2_df = self.spectrum_df[is_ms2]
         self.cycle, self._cycle_start, self._cycle_length = determine_dia_cycle(ms2_df)
 
-        # the MS1 scans before the first MS2 cycle are dropped with the MS2 scans before it
-        first_cycle_position = np.flatnonzero(~is_ms1.to_numpy())[self._cycle_start]
+        first_cycle_position = np.flatnonzero(is_ms2)[self._cycle_start]
         self.spectrum_df = self.spectrum_df.iloc[first_cycle_position:]
         ms2_df = ms2_df.iloc[self._cycle_start :]
 

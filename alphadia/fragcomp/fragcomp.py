@@ -9,6 +9,7 @@ import warnings
 
 import numpy as np
 import pandas as pd
+from alphadia_search_rs import DIAData as DiaDataRust
 from alphadia_search_rs import FragmentCompetition
 from pandas.errors import SettingWithCopyWarning
 
@@ -24,7 +25,7 @@ DEFAULT_MASS_TOLERANCE_PPM = 15.0
 def compete_for_fragments(
     psm_df: pd.DataFrame,
     frag_df: pd.DataFrame,
-    cycle: np.ndarray,
+    dia_data: DiaDataRust,
     rt_tol_seconds: float = DEFAULT_RT_TOLERANCE_SECONDS,
     mass_tol_ppm: float = DEFAULT_MASS_TOLERANCE_PPM,
 ) -> pd.DataFrame:
@@ -42,8 +43,8 @@ def compete_for_fragments(
     frag_df: pd.DataFrame
         The fragment dataframe.
 
-    cycle: np.ndarray
-        DIA cycle.
+    dia_data: DiaDataRust
+        The DIA data of the run. It gives the isolation windows.
 
     rt_tol_seconds: float
         The retention time tolerance in seconds.
@@ -78,7 +79,7 @@ def compete_for_fragments(
         psm_df["_frag_start_idx"].to_numpy(dtype=np.int64),
         psm_df["_frag_stop_idx"].to_numpy(dtype=np.int64),
         frag_df[CalibCols.MZ_OBSERVED].to_numpy(dtype=np.float32),
-        np.ascontiguousarray(cycle, dtype=np.float32),
+        dia_data,
     )
 
     # these only exist to point the Rust sweep at each PSM's fragments

@@ -22,23 +22,28 @@ def set_thread_count(thread_count: int) -> None:
     set_num_threads(thread_count)
 
 
+# Spectrum and peak columns of alpharaw that `DiaDataRust.from_alpharaw` reads, with their types. `rt` is in minutes.
+RUST_SPECTRUM_COLUMNS = {
+    "rt": np.float32,
+    "isolation_lower_mz": np.float32,
+    "isolation_upper_mz": np.float32,
+    "peak_start_idx": np.int64,
+    "peak_stop_idx": np.int64,
+}
+RUST_PEAK_COLUMNS = {"mz": np.float32, "intensity": np.float32}
+
+
 def dia_data_to_rust(dia_data: DiaData) -> "DiaDataRust":  # noqa: F821
-    """Convert DIA data to the alphadia-search-rs format.
-
-    All spectra go to alphadia-search-rs as they are, MS1 scans included. alphadia-search-rs assigns the MS2 scans to
-    the MS2 cycle in order and keeps the MS1 scans on their own time axis.
-    """
-    spectrum_df = dia_data.spectrum_df
-    peak_df = dia_data.peak_df
-
-    return DiaDataRust.from_arrays(
-        spectrum_df["isolation_lower_mz"].values.astype(np.float32),
-        spectrum_df["isolation_upper_mz"].values.astype(np.float32),
-        spectrum_df["peak_start_idx"].values.astype(np.int64),
-        spectrum_df["peak_stop_idx"].values.astype(np.int64),
-        spectrum_df["rt"].values.astype(np.float32) * 60,
-        peak_df["mz"].values.astype(np.float32),
-        peak_df["intensity"].values.astype(np.float32),
+    """Convert DIA data to the alphadia-search-rs format, see `DiaDataRust.from_alpharaw`."""
+    return DiaDataRust.from_alpharaw(
+        {
+            column: dia_data.spectrum_df[column].to_numpy(dtype=dtype)
+            for column, dtype in RUST_SPECTRUM_COLUMNS.items()
+        },
+        {
+            column: dia_data.peak_df[column].to_numpy(dtype=dtype)
+            for column, dtype in RUST_PEAK_COLUMNS.items()
+        },
         dia_data.cycle.astype(np.float32),
     )
 
@@ -68,7 +73,7 @@ def candidates_to_rust(
 ) -> CandidateCollection:
     """Convert a candidates DataFrame to the alphadia-search-rs format."""
 
-    cycle_len = dia_data.cycle.shape[1]
+    cycle_len = dia_data.cycle_len
 
     candidates = CandidateCollection.from_arrays(
         candidates_df["precursor_idx"].values.astype(np.uint64),
@@ -133,7 +138,7 @@ def parse_quantification(
     precursor_df = pd.DataFrame(precursor_dict).rename(
         columns={"idx": "precursor_idx"}
     )  # TODO: remove when #96 is merged
-    cycle_len = dia_data.cycle.shape[1]
+    cycle_len = dia_data.cycle_len
     for bound in ["start", "center", "stop"]:
         precursor_df[f"frame_{bound}"] = (
             precursor_df.pop(f"cycle_{bound}").astype(np.int64) * cycle_len
