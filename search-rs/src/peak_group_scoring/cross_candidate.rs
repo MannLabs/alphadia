@@ -1,6 +1,7 @@
 //! Cross-candidate features: fields of a feature block that compare a candidate with the other candidates of the
 //! run, so they can only be computed once every candidate is scored. Example: `ion_fisher_lib` scores a candidate's
-//! fragments against an ion-class noise model fitted on all non-best candidates.
+//! fragments against an ion-class noise model fitted on all non-best candidates, and the faint-detection terms of the
+//! detection block use a detection model fitted on all candidates.
 //!
 //! Every such block follows one pattern:
 //! 1. `score_candidate_generic` computes the block's per-candidate fields, leaves the cross-candidate fields at 0,
@@ -12,10 +13,12 @@
 //!    The inputs are only collected if `has_cross_candidate_blocks` is true.
 //!
 //! The inputs are held for every candidate at once, so they dominate the memory of scoring: keep them as small as
-//! possible (indices and a few numbers, never XICs).
+//! possible (indices and a few numbers, never XICs). A run-wide model is fitted in its block's step, after scoring,
+//! from these inputs; it never re-extracts XICs of the candidates before or after the scoring loop.
 
 use rayon::prelude::*;
 
+use crate::peak_group_scoring::detection::{self, DetectionEvidence};
 use crate::peak_group_scoring::feature_set::{FeatureBlockId, FeatureSet};
 use crate::peak_group_scoring::features::CandidateFeature;
 use crate::peak_group_scoring::ion_coverage::{self, IonEvidence};
@@ -32,6 +35,9 @@ pub struct CrossCandidateInput {
     /// window-share and scan-context blocks: where the candidate's share is compared, which is also its apex scan
     /// (12 bytes); unused (all 0) without both blocks
     pub window_share: WindowShareEntry,
+    /// detection block: the fragments at the apex and in the flanks for the detection model (about 12 bytes per
+    /// fragment); no fragments without the block
+    pub detection: DetectionEvidence,
 }
 
 /// Whether `feature_set` has a block with cross-candidate fields. Must list the same blocks as
@@ -39,6 +45,7 @@ pub struct CrossCandidateInput {
 pub fn has_cross_candidate_blocks(feature_set: FeatureSet) -> bool {
     feature_set.has_block(FeatureBlockId::IonCoverage)
         || feature_set.has_block(FeatureBlockId::WindowShare)
+        || feature_set.has_block(FeatureBlockId::Detection)
         || feature_set.has_block(FeatureBlockId::ScanContext)
 }
 
@@ -61,6 +68,10 @@ pub fn set_cross_candidate_features(
 
     if feature_set.has_block(FeatureBlockId::WindowShare) {
         window_share::set_cross_candidate_fields(features, &inputs);
+    }
+
+    if feature_set.has_block(FeatureBlockId::Detection) {
+        detection::set_cross_candidate_fields(features, &inputs);
     }
 
     if feature_set.has_block(FeatureBlockId::ScanContext) {

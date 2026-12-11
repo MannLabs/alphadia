@@ -7,7 +7,6 @@
 //! candidates survive. For this reason, this module groups and sorts the candidates itself. It
 //! does not use the row order of the caller.
 
-use numpy::ndarray::ArrayView4;
 use rayon::prelude::*;
 
 use crate::window_groups::WindowGroups;
@@ -35,40 +34,6 @@ fn fragment_overlap(frag_mz_1: &[f32], frag_mz_2: &[f32], mass_tol_ppm: f32) -> 
                 .count()
         })
         .sum()
-}
-
-/// The window groups (`crate::window_groups`) of the DIA isolation windows in `cycle`.
-///
-/// The cycle array has the shape `(1, n_windows, n_scans, 2)` and gives the limits of each
-/// scan. The range of a window covers all of its scans.
-pub fn window_groups_from_cycle(cycle: ArrayView4<'_, f32>) -> Result<WindowGroups, String> {
-    let shape = cycle.shape();
-    if shape[3] < 2 {
-        return Err(format!(
-            "cycle must have 2 entries in its last axis, got shape {shape:?}"
-        ));
-    }
-    let (n_windows, n_scans) = (shape[1], shape[2]);
-    let mut windows = Vec::with_capacity(n_windows);
-    for window in 0..n_windows {
-        let mut window_lower = f32::INFINITY;
-        let mut window_upper = f32::NEG_INFINITY;
-        for scan in 0..n_scans {
-            let (scan_lower, scan_upper) =
-                (cycle[[0, window, scan, 0]], cycle[[0, window, scan, 1]]);
-            // The min and max operations below ignore a NaN limit. The window then
-            // becomes too large.
-            if scan_lower.is_nan() || scan_upper.is_nan() {
-                return Err(format!(
-                    "cycle must not contain NaN, found one at window {window}, scan {scan}"
-                ));
-            }
-            window_lower = window_lower.min(scan_lower);
-            window_upper = window_upper.max(scan_upper);
-        }
-        windows.push([window_lower, window_upper]);
-    }
-    Ok(WindowGroups::new(&windows))
 }
 
 /// Runs the competition inside one window group. The rows in `rows` are in priority order.

@@ -44,12 +44,12 @@ These arrays give one value per candidate. They all have the length `n_candidate
 | `frag_start_idx` | i64 | first ion of this candidate in `fragment_mz` |
 | `frag_stop_idx` | i64 | last ion of this candidate in `fragment_mz`, exclusive |
 
-Two more arrays are common to all candidates:
+Two more inputs are common to all candidates:
 
 | array | dtype | meaning |
 |---|---|---|
 | `fragment_mz` | f32 | the fragment m/z of all candidates, in one flat array |
-| `cycle` | f32 | isolation window limits, shape `(1, n_windows, n_scans, 2)` |
+| `dia_data` | `DIAData` | the run; it gives the isolation windows |
 
 # Output
 
@@ -59,7 +59,7 @@ result. If you give the same candidates in a different order, the same candidate
 
 # Algorithm
 
-**1. Assign each candidate to a window group.** `cycle` gives the m/z range of each
+**1. Assign each candidate to a window group.** `dia_data` gives the m/z range of each
 window. The window group of a candidate is the set of windows that contain its
 `precursor_mz` (`crate::window_groups`). Without overlap, this is one window; the overlap of
 two windows is a group of its own. Candidates in different groups never compete.

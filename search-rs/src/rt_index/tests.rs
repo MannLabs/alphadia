@@ -1,6 +1,6 @@
 use super::*;
 use approx::assert_relative_eq;
-use numpy::ndarray::{Array1, Array4};
+use numpy::ndarray::Array1;
 
 // Test fixtures for RT index tests
 struct RTTestParams {
@@ -41,68 +41,6 @@ fn create_realistic_index() -> RTIndex {
     RTIndex {
         rt: rt_array,
         delta_t,
-    }
-}
-
-// Helper function to create test data for AlphaRawView
-struct TestAlphaRawData {
-    delta_scan_array: Array1<i64>,
-    isolation_lower_array: Array1<f32>,
-    isolation_upper_array: Array1<f32>,
-    peak_start_array: Array1<i64>,
-    peak_stop_array: Array1<i64>,
-    cycle_array: Array1<i64>,
-    rt_array: Array1<f32>,
-    peak_mz_array: Array1<f32>,
-    peak_intensity_array: Array1<f32>,
-    cycle_data: Array4<f32>,
-}
-
-impl TestAlphaRawData {
-    fn new(total_spectra: usize, dia_cycle_length: usize) -> Self {
-        use numpy::ndarray::Array1;
-
-        let delta_scan_idx: Vec<i64> = (0..total_spectra)
-            .map(|i| (i % dia_cycle_length) as i64)
-            .collect();
-        let rt_values: Vec<f32> = (0..total_spectra).map(|i| i as f32 * 0.1).collect();
-        let isolation_lower_mz = vec![400.0; total_spectra];
-        let isolation_upper_mz = vec![500.0; total_spectra];
-        let peak_start_idx = vec![0i64; total_spectra];
-        let peak_stop_idx = vec![0i64; total_spectra];
-        let cycle_idx = vec![0i64; total_spectra];
-        let peak_mz = vec![450.0f32; 0];
-        let peak_intensity = vec![1000.0f32; 0];
-
-        Self {
-            delta_scan_array: Array1::from_vec(delta_scan_idx),
-            isolation_lower_array: Array1::from_vec(isolation_lower_mz),
-            isolation_upper_array: Array1::from_vec(isolation_upper_mz),
-            peak_start_array: Array1::from_vec(peak_start_idx),
-            peak_stop_array: Array1::from_vec(peak_stop_idx),
-            cycle_array: Array1::from_vec(cycle_idx),
-            rt_array: Array1::from_vec(rt_values),
-            peak_mz_array: Array1::from_vec(peak_mz),
-            peak_intensity_array: Array1::from_vec(peak_intensity),
-            cycle_data: Array4::zeros((1, 1, 1, 1)),
-        }
-    }
-
-    fn create_alpha_raw_view(&self) -> crate::dia_data::AlphaRawView<'_> {
-        use crate::dia_data::AlphaRawView;
-
-        AlphaRawView::new(
-            self.delta_scan_array.view(),
-            self.isolation_lower_array.view(),
-            self.isolation_upper_array.view(),
-            self.peak_start_array.view(),
-            self.peak_stop_array.view(),
-            self.cycle_array.view(),
-            self.rt_array.view(),
-            self.peak_mz_array.view(),
-            self.peak_intensity_array.view(),
-            self.cycle_data.view(),
-        )
     }
 }
 
@@ -244,13 +182,12 @@ fn test_binary_search_with_padding() {
 }
 
 #[test]
-fn test_from_alpha_raw_ms1_extraction() {
+fn test_from_rt_keeps_the_first_spectrum_of_each_cycle() {
     let total_spectra = 30;
     let dia_cycle_length = 10; // 1 MS1 + 9 MS2 scans
 
-    let test_data = TestAlphaRawData::new(total_spectra, dia_cycle_length);
-    let alpha_raw_view = test_data.create_alpha_raw_view();
-    let rt_index = RTIndex::from_alpha_raw(&alpha_raw_view);
+    let spectrum_rt = Array1::from_iter((0..total_spectra).map(|i| i as f32 * 0.1));
+    let rt_index = RTIndex::from_rt(spectrum_rt.view(), dia_cycle_length);
 
     // Should extract only MS1 scans (every 10th scan)
     assert_eq!(rt_index.len(), 3); // 30 / 10 = 3 MS1 scans
@@ -262,14 +199,13 @@ fn test_from_alpha_raw_ms1_extraction() {
 }
 
 #[test]
-fn test_from_alpha_raw_delta_t_calculation() {
+fn test_from_rt_delta_t_calculation() {
     // Simple case with regular MS1 scans - MS1 at positions 0, 3, 6
     let total_spectra = 9;
     let dia_cycle_length = 3; // Shorter cycle for testing
 
-    let test_data = TestAlphaRawData::new(total_spectra, dia_cycle_length);
-    let alpha_raw_view = test_data.create_alpha_raw_view();
-    let rt_index = RTIndex::from_alpha_raw(&alpha_raw_view);
+    let spectrum_rt = Array1::from_iter((0..total_spectra).map(|i| i as f32 * 0.1));
+    let rt_index = RTIndex::from_rt(spectrum_rt.view(), dia_cycle_length);
 
     // Should have 3 MS1 scans at RT 0.0, 0.3, 0.6
     assert_eq!(rt_index.len(), 3);
