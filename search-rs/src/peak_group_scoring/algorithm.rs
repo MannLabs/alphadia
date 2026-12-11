@@ -45,9 +45,10 @@ pub struct RunInputs<'a> {
 impl<'a> RunInputs<'a> {
     pub fn new(dia_data: &'a DIAData, lib: &SpecLibFlat, params: &ScoringParameters) -> Self {
         let feature_set = params.feature_set;
-        let window_share = feature_set
-            .has_block(FeatureBlockId::WindowShare)
-            .then(|| WindowShareRunInputs::new(dia_data.quadrupole_observations()));
+        // the scan-context block reads the window-share entry of each candidate too
+        let window_share = (feature_set.has_block(FeatureBlockId::WindowShare)
+            || feature_set.has_block(FeatureBlockId::ScanContext))
+        .then(|| WindowShareRunInputs::new(dia_data.quadrupole_observations()));
         let has_ms1_block = feature_set.has_block(FeatureBlockId::Ms1);
         let reads_ms1 = has_ms1_block || feature_set.has_block(FeatureBlockId::Ms1Apex);
         let ms1 = dia_data
@@ -186,7 +187,7 @@ fn rt_slice(rt: &numpy::ndarray::Array1<f32>) -> &[f32] {
 /// Scores one candidate with the blocks of the feature set, all from one `PeakGroupObservation`. The cross-candidate
 /// fields stay 0; the returned input holds what `set_cross_candidate_features` needs to fill them. `isotope_eligible`
 /// holds one value per fragment (see `isotope_eligible_fragments`) if the feature set sums fragment isotopes. `run`
-/// holds the whole-run inputs; `background_sample` marks the candidates whose detection evidence keeps the flank hit
+/// holds the whole-run inputs (`run.window_share` also with the scan-context block alone); `background_sample` marks the candidates whose detection evidence keeps the flank hit
 /// intensities for the run-wide background.
 fn score_candidate_generic<T: DIADataTrait + Sync>(
     params: &ScoringParameters,
@@ -346,6 +347,8 @@ fn score_candidate_generic<T: DIADataTrait + Sync>(
         detection,
         ms1_apex,
         apex_coincidence,
+        // set with the whole block by set_cross_candidate_features
+        scan_context: None,
     };
     Some((feature, cross_candidate_input))
 }

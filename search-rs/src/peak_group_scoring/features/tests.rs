@@ -41,6 +41,7 @@ fn numbered_calibration_feature() -> CandidateFeature {
         detection: None,
         ms1_apex: None,
         apex_coincidence: None,
+        scan_context: None,
     }
 }
 
@@ -113,6 +114,9 @@ fn numbered_full_feature() -> CandidateFeature {
             apex_lib_excess: 67.0,
             flank_hit_rate: 68.0,
         }),
+        scan_context: Some(ScanContextFeatures {
+            scan_log_candidates: 69.0,
+        }),
     }
 }
 
@@ -176,7 +180,8 @@ fn test_full_feature_names_are_the_names_of_its_blocks_in_order() {
             FragmentIsotopeFeatures::NAMES,
             Ms1Features::NAMES,
             DetectionFeatures::NAMES,
-            ApexCoincidenceFeatures::NAMES
+            ApexCoincidenceFeatures::NAMES,
+            ScanContextFeatures::NAMES
         ]
         .concat()
     );
@@ -197,6 +202,7 @@ fn test_calibration_leaves_out_the_features_of_the_other_blocks() {
         Ms1Features::NAMES,
         DetectionFeatures::NAMES,
         ApexCoincidenceFeatures::NAMES,
+        ScanContextFeatures::NAMES,
     ]
     .concat()
     {
@@ -254,13 +260,13 @@ fn test_full_appends_the_ms1_and_detection_blocks_after_the_fragment_isotope_blo
     // given / when
     let names = FeatureSet::Full.feature_names();
 
-    // then: the columns before them keep their positions, and the apex-coincidence block follows them
-    let num_after = ApexCoincidenceFeatures::NAMES.len();
+    // then: the columns before them keep their positions, and the apex-coincidence and scan-context blocks follow them
+    let num_after = ApexCoincidenceFeatures::NAMES.len() + ScanContextFeatures::NAMES.len();
     let num_before = names.len() - 13 - num_after;
     assert_eq!(names[num_before - 1], "mminus1_intensity_share");
     assert_eq!(
         names[names.len() - num_after..],
-        *ApexCoincidenceFeatures::NAMES
+        [ApexCoincidenceFeatures::NAMES, ScanContextFeatures::NAMES].concat()
     );
     assert_eq!(
         names[num_before..names.len() - num_after],

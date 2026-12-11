@@ -1664,6 +1664,7 @@ fn test_set_cross_candidate_features_sets_the_whole_window_share_block() {
         ms1: None,
         detection: Some(Default::default()),
         apex_coincidence: None,
+        scan_context: None,
     };
     let mut features = vec![candidate(), candidate()];
     let inputs = vec![
@@ -1686,6 +1687,49 @@ fn test_set_cross_candidate_features_sets_the_whole_window_share_block() {
     assert_close(low.apex_window_signal_frac, 0.1);
     assert_close(low.apex_window_signal_frac_rank, 0.0);
     assert_close(high.apex_window_signal_frac_rank, 1.0);
+}
+
+#[test]
+fn test_set_cross_candidate_features_sets_the_whole_scan_context_block() {
+    use super::cross_candidate::{set_cross_candidate_features, CrossCandidateInput};
+    use super::feature_set::FeatureSet;
+    use super::features::CandidateFeature;
+    use super::ion_coverage::IonCoverageFeatures;
+    // Given: two candidates in the same apex scan and one in another window group of the same cycle
+    let candidate = || CandidateFeature {
+        precursor_idx: 0,
+        rank: 0,
+        core: Default::default(),
+        ion_coverage: Some(IonCoverageFeatures::default()),
+        library_agreement: None,
+        window_share: None,
+        fragment_isotope: None,
+        ms1: None,
+        detection: None,
+        ms1_apex: None,
+        apex_coincidence: None,
+        scan_context: None,
+    };
+    let mut features = vec![candidate(), candidate(), candidate()];
+    let inputs = [(1, 5), (1, 5), (2, 5)]
+        .into_iter()
+        .map(|(window_group, apex_cycle)| CrossCandidateInput {
+            window_share: window_share_entry(window_group, apex_cycle, 0.1),
+            ..Default::default()
+        })
+        .collect();
+
+    // When: the cross-candidate features are set
+    set_cross_candidate_features(FeatureSet::Full, 12, &mut features, inputs);
+
+    // Then: every candidate has the block, with the count of its own scan
+    let scan_log_candidates: Vec<f32> = features
+        .iter()
+        .map(|feature| feature.scan_context.unwrap().scan_log_candidates)
+        .collect();
+    assert_close(scan_log_candidates[0], 2.0f32.log10());
+    assert_close(scan_log_candidates[1], 2.0f32.log10());
+    assert_close(scan_log_candidates[2], 0.0);
 }
 
 #[cfg(test)]
@@ -1730,6 +1774,7 @@ fn test_set_cross_candidate_features_fills_the_faint_terms_from_the_evidence() {
             shadow_lib_share: 0.25,
             ..Default::default()
         }),
+        scan_context: None,
     };
     let evidence = [detection_evidence(1000.0), detection_evidence(0.0)];
     let mut features = vec![candidate(), candidate()];
@@ -2004,6 +2049,7 @@ pub(crate) mod feature_sets {
         assert_eq!(apex.window_share, None);
         assert_eq!(apex.fragment_isotope, None);
         assert_eq!(apex.apex_coincidence, None);
+        assert_eq!(apex.scan_context, None);
         assert_eq!(apex.core.num_over_80, FRAGMENTS.len() as f32);
     }
 
@@ -2021,6 +2067,8 @@ pub(crate) mod feature_sets {
         assert!(ion_coverage.ion_fisher_lib > 0.0);
         assert!(library_agreement.ent_sim > 0.99);
         assert!(apex.apex_coincidence.unwrap().apex_lib_excess > 0.0);
+        // the two candidates have different apex cycles, so each is alone in its apex scan
+        assert_eq!(apex.scan_context.unwrap().scan_log_candidates, 0.0);
     }
 
     #[test]
@@ -2662,6 +2710,7 @@ fn test_set_cross_candidate_features_fits_noise_model_on_non_best_candidates() {
         ms1: None,
         detection: Some(Default::default()),
         apex_coincidence: None,
+        scan_context: None,
     };
     let evidence = vec![
         vec![fragment(90, true, true), fragment(0, false, false)],
