@@ -109,6 +109,34 @@ impl QuadrupoleObservationTrait for TimsQuadrupoleObservation {
     /// Mask over scans: whether a peak on that scan belongs to the precursor.
     type ScanFilter = Vec<bool>;
 
+    /// Like `QuadrupoleObservation`, but only peaks on a scan set in `scan_filter` count.
+    fn closest_peak_in_cycle(
+        &self,
+        mz_index: &MZIndex,
+        scan_filter: &Vec<bool>,
+        cycle_idx: usize,
+        mass_tolerance: f32,
+        mz: f32,
+    ) -> Option<usize> {
+        let delta_mz = mz * mass_tolerance * 1e-6;
+        mz_index
+            .mz_range_indices(mz - delta_mz, mz + delta_mz)
+            .filter(|&mz_idx| {
+                let start = self.slice_starts[mz_idx] as usize;
+                let stop = self.slice_starts[mz_idx + 1] as usize;
+                let cycle_indices = &self.cycle_indices[start..stop];
+                let first = cycle_indices.partition_point(|c| (*c as usize) < cycle_idx);
+                (first..cycle_indices.len())
+                    .take_while(|&i| cycle_indices[i] as usize == cycle_idx)
+                    .any(|i| scan_filter[self.scan_indices[start + i] as usize])
+            })
+            .min_by(|&a, &b| {
+                (mz_index.mz[a] - mz)
+                    .abs()
+                    .total_cmp(&(mz_index.mz[b] - mz).abs())
+            })
+    }
+
     fn fill_xic_slice(
         &self,
         mz_index: &MZIndex,

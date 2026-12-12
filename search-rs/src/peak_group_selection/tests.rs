@@ -1,5 +1,7 @@
+use super::algorithm::{
+    add_rt_log_prior, candidate_cycle_limits, find_local_maxima, separate_peaks,
+};
 use super::parameters::SelectionParameters;
-use super::*;
 use numpy::ndarray::arr1;
 use pyo3::types::{PyDict, PyDictMethods};
 use pyo3::Python;
@@ -125,4 +127,192 @@ fn test_candidate_cycle_limits_apex_near_run_end() {
 #[test]
 fn test_candidate_cycle_limits_interior() {
     assert_eq!(candidate_cycle_limits(50, 5, 100), (45, 56));
+}
+
+#[test]
+fn test_score_cutoff_defaults_to_off_and_can_be_unset() {
+    // Given: the default parameters without a score cutoff, then with the score cutoff 1.5
+    let mut params = SelectionParameters::new();
+    assert_eq!(params.score_cutoff, None);
+    params.score_cutoff = Some(1.5);
+
+    Python::initialize();
+    Python::attach(|py| {
+        // When: the parameters are updated from a config with the score cutoff None
+        let config = PyDict::new(py);
+        config.set_item("score_cutoff", py.None()).unwrap();
+        params.update(&config).unwrap();
+
+        // Then: the parameters have no score cutoff
+        assert_eq!(params.score_cutoff, None);
+    });
+}
+
+#[test]
+fn test_rt_prior_defaults_to_off() {
+    let params = SelectionParameters::new();
+    assert_eq!(params.rt_prior, None);
+}
+
+#[test]
+fn test_rt_prior_parameters_update() {
+    Python::initialize();
+    Python::attach(|py| {
+        let mut params = SelectionParameters::new();
+        let with_prior = PyDict::new(py);
+        with_prior.set_item("rt_prior", (20.0, 5.0)).unwrap();
+        params.update(&with_prior).unwrap();
+        assert_eq!(params.rt_prior, Some((20.0, 5.0)));
+
+        let without_prior = PyDict::new(py);
+        without_prior.set_item("rt_prior", py.None()).unwrap();
+        params.update(&without_prior).unwrap();
+        assert_eq!(params.rt_prior, None);
+    });
+}
+
+#[test]
+fn test_rt_log_prior_is_zero_at_the_predicted_rt_and_falls_symmetrically() {
+    // Cycles every 10 s, predicted RT 50 s, Student-t prior with scale 10 s and 5 degrees of freedom.
+    let rt = arr1(&[0.0, 10.0, 20.0, 30.0, 40.0, 50.0, 60.0, 70.0, 80.0]);
+    let mut score = arr1(&[1.0, 1.0, 1.0, 1.0, 1.0]);
+    add_rt_log_prior(&mut score, &rt, 3, 50.0, 10.0, 5.0);
+
+    // Cycles 3..8 are 30, 40, 50, 60, 70 s.
+    let at_one_scale = -3.0 * (1.0f32 + 1.0 / 5.0).ln();
+    let at_two_scales = -3.0 * (1.0f32 + 4.0 / 5.0).ln();
+    let expected = [
+        1.0 + at_two_scales,
+        1.0 + at_one_scale,
+        1.0,
+        1.0 + at_one_scale,
+        1.0 + at_two_scales,
+    ];
+    for (value, expected) in score.iter().zip(expected) {
+        assert!((value - expected).abs() < 1e-5, "{value} != {expected}");
+    }
+}
+
+#[test]
+fn test_rt_log_prior_moves_the_best_peak_towards_the_predicted_rt() {
+    // Two equal peaks at cycles 1 and 5, the predicted RT at cycle 5.
+    let rt = arr1(&[0.0, 10.0, 20.0, 30.0, 40.0, 50.0, 60.0]);
+    let mut score = arr1(&[0.0, 5.0, 0.0, 0.0, 0.0, 5.0, 0.0]);
+    add_rt_log_prior(&mut score, &rt, 0, 50.0, 10.0, 5.0);
+
+    let (indices, _) = find_local_maxima(&score, 0);
+    assert_eq!(indices[0], 5);
+}
+
+#[test]
+fn test_search_keeps_only_candidates_above_the_score_cutoff() {
+    use crate::peak_group_scoring::tests::feature_sets::{dia_data, library};
+
+    // Given: the candidates that selection finds without a cutoff
+    let (dia_data, library) = (dia_data(), library());
+    let all = super::algorithm::search_generic(&SelectionParameters::new(), &dia_data, &library);
+    let best_score = all
+        .iter()
+        .map(|c| c.score)
+        .fold(f32::NEG_INFINITY, f32::max);
+    assert!(all.len() >= 1);
+
+    // When: the cutoff is the best score, or a value just below the best score
+    let search_with_cutoff = |score_cutoff: f32| {
+        let mut params = SelectionParameters::new();
+        params.score_cutoff = Some(score_cutoff);
+        super::algorithm::search_generic(&params, &dia_data, &library)
+    };
+    let at_best = search_with_cutoff(best_score);
+    let below_best = search_with_cutoff(best_score - 1e-3 * best_score.abs().max(1.0));
+
+    // Then: a candidate with a score equal to the cutoff is removed. The best candidate above the cutoff keeps rank 0.
+    assert!(at_best.is_empty());
+    let ranks: Vec<usize> = below_best.iter().map(|c| c.rank).collect();
+    assert_eq!(ranks, vec![0]);
+}
+
+/// The maxima of `score` that are separate peaks, as indices into `score`.
+fn separate_peaks_of(score: &[f32], min_prominence: f32, count: usize) -> Vec<usize> {
+    let score = arr1(score);
+    let (maxima_indices, _) = find_local_maxima(&score, 0);
+    separate_peaks(&score, &maxima_indices, 0, min_prominence, count)
+}
+
+#[test]
+fn test_separate_peaks_drops_a_ripple_on_the_tail_of_a_peak() {
+    // Given: a peak at index 2 with a slowly falling tail, and a small maximum on the tail at index 6
+    let score = [1.0, 20.0, 30.0, 24.0, 21.0, 19.0, 19.5, 18.0, 16.0, 1.0];
+
+    // When: the separate peaks are selected with a prominence of 2
+    let peaks = separate_peaks_of(&score, 2.0, 3);
+
+    // Then: the maximum on the tail is not a peak, because the score falls only 0.5 below it towards the peak
+    assert_eq!(peaks, vec![2]);
+}
+
+#[test]
+fn test_separate_peaks_keeps_a_second_peak_after_a_valley() {
+    // Given: a peak at index 2 and a lower peak at index 7, with a deep valley between them
+    let score = [1.0, 20.0, 30.0, 12.0, 3.0, 4.0, 15.0, 22.0, 10.0, 1.0];
+
+    // When: the separate peaks are selected with a prominence of 2
+    let peaks = separate_peaks_of(&score, 2.0, 3);
+
+    // Then: both peaks are candidates, the better one first
+    assert_eq!(peaks, vec![2, 7]);
+}
+
+#[test]
+fn test_separate_peaks_compares_with_every_better_peak() {
+    // Given: two separate peaks at index 1 and 9, and a small maximum at index 7 on the rising side of the second
+    let score = [1.0, 30.0, 2.0, 1.0, 2.0, 10.0, 17.0, 17.5, 17.0, 25.0, 1.0];
+
+    // When: the separate peaks are selected with a prominence of 2
+    let peaks = separate_peaks_of(&score, 2.0, 3);
+
+    // Then: the small maximum has a valley towards the first peak but not towards the second, so it is no peak
+    assert_eq!(peaks, vec![1, 9]);
+}
+
+#[test]
+fn test_separate_peaks_without_prominence_keeps_the_best_maxima() {
+    // Given: a peak with a small maximum on its tail
+    let score = [1.0, 20.0, 30.0, 24.0, 21.0, 19.0, 19.5, 18.0, 16.0, 1.0];
+
+    // When: the separate peaks are selected with a prominence of 0 and a count of 2
+    let peaks = separate_peaks_of(&score, 0.0, 2);
+
+    // Then: the two best local maxima are the result
+    assert_eq!(peaks, vec![2, 6]);
+}
+
+#[test]
+fn test_separate_peaks_stops_at_the_count() {
+    // Given: three separate peaks
+    let score = [1.0, 30.0, 1.0, 20.0, 1.0, 10.0, 1.0];
+
+    // When: the separate peaks are selected with a count of 2
+    let peaks = separate_peaks_of(&score, 2.0, 2);
+
+    // Then: the two best peaks are the result
+    assert_eq!(peaks, vec![1, 3]);
+}
+
+#[test]
+fn test_min_prominence_default_and_update() {
+    pyo3::Python::initialize();
+    Python::attach(|py| {
+        // Given: the default parameters
+        let mut params = SelectionParameters::new();
+        assert_eq!(params.min_prominence, 2.0);
+
+        // When: the prominence is updated
+        let dict = PyDict::new(py);
+        dict.set_item("min_prominence", 0.0).unwrap();
+        params.update(&dict).unwrap();
+
+        // Then: the parameter has the new value
+        assert_eq!(params.min_prominence, 0.0);
+    });
 }

@@ -23,7 +23,7 @@ fn tims_data() -> TimsDIAData {
     let group_1 = observation(vec![Some([700.0, 800.0]); 4], 2, [2.0, 20.0, 200.0, 2000.0]);
 
     TimsDIAData {
-        rt_index: RTIndex::from_rt(Array1::from_vec(vec![0.0, 1.0, 2.0])),
+        rt_index: RTIndex::from_rt(Array1::from_vec(vec![0.0, 1.0, 2.0]).view(), 1),
         quadrupole_observations: vec![group_0, group_1],
         scan_mobility: vec![1.5, 1.25, 1.0, 0.75],
         rt_values: Array1::zeros(0),
@@ -414,4 +414,23 @@ mod layout {
         let windows = window_per_scan(&QuadrupoleSettings::default(), 3);
         assert_eq!(windows, vec![None; 3]);
     }
+}
+
+#[test]
+fn test_closest_peak_in_cycle_counts_only_scans_in_the_scan_filter() {
+    use crate::traits::QuadrupoleObservationTrait;
+
+    // Given: window group 0, with a peak at FRAGMENT_MZ on each scan in cycle 1
+    let data = tims_data();
+    let group_0 = &data.quadrupole_observations[0];
+    let mz_index = MZIndex::global();
+    let bin = mz_index.find_closest_index(FRAGMENT_MZ);
+    let closest = |scan_filter: Vec<bool>, cycle: usize| {
+        group_0.closest_peak_in_cycle(mz_index, &scan_filter, cycle, 10.0, FRAGMENT_MZ)
+    };
+
+    // When / Then: the peak is found on an allowed scan in its cycle only
+    assert_eq!(closest(vec![false, true, false, false], 1), Some(bin));
+    assert_eq!(closest(vec![false; 4], 1), None);
+    assert_eq!(closest(vec![true; 4], 2), None);
 }

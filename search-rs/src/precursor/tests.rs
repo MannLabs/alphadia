@@ -1,4 +1,5 @@
 use super::*;
+use crate::isotope::{expected_mplus1_ratio, isotope_mz, MONOISOTOPIC, MPLUS1};
 use crate::speclib_flat::filter_sort_fragments;
 use crate::traits::MobilityFilter;
 
@@ -19,7 +20,9 @@ fn test_precursor() -> Precursor {
         fragment_loss_type: vec![0, 0, 0, 0, 0],
         fragment_number: vec![1, 2, 3, 4, 5],
         fragment_position: vec![1, 2, 3, 4, 5],
+        isotopes: None,
         fragment_type: vec![1, 1, 1, 1, 1],
+        fragment_isotope: vec![MONOISOTOPIC; 5],
     }
 }
 
@@ -38,6 +41,7 @@ fn test_no_filtering() {
         &precursor.fragment_type,
         false,
         false, // Don't filter Y1 ions in basic tests
+        false,
         usize::MAX,
     );
 
@@ -60,6 +64,7 @@ fn test_non_zero_filtering() {
         &precursor.fragment_type,
         true,
         false, // Don't filter Y1 ions in basic tests
+        false,
         usize::MAX,
     );
 
@@ -83,6 +88,7 @@ fn test_top_k_selection() {
         &precursor.fragment_type,
         false,
         false, // Don't filter Y1 ions in basic tests
+        false,
         2,
     );
 
@@ -106,6 +112,7 @@ fn test_combined_filtering() {
         &precursor.fragment_position,
         &precursor.fragment_type,
         true,
+        false,
         false,
         2,
     );
@@ -135,7 +142,9 @@ fn test_ordering_preservation() {
         fragment_loss_type: vec![0, 0, 0, 0, 0],
         fragment_number: vec![1, 2, 3, 4, 5],
         fragment_position: vec![1, 2, 3, 4, 5],
+        isotopes: None,
         fragment_type: vec![1, 1, 1, 1, 1],
+        fragment_isotope: vec![MONOISOTOPIC; 5],
     };
 
     let (mz, _mz_library, intensity, _, _, _, _, _, _) = filter_sort_fragments(
@@ -148,6 +157,7 @@ fn test_ordering_preservation() {
         &precursor.fragment_number,
         &precursor.fragment_position,
         &precursor.fragment_type,
+        false,
         false,
         false,
         3,
@@ -181,7 +191,9 @@ fn test_top_k_larger_than_available() {
         fragment_loss_type: vec![0, 0],
         fragment_number: vec![1, 2],
         fragment_position: vec![1, 2],
+        isotopes: None,
         fragment_type: vec![1, 1],
+        fragment_isotope: vec![MONOISOTOPIC; 2],
     };
 
     let (mz, _mz_library, intensity, _, _, _, _, _, _) = filter_sort_fragments(
@@ -194,6 +206,7 @@ fn test_top_k_larger_than_available() {
         &small_precursor.fragment_number,
         &small_precursor.fragment_position,
         &small_precursor.fragment_type,
+        false,
         false,
         false,
         5,
@@ -220,7 +233,9 @@ fn test_all_zero_intensities_filtered() {
         fragment_loss_type: vec![0, 0],
         fragment_number: vec![1, 2],
         fragment_position: vec![1, 2],
+        isotopes: None,
         fragment_type: vec![1, 1],
+        fragment_isotope: vec![MONOISOTOPIC; 2],
     };
 
     let (mz, _mz_library, intensity, _, _, _, _, _, _) = filter_sort_fragments(
@@ -235,10 +250,49 @@ fn test_all_zero_intensities_filtered() {
         &zero_precursor.fragment_type,
         true,
         false,
+        false,
         usize::MAX,
     );
     assert_eq!(mz, Vec::<f32>::new());
     assert_eq!(intensity, Vec::<f32>::new());
+}
+
+#[test]
+fn test_with_mplus1_rows_adds_one_row_per_eligible_fragment() {
+    // Given: a precursor with three fragments, of which the first and the third are isotope-eligible
+    let precursor = Precursor {
+        fragment_mz: vec![300.0, 400.0, 501.0],
+        fragment_mz_library: vec![300.0, 400.0, 501.0],
+        fragment_intensity: vec![6.0, 5.0, 4.0],
+        fragment_cardinality: vec![1; 3],
+        fragment_charge: vec![1, 1, 2],
+        fragment_loss_type: vec![0; 3],
+        fragment_number: vec![2, 3, 4],
+        fragment_position: vec![2, 3, 4],
+        fragment_type: vec![121; 3],
+        fragment_isotope: vec![MONOISOTOPIC; 3],
+        ..test_precursor()
+    };
+
+    // When: the M+1 rows are added
+    let with_mplus1 = precursor.with_mplus1_rows(&[true, false, true]);
+
+    // Then: the eligible fragments get an M+1 row at the M+1 m/z, with their annotation and the expected library
+    // intensity, after the monoisotopic rows
+    assert_eq!(with_mplus1.fragment_isotope, vec![0, 0, 0, MPLUS1, MPLUS1]);
+    assert_eq!(with_mplus1.fragment_number, vec![2, 3, 4, 2, 4]);
+    assert_eq!(with_mplus1.fragment_charge, vec![1, 1, 2, 1, 2]);
+    assert_eq!(with_mplus1.fragment_mz[3], isotope_mz(300.0, 1, MPLUS1));
+    assert_eq!(with_mplus1.fragment_mz[4], isotope_mz(501.0, 2, MPLUS1));
+    assert_eq!(
+        with_mplus1.fragment_mz_library[4],
+        isotope_mz(501.0, 2, MPLUS1)
+    );
+    assert_eq!(
+        with_mplus1.fragment_intensity[3],
+        6.0 * expected_mplus1_ratio(300.0, 1)
+    );
+    assert_eq!(with_mplus1.fragment_intensity[..3], [6.0, 5.0, 4.0]);
 }
 
 #[test]

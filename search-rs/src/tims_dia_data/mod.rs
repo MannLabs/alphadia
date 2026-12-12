@@ -149,7 +149,7 @@ impl TimsDIAData {
         }
 
         Ok(Self {
-            rt_index: RTIndex::from_rt(Array1::from_vec(layout.cycle_rt_seconds())),
+            rt_index: RTIndex::from_rt(Array1::from_vec(layout.cycle_rt_seconds()).view(), 1),
             quadrupole_observations,
             scan_mobility: layout.scan_mobility,
             rt_values: Array1::from_vec(layout.frame_rt_seconds),
