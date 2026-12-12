@@ -8,6 +8,7 @@ from alphadia_search_rs import FeatureSet, OptimizationContext
 
 from alphadia.workflow.peptidecentric.rust.extraction_handler import (
     RustExtractionHandler,
+    quantification_cycles,
 )
 from alphadia.workflow.peptidecentric.rust.mapper import (
     FINAL_ROUND_EXCLUDED_FEATURES,
@@ -169,6 +170,223 @@ def test_quantify_candidates_passes_background_subtraction_and_intensity_window(
     update = mock_quant_params.return_value.update.call_args_list[0].args[0]
     assert update["background_subtraction"] is True
     assert update["intensity_tolerance_ppm"] == pytest.approx(expected_window_ppm)
+
+
+@pytest.mark.parametrize(
+    ("margin", "expected_updates"),
+    [
+        (0.0, 1),  # windows of the search: the backend is not told anything about the Q1 range
+        (2.5, 2),  # widened by 2.5 Th on each side, for the intensity
+    ],
+)
+@patch(f"{EXTRACTION_HANDLER}.CandidateScoring")
+@patch(f"{EXTRACTION_HANDLER}.parse_quantification")
+@patch(f"{EXTRACTION_HANDLER}.PeakGroupQuantification")
+@patch(f"{EXTRACTION_HANDLER}.QuantificationParameters")
+@patch(f"{EXTRACTION_HANDLER}.candidates_to_rust")
+def test_quantify_candidates_passes_the_isolation_margin_of_the_intensity(
+    mock_candidates_to_rust,
+    mock_quant_params,
+    mock_quantification,
+    mock_parse_quantification,
+    mock_candidate_scoring,
+    margin,
+    expected_updates,
+):
+    # Given: a handler whose quantification reads a Q1 range wider than the isolation windows by `margin`
+    handler = _create_handler(
+        {
+            "search": {
+                "quant_background_subtraction": True,
+                "quant_tolerance_factor": 1.5,
+                "quant_rt_fwhm_factor": 0.0,
+            }
+        }
+    )
+    handler._quant_tolerance_ppm = 30.0
+    handler._quant_isolation_margin = margin
+    mock_parse_quantification.return_value = (MagicMock(), MagicMock())
+
+    # When: the handler quantifies the reported precursors (the call after the final FDR)
+    with patch.object(handler, "add_columns_from_library"):
+        handler.quantify_candidates(MagicMock(), MagicMock(name="precursor_fdr_df"))
+
+    # Then: the backend gets the margin on both sides, and only when there is one
+    updates = [c.args[0] for c in mock_quant_params.return_value.update.call_args_list]
+    assert len(updates) == expected_updates
+    if margin > 0:
+        assert updates[1] == {
+            "intensity_isolation_margin_lower": margin,
+            "intensity_isolation_margin_upper": margin,
+        }
+
+
+@patch(f"{EXTRACTION_HANDLER}.CandidateScoring")
+@patch(f"{EXTRACTION_HANDLER}.parse_quantification")
+@patch(f"{EXTRACTION_HANDLER}.PeakGroupQuantification")
+@patch(f"{EXTRACTION_HANDLER}.QuantificationParameters")
+@patch(f"{EXTRACTION_HANDLER}.candidates_to_rust")
+def test_quantify_candidates_keeps_the_ranges_of_the_search_before_the_final_fdr(
+    mock_candidates_to_rust,
+    mock_quant_params,
+    mock_quantification,
+    mock_parse_quantification,
+    mock_candidate_scoring,
+):
+    # Given: a handler with a wider Q1 range, a Q1 baseline and an elution-width range for the quantification
+    handler = _create_handler(
+        {
+            "search": {
+                "quant_background_subtraction": True,
+                "quant_tolerance_factor": 1.5,
+                "quant_rt_fwhm_factor": 2.5,
+            }
+        }
+    )
+    handler._quant_tolerance_ppm = 30.0
+    handler._quant_isolation_margin = 2.0
+    handler._quant_isolation_flank = 1.5
+    mock_parse_quantification.return_value = (MagicMock(), MagicMock())
+
+    # When: candidates are quantified inside the search (calibration rounds, fragment competition)
+    with patch.object(handler, "add_columns_from_library"):
+        handler.quantify_candidates(MagicMock(), None)
+
+    # Then: only the settings of the search reach the backend, so identifications cannot depend on the new ranges
+    updates = [c.args[0] for c in mock_quant_params.return_value.update.call_args_list]
+    assert updates == [
+        {"background_subtraction": True, "intensity_tolerance_ppm": 30.0}
+    ]
+    mock_quantification.return_value.elution_fwhm.assert_not_called()
+
+
+@patch(f"{EXTRACTION_HANDLER}.CandidateScoring")
+@patch(f"{EXTRACTION_HANDLER}.parse_quantification")
+@patch(f"{EXTRACTION_HANDLER}.PeakGroupQuantification")
+@patch(f"{EXTRACTION_HANDLER}.QuantificationParameters")
+@patch(f"{EXTRACTION_HANDLER}.candidates_to_rust")
+def test_quantify_candidates_sets_the_cycles_from_the_elution_width_of_the_run(
+    mock_candidates_to_rust,
+    mock_quant_params,
+    mock_quantification,
+    mock_parse_quantification,
+    mock_candidate_scoring,
+):
+    # Given: a run whose confident precursors elute with a FWHM of 4.4 cycles (unmeasurable ones report 0)
+    handler = _create_handler(
+        {
+            "search": {
+                "quant_background_subtraction": True,
+                "quant_tolerance_factor": 1.5,
+                "quant_rt_fwhm_factor": 2.5,
+            }
+        }
+    )
+    handler._quant_tolerance_ppm = 30.0
+    handler._quant_isolation_flank = 1.5
+    n = 60
+    candidates_df = pd.DataFrame({"precursor_idx": range(n), "rank": 0})
+    precursor_fdr_df = pd.DataFrame(
+        {
+            "precursor_idx": range(n),
+            "rank": 0,
+            "qval": 0.001,
+            "proba": 0.01,
+            "decoy": 0,
+            "fwhm_rt": 1.0,
+        }
+    )
+    mock_quantification.return_value.elution_fwhm.return_value = [4.4] * 55 + [0.0] * 5
+    mock_parse_quantification.return_value = (MagicMock(), MagicMock())
+
+    # When: the reported precursors are quantified
+    with patch.object(handler, "add_columns_from_library"):
+        handler.quantify_candidates(candidates_df, precursor_fdr_df)
+
+    # Then: 2.5 x 4.4 = 11 cycles are summed and the off-peak level comes from the 16 cycles beyond, and the Q1
+    # baseline is passed on
+    updates = [c.args[0] for c in mock_quant_params.return_value.update.call_args_list]
+    assert {"intensity_isolation_flank": 1.5} in updates
+    assert updates[-1] == {
+        "quant_half_width": pytest.approx(5.0),
+        "background_inner_cycles": 6,
+        "background_outer_cycles": 21,
+    }
+
+
+@patch(f"{EXTRACTION_HANDLER}.CandidateScoring")
+@patch(f"{EXTRACTION_HANDLER}.parse_quantification")
+@patch(f"{EXTRACTION_HANDLER}.PeakGroupQuantification")
+@patch(f"{EXTRACTION_HANDLER}.QuantificationParameters")
+@patch(f"{EXTRACTION_HANDLER}.candidates_to_rust")
+def test_quantify_candidates_takes_the_rt_factor_of_the_raw_data_type_before_the_search_config(
+    mock_candidates_to_rust,
+    mock_quant_params,
+    mock_quantification,
+    mock_parse_quantification,
+    mock_candidate_scoring,
+):
+    # Given: a search config that asks for the fixed cycles and a raw data type that sets 2 x the elution FWHM
+    handler = _create_handler(
+        {
+            "search": {
+                "quant_background_subtraction": True,
+                "quant_tolerance_factor": 1.5,
+                "quant_rt_fwhm_factor": 0.0,
+            }
+        }
+    )
+    handler._quant_tolerance_ppm = 30.0
+    handler._quant_rt_fwhm_factor = 2.0
+    n = 60
+    candidates_df = pd.DataFrame({"precursor_idx": range(n), "rank": 0})
+    precursor_fdr_df = pd.DataFrame(
+        {
+            "precursor_idx": range(n),
+            "rank": 0,
+            "qval": 0.001,
+            "proba": 0.01,
+            "decoy": 0,
+            "fwhm_rt": 1.0,
+        }
+    )
+    mock_quantification.return_value.elution_fwhm.return_value = [4.0] * n
+    mock_parse_quantification.return_value = (MagicMock(), MagicMock())
+
+    # When: the reported precursors are quantified
+    with patch.object(handler, "add_columns_from_library"):
+        handler.quantify_candidates(candidates_df, precursor_fdr_df)
+
+    # Then: 2 x 4 = 8 cycles are summed
+    updates = [c.args[0] for c in mock_quant_params.return_value.update.call_args_list]
+    assert updates[-1] == {
+        "quant_half_width": pytest.approx(3.5),
+        "background_inner_cycles": 5,
+        "background_outer_cycles": 20,
+    }
+
+
+@pytest.mark.parametrize(
+    ("fwhm_cycles", "factor", "expected_half_width", "expected_inner"),
+    [
+        (1.57, 2.5, 1.4625, 3),  # 32.8 min ZT Scan runs: 3.9 and 4.1 cycles, not 3 and 5
+        (1.64, 2.5, 1.55, 3),
+        (4.4, 2.5, 5.0, 6),  # 11 cycles
+        (0.5, 2.5, 1.0, 2),  # never fewer than 3 cycles
+    ],
+)
+def test_quantification_cycles_follows_the_width_without_rounding(
+    fwhm_cycles, factor, expected_half_width, expected_inner
+):
+    # When: the cycles are derived from an elution width
+    cycles = quantification_cycles(fwhm_cycles, factor)
+
+    # Then: the range is factor x width (edge cycles counted in part) and the off-peak cycles start beyond it
+    assert cycles == {
+        "quant_half_width": pytest.approx(expected_half_width),
+        "background_inner_cycles": expected_inner,
+        "background_outer_cycles": expected_inner + 15,
+    }
 
 
 def _fdr_handler(fit_predict):

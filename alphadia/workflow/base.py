@@ -3,6 +3,7 @@ import os
 import time
 from abc import ABC, abstractmethod
 
+import numpy as np
 from alphabase.spectral_library.flat import SpecLibFlat
 from alphadia_search_rs import DIAData as DiaDataRust
 
@@ -85,6 +86,15 @@ class WorkflowBase(ABC):
         # m/z window (+- ppm) of the fragment quantification, where it was derived from the peak width measured on
         # the raw file. None = derived from the MS2 tolerance of the search.
         self._quant_tolerance_ppm: float | None = None
+        # m/z by which the isolation windows are widened on each side for the fragment quantification (ZT Scan,
+        # ztscan.quant_q1_fwhm_factor). 0 = the windows of the search.
+        self._quant_isolation_margin: float = 0.0
+        # m/z beyond the widened windows, on each side, from which the Q1 baseline of the fragment quantification is
+        # taken (ZT Scan, ztscan.quant_q1_baseline_fwhm). 0 = no Q1 baseline.
+        self._quant_isolation_flank: float = 0.0
+        # retention time range of the fragment quantification in elution peak widths, where the raw data type sets
+        # it (ZT Scan, ztscan.quant_rt_fwhm_factor). None = search.quant_rt_fwhm_factor.
+        self._quant_rt_fwhm_factor: float | None = None
         # MS1 survey spectra of a ZT Scan run, read beside the search for classifier inputs (ztscan.ms1_features)
         self._ms1_survey: Ms1Survey | None = None
         self._spectral_library: SpecLibFlat | None = None
@@ -182,6 +192,27 @@ class WorkflowBase(ABC):
             "FWHM of a TOF peak of this file",
             verbosity="progress",
         )
+        self._quant_rt_fwhm_factor = float(config_ztscan["quant_rt_fwhm_factor"])
+        q1_factor = config_ztscan["quant_q1_fwhm_factor"]
+        q1_baseline = config_ztscan["quant_q1_baseline_fwhm"]
+        if q1_factor > 1 or q1_baseline > 0:
+            is_ms2 = (dia_data.spectrum_df["ms_level"] == 2).to_numpy()  # noqa: PLR2004
+            # the isolation window of a step is the half-maximum range of the transmission measured on this run
+            q1_fwhm = float(
+                np.median(
+                    dia_data.spectrum_df["isolation_upper_mz"].to_numpy()[is_ms2]
+                    - dia_data.spectrum_df["isolation_lower_mz"].to_numpy()[is_ms2]
+                )
+            )
+            self._quant_isolation_margin = max(q1_factor - 1, 0) / 2 * q1_fwhm
+            self._quant_isolation_flank = q1_baseline * q1_fwhm
+            self.reporter.log_string(
+                f"ZT Scan: fragment quantification over a Q1 range of {max(q1_factor, 1) * q1_fwhm:.2f} Th = "
+                f"{max(q1_factor, 1):g} x the Q1 FWHM of this file ({q1_fwhm:.2f} Th): windows widened by "
+                f"{self._quant_isolation_margin:.2f} Th on each side for the intensity of the reported precursors; "
+                f"Q1 baseline from {self._quant_isolation_flank:.2f} Th beyond it on each side",
+                verbosity="progress",
+            )
         if (factor := config_ztscan["ms2_tolerance_fwhm_factor"]) > 0:
             ms2_target = factor * dia_data.tof_peak_fwhm_ppm
             self._target_tolerance_overrides[SearchTolerance.MS2_ERROR] = ms2_target

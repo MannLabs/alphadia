@@ -1,5 +1,6 @@
 """Extraction handler of the Rust (alphadia-search-rs) backend."""
 
+import numpy as np
 import pandas as pd
 from alphabase.spectral_library.flat import SpecLibFlat
 from alphadia_search_rs import DIAData as DiaDataRust
@@ -35,6 +36,32 @@ from alphadia.workflow.peptidecentric.rust.mapper import (
 )
 
 
+# precursors on which the elution peak width of a run is measured, and the fewest measurable ones that make a width
+ELUTION_FWHM_SAMPLE = 5000
+ELUTION_FWHM_MIN_PRECURSORS = 50
+# cycles on each side of the summed range from which the off-peak level is taken (as many as the fixed 5 to 20)
+BACKGROUND_CYCLES = 16
+
+
+def quantification_cycles(fwhm_cycles: float, factor: float) -> dict[str, float | int]:
+    """Return the cycles of the fragment quantification for an elution peak width.
+
+    The sum covers `factor` x `fwhm_cycles` around the apex cycle (at least 3 cycles). The width is NOT rounded to
+    whole cycles: the edge cycles count with the remaining fraction (`quant_half_width`, the range is
+    2 x `quant_half_width` + 1 cycles). With few cycles per peak, rounding gave 3 cycles in some runs of an
+    experiment and 5 in others (H032_E378: FWHM 1.57 and 1.64 cycles), which is a difference between runs that the
+    sample does not have. The off-peak level comes from the `BACKGROUND_CYCLES` cycles beyond the range on each
+    side. Keys are those of the backend's `QuantificationParameters`.
+    """
+    half_width = max(1.0, (factor * fwhm_cycles - 1) / 2)
+    inner = int(np.ceil(half_width)) + 1
+    return {
+        "quant_half_width": float(half_width),
+        "background_inner_cycles": inner,
+        "background_outer_cycles": inner + BACKGROUND_CYCLES - 1,
+    }
+
+
 class RustExtractionHandler(ExtractionHandler):
     """Extraction handler using the Rust (alphadia-search-rs) backend."""
 
@@ -49,10 +76,23 @@ class RustExtractionHandler(ExtractionHandler):
         spectral_library: SpecLibFlat,
         quant_tolerance_ppm: float | None = None,
         ms1_survey: Ms1Survey | None = None,
+        quant_isolation_margin: float = 0.0,
+        quant_isolation_flank: float = 0.0,
+        quant_rt_fwhm_factor: float | None = None,
     ):
         """
         Parameters
         ----------
+        quant_rt_fwhm_factor : float, optional
+            Retention time range of the fragment intensity of the reported precursors in elution peak widths (FWHM)
+            of the run, where the raw data type sets it (`ztscan.quant_rt_fwhm_factor`). None:
+            `search.quant_rt_fwhm_factor`. 0: the fixed cycles.
+        quant_isolation_margin : float
+            m/z by which every isolation window is widened on each side for the fragment intensity of the reported
+            precursors (scanning quadrupole data, `ztscan.quant_q1_fwhm_factor`). 0: the windows of the search.
+        quant_isolation_flank : float
+            m/z beyond the widened windows, on each side, from which the Q1 baseline of that intensity is taken
+            (`ztscan.quant_q1_baseline_fwhm`). 0: no Q1 baseline.
         quant_tolerance_ppm : float, optional
             m/z window (+- ppm) of the fragment quantification, derived from the peak width measured on the raw
             file. None: `search.quant_tolerance_factor` times the MS2 tolerance of the search.
@@ -63,6 +103,9 @@ class RustExtractionHandler(ExtractionHandler):
         See superclass documentation for the other parameters.
         """
         self._quant_tolerance_ppm = quant_tolerance_ppm
+        self._quant_isolation_margin = quant_isolation_margin
+        self._quant_isolation_flank = quant_isolation_flank
+        self._quant_rt_fwhm_factor = quant_rt_fwhm_factor
         self._ms1_survey = ms1_survey
         super().__init__(
             config,
@@ -208,6 +251,41 @@ class RustExtractionHandler(ExtractionHandler):
         )
         if top_k_fragments is not None:
             quant_params.update({"top_k_fragments": top_k_fragments})
+        # The ranges below apply to the reported precursors only (the call after the final FDR): the quantification
+        # inside the calibration rounds and for fragment competition keeps the ranges of the search, so the
+        # identifications cannot depend on them.
+        if precursor_fdr_df is not None:
+            if self._quant_isolation_margin > 0:
+                # the intensity is read from a wider Q1 range than the search used (ztscan.quant_q1_fwhm_factor)
+                quant_params.update(
+                    {
+                        "intensity_isolation_margin_lower": self._quant_isolation_margin,
+                        "intensity_isolation_margin_upper": self._quant_isolation_margin,
+                    }
+                )
+            if self._quant_isolation_flank > 0:
+                quant_params.update(
+                    {"intensity_isolation_flank": self._quant_isolation_flank}
+                )
+            rt_factor = (
+                self._quant_rt_fwhm_factor
+                if self._quant_rt_fwhm_factor is not None
+                else search_config["quant_rt_fwhm_factor"]
+            )
+            if rt_factor > 0:
+                fwhm = self._elution_fwhm_cycles(
+                    candidates_df, precursor_fdr_df, quant_params
+                )
+                if fwhm is not None:
+                    cycles = quantification_cycles(fwhm, rt_factor)
+                    quant_params.update(cycles)
+                    n_sum = 2 * cycles["quant_half_width"] + 1
+                    self._reporter.log_string(
+                        f"fragment quantification over {n_sum:.2f} cycles = {n_sum / fwhm:.2f} x the elution FWHM of "
+                        f"this file ({fwhm:.2f} cycles; asked for {rt_factor:g} x), off-peak level from the cycles "
+                        f"{cycles['background_inner_cycles']} to {cycles['background_outer_cycles']} from the apex",
+                        verbosity="progress",
+                    )
 
         peak_group_quantification = PeakGroupQuantification(quant_params)
         quantified_lib = peak_group_quantification.quantify(
@@ -232,6 +310,56 @@ class RustExtractionHandler(ExtractionHandler):
             )
 
         return precursor_df, fragments_df
+
+    def _elution_fwhm_cycles(
+        self,
+        candidates_df: pd.DataFrame,
+        precursor_fdr_df: pd.DataFrame,
+        quant_params: QuantificationParameters,
+    ) -> float | None:
+        """Return the elution peak width (FWHM, in cycles) of the run, or None where it cannot be measured.
+
+        The median over the most confident target precursors at 1% FDR (at most `ELUTION_FWHM_SAMPLE`, lowest decoy
+        probability first) of the width of their summed fragment trace. None with fewer than
+        `ELUTION_FWHM_MIN_PRECURSORS` measurable widths or with a backend without the measurement.
+        """
+        quantification = PeakGroupQuantification(quant_params)
+        if not hasattr(quantification, "elution_fwhm") or not hasattr(
+            quant_params, "quant_half_width"
+        ):
+            self._reporter.log_string(
+                "quant_rt_fwhm_factor is set but the backend cannot measure the elution peak width: "
+                "fragment quantification keeps its fixed cycles",
+                verbosity="warning",
+            )
+            return None
+        confident = precursor_fdr_df[precursor_fdr_df["qval"] <= 0.01]  # noqa: PLR2004
+        if "decoy" in confident.columns:
+            confident = confident[confident["decoy"] == 0]
+        confident = confident.nsmallest(ELUTION_FWHM_SAMPLE, "proba")
+        sample = candidates_df.merge(
+            confident[["precursor_idx", "rank"]], on=["precursor_idx", "rank"]
+        )
+        widths = (
+            np.asarray(
+                quantification.elution_fwhm(
+                    self._dia_data,
+                    self._speclib_rust,
+                    candidates_to_rust(sample, self._dia_data),
+                )
+            )
+            if len(sample) > 0
+            else np.zeros(0)
+        )
+        widths = widths[widths > 0]
+        if len(widths) < ELUTION_FWHM_MIN_PRECURSORS:
+            self._reporter.log_string(
+                f"elution peak width measurable on only {len(widths)} of {len(sample)} confident precursors: "
+                "fragment quantification keeps its fixed cycles",
+                verbosity="warning",
+            )
+            return None
+        return float(np.median(widths))
 
     def add_columns_from_library(
         self, features_or_precursor_df: pd.DataFrame

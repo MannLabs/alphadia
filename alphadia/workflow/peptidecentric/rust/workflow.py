@@ -58,6 +58,9 @@ class RustPeptideCentricWorkflow(PeptideCentricWorkflow):
             spectral_library,
             quant_tolerance_ppm=self._quant_tolerance_ppm,
             ms1_survey=self._ms1_survey,
+            quant_isolation_margin=self._quant_isolation_margin,
+            quant_isolation_flank=self._quant_isolation_flank,
+            quant_rt_fwhm_factor=self._quant_rt_fwhm_factor,
         )
 
     def _convert_dia_data(self, dia_data: DiaData) -> DiaDataRust:

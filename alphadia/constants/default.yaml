@@ -196,6 +196,18 @@ search:
   # fragment trace over the apex +- 2 cycles minus the off-peak level of that trace (median of the cycles 5 to 20 from
   # the apex). False: the plain sum over the peak group's cycles.
   quant_background_subtraction: True
+  # retention time range of that sum in units of the elution peak width (FWHM) of the run instead of the fixed
+  # apex +- 2 cycles: the sum covers this factor x FWHM around the apex (at least 3 cycles; not rounded to whole
+  # cycles: the outermost cycle on each side counts with the fraction of it inside the range, so runs whose widths
+  # differ slightly are integrated alike) and the off-peak level is the median of the 16 cycles beyond it on each
+  # side. 0 = the fixed cycles. The FWHM is measured
+  # on the run: the median over its most confident precursors of the width of the summed fragment trace over +- 20
+  # cycles (the `fwhm_rt` of the scoring cannot be used, it is limited to the 7 cycles of a candidate). Why: 5 cycles
+  # are about 3 x FWHM in a 32.8 min ZT Scan run (1.6 cycles per FWHM) but 1.2 to 1.5 x FWHM in a 6.4 min one (3.3 to
+  # 4.4 cycles). Applies to the reported precursors only. Needs a backend with PeakGroupQuantification.elution_fwhm
+  # and QuantificationParameters.quant_half_width (build bg7 or later). ZT Scan data take ztscan.quant_rt_fwhm_factor
+  # instead; this value is for all other data and stays at 0 until it is tested there.
+  quant_rt_fwhm_factor: 0.0
   # m/z window (+-) of the fragment intensity trace as a multiple of the MS2 tolerance of the search, for raw files
   # whose fragment peak width is not measured (ZT Scan files take `ztscan.quant_tolerance_fwhm_factor`). The backend's
   # own default (7 ppm) is narrower than a TOF peak, which makes the collected share of a peak depend on its intensity.
@@ -260,6 +272,30 @@ ztscan:
   # (+-28 ppm). The factor belongs to the acquisition mode: conventional DIA spectra of the same instrument show wider
   # peaks (19 to 21 ppm with the same estimator) and their optimum is +-20 to 30 ppm, 1.0 to 1.5 x.
   quant_tolerance_fwhm_factor: 2.1
+  # Q1 range of the fragment quantification in units of the Q1 FWHM of the run (the isolation window of a step is the
+  # half-maximum range of the transmission, see q1_window), widened equally on both sides. 1 = the windows of the
+  # search. Only the intensity of the reported precursors is read from the wider range: candidates, scores, fragment
+  # competition, the observed m/z and the fragment correlation keep the windows of the search, so identifications do
+  # not change. Why: 1 FWHM of a Gaussian holds 76% of its area, 2 x 98%, 2.5 x 99.7%, and the measured share differs
+  # between methods: 84 to 97% of a precursor's fragment ions without Zeno pulsing but 67 to 72% with regular Zeno
+  # pulsing (H032_E416, 6.4 min, 0.72 / 0.84 Th steps), so intensities at 1 FWHM are not comparable between methods.
+  # Needs a backend with QuantificationParameters.intensity_isolation_margin_lower / _upper (build bg5 or later).
+  # 1.5 (2026-12-12, with quant_rt_fwhm_factor 2.5): lowest replicate CV of precursors in all five conditions of
+  # H032_E416 (6.4 min; e.g. 5 ng fast Zeno 10.2 -> 8.1%, 250 ng 6.8 -> 5.7%) and on the mixed-species set H032_E378
+  # (32.8 min) a ratio error of 10.4 / 8.7% (sum / DirectLFQ) against 10.5 / 8.8% at 1 with fixed cycles, protein CV
+  # 2.8 / 3.3% against 2.9 / 3.5%. Wider costs accuracy there (interference): 2 x 11.2 / 9.6%, 2.5 x 12.3 / 10.2%.
+  quant_q1_fwhm_factor: 1.5
+  # retention time range of the fragment quantification in units of the elution peak width (FWHM) measured on the run,
+  # see search.quant_rt_fwhm_factor (which ZT Scan data do not read). 0 = the fixed apex +- 2 cycles. 2.5 (2026-12-12):
+  # see above; on H032_E378 2 x gives 10.2 / 8.7% at a protein CV of 3.2 / 3.6%, 3 x 10.4 / 8.6% at 3.0 / 3.5% (both
+  # with quant_q1_fwhm_factor 1).
+  quant_rt_fwhm_factor: 2.5
+  # Q1 baseline of the fragment quantification: width, in units of the Q1 FWHM, of the flank on each side of the Q1
+  # range above from which it is taken. A peak of scanning-quadrupole data is a peak in Q1 x retention time, so it
+  # gets a baseline in both: the flank's signal per Q1 step, after its own off-peak subtraction in retention time, the
+  # lower of the two sides, times the number of Q1 steps summed, is subtracted. 0 = no Q1 baseline. Needs a backend
+  # with QuantificationParameters.intensity_isolation_flank (build bg6 or later).
+  quant_q1_baseline_fwhm: 0.0
   # fragment competition between candidates whose precursor m/z differ by at most this number of Q1 steps, within
   # fdr.fragment_competition_rt_tolerance and with the fragment m/z tolerance measured on the file (2.5 sigma_IQR of
   # the fragment mass errors). Replaces "same isolation window", which is arbitrary when the windows overlap.
