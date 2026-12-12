@@ -64,12 +64,13 @@ class MultiplexLibrary(ProcessingStep):
         for channel, channel_mod_translations in self._multiplex_mapping.items():
             logger.info(f"Multiplexing library for channel {channel}")
             channel_lib = input.copy()
+            channel_lib._precursor_df["channel"] = channel
             for original_mod, channel_mod in channel_mod_translations.items():
                 channel_lib._precursor_df["mods"] = channel_lib._precursor_df[
                     "mods"
-                ].str.replace(original_mod, channel_mod)
-                channel_lib._precursor_df["channel"] = channel
+                ].str.replace(original_mod, channel_mod, regex=False)
 
+            channel_lib.calc_precursor_mz()
             channel_lib.calc_fragment_mz_df()
             channel_lib_list.append(channel_lib)
 
