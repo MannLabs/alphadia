@@ -1,4 +1,5 @@
 use crate::isotope::{expected_mplus1_ratio, isotope_mz, IsotopeOffset, MPLUS1};
+use crate::traits::MobilityFilter;
 
 pub struct Precursor {
     pub precursor_idx: usize,
@@ -24,6 +25,13 @@ pub struct Precursor {
 }
 
 impl Precursor {
+    /// The mobility restriction for this precursor's XICs. Selection, scoring and
+    /// quantification all take it from here, so they read the same peaks. `Any` until
+    /// precursors carry a library mobility.
+    pub fn mobility_filter(&self) -> MobilityFilter {
+        MobilityFilter::Any
+    }
+
     /// The precursor with one more fragment row for the M+1 peak of each fragment that `eligible` marks.
     ///
     /// An M+1 row has the annotation of its fragment and the m/z of its M+1 peak. Its library intensity is the

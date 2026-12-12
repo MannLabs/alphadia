@@ -351,3 +351,31 @@ fn test_build_from_run_rejects_an_ms2_spectrum_outside_its_scan() {
         Some("MS2 spectrum 1 has the isolation window [400.0, 425.0], but its scan 1 of the cycle has [500.0, 525.0]".to_string())
     );
 }
+
+#[test]
+fn test_select_observations_ignores_the_mobility_filter_without_a_mobility_dimension() {
+    use crate::traits::{DIADataTrait, MobilityFilter};
+
+    // Given: DIA data without an ion mobility dimension and a narrow mobility window
+    let dia_data = two_cycles();
+    let narrow = MobilityFilter::Window {
+        mobility: 1.0,
+        tolerance: 0.0,
+    };
+
+    for mz in [350.0, 400.0, 412.0, 425.0, 512.0, 612.0, 700.0] {
+        // When: the observations of a precursor m/z are selected with and without the window
+        let expected: Vec<(usize, ())> = dia_data
+            .get_valid_observations(mz)
+            .into_iter()
+            .map(|obs_idx| (obs_idx, ()))
+            .collect();
+
+        // Then: both give the observations of the isolation window
+        assert_eq!(
+            dia_data.select_observations(mz, MobilityFilter::Any),
+            expected
+        );
+        assert_eq!(dia_data.select_observations(mz, narrow), expected);
+    }
+}

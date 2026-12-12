@@ -307,6 +307,7 @@ fn test_fill_xic_and_mz_slice_sums_every_peak_of_the_first_cycle() {
     crate::traits::QuadrupoleObservationTrait::fill_xic_and_mz_slice(
         &obs,
         MZIndex::global(),
+        &(),
         &mut xic.view_mut(),
         &mut xic_mz.view_mut(),
         3,
@@ -345,6 +346,7 @@ fn test_fill_closest_mz_slice_keeps_the_peak_closest_to_the_mz() {
     crate::traits::QuadrupoleObservationTrait::fill_xic_and_mz_slice(
         &obs,
         mz_index,
+        &(),
         &mut xic.view_mut(),
         &mut weighted.view_mut(),
         0,
@@ -387,9 +389,9 @@ fn test_closest_peak_in_cycle_is_the_m_z_index_nearest_to_the_m_z() {
 
     // When: the closest peak is looked up in the cycle of the peaks and in a cycle without peaks
     let in_cycle_with_peaks =
-        observation.closest_peak_in_cycle(&mz_index, PEAK_CYCLE, MASS_TOLERANCE_PPM, mz);
+        observation.closest_peak_in_cycle(&mz_index, &(), PEAK_CYCLE, MASS_TOLERANCE_PPM, mz);
     let in_cycle_without_peaks =
-        observation.closest_peak_in_cycle(&mz_index, 0, MASS_TOLERANCE_PPM, mz);
+        observation.closest_peak_in_cycle(&mz_index, &(), 0, MASS_TOLERANCE_PPM, mz);
 
     // Then: the peak nearest to the m/z is found, and only in its cycle
     assert_eq!(in_cycle_with_peaks, Some(5));
@@ -407,6 +409,7 @@ fn test_closest_peak_in_cycle_ignores_a_peak_outside_the_mass_tolerance() {
     // When: the closest peak is looked up
     let peak = observation.closest_peak_in_cycle(
         &mz_index,
+        &(),
         PEAK_CYCLE,
         MASS_TOLERANCE_PPM,
         mz_index.mz[6],

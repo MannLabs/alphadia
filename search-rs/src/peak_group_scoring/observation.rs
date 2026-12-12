@@ -175,7 +175,14 @@ impl PeakGroupObservation {
         stop: usize,
         context_cycles: Option<(usize, usize)>,
     ) -> (Self, Array2<f32>) {
-        let extractor = XicExtractor::new(dia_data, precursor.mz, start, stop, mass_tolerance);
+        let extractor = XicExtractor::new(
+            dia_data,
+            precursor.mz,
+            precursor.mobility_filter(),
+            start,
+            stop,
+            mass_tolerance,
+        );
         let window_shape = (precursor.fragment_mz.len(), extractor.num_cycles());
         let mut window_xic = Array2::zeros(window_shape);
         let mut window_mz = Array2::zeros(window_shape);
@@ -328,6 +335,7 @@ impl Ms1Observation {
         for (k, &mz) in traces.iter().enumerate() {
             observation.fill_xic_and_mz_slice(
                 mz_index,
+                &(),
                 &mut dense_xic.row_mut(k),
                 &mut dense_mz.row_mut(k),
                 scan_start_idx,
@@ -403,6 +411,7 @@ fn shadow_xic<T: DIADataTrait>(
     DenseXICObservation::new(
         dia_data,
         precursor.mz,
+        precursor.mobility_filter(),
         candidate.cycle_start,
         candidate.cycle_stop,
         mass_tolerance,

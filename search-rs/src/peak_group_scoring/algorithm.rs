@@ -276,7 +276,6 @@ fn score_candidate_generic<T: DIADataTrait + Sync>(
             params,
             dia_data,
             precursor,
-            &observation.quadrupole_observation_indices,
             cross_candidate_input.window_share.apex_cycle as usize,
         );
     }
@@ -364,20 +363,26 @@ fn score_candidate_generic<T: DIADataTrait + Sync>(
     Some((feature, cross_candidate_input))
 }
 
-/// The distinct peaks that the fragments match in the cycle `apex_cycle` of the quadrupole observations
-/// `observations`. A fragment matches its closest peak in the first observation that has one.
+/// The distinct peaks that the fragments match in the cycle `apex_cycle` of the quadrupole observations that
+/// isolated the precursor. A fragment matches its closest peak in the first observation that has one.
 fn matched_peaks<T: DIADataTrait>(
     params: &ScoringParameters,
     dia_data: &T,
     precursor: &Precursor,
-    observations: &[usize],
     apex_cycle: usize,
 ) -> Vec<Peak> {
+    let observations = dia_data.select_observations(precursor.mz, precursor.mobility_filter());
     let matched_peak = |mz: f32| {
-        observations.iter().find_map(|&observation| {
-            dia_data.quadrupole_observations()[observation]
-                .closest_peak_in_cycle(dia_data.mz_index(), apex_cycle, params.mass_tolerance, mz)
-                .map(|mz_idx| Peak::new(observation, apex_cycle, mz_idx))
+        observations.iter().find_map(|(observation, scan_filter)| {
+            dia_data.quadrupole_observations()[*observation]
+                .closest_peak_in_cycle(
+                    dia_data.mz_index(),
+                    scan_filter,
+                    apex_cycle,
+                    params.mass_tolerance,
+                    mz,
+                )
+                .map(|mz_idx| Peak::new(*observation, apex_cycle, mz_idx))
         })
     };
     distinct_peaks(
