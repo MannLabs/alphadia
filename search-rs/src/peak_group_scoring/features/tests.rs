@@ -1,9 +1,6 @@
 use super::*;
 use pyo3::types::PyDict;
 
-const NUM_CALIBRATION_FEATURES: usize = 20;
-const NUM_FULL_FEATURES: usize = 37;
-
 /// Core fields hold their 1-based column position, so that a column at the wrong position shows its own value.
 fn numbered_core() -> CoreFeatures {
     CoreFeatures {
@@ -38,6 +35,13 @@ fn numbered_calibration_feature() -> CandidateFeature {
         core: numbered_core(),
         ion_coverage: None,
         library_agreement: None,
+        window_share: None,
+        fragment_isotope: None,
+        ms1: None,
+        detection: None,
+        ms1_apex: None,
+        apex_coincidence: None,
+        scan_context: None,
     }
 }
 
@@ -47,6 +51,7 @@ fn numbered_full_feature() -> CandidateFeature {
         precursor_idx: 5,
         rank: 2,
         core: numbered_core(),
+        ms1_apex: None,
         ion_coverage: Some(IonCoverageFeatures {
             ion_position_mean: 21.0,
             short_ion_intensity_share: 22.0,
@@ -67,6 +72,51 @@ fn numbered_full_feature() -> CandidateFeature {
             lib_cosine_over_50: 35.0,
             ent_sim: 36.0,
             ent_sim_corrweighted: 37.0,
+            fit_intensity_abs_diff_mean: 38.0,
+            fit_intensity_abs_diff_std: 39.0,
+            fit_intensity_abs_diff_max: 40.0,
+            fit_y_intensity_abs_diff_std: 41.0,
+        }),
+        window_share: Some(WindowShareFeatures {
+            apex_window_signal_frac: 42.0,
+            apex_window_signal_frac_rank: 43.0,
+            apex_window_signal_frac_zscore: 44.0,
+        }),
+        fragment_isotope: Some(FragmentIsotopeFeatures {
+            mplus1_correlation: 45.0,
+            mplus1_lib_share: 46.0,
+            mplus1_count: 47.0,
+            mplus1_ratio_error: 48.0,
+            mminus1_correlation: 49.0,
+            mminus1_lib_share: 50.0,
+            mminus1_count: 51.0,
+            mminus1_intensity_share: 52.0,
+        }),
+        ms1: Some(Ms1Features {
+            ms1_signal_at_apex: 53.0,
+            ms1_isotope_correlation: 54.0,
+            ms1_isotope_cosine: 55.0,
+            ms1_m_minus_1_frac: 56.0,
+            ms1_log_intensity: 57.0,
+            ms1_iso_m1_err: 58.0,
+            ms1_m0_accurate_share: 59.0,
+            ms1_m1_accurate_share: 60.0,
+            ms1_fine_shape: 61.0,
+            ms1_fine_iso_corr: 62.0,
+        }),
+        detection: Some(DetectionFeatures {
+            shadow_lib_share: 63.0,
+            det_faint_hits: 64.0,
+            det_faint_miss: 65.0,
+        }),
+        apex_coincidence: Some(ApexCoincidenceFeatures {
+            apex_coincidence: 66.0,
+            apex_lib_excess: 67.0,
+            flank_hit_rate: 68.0,
+        }),
+        scan_context: Some(ScanContextFeatures {
+            scan_log_candidates: 69.0,
+            claim_rarity: 70.0,
         }),
     }
 }
@@ -81,10 +131,7 @@ fn assert_unique_without_candidate_keys(names: &[&str]) {
 }
 
 /// Checks that the dict of a one-feature collection holds the keys and every feature column at its position.
-fn assert_every_column_at_its_position(
-    collection: &CandidateFeatureCollection,
-    num_features: usize,
-) {
+fn assert_every_column_at_its_position(collection: &CandidateFeatureCollection) {
     pyo3::Python::initialize();
     Python::attach(|py| {
         let obj = collection.to_dict_arrays(py).unwrap();
@@ -99,8 +146,8 @@ fn assert_every_column_at_its_position(
         let rank: Vec<u64> = dict.get_item("rank").unwrap().unwrap().extract().unwrap();
         assert_eq!(precursor_idx, vec![5]);
         assert_eq!(rank, vec![2]);
-        assert_eq!(dict.len(), num_features + 2);
         let names = collection.feature_set().feature_names();
+        assert_eq!(dict.len(), names.len() + 2);
         for (position, name) in names.iter().enumerate() {
             let column: Vec<f32> = dict.get_item(*name).unwrap().unwrap().extract().unwrap();
             assert_eq!(column, vec![(position + 1) as f32], "{name}");
@@ -115,12 +162,11 @@ fn test_calibration_feature_names_are_the_core_block() {
 
     // then
     assert_eq!(names, CoreFeatures::NAMES);
-    assert_eq!(names.len(), NUM_CALIBRATION_FEATURES);
     assert_unique_without_candidate_keys(&names);
 }
 
 #[test]
-fn test_full_feature_names_are_core_ion_coverage_and_library_agreement() {
+fn test_full_feature_names_are_the_names_of_its_blocks_in_order() {
     // given / when
     let names = FeatureSet::Full.feature_names();
 
@@ -130,21 +176,37 @@ fn test_full_feature_names_are_core_ion_coverage_and_library_agreement() {
         [
             CoreFeatures::NAMES,
             IonCoverageFeatures::NAMES,
-            LibraryAgreementFeatures::NAMES
+            LibraryAgreementFeatures::NAMES,
+            WindowShareFeatures::NAMES,
+            FragmentIsotopeFeatures::NAMES,
+            Ms1Features::NAMES,
+            DetectionFeatures::NAMES,
+            ApexCoincidenceFeatures::NAMES,
+            ScanContextFeatures::NAMES
         ]
         .concat()
     );
-    assert_eq!(names.len(), NUM_FULL_FEATURES);
     assert_unique_without_candidate_keys(&names);
 }
 
 #[test]
-fn test_calibration_leaves_out_the_ion_coverage_and_library_agreement_features() {
+fn test_calibration_leaves_out_the_features_of_the_other_blocks() {
     // given / when
     let names = FeatureSet::Calibration.feature_names();
 
     // then
-    for name in [IonCoverageFeatures::NAMES, LibraryAgreementFeatures::NAMES].concat() {
+    for name in [
+        IonCoverageFeatures::NAMES,
+        LibraryAgreementFeatures::NAMES,
+        WindowShareFeatures::NAMES,
+        FragmentIsotopeFeatures::NAMES,
+        Ms1Features::NAMES,
+        DetectionFeatures::NAMES,
+        ApexCoincidenceFeatures::NAMES,
+        ScanContextFeatures::NAMES,
+    ]
+    .concat()
+    {
         assert!(!names.contains(&name), "{name}");
     }
 }
@@ -169,6 +231,62 @@ fn test_block_column_names_are_the_field_names() {
         value_of("ent_sim_corrweighted"),
         feature.library_agreement.unwrap().ent_sim_corrweighted
     );
+    assert_eq!(
+        value_of("fit_y_intensity_abs_diff_std"),
+        feature
+            .library_agreement
+            .unwrap()
+            .fit_y_intensity_abs_diff_std
+    );
+    assert_eq!(
+        value_of("apex_window_signal_frac_zscore"),
+        feature.window_share.unwrap().apex_window_signal_frac_zscore
+    );
+    assert_eq!(
+        value_of("mminus1_intensity_share"),
+        feature.fragment_isotope.unwrap().mminus1_intensity_share
+    );
+    assert_eq!(
+        value_of("ms1_fine_iso_corr"),
+        feature.ms1.unwrap().ms1_fine_iso_corr
+    );
+    assert_eq!(
+        value_of("det_faint_miss"),
+        feature.detection.unwrap().det_faint_miss
+    );
+}
+
+#[test]
+fn test_full_appends_the_ms1_and_detection_blocks_after_the_fragment_isotope_block() {
+    // given / when
+    let names = FeatureSet::Full.feature_names();
+
+    // then: the columns before them keep their positions, and the apex-coincidence and scan-context blocks follow them
+    let num_after = ApexCoincidenceFeatures::NAMES.len() + ScanContextFeatures::NAMES.len();
+    let num_before = names.len() - 13 - num_after;
+    assert_eq!(names[num_before - 1], "mminus1_intensity_share");
+    assert_eq!(
+        names[names.len() - num_after..],
+        [ApexCoincidenceFeatures::NAMES, ScanContextFeatures::NAMES].concat()
+    );
+    assert_eq!(
+        names[num_before..names.len() - num_after],
+        [
+            "ms1_signal_at_apex",
+            "ms1_isotope_correlation",
+            "ms1_isotope_cosine",
+            "ms1_m_minus_1_frac",
+            "ms1_log_intensity",
+            "ms1_iso_m1_err",
+            "ms1_m0_accurate_share",
+            "ms1_m1_accurate_share",
+            "ms1_fine_shape",
+            "ms1_fine_iso_corr",
+            "shadow_lib_share",
+            "det_faint_hits",
+            "det_faint_miss",
+        ]
+    );
 }
 
 #[test]
@@ -180,7 +298,7 @@ fn test_calibration_to_dict_arrays_puts_every_value_in_its_column() {
     );
 
     // when / then
-    assert_every_column_at_its_position(&collection, NUM_CALIBRATION_FEATURES);
+    assert_every_column_at_its_position(&collection);
 }
 
 #[test]
@@ -190,7 +308,7 @@ fn test_full_to_dict_arrays_puts_every_value_in_its_column() {
         CandidateFeatureCollection::from_vec(FeatureSet::Full, vec![numbered_full_feature()]);
 
     // when / then
-    assert_every_column_at_its_position(&collection, NUM_FULL_FEATURES);
+    assert_every_column_at_its_position(&collection);
 }
 
 #[test]

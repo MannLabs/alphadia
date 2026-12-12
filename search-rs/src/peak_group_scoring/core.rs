@@ -8,8 +8,8 @@ use crate::constants::FragmentType;
 use crate::peak_group_scoring::feature_block::feature_block;
 use crate::peak_group_scoring::observation::PeakGroupObservation;
 use crate::peak_group_scoring::utils::{
-    calculate_fwhm_rt, calculate_hyperscore, calculate_hyperscore_inverse_mass_error,
-    calculate_longest_ion_series, intensity_ion_series,
+    calculate_hyperscore, calculate_hyperscore_inverse_mass_error, calculate_longest_ion_series,
+    intensity_ion_series,
 };
 use crate::precursor::Precursor;
 use crate::utils::{
@@ -51,12 +51,14 @@ feature_block! {
     }
 }
 
-/// The core features of one candidate. `rt` holds the retention time of every cycle.
+/// The core features of one candidate. `rt` holds the retention time of every cycle. `fwhm_rt` is the FWHM of its
+/// median profile (`calculate_fwhm_rt`), which the MS1 block reads too.
 pub fn calculate_core_features(
     observation: &PeakGroupObservation,
     precursor: &Precursor,
     candidate: &Candidate,
     rt: &Array1<f32>,
+    fwhm_rt: f32,
 ) -> CoreFeatures {
     let correlations = &observation.correlations;
     let observation_intensities = observation.observation_intensities.as_slice();
@@ -80,11 +82,12 @@ pub fn calculate_core_features(
         matched_mask,
     );
 
-    let (_fragment_mz_observed, fragment_mass_errors) = calculate_fragment_mz_and_errors(
+    let (fragment_mz_observed, fragment_mass_errors) = calculate_fragment_mz_and_errors(
         &observation.dense_mz,
-        &observation.dense_xic,
+        observation.monoisotopic_xic(),
         &precursor.fragment_mz,
     );
+    let has_mass_error: Vec<bool> = fragment_mz_observed.iter().map(|&mz| mz > 0.0).collect();
 
     let rt_observed = rt[candidate.cycle_center];
 
@@ -118,7 +121,7 @@ pub fn calculate_core_features(
         hyperscore_inverse_mass_error: calculate_hyperscore_inverse_mass_error(
             &precursor.fragment_type,
             observation_intensities,
-            matched_mask,
+            &has_mass_error,
             &fragment_mass_errors,
         ),
         rt_observed,
@@ -132,11 +135,7 @@ pub fn calculate_core_features(
         ),
         log10_b_ion_intensity: log10_ion_intensity(FragmentType::B),
         log10_y_ion_intensity: log10_ion_intensity(FragmentType::Y),
-        fwhm_rt: calculate_fwhm_rt(
-            &observation.median_profile_filtered,
-            candidate.cycle_start,
-            rt,
-        ),
+        fwhm_rt,
         median_profile_sum: observation.median_profile.iter().sum::<f32>(),
         num_profiles_filtered: observation.num_profiles_filtered as f32,
     }

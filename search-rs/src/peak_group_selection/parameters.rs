@@ -18,6 +18,12 @@ pub struct SelectionParameters {
     pub candidate_count: usize,
     #[pyo3(get)]
     pub top_k_fragments: usize,
+    #[pyo3(get)]
+    pub rt_prior: Option<(f32, f32)>,
+    #[pyo3(get)]
+    pub score_cutoff: Option<f32>,
+    #[pyo3(get)]
+    pub min_prominence: f32,
 }
 
 #[pymethods]
@@ -39,6 +45,16 @@ impl SelectionParameters {
             candidate_count: 3,
             // maximum number of fragments to use for selecting precursors from a DIAData object.
             top_k_fragments: 12,
+            // Student-t prior on the deviation of a peak from the predicted retention time, as (scale, df): scale is the
+            // width in seconds, df the degrees of freedom. Its log density, zero at the predicted RT, is added to the
+            // selection score.
+            rt_prior: None,
+            // If set, selection keeps only the peak groups with a score above this value.
+            score_cutoff: None,
+            // The score must fall by this value between a candidate and each better candidate. 0 keeps all local maxima.
+            // With 2, the main search chose the tail of an abundant precursor less often, and the identifications
+            // stayed the same.
+            min_prominence: 2.0,
         }
     }
 
@@ -63,6 +79,15 @@ impl SelectionParameters {
         }
         if let Some(value) = config.get_item("top_k_fragments")? {
             self.top_k_fragments = value.extract::<usize>()?;
+        }
+        if let Some(value) = config.get_item("rt_prior")? {
+            self.rt_prior = value.extract::<Option<(f32, f32)>>()?;
+        }
+        if let Some(value) = config.get_item("score_cutoff")? {
+            self.score_cutoff = value.extract::<Option<f32>>()?;
+        }
+        if let Some(value) = config.get_item("min_prominence")? {
+            self.min_prominence = value.extract::<f32>()?;
         }
         Ok(())
     }

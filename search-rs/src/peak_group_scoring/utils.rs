@@ -1,6 +1,5 @@
 use crate::constants::FragmentType;
 use numpy::ndarray::{Array1, Array2};
-use std::f32;
 
 /// Filter out rows that contain only zeros
 /// Returns a new Array2 with only non-zero rows
@@ -507,6 +506,16 @@ pub fn calculate_fwhm_rt(
 /// Correlation with the median profile above which a fragment co-elutes with the peak
 pub const COELUTION_MIN_CORRELATION: f32 = 0.5;
 
+/// `value` if it is finite, else 0, so that a feature is never NaN or infinite (NaN rows are dropped before the
+/// classifier).
+pub fn finite_or_zero(value: f32) -> f32 {
+    if value.is_finite() {
+        value
+    } else {
+        0.0
+    }
+}
+
 /// Each value's share of the sum; all 0 if the sum is not positive.
 pub fn shares(values: &[f64]) -> Vec<f64> {
     let total: f64 = values.iter().sum();
@@ -515,4 +524,18 @@ pub fn shares(values: &[f64]) -> Vec<f64> {
     } else {
         vec![0.0; values.len()]
     }
+}
+
+/// The half-open cycle range [start, stop) of `half_width` cycles on each side of the maximum of `profile` (its last
+/// maximum on a tie, cycle 0 if it is empty), clamped to the profile.
+pub(crate) fn apex_window(profile: &[f32], half_width: usize) -> (usize, usize) {
+    let apex = profile
+        .iter()
+        .enumerate()
+        .max_by(|a, b| a.1.total_cmp(b.1))
+        .map(|(i, _)| i)
+        .unwrap_or(0);
+    let start = apex.saturating_sub(half_width);
+    let stop = (apex + half_width + 1).min(profile.len());
+    (start, stop)
 }

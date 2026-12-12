@@ -79,6 +79,16 @@ pub trait QuadrupoleObservationTrait {
     /// Which peaks of the observation belong to the precursor, `()` when all of them do.
     type ScanFilter;
 
+    /// The m/z index of the peak of `cycle_idx` closest to `mz` within the mass tolerance, or `None` without a peak
+    fn closest_peak_in_cycle(
+        &self,
+        mz_index: &MZIndex,
+        scan_filter: &Self::ScanFilter,
+        cycle_idx: usize,
+        mass_tolerance: f32,
+        mz: f32,
+    ) -> Option<usize>;
+
     fn fill_xic_slice(
         &self,
         mz_index: &MZIndex,
