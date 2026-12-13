@@ -132,6 +132,7 @@ class RustExtractionHandler(ExtractionHandler):
                 "top_k_fragments": self._config["search"]["top_k_fragments_scoring"],
                 "mass_tolerance": self._optimization_context.ms2_error,
                 "ms1_mass_tolerance": self._optimization_context.ms1_error,
+                "fwhm_rt": self._optimization_context.fwhm_rt,
                 "feature_set": feature_set,
             }
         )

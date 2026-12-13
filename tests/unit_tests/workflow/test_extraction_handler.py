@@ -335,6 +335,24 @@ def test_score_candidates_extracts_the_ms1_at_the_ms1_error(
     handler._reporter.log_string.assert_not_called()
 
 
+@pytest.mark.parametrize("feature_set", [FeatureSet.Calibration, FeatureSet.Full])
+@patch(f"{HANDLER}.ScoringParameters", _RecordingScoringParameters)
+@patch(f"{HANDLER}.to_features_df")
+@patch(f"{HANDLER}.PeakGroupScoring")
+def test_score_candidates_passes_the_peak_width_of_the_optimization_context(
+    mock_scoring, mock_to_features_df, feature_set
+):
+    # Given: a handler whose optimization context has a peak width
+    handler = _ms1_handler()
+
+    # When: the candidates are scored
+    handler.score_candidates(MagicMock(name="candidates"), feature_set)
+
+    # Then: the scoring gets the peak width, which sets the widths of the apex-coincidence features
+    scoring_params = mock_scoring.call_args.args[0].params
+    assert scoring_params["fwhm_rt"] == handler._optimization_context.fwhm_rt
+
+
 @pytest.mark.parametrize(
     ("has_ms1", "has_isotopes", "reason"),
     [(False, True, "no MS1 scans"), (True, False, "no isotope abundances")],
