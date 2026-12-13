@@ -9,6 +9,7 @@ use crate::dense_xic_observation::DenseXICObservation;
 use crate::kernel::GaussianKernel;
 use crate::precursor::Precursor;
 use crate::score::axis_log_dot_product;
+use crate::speclib_flat::ShortIons;
 use crate::traits::DIADataTrait;
 use crate::SpecLibFlat;
 
@@ -136,18 +137,10 @@ pub(super) fn search_generic<T: DIADataTrait + Sync>(
         params.kernel_size,
         dia_data.rt_index().delta_t(),
     );
-    // Parallel iteration over precursor indices. Each rayon job reuses the memory of one precursor for all its precursors.
     let candidates: Vec<Candidate> = (0..lib.num_precursors())
         .into_par_iter()
         .map_init(Precursor::default, |precursor, i| {
-            lib.fill_precursor_filtered(
-                i,
-                true, // Always filter non-zero intensities for scoring
-                true, // Filter Y1 ions by default
-                true, // b1, b2, y1 and y2 add signal at many wrong retention times
-                params.top_k_fragments,
-                precursor,
-            );
+            lib.fill_precursor_filtered(i, ShortIons::Drop, params.top_k_fragments, precursor);
             search_precursor_generic(
                 params,
                 dia_data,
