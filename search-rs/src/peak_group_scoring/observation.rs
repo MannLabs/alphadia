@@ -9,7 +9,7 @@ use crate::dense_xic_observation::{DenseXICObservation, XicExtractor};
 use crate::dia_data::Ms1Data;
 use crate::isotope::{isotope_mz, IsotopeOffset, MMINUS1, MPLUS1};
 use crate::mz_index::MZIndex;
-use crate::peak_group_scoring::apex_coincidence::cycle_range;
+use crate::peak_group_scoring::apex_coincidence::{cycle_range, fwhm_cycles, half_width};
 use crate::peak_group_scoring::detection::shadow::shadow_mz;
 use crate::peak_group_scoring::detection::window;
 use crate::peak_group_scoring::feature_set::FeatureBlockId;
@@ -74,8 +74,8 @@ pub struct PeakGroupObservation {
     pub ms1: Option<Ms1Observation>,
     /// detection slice: only with the detection block in the feature set
     pub detection: Option<DetectionObservation>,
-    /// fragment XICs over the cycles of the apex-coincidence block (`apex_coincidence::cycle_range`): only with that
-    /// block in the feature set
+    /// fragment XICs over the cycles of the apex-coincidence block (`apex_coincidence::cycle_range`): only with that block in
+    /// the feature set
     pub context_xic: Option<ContextXic>,
 }
 
@@ -91,8 +91,8 @@ impl PeakGroupObservation {
     /// the same XICs as without it; the detection block reads the monoisotopic XICs of the window. With the MS1 or
     /// the MS1 apex block, the MS1 slice is extracted from the MS1 scans `ms1` (None: the run has none, or the
     /// library no isotopes) if the precursor has isotopes; the accurate-mass traces only with the MS1 block. With the
-    /// apex-coincidence block, the extraction also covers `apex_coincidence::cycle_range`, and the observation holds
-    /// the summed fragment XICs over it.
+    /// apex-coincidence block, the extraction also covers `apex_coincidence::cycle_range` for `params.fwhm_rt`, and the
+    /// observation holds the summed fragment XICs over it.
     pub fn for_feature_set<T: DIADataTrait>(
         dia_data: &T,
         precursor: &Precursor,
@@ -114,7 +114,10 @@ impl PeakGroupObservation {
             .then(|| with_candidate(window(candidate.cycle_center, num_cycles)));
         let context_cycles = feature_set
             .has_block(FeatureBlockId::ApexCoincidence)
-            .then(|| cycle_range(candidate.cycle_center, num_cycles));
+            .then(|| {
+                let fwhm_cycles = fwhm_cycles(params.fwhm_rt, dia_data.rt_index().delta_t());
+                cycle_range(candidate.cycle_center, half_width(fwhm_cycles), num_cycles)
+            });
         let (start, stop) = [detection_cycles, context_cycles]
             .into_iter()
             .flatten()
@@ -163,7 +166,8 @@ impl PeakGroupObservation {
     }
 
     /// The observation of the candidate's cycles, with the XICs extracted over the cycles `start..stop`, which hold
-    /// them and `context_cycles`, and the monoisotopic fragment XICs over `start..stop`.
+    /// them and the context cycles of `context` (cycle range, flank distance), and the monoisotopic fragment XICs over
+    /// `start..stop`.
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn extract<T: DIADataTrait>(
         dia_data: &T,

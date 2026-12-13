@@ -5,7 +5,9 @@ use crate::candidate::{Candidate, CandidateCollection};
 use crate::dia_data::DIAData;
 use crate::dia_data::Ms1Data;
 use crate::isotope::isotope_eligible_fragments;
-use crate::peak_group_scoring::apex_coincidence::calculate_apex_coincidence_features;
+use crate::peak_group_scoring::apex_coincidence::{
+    calculate_apex_coincidence_features, flank_min_distance, fwhm_cycles,
+};
 use crate::peak_group_scoring::core::calculate_core_features;
 use crate::peak_group_scoring::cross_candidate::{
     has_cross_candidate_blocks, set_cross_candidate_features, CrossCandidateInput,
@@ -285,6 +287,7 @@ fn score_candidate_generic<T: DIADataTrait + Sync>(
             &context.dense_xic,
             candidate.cycle_center - context.cycle_start,
             &precursor.fragment_intensity,
+            flank_min_distance(fwhm_cycles(params.fwhm_rt, dia_data.rt_index().delta_t())),
         )
     });
 
