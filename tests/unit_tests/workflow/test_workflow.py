@@ -376,6 +376,38 @@ def test_fdr_manager_fit_predict_leaves_out_excluded_columns(perform_fdr):
 
 
 @patch("alphadia.workflow.managers.fdr_manager.fdr.perform_fdr")
+def test_fdr_manager_keeps_the_group_q_values_of_the_last_precursor_fdr(perform_fdr):
+    """Test that the manager holds the q-values of the elution groups of the last fit with the decoy strategy
+    "precursor", and none after a fit with another decoy strategy."""
+    # Given: an FDR manager, and an FDR that gives the q-values of two elution groups
+    fdr_manager = _create_fdr_manager()
+    features_df = fdr_testdata(FDR_TEST_FEATURES)
+    features_df["channel"] = 0
+
+    def give_group_q_values(*args, group_qval_out=None, **kwargs):
+        if group_qval_out is not None:
+            group_qval_out.update({7: 0.01, 8: 0.5})
+        return features_df
+
+    perform_fdr.side_effect = give_group_q_values
+    assert fdr_manager.last_group_qval.empty
+
+    # When: the manager fits with the decoy strategy "precursor"
+    fdr_manager.fit_predict(features_df, decoy_strategy="precursor", competitive=False)
+
+    # Then: it holds the q-values by elution group
+    assert fdr_manager.last_group_qval.to_dict() == {7: 0.01, 8: 0.5}
+
+    # When: the manager fits with a channel-wise decoy strategy
+    fdr_manager.fit_predict(
+        features_df, decoy_strategy="precursor_channel_wise", competitive=False
+    )
+
+    # Then: the q-values of the fit before are gone
+    assert fdr_manager.last_group_qval.empty
+
+
+@patch("alphadia.workflow.managers.fdr_manager.fdr.perform_fdr")
 def test_fdr_manager_continues_one_classifier_per_feature_columns(perform_fdr):
     """Test that fits on the same feature columns train one classifier further, and fits on other feature columns
     start from a copy of the base classifier."""

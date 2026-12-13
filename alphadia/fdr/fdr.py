@@ -83,6 +83,7 @@ def perform_fdr(  # noqa: C901, PLR0912, PLR0913, PLR0915 # too complex, too man
     train_on_best_candidate: bool = False,
     fdr_heuristic: float = 0.1,
     random_state: int | None = None,
+    group_qval_out: dict[int, float] | None = None,
 ) -> pd.DataFrame:
     """Performs FDR calculation on a dataframe of target and decoy PSMs.
 
@@ -132,6 +133,11 @@ def perform_fdr(  # noqa: C901, PLR0912, PLR0913, PLR0915 # too complex, too man
 
     random_state : int, optional
         The random state for train-test split reproducibility.
+
+    group_qval_out : dict, optional
+        If given, it receives for each `elution_group_idx` the lowest q-value of its PSMs among all scored PSMs. The
+        returned dataframe cannot give these: it holds one PSM per group, and with fragment competition only the
+        groups below `fdr_heuristic`.
 
     Returns
     -------
@@ -238,6 +244,9 @@ def perform_fdr(  # noqa: C901, PLR0912, PLR0913, PLR0915 # too complex, too man
     )  # last sort to break ties
 
     psm_df = get_q_values(psm_df, "proba", "_decoy")
+
+    if group_qval_out is not None and "elution_group_idx" in psm_df.columns:
+        group_qval_out.update(psm_df.groupby("elution_group_idx")["qval"].min())
 
     if dia_data is not None:
         # use a FDR of 10% as starting point

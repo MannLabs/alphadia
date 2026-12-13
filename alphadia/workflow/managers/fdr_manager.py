@@ -89,6 +89,10 @@ class FDRManager(BaseManager):
 
         self._compete_for_fragments = config["search"]["compete_for_fragments"]
 
+        # The lowest q-value of each elution group among all PSMs of the last `fit_predict`, indexed by
+        # `elution_group_idx`, see `fdr.perform_fdr`. Empty unless that call used the decoy strategy "precursor".
+        self.last_group_qval = pd.Series(dtype="float64")
+
         self._dia_data = dia_data
 
         self._np_rng = (
@@ -159,7 +163,10 @@ class FDRManager(BaseManager):
             None if self._np_rng is None else self._np_rng.integers(0, 1_000_000)
         )
 
+        self.last_group_qval = pd.Series(dtype="float64")
+
         if decoy_strategy == "precursor":
+            group_qval: dict[int, float] = {}
             decoy = features_df["decoy"].to_numpy()
             is_target_or_decoy = (decoy == 0) | (decoy == 1)
             # Filtering copies the PSMs, so only do it when there is something to drop.
@@ -182,7 +189,9 @@ class FDRManager(BaseManager):
                 train_on_best_candidate=train_on_best_candidate,
                 figure_path=self.figure_path,
                 random_state=random_state,
+                group_qval_out=group_qval,
             )
+            self.last_group_qval = pd.Series(group_qval, dtype="float64")
 
         elif decoy_strategy == "precursor_channel_wise":
             channels = features_df["channel"].unique()

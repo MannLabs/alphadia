@@ -527,3 +527,28 @@ def test_perform_fdr_trains_on_the_best_candidate_if_asked(train_on_best_candida
     else:
         assert len(fitted_precursors) == len(idxs_train)
     assert set(result["precursor_idx"]) == set(psm_df["precursor_idx"])
+
+
+def test_perform_fdr_gives_the_lowest_q_value_of_every_elution_group():
+    # Given: elution groups of a target and a decoy, and a classifier that scores every target better than any decoy
+    classifier = _CollapsingClassifier(n_collapses=0)
+    psm_df = _gen_psm_df()
+    n_groups = len(psm_df) // 2
+    psm_df["elution_group_idx"] = np.tile(np.arange(n_groups), 2)
+    group_qval = {}
+
+    # When: perform_fdr runs with competition, which keeps one PSM per elution group
+    result = fdr.perform_fdr(
+        classifier,
+        ["feature"],
+        psm_df,
+        psm_df["decoy"].to_numpy() == 1,
+        competitive=True,
+        group_channels=False,
+        group_qval_out=group_qval,
+    )
+
+    # Then: every elution group has the q-value of its target, which is lower than that of its decoy
+    assert len(result) == n_groups
+    assert set(group_qval) == set(range(n_groups))
+    assert all(qval == 0.0 for qval in group_qval.values())
