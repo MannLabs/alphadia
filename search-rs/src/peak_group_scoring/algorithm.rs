@@ -34,6 +34,7 @@ use super::ScoringParameters;
 
 /// Whole-run inputs of the blocks, computed once before the candidates are scored; empty for the blocks that the
 /// feature set does not have.
+#[derive(Default)]
 pub struct RunInputs<'a> {
     /// window-share block: None without the block
     pub window_share: Option<WindowShareRunInputs>,
@@ -374,7 +375,10 @@ fn matched_peaks<T: DIADataTrait>(
     precursor: &Precursor,
     apex_cycle: usize,
 ) -> Vec<Peak> {
-    let observations = dia_data.select_observations(precursor.mz, precursor.mobility_filter());
+    let observations = dia_data.select_observations(
+        precursor.mz,
+        precursor.mobility_filter(params.mobility_tolerance),
+    );
     let matched_peak = |mz: f32| {
         observations.iter().find_map(|(observation, scan_filter)| {
             dia_data.quadrupole_observations()[*observation]

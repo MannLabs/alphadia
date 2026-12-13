@@ -1,7 +1,7 @@
 use pyo3::prelude::*;
 
+use crate::any_dia_data::AnyDIAData;
 use crate::candidate::CandidateCollection;
-use crate::dia_data::DIAData;
 use crate::peak_group_scoring::features::CandidateFeatureCollection;
 use crate::SpecLibFlat;
 
@@ -41,10 +41,21 @@ impl PeakGroupScoring {
 
     pub fn score(
         &self,
-        dia_data: &DIAData,
+        dia_data: AnyDIAData<'_>,
         lib: &SpecLibFlat,
         candidates: &CandidateCollection,
     ) -> CandidateFeatureCollection {
-        algorithm::score(&self.params, dia_data, lib, candidates)
+        match dia_data {
+            AnyDIAData::Dia(ref data) => algorithm::score(&self.params, data, lib, candidates),
+            // timsTOF data has none of the whole-run inputs (MS1, window share, scan context), so those blocks
+            // are scored without them.
+            AnyDIAData::Tims(ref data) => algorithm::score_generic(
+                &self.params,
+                &**data,
+                lib,
+                candidates,
+                &algorithm::RunInputs::default(),
+            ),
+        }
     }
 }

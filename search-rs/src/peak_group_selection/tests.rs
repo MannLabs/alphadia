@@ -207,11 +207,10 @@ fn test_rt_log_prior_moves_the_best_peak_towards_the_predicted_rt() {
 #[test]
 fn test_search_keeps_only_candidates_above_the_score_cutoff() {
     use crate::peak_group_scoring::tests::feature_sets::{dia_data, library};
-    use crate::peak_group_selection::PeakGroupSelection;
 
     // Given: the candidates that selection finds without a cutoff
     let (dia_data, library) = (dia_data(), library());
-    let all = PeakGroupSelection::new(SelectionParameters::new()).search(&dia_data, &library);
+    let all = super::algorithm::search_generic(&SelectionParameters::new(), &dia_data, &library);
     let best_score = all
         .iter()
         .map(|c| c.score)
@@ -222,7 +221,7 @@ fn test_search_keeps_only_candidates_above_the_score_cutoff() {
     let search_with_cutoff = |score_cutoff: f32| {
         let mut params = SelectionParameters::new();
         params.score_cutoff = Some(score_cutoff);
-        PeakGroupSelection::new(params).search(&dia_data, &library)
+        super::algorithm::search_generic(&params, &dia_data, &library)
     };
     let at_best = search_with_cutoff(best_score);
     let below_best = search_with_cutoff(best_score - 1e-3 * best_score.abs().max(1.0));

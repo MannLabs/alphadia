@@ -55,6 +55,9 @@ pub struct LibraryColumns {
     pub precursor_isotope_intensity: Vec<f32>,
     /// Number of isotope abundances per precursor in `precursor_isotope_intensity`, 0 if the library has none.
     pub num_isotopes: usize,
+    /// Library ion mobility (1/K0) of the precursors: the alphabase column `mobility_library`. Empty if the
+    /// library has none. 0 or NaN means that the precursor has none.
+    pub precursor_mobility_library: Vec<f32>,
 }
 
 /// Search fragment m/z values that differ from the library values.
@@ -186,7 +189,7 @@ impl SpecLibFlat {
     /// `precursors` and `fragments` hold the alphabase columns as 1-dimensional numpy arrays. Each field
     /// of `LibraryColumns` needs its column, with the same element type, except the isotope abundances:
     /// the precursor columns `i_0`, `i_1`, ... (f32) are read up to the first that is missing; without
-    /// `i_0` the library has none. Other keys are ignored. The library values are the search values.
+    /// `i_0` the library has none. The precursor column `mobility_library` (f32) is optional. Other keys are ignored. The library values are the search values.
     ///
     /// Raises `ValueError` if a column is missing or has another type, or if the columns do not form a
     /// valid library, see `LibraryColumns`.
@@ -217,6 +220,11 @@ impl SpecLibFlat {
             fragment_type: dict_column(fragments, f, "type")?,
             precursor_isotope_intensity: Vec::new(),
             num_isotopes: 0,
+            precursor_mobility_library: if precursors.contains("mobility_library")? {
+                dict_column(precursors, p, "mobility_library")?
+            } else {
+                Vec::new()
+            },
         };
         let mut isotopes: Vec<Vec<f32>> = Vec::new();
         while precursors.contains(format!("i_{}", isotopes.len()))? {
@@ -658,6 +666,22 @@ impl LibraryColumns {
                 ("flat_frag_stop_idx", self.flat_frag_stop_idx.len()),
             ],
         )?;
+        if !self.precursor_mobility_library.is_empty() {
+            check_lengths(
+                "precursor",
+                num_precursors,
+                &[("mobility_library", self.precursor_mobility_library.len())],
+            )?;
+            if let Some(&mobility) = self
+                .precursor_mobility_library
+                .iter()
+                .find(|&&m| m != 0.0 && crate::traits::check_mobility(m).is_err())
+            {
+                return Err(format!(
+                    "mobility_library must be 0 or NaN (none) or finite and positive, got {mobility}"
+                ));
+            }
+        }
         if self.precursor_isotope_intensity.len() != num_precursors * self.num_isotopes {
             return Err(format!(
                 "expected {} isotope abundances for {} precursors with {} isotopes, got {}",
@@ -725,6 +749,11 @@ impl LibraryColumns {
             precursor_channel: gather(&order, &self.precursor_channel),
             flat_frag_start_idx: gather(&order, &self.flat_frag_start_idx),
             flat_frag_stop_idx: gather(&order, &self.flat_frag_stop_idx),
+            precursor_mobility_library: if self.precursor_mobility_library.is_empty() {
+                Vec::new()
+            } else {
+                gather(&order, &self.precursor_mobility_library)
+            },
             precursor_isotope_intensity: order
                 .iter()
                 .flat_map(|&i| {
@@ -923,6 +952,14 @@ impl SpecLibFlat {
         })
     }
 
+    /// The library ion mobility of the precursor in row `row`, NaN if it has none.
+    fn mobility_at(&self, row: usize) -> f32 {
+        match self.data.precursor_mobility_library.get(row) {
+            Some(&mobility) if mobility != 0.0 => mobility,
+            _ => f32::NAN,
+        }
+    }
+
     /// The MS1 isotopes of precursor `index` of this view. None if the library has no isotope abundances or the
     /// precursor no charge.
     fn isotopes_at(&self, index: usize) -> Option<PrecursorIsotopes> {
@@ -988,6 +1025,7 @@ impl SpecLibFlat {
             mz_library: data.precursor_mz_library[row],
             rt: self.precursor_rt[index],
             rt_library: self.precursor_rt_library[index],
+            mobility: self.mobility_at(row),
             naa: data.precursor_naa[row],
             fragment_mz: self.fragment_mz_of(index).to_vec(),
             fragment_mz_library: data.fragment_mz_library[range.clone()].to_vec(),
@@ -1047,6 +1085,7 @@ impl SpecLibFlat {
             mz_library: data.precursor_mz_library[row],
             rt: self.precursor_rt[index],
             rt_library: self.precursor_rt_library[index],
+            mobility: self.mobility_at(row),
             naa: data.precursor_naa[row],
             fragment_mz,
             fragment_mz_library,

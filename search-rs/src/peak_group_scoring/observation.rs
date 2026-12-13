@@ -21,7 +21,7 @@ use crate::peak_group_scoring::utils::{
 };
 use crate::peak_group_scoring::ScoringParameters;
 use crate::precursor::{Precursor, PrecursorIsotopes};
-use crate::traits::{DIADataTrait, QuadrupoleObservationTrait};
+use crate::traits::{DIADataTrait, MobilityFilter, QuadrupoleObservationTrait};
 
 /// The isotope XICs of a candidate's fragments: fragments x cycles each.
 pub struct IsotopeXics {
@@ -125,11 +125,13 @@ impl PeakGroupObservation {
                 (candidate.cycle_start, candidate.cycle_stop),
                 |range, other| (range.0.min(other.0), range.1.max(other.1)),
             );
+        let mobility = precursor.mobility_filter(params.mobility_tolerance);
         let (mut observation, window_xic) = Self::extract(
             dia_data,
             precursor,
             candidate,
             params.mass_tolerance,
+            mobility,
             isotope_eligible,
             start,
             stop,
@@ -142,7 +144,13 @@ impl PeakGroupObservation {
                     .slice(s![.., detection_start - start..detection_stop - start])
                     .to_owned(),
                 apex_col: candidate.cycle_center - detection_start,
-                shadow_xic: shadow_xic(dia_data, precursor, candidate, params.mass_tolerance),
+                shadow_xic: shadow_xic(
+                    dia_data,
+                    precursor,
+                    candidate,
+                    params.mass_tolerance,
+                    mobility,
+                ),
             });
         }
 
@@ -174,6 +182,7 @@ impl PeakGroupObservation {
         precursor: &Precursor,
         candidate: &Candidate,
         mass_tolerance: f32,
+        mobility: MobilityFilter,
         isotope_eligible: Option<&[bool]>,
         start: usize,
         stop: usize,
@@ -182,7 +191,7 @@ impl PeakGroupObservation {
         let extractor = XicExtractor::new(
             dia_data,
             precursor.mz,
-            precursor.mobility_filter(),
+            mobility,
             start,
             stop,
             mass_tolerance,
@@ -411,11 +420,12 @@ fn shadow_xic<T: DIADataTrait>(
     precursor: &Precursor,
     candidate: &Candidate,
     mass_tolerance: f32,
+    mobility: MobilityFilter,
 ) -> Array2<f32> {
     DenseXICObservation::new(
         dia_data,
         precursor.mz,
-        precursor.mobility_filter(),
+        mobility,
         candidate.cycle_start,
         candidate.cycle_stop,
         mass_tolerance,
