@@ -1,4 +1,5 @@
 import tempfile
+import weakref
 from copy import deepcopy
 from pathlib import Path
 from unittest.mock import MagicMock, call, patch
@@ -702,3 +703,70 @@ def test_raises_if_search_output_is_disabled_with_multistep(multistep_key, tmp_p
     # Then: the config validation raises a config error
     with pytest.raises(ConfigError, match="CONFIG_ERROR"):
         SearchStep(str(tmp_path / "output"), config=multistep_config)
+
+
+class _Library:
+    """A spectral library that only can be saved."""
+
+    def save_hdf(self, path: str) -> None:
+        pass
+
+
+def _unchanged_step(*args, **kwargs):
+    """Return a library step that returns its input."""
+    return lambda library: library
+
+
+def test_load_library_releases_the_base_library_before_the_flat_library_is_prepared(
+    tmp_path,
+):
+    # Given: a step that loads a base library, which only the loader holds
+    loaded_libraries = [_Library()]
+    base_library = weakref.ref(loaded_libraries[0])
+    step = SearchStep(
+        str(tmp_path / "output"),
+        config={
+            "library_path": "/libraries/speclib.hdf",
+            "search": {"extraction_backend": "python"},
+            "general": {"input_library_type": "base", "save_mbr_library": False},
+        },
+    )
+    base_library_alive_during_preparation = []
+
+    def init_flat_columns():
+        def record(library):
+            base_library_alive_during_preparation.append(base_library() is not None)
+            return library
+
+        return record
+
+    flat_library = _Library()
+    library_steps = {
+        name: _unchanged_step
+        for name in [
+            "PrecursorInitializer",
+            "AnnotateFasta",
+            "IsotopeGenerator",
+            "RTNormalization",
+            "DecoyGenerator",
+            "LogFlatLibraryStats",
+        ]
+    }
+    with (
+        patch.multiple("alphadia.search_step", **library_steps),
+        patch(
+            "alphadia.search_step.DynamicLoader",
+            return_value=lambda path: loaded_libraries.pop(),
+        ),
+        patch(
+            "alphadia.search_step.FlattenLibrary",
+            return_value=lambda library: flat_library,
+        ),
+        patch("alphadia.search_step.InitFlatColumns", init_flat_columns),
+    ):
+        # When: the step loads the library
+        step.load_library()
+
+    # Then: the base library with its dense fragment tables is released before the flat library is prepared
+    assert base_library_alive_during_preparation == [False]
+    assert step.spectral_library is flat_library
