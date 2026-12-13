@@ -9,9 +9,17 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "512761e0bb2578dd7380c6baaa0f4ce03e84f95e960231d1dec8bf4d7d6e2627"
 
 [[package]]
+name = "alphabase-core"
+version = "0.1.0"
+dependencies = [
+ "hdf5-pure",
+]
+
+[[package]]
 name = "alphadia-search-rs"
 version = "1.18.1-dev0"
 dependencies = [
+ "alphabase-core",
  "approx 0.4.0",
  "cpufeatures",
  "hdf5-pure",

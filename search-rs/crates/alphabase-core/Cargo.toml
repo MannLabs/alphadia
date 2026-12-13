@@ -1,0 +1,18 @@
+[package]
+name = "alphabase-core"
+version = "0.1.0"
+edition = "2021"
+description = "Rust versions of alphabase functions that the alphaDIA search uses."
+license = "Apache-2.0"
+repository = "https://github.com/MannLabs/alphadia-search-rs"
+publish = false
+
+[lib]
+name = "alphabase_core"
+
+[dependencies]
+hdf5-pure = "0.48"
+
+[lints.clippy]
+# Disable needless_range_loop for clearer indexing in scientific computing
+needless_range_loop = "allow"

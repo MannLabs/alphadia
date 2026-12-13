@@ -129,7 +129,7 @@ jobs:
       - name: Install Python dependencies
         run: pip install -e .[dev]
       - name: Run tests
-        run: cargo test --all-features
+        run: cargo test --workspace --all-features
 
   sdist:
     runs-on: ubuntu-latest
