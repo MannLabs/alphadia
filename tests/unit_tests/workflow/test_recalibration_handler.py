@@ -9,6 +9,7 @@ import pytest
 from alphadia.constants.settings import PeakGroupScoreCutoff
 from alphadia.workflow.peptidecentric.recalibration_handler import (
     RecalibrationHandler,
+    score_cutoff_after_fall,
     signal_count_score_cutoff,
 )
 
@@ -195,3 +196,131 @@ def test_recalibrate_takes_the_lowest_score_when_the_signal_cannot_be_counted():
         call.kwargs.get("verbosity") == "warning"
         for call in reporter.log_string.call_args_list
     )
+
+
+def test_score_cutoff_after_fall_falls_for_enough_identifications():
+    """Test that the cutoff falls to the new count when more than the share of the identifications lies between
+    the two counts."""
+    # Given: 1000 identifications, 6 of them with a score from the new count 40 up to the count before 100
+    assert PeakGroupScoreCutoff.MIN_IDENTIFICATION_GAIN == 0.005
+    scores = np.array([40.0] * 3 + [99.0] * 3 + [100.0] * 994)
+
+    # When / Then: 0.6 % is more than 0.5 %, the cutoff falls
+    assert score_cutoff_after_fall(40.0, 100.0, scores) == 40.0
+
+
+def test_score_cutoff_after_fall_keeps_the_count_before_for_too_few_identifications():
+    """Test that the count of the search before stays when the share of the identifications between the two counts
+    is at the limit, and that identifications below the new count do not count."""
+    # Given: 1000 identifications, 5 of them between the counts and 100 below the new count
+    scores = np.array([40.0] * 5 + [39.0] * 100 + [100.0] * 895)
+
+    # When / Then: 0.5 % is not more than 0.5 %, the count before stays
+    assert score_cutoff_after_fall(40.0, 100.0, scores) == 100.0
+
+
+def test_score_cutoff_after_fall_falls_without_identifications():
+    """Test that the cutoff falls to the new count when there is no identification to judge the fall by."""
+    assert score_cutoff_after_fall(40.0, 100.0, np.array([])) == 40.0
+
+
+def _search(
+    lowest_target_score: int, n_identified: int
+) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """Make the candidates and identifications of a calibration search with the count `lowest_target_score` + 102.
+
+    The candidates are 300 target winners with consecutive scores from `lowest_target_score` and 100 decoy winners
+    below 1, so the 198 highest targets reach 99 % of the excess. The identifications are the `n_identified` targets
+    with the highest scores.
+    """
+    candidates = _winners(
+        range(lowest_target_score, lowest_target_score + 300),
+        np.linspace(0.1, 0.9, 100),
+    )
+    candidates["precursor_idx"] = candidates["elution_group_idx"]
+    candidates["rank"] = 0
+    identified = candidates[candidates["decoy"] == 0].nlargest(n_identified, "score")
+    identifications = identified[["precursor_idx", "rank"]].assign(
+        fwhm_rt=5.0, fwhm_mobility=0.01
+    )
+    return candidates, identifications
+
+
+def _recalibrate(
+    handler: RecalibrationHandler,
+    candidates: pd.DataFrame,
+    identifications: pd.DataFrame,
+    group_qval: pd.Series | None = None,
+) -> float:
+    if group_qval is None:
+        group_qval = _all_groups_counted(candidates)
+    return handler.recalibrate(
+        identifications, pd.DataFrame(), candidates, group_qval
+    ).score_cutoff
+
+
+def test_recalibrate_uses_the_count_of_the_first_search_and_of_a_count_that_rises():
+    """Test that the first counted search and a search with a higher count use their count."""
+    handler = RecalibrationHandler({}, MagicMock(), MagicMock(), "")
+
+    # When / Then: the first search has the count 103, the second the higher count 203
+    assert _recalibrate(handler, *_search(1, 250)) == 103.0
+    assert _recalibrate(handler, *_search(101, 250)) == 203.0
+
+
+def test_recalibrate_keeps_the_count_before_when_the_fall_gains_too_few_identifications():
+    """Test that a lower count is not used when too few identifications lie between it and the count before."""
+    # Given: a search with the count 203
+    reporter = MagicMock()
+    handler = RecalibrationHandler({}, MagicMock(), reporter, "")
+    assert _recalibrate(handler, *_search(101, 250)) == 203.0
+
+    # When: the next search has the count 103, and none of its 98 identifications (scores 203 to 300) lies between
+    # the two counts
+    score_cutoff = _recalibrate(handler, *_search(1, 98))
+
+    # Then: the count before stays and this is logged
+    assert score_cutoff == 203.0
+    assert any(
+        "too few identifications" in call.args[0]
+        for call in reporter.log_string.call_args_list
+    )
+
+
+def test_recalibrate_falls_to_the_count_when_the_fall_gains_enough_identifications():
+    """Test that a lower count is used when enough identifications lie between it and the count before."""
+    # Given: a search with the count 203
+    handler = RecalibrationHandler({}, MagicMock(), MagicMock(), "")
+    assert _recalibrate(handler, *_search(101, 250)) == 203.0
+
+    # When / Then: the next search has the count 103, and 100 of its 198 identifications (scores 103 to 300) lie
+    # between the two counts
+    assert _recalibrate(handler, *_search(1, 198)) == 103.0
+
+
+def test_recalibrate_compares_with_the_count_before_also_when_it_was_not_used():
+    """Test that a count is compared with the count of the search before, not with the cutoff of that search."""
+    # Given: the counts 203 and then 103, where the cutoff stayed at 203
+    handler = RecalibrationHandler({}, MagicMock(), MagicMock(), "")
+    assert _recalibrate(handler, *_search(101, 250)) == 203.0
+    assert _recalibrate(handler, *_search(1, 98)) == 203.0
+
+    # When / Then: a third search with the count 103 did not fall against the count before and uses its count
+    assert _recalibrate(handler, *_search(1, 98)) == 103.0
+
+
+def test_recalibrate_keeps_the_count_before_over_a_search_that_cannot_be_counted():
+    """Test that a search without a count takes the lowest score and leaves the count before in place for the
+    search after it."""
+    # Given: a search with the count 203
+    handler = RecalibrationHandler({}, MagicMock(), MagicMock(), "")
+    assert _recalibrate(handler, *_search(101, 250)) == 203.0
+
+    # When: the signal of the next search cannot be counted
+    uncounted = _recalibrate(
+        handler, *_search(1, 98), group_qval=pd.Series(dtype="float64")
+    )
+
+    # Then: its cutoff is the lowest score, and the search after it is still compared with the count 203
+    assert uncounted == pytest.approx(0.1)
+    assert _recalibrate(handler, *_search(1, 98)) == 203.0

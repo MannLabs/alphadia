@@ -77,6 +77,48 @@ def signal_count_score_cutoff(
     return float(winners["score"].to_numpy()[n_above_cutoff])
 
 
+def score_cutoff_after_fall(
+    count_cutoff: float,
+    previous_count_cutoff: float,
+    identification_scores: np.ndarray,
+) -> float:
+    """Return the score cutoff of a calibration search whose count is lower than the count of the search before.
+
+    The count of the last calibration search can fall far below the counts of the searches before it, in one
+    replicate and not in the others. The main search then scores many more candidates, which costs time and memory,
+    for few more identifications. So the cutoff falls to the new count only if the fall is worth it: more than the
+    share `PeakGroupScoreCutoff.MIN_IDENTIFICATION_GAIN` of the identifications of this search must have a score
+    from the new count up to the count of the search before. Otherwise the count of the search before stays.
+
+    Parameters
+    ----------
+    count_cutoff : float
+        The count of this calibration search, see `signal_count_score_cutoff`.
+
+    previous_count_cutoff : float
+        The count of the calibration search before, higher than `count_cutoff`.
+
+    identification_scores : np.ndarray
+        The peak group scores of the identifications of this calibration search.
+
+    Returns
+    -------
+    float
+        `count_cutoff` if enough identifications lie between the two counts or there is no identification,
+        `previous_count_cutoff` otherwise.
+
+    """
+    if len(identification_scores) == 0:
+        return count_cutoff
+    identification_gain = np.mean(
+        (identification_scores >= count_cutoff)
+        & (identification_scores < previous_count_cutoff)
+    )
+    if identification_gain > PeakGroupScoreCutoff.MIN_IDENTIFICATION_GAIN:
+        return count_cutoff
+    return previous_count_cutoff
+
+
 class RecalibrationHandler:
     """Calibrates the library on identifications and derives the peak parameters of the next search."""
 
@@ -94,6 +136,8 @@ class RecalibrationHandler:
         self._reporter = reporter
         self._figure_path = figure_path
         self._precursor_estimators = precursor_estimators
+        # the count of the calibration search before, see `_limit_fall_of_score_cutoff`
+        self._previous_count_cutoff: float | None = None
 
     def recalibrate(
         self,
@@ -141,9 +185,50 @@ class RecalibrationHandler:
                 "its candidates.",
                 verbosity="warning",
             )
+        else:
+            score_cutoff = self._limit_fall_of_score_cutoff(
+                score_cutoff, candidates, identifications
+            )
         self._reporter.log_string(f"Using score_cutoff {score_cutoff}")
         return PeakParameters(
             fwhm_rt=identifications["fwhm_rt"].median(),
             fwhm_mobility=identifications["fwhm_mobility"].median(),
             score_cutoff=score_cutoff,
         )
+
+    def _limit_fall_of_score_cutoff(
+        self,
+        count_cutoff: float,
+        candidates: pd.DataFrame,
+        identifications: pd.DataFrame,
+    ) -> float:
+        """Return the score cutoff for the count of this calibration search, see `score_cutoff_after_fall`.
+
+        The count is compared with the count of the calibration search before, also when that search did not use its
+        count as cutoff. The first counted search and a count that did not fall use the count.
+        """
+        previous_count_cutoff = self._previous_count_cutoff
+        self._previous_count_cutoff = count_cutoff
+        if previous_count_cutoff is None or count_cutoff >= previous_count_cutoff:
+            return count_cutoff
+
+        # the peak group scores of the identifications are read from their rows in the candidates
+        keys = [
+            key
+            for key in ("precursor_idx", "rank")
+            if key in identifications.columns and key in candidates.columns
+        ]
+        is_identified = pd.MultiIndex.from_frame(candidates[keys]).isin(
+            pd.MultiIndex.from_frame(identifications[keys])
+        )
+        score_cutoff = score_cutoff_after_fall(
+            count_cutoff,
+            previous_count_cutoff,
+            candidates["score"].to_numpy()[is_identified],
+        )
+        if score_cutoff > count_cutoff:
+            self._reporter.log_string(
+                f"The counted score cutoff {count_cutoff:.3f} gains too few identifications, the count of the "
+                f"calibration before stays: {score_cutoff:.3f}"
+            )
+        return score_cutoff

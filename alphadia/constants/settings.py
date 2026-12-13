@@ -44,7 +44,8 @@ class CalibrationLoop:
 
 class PeakGroupScoreCutoff:
     """The minimum peak group score of the main search loses a small share of the signal that the last calibration
-    search counts, see `signal_count_score_cutoff`."""
+    search counts, see `signal_count_score_cutoff`. It falls below the count of the calibration search before only
+    for enough identifications, see `score_cutoff_after_fall`."""
 
     # The share of the counted signal that may lie below the cutoff. A larger share gives a higher cutoff: the main
     # search scores fewer candidates and loses more true peak groups.
@@ -53,3 +54,8 @@ class PeakGroupScoreCutoff:
     # little signal falls into the noise. A lower limit gives a higher cutoff, so a faster main search with fewer
     # identifications; a higher limit the opposite.
     MAX_GROUP_QVAL = 0.2
+    # When the count of a calibration search is lower than the count of the search before, the cutoff falls to it only
+    # if more than this share of the identifications of the search has a score between the two counts. Otherwise the
+    # count of the search before stays. A lower cutoff that gains fewer identifications costs more time and memory in
+    # the main search than it is worth.
+    MIN_IDENTIFICATION_GAIN = 0.005
