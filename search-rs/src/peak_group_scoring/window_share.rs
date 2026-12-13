@@ -15,8 +15,7 @@
 use crate::window_groups::{WindowGroups, NO_WINDOW_GROUP};
 use numpy::ndarray::Array2;
 use rayon::prelude::*;
-use std::collections::HashMap;
-use std::ops::Range;
+use std::ops::{Range, RangeInclusive};
 
 use crate::peak_group_scoring::cross_candidate::CrossCandidateInput;
 use crate::peak_group_scoring::feature_block::feature_block;
@@ -148,28 +147,27 @@ pub fn apex_window_signal_frac(xic: &Array2<f32>, apex: usize, window_intensity:
 /// one is rounding noise of the summed squares.
 const WINDOW_SHARE_MIN_STD: f64 = 1e-6;
 
-/// The window shares of the candidates of one window group and apex cycle: where they are in the sorted shares, with
-/// their sum and sum of squares.
-struct WindowShareBucket {
-    sorted: Range<usize>,
+/// The candidates of one window group and apex cycle: their shares in `Comparison::sorted_fracs`, with their sum and
+/// sum of squares.
+struct Bucket {
+    key: (u32, u32),
+    fracs: Range<usize>,
     sum: f64,
     sum_sq: f64,
 }
 
-/// The window shares of all candidates with a window group, to compare one candidate with the others.
-pub struct WindowShareComparison {
-    /// the shares in the order of window group, apex cycle and share
+/// The shares of all candidates with a window group, sorted by window group, apex cycle and share, so that one sort
+/// serves every candidate.
+struct Comparison {
     sorted_fracs: Vec<f32>,
-    /// the shares of each window group and apex cycle
-    buckets: HashMap<(u32, u32), WindowShareBucket>,
-    radius: u32,
+    /// in the order of `key`
+    buckets: Vec<Bucket>,
 }
 
-impl WindowShareComparison {
-    /// The comparison of the candidates of `entries`. A candidate is compared to the candidates with the same
-    /// window group and `|apex_cycle - own apex_cycle| <= radius`.
-    pub fn new(entries: impl ParallelIterator<Item = WindowShareEntry>, radius: u32) -> Self {
-        let mut sorted: Vec<WindowShareEntry> = entries
+impl Comparison {
+    fn new(entries: &[WindowShareEntry]) -> Self {
+        let mut sorted: Vec<&WindowShareEntry> = entries
+            .iter()
             .filter(|entry| entry.window_group != NO_WINDOW_GROUP)
             .collect();
         sorted.par_sort_unstable_by(|a, b| {
@@ -178,52 +176,73 @@ impl WindowShareComparison {
                 .then(a.frac.total_cmp(&b.frac))
         });
 
-        let mut buckets = HashMap::new();
+        let mut buckets = Vec::new();
         let mut start = 0;
-        for bucket_entries in
+        for group in
             sorted.chunk_by(|a, b| (a.window_group, a.apex_cycle) == (b.window_group, b.apex_cycle))
         {
-            let fracs = bucket_entries.iter().map(|entry| entry.frac as f64);
-            buckets.insert(
-                (bucket_entries[0].window_group, bucket_entries[0].apex_cycle),
-                WindowShareBucket {
-                    sorted: start..start + bucket_entries.len(),
-                    sum: fracs.clone().sum(),
-                    sum_sq: fracs.map(|frac| frac * frac).sum(),
-                },
-            );
-            start += bucket_entries.len();
+            let fracs = group.iter().map(|entry| entry.frac as f64);
+            buckets.push(Bucket {
+                key: (group[0].window_group, group[0].apex_cycle),
+                fracs: start..start + group.len(),
+                sum: fracs.clone().sum(),
+                sum_sq: fracs.map(|frac| frac * frac).sum(),
+            });
+            start += group.len();
         }
         Self {
             sorted_fracs: sorted.iter().map(|entry| entry.frac).collect(),
             buckets,
-            radius,
         }
     }
 
-    /// The window-share features of the candidate of `entry`, one of the compared candidates:
-    /// - rank: share of the other candidates with a lower fraction (ties count half), 0.5 if alone
-    /// - z-score of its fraction against the mean and population std of the others' fractions (leave-one-out, so
-    ///   that it keeps the size of a difference instead of being bounded by sqrt(n - 1)), 0 with fewer than two
-    ///   others or if their fractions are all the same
-    ///
-    /// A candidate outside every isolation window (NO_WINDOW_GROUP) is not compared: rank 0.5, z-score 0.
-    pub fn features(&self, entry: &WindowShareEntry) -> WindowShareFeatures {
-        let frac = entry.frac;
-        if entry.window_group == NO_WINDOW_GROUP {
-            return WindowShareFeatures {
-                apex_window_signal_frac: frac,
-                apex_window_signal_frac_rank: 0.5,
-                apex_window_signal_frac_zscore: 0.0,
-            };
-        }
-        let (mut n, mut lower, mut equal) = (0usize, 0usize, 0usize);
-        let (mut sum, mut sum_sq) = (0.0f64, 0.0f64);
-        for c in entry.apex_cycle.saturating_sub(self.radius)
-            ..=entry.apex_cycle.saturating_add(self.radius)
-        {
-            if let Some(bucket) = self.buckets.get(&(entry.window_group, c)) {
-                let sorted = &self.sorted_fracs[bucket.sorted.clone()];
+    /// The buckets of `window_group` with an apex cycle in `cycles`.
+    fn buckets(
+        &self,
+        window_group: u32,
+        cycles: RangeInclusive<u32>,
+    ) -> impl Iterator<Item = &Bucket> {
+        let first = self
+            .buckets
+            .partition_point(|bucket| bucket.key < (window_group, *cycles.start()));
+        self.buckets[first..]
+            .iter()
+            .take_while(move |bucket| bucket.key <= (window_group, *cycles.end()))
+    }
+}
+
+/// The window-share features of every candidate, in the order of `entries`.
+///
+/// Each candidate is compared to the other candidates with the same window group and
+/// `|apex_cycle - own apex_cycle| <= radius`:
+/// - rank: share of the other candidates with a lower fraction (ties count half), 0.5 if alone
+/// - z-score of its fraction against the mean and population std of the others' fractions (leave-one-out, so that it
+///   keeps the size of a difference instead of being bounded by sqrt(n - 1)), 0 with fewer than two others or if
+///   their fractions are all the same
+///
+/// Candidates outside every isolation window (NO_WINDOW_GROUP) are not compared: rank 0.5, z-score 0.
+pub fn window_share_features(
+    entries: &[WindowShareEntry],
+    radius: u32,
+) -> Vec<WindowShareFeatures> {
+    let comparison = Comparison::new(entries);
+    entries
+        .par_iter()
+        .map(|entry| {
+            let frac = entry.frac;
+            if entry.window_group == NO_WINDOW_GROUP {
+                return WindowShareFeatures {
+                    apex_window_signal_frac: frac,
+                    apex_window_signal_frac_rank: 0.5,
+                    apex_window_signal_frac_zscore: 0.0,
+                };
+            }
+            let (mut n, mut lower, mut equal) = (0usize, 0usize, 0usize);
+            let (mut sum, mut sum_sq) = (0.0f64, 0.0f64);
+            let cycles =
+                entry.apex_cycle.saturating_sub(radius)..=entry.apex_cycle.saturating_add(radius);
+            for bucket in comparison.buckets(entry.window_group, cycles) {
+                let sorted = &comparison.sorted_fracs[bucket.fracs.clone()];
                 let below = sorted.partition_point(|&v| v < frac);
                 let not_above = sorted.partition_point(|&v| v <= frac);
                 n += sorted.len();
@@ -232,35 +251,35 @@ impl WindowShareComparison {
                 sum += bucket.sum;
                 sum_sq += bucket.sum_sq;
             }
-        }
-        // the candidate itself is one of the equal values
-        let others = n.saturating_sub(1);
-        let rank = if others == 0 {
-            0.5
-        } else {
-            (lower as f32 + 0.5 * equal.saturating_sub(1) as f32) / others as f32
-        };
-        // leave-one-out: mean and population std of the others
-        let zscore = if others >= 2 {
-            let frac = frac as f64;
-            let mean = (sum - frac) / others as f64;
-            let std = ((sum_sq - frac * frac) / others as f64 - mean * mean)
-                .max(0.0)
-                .sqrt();
-            if std > WINDOW_SHARE_MIN_STD {
-                ((frac - mean) / std) as f32
+            // the candidate itself is one of the equal values
+            let others = n.saturating_sub(1);
+            let rank = if others == 0 {
+                0.5
+            } else {
+                (lower as f32 + 0.5 * equal.saturating_sub(1) as f32) / others as f32
+            };
+            // leave-one-out: mean and population std of the others
+            let zscore = if others >= 2 {
+                let frac = frac as f64;
+                let mean = (sum - frac) / others as f64;
+                let std = ((sum_sq - frac * frac) / others as f64 - mean * mean)
+                    .max(0.0)
+                    .sqrt();
+                if std > WINDOW_SHARE_MIN_STD {
+                    ((frac - mean) / std) as f32
+                } else {
+                    0.0
+                }
             } else {
                 0.0
+            };
+            WindowShareFeatures {
+                apex_window_signal_frac: frac,
+                apex_window_signal_frac_rank: finite_or_zero(rank),
+                apex_window_signal_frac_zscore: finite_or_zero(zscore),
             }
-        } else {
-            0.0
-        };
-        WindowShareFeatures {
-            apex_window_signal_frac: frac,
-            apex_window_signal_frac_rank: finite_or_zero(rank),
-            apex_window_signal_frac_zscore: finite_or_zero(zscore),
-        }
-    }
+        })
+        .collect()
 }
 
 /// The cross-candidate step of the block: compares each candidate's share with the candidates of the same window
@@ -270,14 +289,9 @@ pub fn set_cross_candidate_fields(
     features: &mut [CandidateFeature],
     inputs: &[CrossCandidateInput],
 ) {
-    let comparison = WindowShareComparison::new(
-        inputs.par_iter().map(|input| input.window_share),
-        WINDOW_SHARE_CYCLE_RADIUS,
-    );
-    features
-        .par_iter_mut()
-        .zip(inputs.par_iter())
-        .for_each(|(feature, input)| {
-            feature.window_share = Some(comparison.features(&input.window_share));
-        });
+    let entries: Vec<WindowShareEntry> = inputs.iter().map(|input| input.window_share).collect();
+    let blocks = window_share_features(&entries, WINDOW_SHARE_CYCLE_RADIUS);
+    for (feature, block) in features.iter_mut().zip(blocks) {
+        feature.window_share = Some(block);
+    }
 }
