@@ -70,7 +70,7 @@ fn test_apex_lib_excess_weights_the_fragments_by_library_intensity() {
 #[test]
 fn test_an_apex_in_the_first_cycle_of_the_run_gives_finite_features() {
     // Given: XICs without signal that start at the apex
-    let (cycle_start, cycle_stop) = Widths::default().cycle_range(0, 100);
+    let (cycle_start, cycle_stop) = cycle_range(0, HALF_WIDTH, 100);
     let xic = Array2::<f32>::zeros((3, cycle_stop - cycle_start));
 
     // When: the features are calculated
@@ -103,24 +103,26 @@ fn test_inputs_that_do_not_match_give_the_default() {
 }
 
 #[test]
-fn test_widths_without_a_calibrated_peak_width_are_the_fixed_widths() {
-    // Given / When: no peak width, and peak widths or cycle times that are not positive
-    let widths = [
-        Widths::new(None, 1.0),
-        Widths::new(Some(0.0), 1.0),
-        Widths::new(Some(-2.0), 1.0),
-        Widths::new(Some(5.0), 0.0),
+fn test_widths_without_a_positive_peak_width_are_the_fixed_widths() {
+    // Given: no peak width, and peak widths that are not positive
+    let inputs = [
+        (None, 1.0),
+        (None, 0.0),
+        (Some(0.0), 1.0),
+        (Some(-2.0), 1.0),
     ];
 
-    // Then: each is the fixed widths
-    for width in widths {
+    for (fwhm_rt, cycle_time) in inputs {
+        // When: the widths are calculated
+        let fwhm_cycles = fwhm_cycles(fwhm_rt, cycle_time);
+
+        // Then: they are the fixed widths
         assert_eq!(
-            width,
-            Widths {
-                half_width: HALF_WIDTH,
-                flank_min_distance: FLANK_MIN_DISTANCE
-            }
+            fwhm_cycles, None,
+            "{fwhm_rt:?} s at {cycle_time} s per cycle"
         );
+        assert_eq!(half_width(fwhm_cycles), HALF_WIDTH);
+        assert_eq!(flank_min_distance(fwhm_cycles), FLANK_MIN_DISTANCE);
     }
 }
 
@@ -128,34 +130,43 @@ fn test_widths_without_a_calibrated_peak_width_are_the_fixed_widths() {
 fn test_widths_follow_the_peak_width_in_cycles() {
     // Given: a peak of 2.5 cycles, a peak twice as wide, and a peak of a fraction of a cycle
     let cycle_time = 2.0;
+    let widths = |fwhm_rt: f32| {
+        let fwhm_cycles = fwhm_cycles(Some(fwhm_rt), cycle_time);
+        (half_width(fwhm_cycles), flank_min_distance(fwhm_cycles))
+    };
 
-    // When
-    let typical = Widths::new(Some(5.0), cycle_time);
-    let wide = Widths::new(Some(10.0), cycle_time);
-    let narrow = Widths::new(Some(0.2), cycle_time);
+    // When / Then: the typical peak gets the fixed widths, the wide peak twice them, and the narrow peak keeps one
+    // flank cycle on each side
+    assert_eq!(widths(5.0), (HALF_WIDTH, FLANK_MIN_DISTANCE));
+    assert_eq!(widths(10.0), (2 * HALF_WIDTH, 2 * FLANK_MIN_DISTANCE));
+    assert_eq!(widths(0.2), (1, 1));
+}
 
-    // Then: the typical peak gets the fixed widths, the wide peak twice them, and the narrow peak keeps one flank
-    // cycle on each side
-    assert_eq!(typical, Widths::default());
-    assert_eq!(
-        wide,
-        Widths {
-            half_width: 2 * HALF_WIDTH,
-            flank_min_distance: 2 * FLANK_MIN_DISTANCE
-        }
-    );
-    assert_eq!(
-        narrow,
-        Widths {
-            half_width: 1,
-            flank_min_distance: 1
-        }
-    );
+#[test]
+#[should_panic(expected = "cycles at a cycle time of")]
+fn test_a_peak_width_that_gives_infinite_cycles_panics() {
+    // Given: a peak width and a run with a cycle time of 0
+    let (fwhm_rt, cycle_time) = (Some(5.0), 0.0);
+
+    // When / Then: the width in cycles is infinite, which panics
+    fwhm_cycles(fwhm_rt, cycle_time);
+}
+
+#[test]
+fn test_cycle_range_of_a_very_wide_peak_is_the_whole_run() {
+    // Given: a half width near the largest usize, as a very wide peak gives
+    let half_width = usize::MAX;
+
+    // When: the cycle range is calculated around a cycle in the middle of the run
+    let range = cycle_range(50, half_width, 100);
+
+    // Then: the range is the whole run, without an overflow
+    assert_eq!(range, (0, 100));
 }
 
 #[test]
 fn test_wider_flank_distance_leaves_out_the_tail_of_a_wide_peak() {
-    // Given: a peak with signal in the apex and the two cycles next to it on all fragments, and one fragment with signal
+    // Given: a peak with signal in the apex and the three cycles on each side of it on all fragments, and one fragment with signal
     // in the apex only
     let (mut xic, apex) = empty_xic(4);
     for i in 0..3 {

@@ -5,7 +5,7 @@
 //! cycle. That number favours fragments at crowded m/z. Each fragment thus gets its own chance rate: the share of the
 //! cycles away from the peak in which its m/z has signal.
 //!
-//! The features are made for narrow peaks. A peak wider than the flank distance (`Widths`) has signal in its own
+//! The features are made for narrow peaks. A peak wider than the flank distance (`flank_min_distance`) has signal in its own
 //! flank cycles, which raises its chance rates, so the features give it less evidence than it has. The other blocks
 //! score such peaks. With the calibrated peak width of the run, the flank distance follows the peaks of the run, so
 //! short and long gradients get the same share of their peaks as flank.
@@ -24,9 +24,8 @@ pub const HALF_WIDTH: usize = 10;
 pub const FLANK_MIN_DISTANCE: usize = 3;
 /// With a calibrated peak width: the half width in FWHM. With an FWHM of 2.5 cycles, this gives HALF_WIDTH.
 const HALF_WIDTH_FWHM: f32 = 4.0;
-/// With a calibrated peak width: the flank distance in FWHM. 1.2 FWHM is about 2.8 sigma of a Gaussian peak, where it
-/// is below 2 % of its apex, so a peak of that width has almost no signal in the flank. With an FWHM of 2.5 cycles,
-/// this gives FLANK_MIN_DISTANCE.
+/// With a calibrated peak width: the flank distance in FWHM. 1.2 FWHM (about 2.8 sigma) is below 2 % of the apex of
+/// a Gaussian peak. With an FWHM of 2.5 cycles, this gives FLANK_MIN_DISTANCE.
 const FLANK_MIN_DISTANCE_FWHM: f32 = 1.2;
 /// Added to the flank hits of a fragment, so that its chance rate is neither 0 nor 1
 const CHANCE_PSEUDO_HITS: f64 = 0.5;
@@ -47,56 +46,46 @@ feature_block! {
     }
 }
 
-/// The cycles that this block reads around the apex of a candidate.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Widths {
-    /// cycles on each side of the apex in the XICs of this block
-    pub half_width: usize,
-    /// cycles at least this far from the apex are flank cycles, which give the chance rates
-    pub flank_min_distance: usize,
+/// The peak width in cycles (`fwhm_rt` and `cycle_time` in seconds). None keeps the fixed widths.
+/// Panics on an infinite width, which only a cycle time of 0 gives.
+pub fn fwhm_cycles(fwhm_rt: Option<f32>, cycle_time: f32) -> Option<f32> {
+    let fwhm_cycles = fwhm_rt? / cycle_time;
+    assert!(
+        fwhm_cycles.is_finite(),
+        "the peak width of {fwhm_rt:?} s gives {fwhm_cycles} cycles at a cycle time of {cycle_time} s"
+    );
+    (fwhm_cycles > 0.0).then_some(fwhm_cycles)
 }
 
-impl Default for Widths {
-    fn default() -> Self {
-        Self {
-            half_width: HALF_WIDTH,
-            flank_min_distance: FLANK_MIN_DISTANCE,
-        }
-    }
+/// The flank distance; at least 1, so that each side of the apex has a flank.
+pub fn flank_min_distance(fwhm_cycles: Option<f32>) -> usize {
+    fwhm_cycles.map_or(FLANK_MIN_DISTANCE, |fwhm_cycles| {
+        ((FLANK_MIN_DISTANCE_FWHM * fwhm_cycles).round() as usize).max(1)
+    })
 }
 
-impl Widths {
-    /// The widths for the calibrated peak width `fwhm_rt` and the mean cycle time `cycle_time`, both in seconds.
-    /// The widths are rounded to whole cycles. The fixed widths (`Default`) without `fwhm_rt`, or if a value is not
-    /// positive. There is at least one flank cycle on each side of the apex.
-    pub fn new(fwhm_rt: Option<f32>, cycle_time: f32) -> Self {
-        match fwhm_rt {
-            Some(fwhm_rt) if fwhm_rt > 0.0 && cycle_time > 0.0 => {
-                let fwhm_cycles = fwhm_rt / cycle_time;
-                let flank_min_distance =
-                    ((FLANK_MIN_DISTANCE_FWHM * fwhm_cycles).round() as usize).max(1);
-                let half_width =
-                    ((HALF_WIDTH_FWHM * fwhm_cycles).round() as usize).max(flank_min_distance);
-                Self {
-                    half_width,
-                    flank_min_distance,
-                }
-            }
-            _ => Self::default(),
-        }
-    }
+/// The half width; at least the flank distance, so that the XICs hold flank cycles.
+pub fn half_width(fwhm_cycles: Option<f32>) -> usize {
+    fwhm_cycles.map_or(HALF_WIDTH, |fwhm_cycles| {
+        ((HALF_WIDTH_FWHM * fwhm_cycles).round() as usize)
+            .max(flank_min_distance(Some(fwhm_cycles)))
+    })
+}
 
-    /// The cycle range [start, stop) of the XICs of this block for a candidate with its apex at `cycle_center`.
-    pub fn cycle_range(&self, cycle_center: usize, num_cycles: usize) -> (usize, usize) {
-        debug_assert!(cycle_center < num_cycles, "the apex is outside the run");
-        let stop = (cycle_center + self.half_width + 1).min(num_cycles);
-        (cycle_center.saturating_sub(self.half_width).min(stop), stop)
-    }
+/// The cycle range [start, stop) of the XICs of this block around `cycle_center`.
+pub fn cycle_range(cycle_center: usize, half_width: usize, num_cycles: usize) -> (usize, usize) {
+    debug_assert!(cycle_center < num_cycles, "the apex is outside the run");
+    // a very wide peak gives a half width near usize::MAX
+    let stop = cycle_center
+        .saturating_add(half_width)
+        .saturating_add(1)
+        .min(num_cycles);
+    (cycle_center.saturating_sub(half_width).min(stop), stop)
 }
 
 /// The apex-coincidence features of one candidate.
 ///
-/// `dense_xic` holds the fragment XICs (fragments x cycles) over `Widths::cycle_range`. `apex` is the column of the
+/// `dense_xic` holds the fragment XICs (fragments x cycles) over `cycle_range`. `apex` is the column of the
 /// apex cycle. `library_intensities` holds one value per fragment. Cycles at least `flank_min_distance` from the apex
 /// give the chance rates.
 pub fn calculate_apex_coincidence_features(

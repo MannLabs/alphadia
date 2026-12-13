@@ -2258,7 +2258,7 @@ pub(crate) mod feature_sets {
                 Some(&eligible),
                 start,
                 stop,
-                context_cycles.map(|cycles| (cycles, FLANK_MIN_DISTANCE)),
+                context_cycles,
             )
             .0
         };
@@ -2742,6 +2742,32 @@ fn test_set_cross_candidate_features_fits_noise_model_on_non_best_candidates() {
         assert_eq!(ion_fisher_lib, model.fisher(ion_evidence));
     }
     assert!(features[0].ion_coverage.unwrap().ion_fisher_lib > 0.0);
+}
+
+#[test]
+fn test_scoring_parameters_reject_a_peak_width_that_is_not_finite() {
+    use super::ScoringParameters;
+    use pyo3::types::PyDictMethods;
+
+    pyo3::Python::initialize();
+    pyo3::Python::attach(|py| {
+        for fwhm_rt in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+            // Given: parameters with a peak width
+            let mut params = ScoringParameters::new();
+            let dict = pyo3::types::PyDict::new(py);
+            dict.set_item("fwhm_rt", 4.5).unwrap();
+            params.update(&dict).unwrap();
+
+            // When: the peak width is updated to a value that is not finite
+            dict.set_item("fwhm_rt", fwhm_rt).unwrap();
+            let result = params.update(&dict);
+
+            // Then: the update raises a ValueError and keeps the previous value
+            let error = result.unwrap_err();
+            assert!(error.is_instance_of::<pyo3::exceptions::PyValueError>(py));
+            assert_eq!(params.fwhm_rt, Some(4.5));
+        }
+    });
 }
 
 #[test]

@@ -1,3 +1,4 @@
+use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 use pyo3::types::PyDict;
 
@@ -30,7 +31,7 @@ impl ScoringParameters {
             feature_set: FeatureSet::Full,
             // maximum mass error for matching precursor isotopes in the MS1 scans, in ppm (MS1 and MS1 apex block only)
             ms1_mass_tolerance: 10.0,
-            // calibrated peak width of the run in seconds (apex-coincidence block only); None: fixed widths in cycles
+            // calibrated peak width in seconds for the apex-coincidence block; None: fixed widths
             fwhm_rt: None,
         }
     }
@@ -49,7 +50,13 @@ impl ScoringParameters {
             self.ms1_mass_tolerance = value.extract::<f32>()?;
         }
         if let Some(value) = config.get_item("fwhm_rt")? {
-            self.fwhm_rt = value.extract::<Option<f32>>()?;
+            let fwhm_rt = value.extract::<Option<f32>>()?;
+            if let Some(fwhm_rt) = fwhm_rt.filter(|fwhm_rt| !fwhm_rt.is_finite()) {
+                return Err(PyValueError::new_err(format!(
+                    "fwhm_rt must be finite, got {fwhm_rt}"
+                )));
+            }
+            self.fwhm_rt = fwhm_rt;
         }
         Ok(())
     }
