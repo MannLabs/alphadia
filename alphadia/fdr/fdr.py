@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Callable
+from copy import deepcopy
 from typing import TYPE_CHECKING
 
 import numpy as np
@@ -40,6 +41,13 @@ _MAX_FDR_CLASSIFIER_REINITS = 3
 BEST_CANDIDATE_GROUP_COLUMN = "precursor_idx"
 _BEST_CANDIDATE_MAX_ITER = 100
 
+# Cross-fitting keeps the rows of each of these groups in one fold. An elution group holds a target, its decoy and all
+# their candidates, which share the peak group and are too similar to count as unseen for each other.
+CROSS_FIT_GROUP_COLUMN = "elution_group_idx"
+# Each classifier is fit on two thirds of the elution groups. More folds give each fit more rows, but every fold costs
+# one more fit.
+CROSS_FIT_FOLDS = 3
+
 
 def _best_candidate_positions(
     x: np.ndarray, y: np.ndarray, groups: np.ndarray, random_state: int | None
@@ -68,15 +76,20 @@ def _is_collapsed(proba: np.ndarray) -> bool:
 
 
 def _fit_and_score(
-    classifier: Classifier, x: np.ndarray, y: np.ndarray, idxs_fit: np.ndarray
+    classifier: Classifier,
+    x: np.ndarray,
+    y: np.ndarray,
+    idxs_fit: np.ndarray,
+    idxs_score: np.ndarray | None = None,
 ) -> np.ndarray:
-    """Fit `classifier` on the rows `idxs_fit` and return the decoy probability of all rows.
+    """Fit `classifier` on the rows `idxs_fit` and return the decoy probability of the rows `idxs_score` (default: all).
 
     A collapse is usually an unlucky set of start weights, so a new fit from scratch recovers it. The fit is repeated
     up to `_MAX_FDR_CLASSIFIER_REINITS` times.
     """
+    x_score = x if idxs_score is None else x[idxs_score]
     classifier.fit(x[idxs_fit], y[idxs_fit])
-    proba = classifier.predict_proba(x)[:, 1]
+    proba = classifier.predict_proba(x_score)[:, 1]
 
     n_reinit = 0
     while _is_collapsed(proba) and n_reinit < _MAX_FDR_CLASSIFIER_REINITS:
@@ -90,7 +103,93 @@ def _fit_and_score(
         )
         classifier.reset()
         classifier.fit(x[idxs_fit], y[idxs_fit])
-        proba = classifier.predict_proba(x)[:, 1]
+        proba = classifier.predict_proba(x_score)[:, 1]
+    return proba
+
+
+def _assign_folds(
+    groups: np.ndarray, n_folds: int, random_state: int | None
+) -> np.ndarray:
+    """Return the fold of every row. All rows of a group get the same fold.
+
+    The groups are spread at random and evenly over the folds: the number of groups per fold differs by one at most.
+    """
+    _, group_of_row = np.unique(groups, return_inverse=True)
+    n_groups = int(group_of_row.max()) + 1
+    fold_of_group = np.random.default_rng(random_state).permutation(n_groups) % n_folds
+    return fold_of_group[group_of_row]
+
+
+def _cross_fit_folds(
+    psm_df: pd.DataFrame, y: np.ndarray, random_state: int | None
+) -> np.ndarray | None:
+    """Return the cross-fit fold of every PSM, or None if the PSMs cannot be cross-fitted.
+
+    Cross-fitting needs the elution groups, at least `CROSS_FIT_FOLDS` of them, and targets and decoys outside of
+    every fold to fit on. Otherwise the caller falls back to one fit for all PSMs.
+    """
+    if CROSS_FIT_GROUP_COLUMN not in psm_df.columns:
+        logger.warning(
+            f"no cross-fitting of the FDR classifier: column {CROSS_FIT_GROUP_COLUMN} is missing"
+        )
+        return None
+
+    groups = psm_df[CROSS_FIT_GROUP_COLUMN].to_numpy()
+    n_groups = len(np.unique(groups))
+    if n_groups < CROSS_FIT_FOLDS:
+        logger.warning(
+            f"no cross-fitting of the FDR classifier: {n_groups} elution groups for {CROSS_FIT_FOLDS} folds"
+        )
+        return None
+
+    folds = _assign_folds(groups, CROSS_FIT_FOLDS, random_state)
+    n_decoys_outside = y.sum() - np.bincount(folds, weights=y)
+    n_targets_outside = (1 - y).sum() - np.bincount(folds, weights=1 - y)
+    if n_decoys_outside.min() == 0 or n_targets_outside.min() == 0:
+        logger.warning(
+            "no cross-fitting of the FDR classifier: a fold has no targets or no decoys to fit on"
+        )
+        return None
+    return folds
+
+
+def _cross_fit_and_score(  # noqa: PLR0913 # too many arguments
+    classifier: Classifier,
+    x: np.ndarray,
+    y: np.ndarray,
+    folds: np.ndarray,
+    best_candidate_groups: np.ndarray | None,
+    random_state: int | None,
+) -> np.ndarray:
+    """Return the decoy probability of every row from a classifier that was fit without the fold of the row.
+
+    One classifier is fit per fold, on the rows of the other folds. Every fit starts from a copy of `classifier`, so
+    `classifier` itself is not fit. With `best_candidate_groups`, each fit uses only the best candidate of each of
+    these groups among its rows.
+
+    The folds are fit one after the other: only one copy of the training rows is in memory at a time.
+    """
+    proba = np.empty(len(x), dtype=np.float64)
+    fold_ids = np.unique(folds)
+    for fold in fold_ids:
+        idxs_score = np.flatnonzero(folds == fold)
+        idxs_fit = np.flatnonzero(folds != fold)
+        if best_candidate_groups is not None:
+            idxs_fit = idxs_fit[
+                _best_candidate_positions(
+                    x[idxs_fit],
+                    y[idxs_fit],
+                    best_candidate_groups[idxs_fit],
+                    random_state,
+                )
+            ]
+        logger.info(
+            f"cross-fitting fold {fold + 1}/{len(fold_ids)}: fit on {len(idxs_fit):,} rows of the other folds, "
+            f"scoring {len(idxs_score):,} rows"
+        )
+        proba[idxs_score] = _fit_and_score(
+            deepcopy(classifier), x, y, idxs_fit, idxs_score
+        )
     return proba
 
 
@@ -110,6 +209,7 @@ def perform_fdr(  # noqa: C901, PLR0912, PLR0913, PLR0915 # too complex, too man
     train_on_best_candidate: bool = False,
     fdr_heuristic: float = 0.1,
     random_state: int | None = None,
+    cross_fit: bool = False,
 ) -> pd.DataFrame:
     """Performs FDR calculation on a dataframe of target and decoy PSMs.
 
@@ -159,6 +259,16 @@ def perform_fdr(  # noqa: C901, PLR0912, PLR0913, PLR0915 # too complex, too man
 
     random_state : int, optional
         The random state for train-test split reproducibility.
+
+    cross_fit : bool, default=False
+        Score every PSM with a classifier that was not fit on it. The elution groups (a target, its decoy and all
+        their candidates) are split into `CROSS_FIT_FOLDS` folds, and the PSMs of a fold get the probability of a
+        classifier fit on the other folds. A classifier scores the rows it was fit on in favour of their labels:
+        a false target that was fit as a target scores better than a decoy that was fit as a decoy. The decoys then
+        underestimate the false targets. Scores from a classifier that has not seen the row do not have this bias.
+        Every fold starts from a copy of `classifier`, which should therefore not have been fit on these PSMs before.
+        `classifier` itself is not fit. Without cross-fitting, one fit on 80% of the PSMs scores all PSMs. This is
+        also the fallback if the PSMs cannot be cross-fitted, see `_cross_fit_folds`.
 
     Returns
     -------
@@ -210,7 +320,9 @@ def perform_fdr(  # noqa: C901, PLR0912, PLR0913, PLR0915 # too complex, too man
     y_train, y_test = y[idxs_train], y[idxs_test]
     # The other candidates of a precursor are mostly noise peaks whose target label is wrong.
     idxs_fit = idxs_train
-    if train_on_best_candidate:
+    # With cross-fitting, each fold picks its training rows from the other folds.
+    folds = _cross_fit_folds(psm_df, y, random_state) if cross_fit else None
+    if train_on_best_candidate and folds is None:
         idxs_fit = idxs_train[
             _best_candidate_positions(
                 X[idxs_train],
@@ -234,7 +346,19 @@ def perform_fdr(  # noqa: C901, PLR0912, PLR0913, PLR0915 # too complex, too man
     else:
         group_columns = ["precursor_idx"]
 
-    predicted_proba = _fit_and_score(classifier, X, y, idxs_fit)
+    if folds is not None:
+        predicted_proba = _cross_fit_and_score(
+            classifier,
+            X,
+            y,
+            folds,
+            psm_df[BEST_CANDIDATE_GROUP_COLUMN].to_numpy()
+            if train_on_best_candidate
+            else None,
+            random_state,
+        )
+    else:
+        predicted_proba = _fit_and_score(classifier, X, y, idxs_fit)
     del X
 
     if _is_collapsed(predicted_proba):

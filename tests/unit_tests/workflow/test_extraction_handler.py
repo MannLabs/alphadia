@@ -268,6 +268,23 @@ def test_perform_fdr_passes_train_on_best_candidate(
     assert kwargs["train_on_best_candidate"] is train_on_best_candidate
 
 
+@pytest.mark.parametrize("final_round", [True, False])
+def test_perform_fdr_cross_fits_only_the_final_round(final_round):
+    # Given: an FDR step that accepts all precursors
+    def fit_predict(features_df, **kwargs):
+        return features_df.assign(qval=0.0)
+
+    handler, fdr_manager = _fdr_handler(fit_predict)
+    features_df, _ = _fdr_inputs()
+
+    # When: the handler performs FDR
+    handler.perform_fdr(features_df, pd.DataFrame(), final_round=final_round)
+
+    # Then: only the final round is cross-fitted
+    kwargs = fdr_manager.fit_predict.call_args.kwargs
+    assert kwargs["cross_fit"] is final_round
+
+
 @pytest.mark.parametrize("fragment_isotopes", [False, True])
 def test_quantify_candidates_sets_the_fragment_isotopes_of_the_quantification(
     fragment_isotopes,

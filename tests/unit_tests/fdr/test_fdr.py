@@ -10,6 +10,7 @@ import torch
 from alphadia.constants.keys import FeatureTransform
 from alphadia.fdr import fdr
 from alphadia.fdr.classifiers import BinaryClassifierLegacyNewBatching, Classifier
+from alphadia.fdr.rust_classifier import RustMLPClassifier
 from alphadia.fdr.utils import train_test_split_indices
 
 
@@ -527,3 +528,248 @@ def test_perform_fdr_trains_on_the_best_candidate_if_asked(train_on_best_candida
     else:
         assert len(fitted_precursors) == len(idxs_train)
     assert set(result["precursor_idx"]) == set(psm_df["precursor_idx"])
+
+
+def test_assign_folds_keeps_groups_together_and_balances_the_folds():
+    # given: 300 groups of 1 to 4 rows in random row order
+    rng = np.random.default_rng(0)
+    groups = rng.permutation(np.repeat(np.arange(300), rng.integers(1, 5, size=300)))
+
+    # when
+    folds = fdr._assign_folds(groups, n_folds=3, random_state=0)
+
+    # then: every group lies in one fold and every fold has a third of the groups
+    fold_of_group = pd.DataFrame({"group": groups, "fold": folds}).groupby("group")
+    assert (fold_of_group["fold"].nunique() == 1).all()
+    assert fold_of_group["fold"].first().value_counts().to_dict() == {
+        0: 100,
+        1: 100,
+        2: 100,
+    }
+
+
+def test_assign_folds_depends_only_on_the_random_state():
+    # given
+    groups = np.repeat(np.arange(300), 2)
+
+    # when
+    folds = fdr._assign_folds(groups, n_folds=3, random_state=0)
+
+    # then
+    np.testing.assert_array_equal(
+        folds, fdr._assign_folds(groups, n_folds=3, random_state=0)
+    )
+    assert (folds != fdr._assign_folds(groups, n_folds=3, random_state=1)).any()
+
+
+class _RowRecordingClassifier(Classifier):
+    """Scores by the first feature. Records the last feature of the rows of each fit and of the rows it scored then.
+
+    The copies of a classifier record into the same list, so the classifier that is passed to `perform_fdr` holds the
+    calls of all folds.
+    """
+
+    def __init__(self):
+        self.calls = []
+        self._fitted_rows = None
+
+    def __deepcopy__(self, memo):
+        copy = type(self)()
+        copy.calls = self.calls
+        return copy
+
+    @property
+    def fitted(self) -> bool:
+        return self._fitted_rows is not None
+
+    def fit(self, x, y):
+        self._fitted_rows = x[:, -1]
+
+    def reset(self):
+        self._fitted_rows = None
+
+    def predict(self, x):
+        return self.predict_proba(x)[:, 1] > 0.5
+
+    def predict_proba(self, x):
+        self.calls.append((self._fitted_rows, x[:, -1]))
+        p = 1 / (1 + np.exp(-x[:, 0]))
+        return np.column_stack([1 - p, p])
+
+    def to_state_dict(self):
+        return {}
+
+    def from_state_dict(self, state_dict):
+        pass
+
+
+def _gen_elution_group_psm_df(n_elution_groups: int = 300) -> pd.DataFrame:
+    """Two candidates of a target and of its decoy per elution group, the targets with the lower feature."""
+    rng = np.random.default_rng(0)
+    psm_df = pd.DataFrame(
+        {
+            "elution_group_idx": np.repeat(np.arange(n_elution_groups), 4),
+            "decoy": np.tile([0, 0, 1, 1], n_elution_groups),
+            "rank": np.tile([0, 1, 0, 1], n_elution_groups),
+        }
+    )
+    psm_df["precursor_idx"] = 2 * psm_df["elution_group_idx"] + psm_df["decoy"]
+    psm_df["feature"] = rng.normal(size=len(psm_df)) + 2 * psm_df["decoy"]
+    psm_df["elution_group_feature"] = psm_df["elution_group_idx"].astype(float)
+    psm_df["precursor_feature"] = psm_df["precursor_idx"].astype(float)
+    return psm_df
+
+
+def test_perform_fdr_cross_fit_scores_every_elution_group_without_fitting_on_it():
+    # given: the elution group is the last feature, to trace the rows of each fit and each scoring back
+    psm_df = _gen_elution_group_psm_df()
+    classifier = _RowRecordingClassifier()
+
+    # when
+    result = fdr.perform_fdr(
+        classifier,
+        ["feature", "elution_group_feature"],
+        psm_df,
+        psm_df["decoy"].to_numpy() == 1,
+        cross_fit=True,
+        random_state=0,
+    )
+
+    # then: three fits, each on two thirds of the elution groups, score the remaining third
+    assert len(classifier.calls) == 3
+    for fitted, scored in classifier.calls:
+        assert len(np.unique(fitted)) == 200
+        assert len(np.unique(scored)) == 100
+        assert not np.isin(scored, fitted).any()
+    # and every row is scored once, the target and the decoy of an elution group by the same fit
+    all_scored = np.concatenate([scored for _, scored in classifier.calls])
+    np.testing.assert_array_equal(
+        np.sort(all_scored), np.sort(psm_df["elution_group_feature"])
+    )
+    # and the classifier that was passed in is not fit: the folds fit copies of it
+    assert not classifier.fitted
+    assert set(result["precursor_idx"]) == set(psm_df["precursor_idx"])
+
+
+def test_perform_fdr_cross_fit_trains_on_the_best_candidate_of_the_other_folds():
+    # given: the precursor is the last feature
+    psm_df = _gen_elution_group_psm_df()
+    classifier = _RowRecordingClassifier()
+
+    # when
+    fdr.perform_fdr(
+        classifier,
+        ["feature", "precursor_feature"],
+        psm_df,
+        psm_df["decoy"].to_numpy() == 1,
+        train_on_best_candidate=True,
+        cross_fit=True,
+        random_state=0,
+    )
+
+    # then: each fit gets one candidate of every precursor of its two folds, and no precursor that it scores
+    assert len(classifier.calls) == 3
+    for fitted, scored in classifier.calls:
+        assert len(fitted) == len(np.unique(fitted)) == 400
+        assert not np.isin(scored, fitted).any()
+
+
+def _assert_fits_once_on_the_training_rows(classifier, psm_df):
+    """One fit of `classifier` itself on the 80% training rows scored all rows."""
+    idxs_train, _ = train_test_split_indices(len(psm_df), test_size=0.2, random_state=0)
+    ((fitted, scored),) = classifier.calls
+    assert classifier.fitted
+    assert len(fitted) == len(idxs_train)
+    assert len(scored) == len(psm_df)
+
+
+def test_perform_fdr_fits_once_on_the_training_rows_without_cross_fit():
+    # given
+    psm_df = _gen_elution_group_psm_df()
+    classifier = _RowRecordingClassifier()
+
+    # when
+    fdr.perform_fdr(
+        classifier,
+        ["feature", "elution_group_feature"],
+        psm_df,
+        psm_df["decoy"].to_numpy() == 1,
+        random_state=0,
+    )
+
+    # then
+    _assert_fits_once_on_the_training_rows(classifier, psm_df)
+
+
+def _without_elution_groups(psm_df: pd.DataFrame) -> pd.DataFrame:
+    return psm_df.drop(columns="elution_group_idx")
+
+
+def _with_two_elution_groups(psm_df: pd.DataFrame) -> pd.DataFrame:
+    return psm_df.assign(elution_group_idx=psm_df["elution_group_idx"] % 2)
+
+
+def _with_decoys_in_one_elution_group(psm_df: pd.DataFrame) -> pd.DataFrame:
+    # the fold of this elution group has no decoys to fit on
+    return psm_df.assign(
+        elution_group_idx=np.where(psm_df["decoy"] == 1, 0, psm_df["elution_group_idx"])
+    )
+
+
+@pytest.mark.parametrize(
+    "make_psm_df",
+    [
+        _without_elution_groups,
+        _with_two_elution_groups,
+        _with_decoys_in_one_elution_group,
+    ],
+)
+def test_perform_fdr_falls_back_to_one_fit_if_it_cannot_cross_fit(make_psm_df):
+    # given: PSMs that cannot be split into three folds with targets and decoys to fit on
+    psm_df = make_psm_df(_gen_elution_group_psm_df())
+    classifier = _RowRecordingClassifier()
+
+    # when
+    result = fdr.perform_fdr(
+        classifier,
+        ["feature", "precursor_feature"],
+        psm_df,
+        psm_df["decoy"].to_numpy() == 1,
+        cross_fit=True,
+        random_state=0,
+    )
+
+    # then: no error, one fit as without cross-fitting
+    _assert_fits_once_on_the_training_rows(classifier, psm_df)
+    assert set(result["precursor_idx"]) == set(psm_df["precursor_idx"])
+
+
+def _cross_fit_proba(random_state: int) -> pd.Series:
+    """Cross-fitted probabilities of the Rust classifier, in the order of the input rows."""
+    rng = np.random.default_rng(0)
+    psm_df = _gen_elution_group_psm_df(n_elution_groups=1500)
+    psm_df["feature_2"] = rng.normal(size=len(psm_df)) + psm_df["decoy"]
+    psm_df["row"] = np.arange(len(psm_df))
+    result = fdr.perform_fdr(
+        RustMLPClassifier(batch_size=100, random_state=random_state),
+        ["feature", "feature_2"],
+        psm_df,
+        psm_df["decoy"].to_numpy() == 1,
+        cross_fit=True,
+        random_state=random_state,
+    )
+    return result.set_index("row").sort_index()
+
+
+def test_perform_fdr_cross_fit_is_reproducible_for_a_random_state():
+    # when: the same cross-fit runs twice from the same random state, and once from another
+    first = _cross_fit_proba(random_state=0)
+    second = _cross_fit_proba(random_state=0)
+    other = _cross_fit_proba(random_state=1)
+
+    # then: the same random state gives the same probabilities
+    pd.testing.assert_series_equal(first["proba"], second["proba"])
+    assert not np.array_equal(first["proba"], other["proba"])
+    # and the classifiers separate targets from decoys that they were not fit on
+    is_decoy = first["decoy"] == 1
+    assert first["proba"][is_decoy].median() > first["proba"][~is_decoy].median() + 0.1
