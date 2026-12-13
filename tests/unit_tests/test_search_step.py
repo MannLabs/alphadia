@@ -636,6 +636,34 @@ def test_run_passes_the_rust_library_to_the_rust_workflow(mock_output_cls, tmp_p
     )
 
 
+@pytest.mark.parametrize(
+    ("group_level", "expected_columns"),
+    [
+        ("proteins", ["proteins", "decoy", "sequence"]),
+        ("genes", ["proteins", "decoy", "sequence", "genes"]),
+    ],
+)
+def test_library_precursor_df_has_the_columns_for_the_protein_fdr(
+    group_level, expected_columns, tmp_path
+):
+    """Test a Rust library without protein q-values gives the output the columns that the protein FDR reads."""
+    # given
+    step = SearchStep(
+        str(tmp_path / "output"), config={"fdr": {"group_level": group_level}}
+    )
+    step.spectral_library = MagicMock(spec=RustSpectralLibrary)
+    step.spectral_library.columns = ["proteins", "genes", "decoy", "sequence"]
+
+    # when
+    library_precursor_df = step._library_precursor_df()
+
+    # then
+    step.spectral_library.get_precursor_df.assert_called_once_with(
+        columns=expected_columns
+    )
+    assert library_precursor_df is step.spectral_library.get_precursor_df.return_value
+
+
 @pytest.mark.parametrize("backend", ["rust", "python"])
 @patch("alphadia.search_step.LogFlatLibraryStats")
 @patch("alphadia.search_step.SpecLibFlat")

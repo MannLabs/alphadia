@@ -672,6 +672,12 @@ class SearchStep:
             columns = ["proteins", "decoy"]
             if "pg_qval" in self.spectral_library.columns:
                 columns.append("pg_qval")
+            else:
+                # the protein FDR counts the library peptides of each protein group
+                columns.append("sequence")
+                group_level = self.config["fdr"]["group_level"]
+                if group_level not in columns:
+                    columns.append(group_level)
             return self.spectral_library.get_precursor_df(columns=columns)
         return self.spectral_library.precursor_df
 

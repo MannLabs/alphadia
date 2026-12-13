@@ -10,11 +10,9 @@ from alphabase.spectral_library.base import SpecLibBase
 from alphadia import utils
 from alphadia.constants.keys import (
     INTERNAL_TO_OUTPUT_MAPPING,
-    ConfigKeys,
     NormalizationMethods,
     SearchPlanFiles,
 )
-from alphadia.constants.settings import FIGURES_FOLDER_NAME
 from alphadia.exceptions import NoPSMFilesFoundError, NoPSMFoundError
 from alphadia.libtransform.mbr import MbrLibraryBuilder
 from alphadia.outputtransform.df_builders import (
@@ -84,14 +82,6 @@ class SearchPlanOutput:
         self.config = config
         self.output_folder = output_folder
 
-        self._figure_path = (
-            os.path.join(self.output_folder, FIGURES_FOLDER_NAME)
-            if self.config[ConfigKeys.GENERAL][ConfigKeys.GENERAL.SAVE_FIGURES]
-            else None
-        )
-        if self._figure_path and not os.path.exists(self._figure_path):
-            os.makedirs(self._figure_path)
-
     def build(
         self,
         folder_list: list[str],
@@ -119,7 +109,8 @@ class SearchPlanOutput:
 
         library_precursor_df: pd.DataFrame, optional
             Precursor table of the searched library. If it has the column `pg_qval` (an MBR library), the protein
-            groups take their q-values from it instead of from a protein FDR.
+            groups take their q-values from it instead of from a protein FDR. Else the protein FDR takes the library
+            peptides of each protein from it, and it must be given.
 
         """
         logger.progress("Processing search outputs")
@@ -328,7 +319,8 @@ class SearchPlanOutput:
 
         library_precursor_df: pd.DataFrame, optional
             Precursor table of the searched library. If it has the column `pg_qval` (an MBR library), the protein
-            groups take their q-values from it instead of from a protein FDR.
+            groups take their q-values from it instead of from a protein FDR. Else the protein FDR takes the library
+            peptides of each protein from it, and it must be given.
 
         Returns
         -------
@@ -373,7 +365,17 @@ class SearchPlanOutput:
             )
         else:
             logger.info("Performing protein FDR")
-            psm_df = perform_protein_fdr(psm_df, self._figure_path)
+            if library_precursor_df is None:
+                raise ValueError(
+                    "The protein FDR needs the precursor table of the searched library."
+                )
+            group_level = self.config["fdr"]["group_level"]
+            psm_df = perform_protein_fdr(
+                psm_df,
+                library_precursor_df[[group_level, "decoy", "sequence"]].rename(
+                    columns={group_level: "pg"}
+                ),
+            )
         psm_df = psm_df[psm_df["pg_qval"] <= self.config["fdr"]["fdr"]]
 
         log_protein_fdr_summary(psm_df)
