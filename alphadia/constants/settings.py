@@ -43,11 +43,13 @@ class CalibrationLoop:
 
 
 class PeakGroupScoreCutoff:
-    """The minimum peak group score of the main search is a factor times a low percentile of the scores of the
-    calibration identifications, see `peak_parameters`."""
+    """The minimum peak group score of the main search loses a small share of the signal that the last calibration
+    search counts, see `signal_count_score_cutoff`."""
 
-    FACTOR = 0.99
-    PERCENTILE = 1
-    # With `search.optimized_peak_group_score`, a higher cutoff saves memory and runtime at a small loss of precursors.
-    MEMORY_SAVING_FACTOR = 0.95
-    MEMORY_SAVING_PERCENTILE = 3
+    # The share of the counted signal that may lie below the cutoff. A larger share gives a higher cutoff: the main
+    # search scores fewer candidates and loses more true peak groups.
+    MAX_SIGNAL_LOSS = 0.01
+    # Only the elution groups with a q-value below this are counted. Without a limit the cutoff of searches with
+    # little signal falls into the noise. A lower limit gives a higher cutoff, so a faster main search with fewer
+    # identifications; a higher limit the opposite.
+    MAX_GROUP_QVAL = 0.2

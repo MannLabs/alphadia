@@ -308,6 +308,28 @@ def test_calibration_stops_when_tolerances_settle():
     assert result.tolerances[SearchTolerance.MS2_ERROR] == 10.0
 
 
+def test_calibration_passes_the_candidates_and_group_q_values_to_the_recalibration():
+    """Test that each calibration gets all scored candidates of the lock and the q-values of their elution groups in
+    the last FDR, which the score cutoff is counted on."""
+    # Given: a loop that calibrates three times
+    handler, _ = _create_calibration_loop_handler(
+        identifications_per_round=[20, 40, 41],
+        rt_residual_intervals=[100.0, 70.0, 68.0],
+    )
+
+    # When: the handler runs the calibration loop
+    with patch(
+        "alphadia.workflow.peptidecentric.optimization_handler.RecalibrationHandler"
+    ) as recalibration_handler:
+        handler.search_parameter_optimization()
+
+    # Then: every calibration received the features of the lock and the group q-values of the FDR manager
+    calls = recalibration_handler.return_value.recalibrate.call_args_list
+    assert len(calls) == 3
+    assert all(call.args[2] is handler._optlock.features_df for call in calls)
+    assert all(call.args[3] is handler._fdr_manager.last_group_qval for call in calls)
+
+
 def test_calibration_refits_the_classifier_until_identifications_stop_increasing():
     """Test that after the tolerances converge, the classifier is refit on the last search while it identifies more
     precursors, and the main search is calibrated on the identifications of the best refit."""

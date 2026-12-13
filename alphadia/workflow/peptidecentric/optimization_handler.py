@@ -494,11 +494,20 @@ class OptimizationHandler(ABC, Generic[ExtractionHandlerT]):
     ) -> None:
         """Calibrate on the identifications of `search` and apply the parameters that the next search selects with.
 
-        These are the peak parameters of the identifications and the RT prior: the distribution of the RT residuals of
-        the true matches of the search, see `_true_match_rt_distribution`. When that distribution cannot be fitted, the
-        RT prior of the calibration before stays.
+        These are the peak parameters, see `RecalibrationHandler.recalibrate`, and the RT prior: the distribution of
+        the RT residuals of the true matches of the search, see `_true_match_rt_distribution`. When that distribution
+        cannot be fitted, the RT prior of the calibration before stays.
+
+        The score cutoff is counted on all candidates of the lock and the q-values of their elution groups in the
+        last FDR. The FDR result `search.precursor_df` cannot give these: it holds one candidate per elution group and
+        not every elution group.
         """
-        parameters = recalibration_handler.recalibrate(identifications, fragments)
+        parameters = recalibration_handler.recalibrate(
+            identifications,
+            fragments,
+            self._optlock.features_df,
+            self._fdr_manager.last_group_qval,
+        )
         self._optimization_manager.update(
             fwhm_rt=parameters.fwhm_rt,
             fwhm_mobility=parameters.fwhm_mobility,

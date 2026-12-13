@@ -439,6 +439,7 @@ def test_set_value_disallowed_key_raises():
         ("calibration", "min_steps", 3),
         ("calibration", "max_skips", 1),
         ("general", "reuse_calibration", True),
+        ("search", "optimized_peak_group_score", True),
     ],
 )
 def test_default_config_tolerates_removed_keys(section, removed_key, value):
