@@ -67,6 +67,33 @@ def _is_collapsed(proba: np.ndarray) -> bool:
     )
 
 
+def _fit_and_score(
+    classifier: Classifier, x: np.ndarray, y: np.ndarray, idxs_fit: np.ndarray
+) -> np.ndarray:
+    """Fit `classifier` on the rows `idxs_fit` and return the decoy probability of all rows.
+
+    A collapse is usually an unlucky set of start weights, so a new fit from scratch recovers it. The fit is repeated
+    up to `_MAX_FDR_CLASSIFIER_REINITS` times.
+    """
+    classifier.fit(x[idxs_fit], y[idxs_fit])
+    proba = classifier.predict_proba(x)[:, 1]
+
+    n_reinit = 0
+    while _is_collapsed(proba) and n_reinit < _MAX_FDR_CLASSIFIER_REINITS:
+        n_reinit += 1
+        logger.warning(
+            f"FDR classifier collapsed ({np.unique(proba).size:,} unique "
+            f"value(s) over {len(proba):,} PSMs, "
+            f"{int(np.sum(proba == proba.min())):,} at the best "
+            f"one); reinitializing from scratch and retrying "
+            f"({n_reinit}/{_MAX_FDR_CLASSIFIER_REINITS})."
+        )
+        classifier.reset()
+        classifier.fit(x[idxs_fit], y[idxs_fit])
+        proba = classifier.predict_proba(x)[:, 1]
+    return proba
+
+
 @manage_torch_threads(max_threads=2)
 def perform_fdr(  # noqa: C901, PLR0912, PLR0913, PLR0915 # too complex, too many branches, too many statements, too many arguments
     classifier: Classifier,
@@ -195,7 +222,6 @@ def perform_fdr(  # noqa: C901, PLR0912, PLR0913, PLR0915 # too complex, too man
         logger.info(
             f"training on the best candidate of each precursor: {len(idxs_fit):,} of {len(idxs_train):,} rows"
         )
-    classifier.fit(X[idxs_fit], y[idxs_fit])
 
     psm_df["_decoy"] = y
 
@@ -208,22 +234,7 @@ def perform_fdr(  # noqa: C901, PLR0912, PLR0913, PLR0915 # too complex, too man
     else:
         group_columns = ["precursor_idx"]
 
-    predicted_proba = classifier.predict_proba(X)[:, 1]
-
-    # A collapse is usually an unlucky set of start weights, so a new fit recovers it.
-    n_reinit = 0
-    while _is_collapsed(predicted_proba) and n_reinit < _MAX_FDR_CLASSIFIER_REINITS:
-        n_reinit += 1
-        logger.warning(
-            f"FDR classifier collapsed ({np.unique(predicted_proba).size:,} unique "
-            f"value(s) over {len(predicted_proba):,} PSMs, "
-            f"{int(np.sum(predicted_proba == predicted_proba.min())):,} at the best "
-            f"one); reinitializing from scratch and retrying "
-            f"({n_reinit}/{_MAX_FDR_CLASSIFIER_REINITS})."
-        )
-        classifier.reset()
-        classifier.fit(X[idxs_fit], y[idxs_fit])
-        predicted_proba = classifier.predict_proba(X)[:, 1]
+    predicted_proba = _fit_and_score(classifier, X, y, idxs_fit)
     del X
 
     if _is_collapsed(predicted_proba):
