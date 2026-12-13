@@ -106,16 +106,12 @@ pub struct WindowShareRunInputs {
 
 impl WindowShareRunInputs {
     pub fn new(quadrupole_observations: &[QuadrupoleObservation]) -> Self {
-        let windows: Vec<[f32; 2]> = quadrupole_observations
-            .iter()
-            .map(|observation| observation.isolation_window)
-            .collect();
         Self {
             cycle_intensities: quadrupole_observations
                 .par_iter()
                 .map(cycle_intensity_sums)
                 .collect(),
-            window_groups: WindowGroups::new(&windows),
+            window_groups: WindowGroups::of_observations(quadrupole_observations),
         }
     }
 }

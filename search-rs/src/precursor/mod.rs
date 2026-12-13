@@ -1,4 +1,5 @@
 use crate::isotope::{expected_mplus1_ratio, isotope_mz, IsotopeOffset, MPLUS1};
+use crate::traits::MobilityFilter;
 
 #[derive(Default)]
 pub struct Precursor {
@@ -19,9 +20,19 @@ pub struct Precursor {
     pub fragment_type: Vec<u8>,
     /// Isotope peak of every fragment row. Library fragments are monoisotopic.
     pub fragment_isotope: Vec<IsotopeOffset>,
+    /// MS1 isotopes of the precursor, `None` if the library has no isotope abundances (`i_0`, `i_1`, ...) or the
+    /// precursor no charge
+    pub isotopes: Option<PrecursorIsotopes>,
 }
 
 impl Precursor {
+    /// The mobility restriction for this precursor's XICs. Selection, scoring and
+    /// quantification all take it from here, so they read the same peaks. `Any` until
+    /// precursors carry a library mobility.
+    pub fn mobility_filter(&self) -> MobilityFilter {
+        MobilityFilter::Any
+    }
+
     /// The precursor with one more fragment row for the M+1 peak of each fragment that `eligible` marks.
     ///
     /// An M+1 row has the annotation of its fragment and the m/z of its M+1 peak. Its library intensity is the
@@ -47,6 +58,15 @@ impl Precursor {
         }
         self
     }
+}
+
+/// What the MS1 blocks read of a precursor's isotopes, which they extract at the precursor's search m/z
+/// (`Precursor::mz`).
+#[derive(Debug, Clone, PartialEq)]
+pub struct PrecursorIsotopes {
+    pub charge: u8,
+    /// library isotope abundances M0..
+    pub abundance: Vec<f32>,
 }
 
 #[cfg(test)]
