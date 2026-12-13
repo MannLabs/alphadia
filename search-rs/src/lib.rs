@@ -102,6 +102,7 @@ fn alphadia_search_rs(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<FragmentCompetition>()?;
     m.add_class::<PrecursorDriftCorrection>()?;
     m.add_class::<VarModelQuantification>()?;
+    m.add_function(wrap_pyfunction!(speclib_flat::decoy_precursors, m)?)?;
     m.add_function(wrap_pyfunction!(get_optimal_simd_backend, m)?)?;
     m.add_function(wrap_pyfunction!(set_simd_backend, m)?)?;
     m.add_function(wrap_pyfunction!(clear_simd_backend, m)?)?;

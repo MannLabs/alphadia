@@ -13,6 +13,7 @@ name = "alphabase-core"
 version = "0.1.0"
 dependencies = [
  "hdf5-pure",
+ "rayon",
 ]
 
 [[package]]
