@@ -9,15 +9,13 @@ pub mod avx512;
 pub mod neon;
 pub mod scalar;
 
-/// Number of points that every backend convolves in whole SIMD blocks
+/// The backends convolve whole blocks of this many points
 const SIMD_BLOCK: usize = 16;
 
-/// Main convolution function that uses the SIMD backend for optimization
-/// Returns a convolved array with same dimensions as input. Within half a kernel of either end the kernel is
-/// truncated to the points that exist and rescaled to the full kernel's weight.
+/// Convolves each XIC with the kernel, using the SIMD backend. The output has the shape of the input.
 ///
-/// Zeros there meant that no peak within half a kernel of the start or end could be selected. On a 2 min gradient
-/// the RT window spans the whole run, and peptides still elute in its last 10 cycles.
+/// Near either end, the kernel is cut to the points that exist and rescaled to its full weight. Zeros there would
+/// hide peaks at the end of short gradients, where peptides still elute in the last cycles.
 pub fn convolution(kernel: &GaussianKernel, xic: &Array2<f32>) -> Array2<f32> {
     let (n_fragments, n_points) = xic.dim();
     let half_kernel = kernel.kernel_array.len() / 2;
@@ -25,9 +23,8 @@ pub fn convolution(kernel: &GaussianKernel, xic: &Array2<f32>) -> Array2<f32> {
         return Array2::zeros((n_fragments, n_points));
     }
 
-    // The backends convolve the points that are at least half a kernel from both ends, and they are fast for whole
-    // SIMD blocks only. Zeros around the XIC put every point of the XIC into whole blocks. A zero adds nothing to a
-    // sum, so each sum is over the points that exist.
+    // The backends skip the half kernel at each end and are fast on whole SIMD blocks only. Zero padding gives
+    // both, and zeros add nothing to a sum.
     let padded_points = n_points.next_multiple_of(SIMD_BLOCK);
     let mut padded = Array2::zeros((n_fragments, padded_points + 2 * half_kernel));
     padded
@@ -41,13 +38,12 @@ pub fn convolution(kernel: &GaussianKernel, xic: &Array2<f32>) -> Array2<f32> {
     convolved
 }
 
-/// Scales each point within half a kernel of either end from the weight of the kernel values at the points that
-/// exist to the weight of the full kernel.
+/// Rescales each point within half a kernel of either end to the weight of the full kernel.
 fn rescale_edges(kernel: &GaussianKernel, convolved: &mut Array2<f32>) {
     let n_points = convolved.ncols();
     let half_kernel = kernel.kernel_array.len() / 2;
 
-    // The backends apply weight kernel_array[half_kernel - |d|] at offset d, for |d| <= half_kernel.
+    // the weight that the backends apply at distance d from the center
     let weight = |d: usize| kernel.kernel_array[half_kernel - d];
     let full_weight: f32 = weight(0) + 2.0 * (1..=half_kernel).map(weight).sum::<f32>();
 

@@ -1,8 +1,7 @@
 use crate::kernel::GaussianKernel;
 use numpy::ndarray::Array2;
 
-/// Scalar convolution implementation without SIMD optimizations. The points within half a kernel of either end
-/// stay 0, as in every backend.
+/// Convolution without SIMD. Like every backend, it leaves the half kernel at each end at 0.
 pub fn convolution_scalar(kernel: &GaussianKernel, xic: &Array2<f32>) -> Array2<f32> {
     let (n_fragments, n_points) = xic.dim();
     let kernel_size = kernel.kernel_array.len();
