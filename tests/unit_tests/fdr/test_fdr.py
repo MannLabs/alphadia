@@ -360,6 +360,44 @@ def test_perform_fdr_resets_classifier_with_many_psms_at_best_proba():
     assert (psm_df["proba"] == psm_df["proba"].min()).sum() == 1
 
 
+class _InputRecordingClassifier(_CollapsingClassifier):
+    """Record the features that the classifier scores."""
+
+    def predict_proba(self, x):
+        self.scored_x = x.copy()
+        return super().predict_proba(x)
+
+
+@pytest.mark.parametrize("n_samples", [200, 2])
+def test_perform_fdr_scores_the_complete_rows_with_the_targets_first(n_samples):
+    # Given: targets and decoys in alternate rows, a decoy without a feature value, and a column that is no feature
+    psm_df = _gen_psm_df(n_samples=n_samples)
+    psm_df = psm_df.iloc[
+        np.ravel(np.column_stack([np.arange(n_samples), np.arange(n_samples, 2 * n_samples)]))
+    ].reset_index(drop=True)
+    psm_df.loc[1, "feature"] = np.nan
+    psm_df["annotation"] = "P" + psm_df["precursor_idx"].astype(str)
+    classifier = _InputRecordingClassifier(n_collapses=0)
+    decoy_mask = psm_df["decoy"].to_numpy() == 1
+
+    # When: perform_fdr runs, with enough PSMs for a classifier and with too few
+    result = fdr.perform_fdr(classifier, ["feature"], psm_df, decoy_mask)
+
+    # Then: the rows with all features are kept, the targets first, with all columns
+    expected_order = np.concatenate(
+        [np.flatnonzero(~decoy_mask), np.flatnonzero(decoy_mask)[1:]]
+    )
+    if n_samples > 2:  # noqa: PLR2004 # the smallest table with a classifier
+        np.testing.assert_array_equal(
+            classifier.scored_x[:, 0], psm_df["feature"].to_numpy()[expected_order]
+        )
+        assert set(result["_decoy"]) == {0.0, 1.0}
+        assert (result["_decoy"] == result["decoy"]).all()
+    else:
+        assert result["precursor_idx"].tolist() == psm_df["precursor_idx"].to_numpy()[expected_order].tolist()
+    assert (result["annotation"] == "P" + result["precursor_idx"].astype(str)).all()
+
+
 def test_perform_fdr_keeps_classifier_with_few_psms_at_best_proba():
     # Given: a classifier whose best probability is shared by fewer PSMs than the allowed number
     classifier = _SharedBestProbaClassifier(n_collapses=1)
