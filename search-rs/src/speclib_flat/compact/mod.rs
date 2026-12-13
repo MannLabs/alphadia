@@ -2,9 +2,30 @@
 
 use super::LibraryColumns;
 use std::collections::HashMap;
+use std::hash::{BuildHasherDefault, Hasher};
+
+/// Multiply-shift hash of a `u64` key. The keys are packed annotations, which `SipHash` hashes much slower.
+#[derive(Default)]
+struct PackedAnnotationHasher(u64);
+
+impl Hasher for PackedAnnotationHasher {
+    fn write(&mut self, bytes: &[u8]) {
+        for &byte in bytes {
+            self.write_u64(self.0 ^ byte as u64);
+        }
+    }
+
+    fn write_u64(&mut self, value: u64) {
+        self.0 = value.wrapping_mul(0x9E37_79B9_7F4A_7C15);
+    }
+
+    fn finish(&self) -> u64 {
+        self.0 ^ (self.0 >> 32)
+    }
+}
 
 /// The annotation of a library fragment. A library has few distinct annotations.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct FragmentAnnotation {
     pub cardinality: u8,
     pub charge: u8,
@@ -12,6 +33,22 @@ pub(crate) struct FragmentAnnotation {
     pub number: u8,
     pub position: u8,
     pub fragment_type: u8,
+}
+
+impl FragmentAnnotation {
+    /// The six fields in one `u64`, a distinct value for each distinct annotation.
+    fn packed(&self) -> u64 {
+        u64::from_le_bytes([
+            self.cardinality,
+            self.charge,
+            self.loss_type,
+            self.number,
+            self.position,
+            self.fragment_type,
+            0,
+            0,
+        ])
+    }
 }
 
 /// For each fragment, the position of its annotation in the table of distinct annotations.
@@ -46,7 +83,8 @@ impl FragmentAnnotations {
     fn new(columns: &LibraryColumns) -> Self {
         let num_fragments = columns.fragment_mz_library.len();
         let mut table = Vec::new();
-        let mut code_of: HashMap<FragmentAnnotation, u32> = HashMap::new();
+        let mut code_of: HashMap<u64, u32, BuildHasherDefault<PackedAnnotationHasher>> =
+            HashMap::default();
         let codes: Vec<u32> = (0..num_fragments)
             .map(|i| {
                 let annotation = FragmentAnnotation {
@@ -57,7 +95,7 @@ impl FragmentAnnotations {
                     position: columns.fragment_position[i],
                     fragment_type: columns.fragment_type[i],
                 };
-                *code_of.entry(annotation).or_insert_with(|| {
+                *code_of.entry(annotation.packed()).or_insert_with(|| {
                     table.push(annotation);
                     (table.len() - 1) as u32
                 })
