@@ -4,9 +4,6 @@
 //! by cycle) with one observation per diaPASEF window group and the scan of every
 //! peak kept, so XICs stay 2D (fragments × cycles) while peaks outside the
 //! precursor's ion mobility range are left out.
-//!
-//! Built only with the `tims` cargo feature, which pulls in timsrust. The Python wheel
-//! enables it (`pyproject.toml`); plain `cargo build`/`cargo test` leave it out.
 
 use numpy::ndarray::{Array1, Array4};
 use numpy::{PyArray1, PyArray4};

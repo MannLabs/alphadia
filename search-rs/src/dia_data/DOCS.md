@@ -188,7 +188,7 @@ is not finite and positive, is an error.
 
 Selection, scoring and quantification all take the filter from
 `precursor.mobility_filter(mobility_tolerance)`, built from the library ion mobility, the precursor
-column `mobility_library` of the flat library. `TimsDIAData` needs the `tims` cargo feature.
+column `mobility_library` of the flat library.
 
 # Benefits
 

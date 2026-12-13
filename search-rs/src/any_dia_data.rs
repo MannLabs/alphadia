@@ -3,14 +3,12 @@
 use pyo3::prelude::*;
 
 use crate::dia_data::DIAData;
-#[cfg(feature = "tims")]
 use crate::tims_dia_data::TimsDIAData;
 
-/// DIA data passed from Python: Thermo-style `DIAData` or, with the `tims` feature, timsTOF `TimsDIAData`.
+/// DIA data passed from Python: Thermo-style `DIAData` or timsTOF `TimsDIAData`.
 #[derive(FromPyObject)]
 pub enum AnyDIAData<'py> {
     Dia(PyRef<'py, DIAData>),
-    #[cfg(feature = "tims")]
     Tims(PyRef<'py, TimsDIAData>),
 }
 
@@ -24,7 +22,6 @@ macro_rules! with_dia_data {
                 let $data = &**data;
                 $body
             }
-            #[cfg(feature = "tims")]
             $crate::any_dia_data::AnyDIAData::Tims(ref data) => {
                 let $data = &**data;
                 $body

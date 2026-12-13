@@ -49,7 +49,6 @@ impl PeakGroupScoring {
             AnyDIAData::Dia(ref data) => algorithm::score(&self.params, data, lib, candidates),
             // timsTOF data has none of the whole-run inputs (MS1, window share, scan context), so those blocks
             // are scored without them.
-            #[cfg(feature = "tims")]
             AnyDIAData::Tims(ref data) => algorithm::score_generic(
                 &self.params,
                 &**data,
