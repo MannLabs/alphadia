@@ -373,7 +373,9 @@ def test_perform_fdr_scores_the_complete_rows_with_the_targets_first(n_samples):
     # Given: targets and decoys in alternate rows, a decoy without a feature value, and a column that is no feature
     psm_df = _gen_psm_df(n_samples=n_samples)
     psm_df = psm_df.iloc[
-        np.ravel(np.column_stack([np.arange(n_samples), np.arange(n_samples, 2 * n_samples)]))
+        np.ravel(
+            np.column_stack([np.arange(n_samples), np.arange(n_samples, 2 * n_samples)])
+        )
     ].reset_index(drop=True)
     psm_df.loc[1, "feature"] = np.nan
     psm_df["annotation"] = "P" + psm_df["precursor_idx"].astype(str)
@@ -394,7 +396,10 @@ def test_perform_fdr_scores_the_complete_rows_with_the_targets_first(n_samples):
         assert set(result["_decoy"]) == {0.0, 1.0}
         assert (result["_decoy"] == result["decoy"]).all()
     else:
-        assert result["precursor_idx"].tolist() == psm_df["precursor_idx"].to_numpy()[expected_order].tolist()
+        assert (
+            result["precursor_idx"].tolist()
+            == psm_df["precursor_idx"].to_numpy()[expected_order].tolist()
+        )
     assert (result["annotation"] == "P" + result["precursor_idx"].astype(str)).all()
 
 
