@@ -31,7 +31,7 @@ fn test_fragment_mz_adds_the_modifications_and_masks_charges_above_the_precursor
     )
     .unwrap();
 
-    // Then
+    // Then: the b fragments have the modification mass, and y_z2 has the m/z 0
     let b1 = G + 10.0;
     let b2 = b1 + A;
     assert_eq!(

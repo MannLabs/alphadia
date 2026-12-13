@@ -5,44 +5,77 @@ use crate::test_fixtures::{b_z1, constants, no_modifications, targets, y_z1, G, 
 
 #[test]
 fn test_diann_decoy_mutates_the_second_and_the_second_to_last_amino_acid() {
-    assert_eq!(DecoyType::Diann.decoy(b"GAKLK").unwrap(), b"GLKVK");
+    // Given: a target sequence
+    let sequence = b"GAKLK";
+
+    // When: the DIA-NN decoy is made
+    let decoy = DecoyType::Diann.decoy(sequence).unwrap();
+
+    // Then: A becomes L and L becomes V
+    assert_eq!(decoy, b"GLKVK");
 }
 
 #[test]
 fn test_diann_keep_proline_decoy_keeps_a_proline_before_the_c_terminus() {
-    assert_eq!(
-        DecoyType::DiannKeepProline.decoy(b"GAKLPK").unwrap(),
-        b"GLKVPK"
-    );
-    assert_eq!(
-        DecoyType::DiannKeepProline.decoy(b"GAKLK").unwrap(),
-        b"GLKVK"
-    );
+    // Given: a sequence with a proline before the C-terminus, and a sequence without
+    let with_proline = b"GAKLPK";
+    let without_proline = b"GAKLK";
+
+    // When: the decoys are made
+    let decoys = [
+        DecoyType::DiannKeepProline.decoy(with_proline).unwrap(),
+        DecoyType::DiannKeepProline.decoy(without_proline).unwrap(),
+    ];
+
+    // Then: the proline stays, and the amino acid before it is mutated
+    assert_eq!(decoys[0], b"GLKVPK");
+    assert_eq!(decoys[1], b"GLKVK");
 }
 
 #[test]
 fn test_diann_inner_decoy_mutates_the_third_and_the_third_to_last_amino_acid() {
-    assert_eq!(
-        DecoyType::DiannInner.decoy(b"GAKLAKGK").unwrap(),
-        b"GALLALGK"
-    );
-    // a proline moves the mutation inwards
-    assert_eq!(
-        DecoyType::DiannInner.decoy(b"GAPLAPGK").unwrap(),
-        b"GAPVLPGK"
-    );
+    // Given: a sequence without proline, and a sequence with a proline at both mutated positions
+    let without_proline = b"GAKLAKGK";
+    let with_proline = b"GAPLAPGK";
+
+    // When: the decoys are made
+    let decoys = [
+        DecoyType::DiannInner.decoy(without_proline).unwrap(),
+        DecoyType::DiannInner.decoy(with_proline).unwrap(),
+    ];
+
+    // Then: a proline moves the mutation to the inside of the sequence
+    assert_eq!(decoys[0], b"GALLALGK");
+    assert_eq!(decoys[1], b"GAPVLPGK");
 }
 
 #[test]
 fn test_pseudo_reverse_decoy_reverses_all_but_the_last_amino_acid() {
-    assert_eq!(DecoyType::PseudoReverse.decoy(b"GAKLK").unwrap(), b"LKAGK");
+    // Given: a target sequence
+    let sequence = b"GAKLK";
+
+    // When: the pseudo-reverse decoy is made
+    let decoy = DecoyType::PseudoReverse.decoy(sequence).unwrap();
+
+    // Then: the sequence without the C-terminal amino acid is reversed
+    assert_eq!(decoy, b"LKAGK");
 }
 
 #[test]
 fn test_decoy_of_a_short_sequence_or_an_unknown_amino_acid_is_an_error() {
-    assert!(DecoyType::Diann.decoy(b"GAK").is_err());
-    assert!(DecoyType::Diann.decoy(b"G!KLK").is_err());
-    assert!(DecoyType::parse("unknown").is_err());
+    // Given: a sequence of 3 amino acids, an unknown amino acid and an unknown decoy type
+    let short_sequence = b"GAK";
+    let unknown_amino_acid = b"G!KLK";
+
+    // When: the decoys are made and the decoy type is parsed
+    let short = DecoyType::Diann.decoy(short_sequence);
+    let unknown = DecoyType::Diann.decoy(unknown_amino_acid);
+    let unknown_type = DecoyType::parse("unknown");
+
+    // Then: each is an error
+    assert!(short.is_err());
+    assert!(unknown.is_err());
+    assert!(unknown_type.is_err());
 }
 
 #[test]
@@ -51,7 +84,7 @@ fn test_decoy_precursors_removes_decoys_with_a_target_sequence() {
     let t = targets(b"GAKLKGLKVK", &[5, 5], &[2, 3], &[0, 0]);
     let c = constants();
 
-    // When
+    // When: the decoy precursors are made
     let (keep, mz) = decoy_precursors(&t, &no_modifications(), &c, DecoyType::Diann).unwrap();
 
     // Then: the decoy of GAKLK is removed. Its m/z is that of GLKVK.
@@ -99,7 +132,7 @@ fn test_flatten_keeps_the_top_k_fragments_and_counts_equal_fragments_of_the_elut
         decoy_type: DecoyType::Diann,
     };
 
-    // When
+    // When: the library is flattened with the 3 most intense fragments
     let flat = flatten(
         &precursors,
         &t,
@@ -138,6 +171,7 @@ fn test_flatten_keeps_the_top_k_fragments_and_counts_equal_fragments_of_the_elut
 
 #[test]
 fn test_flatten_of_unsorted_elution_groups_is_an_error() {
+    // Given: two precursors with the elution groups 2 and 1
     let t = targets(b"GAKLK", &[5], &[2], &[0]);
     let dense = DenseFragments {
         mz: &[1.0; 4],
@@ -156,6 +190,8 @@ fn test_flatten_of_unsorted_elution_groups_is_an_error() {
         min_fragment_intensity: 0.0,
         decoy_type: DecoyType::Diann,
     };
+
+    // When: the library is flattened
     let result = flatten(
         &precursors,
         &t,
@@ -165,5 +201,7 @@ fn test_flatten_of_unsorted_elution_groups_is_an_error() {
         &constants(),
         parameters,
     );
+
+    // Then: the order of the elution groups is an error
     assert!(result.is_err());
 }
