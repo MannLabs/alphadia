@@ -486,6 +486,112 @@ def test_best_candidate_positions_picks_the_most_target_like_row_of_each_group()
     assert np.isin(best, lowest.to_numpy()).mean() > 0.95
 
 
+def _gen_candidates(n_groups: int = 3000) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Three candidates per group in random group order; the decoy label follows the first feature."""
+    rng = np.random.default_rng(0)
+    x = rng.normal(size=(n_groups * 3, 2))
+    y = (x[:, 0] + 0.3 * rng.normal(size=len(x)) > 0).astype(float)
+    groups = np.repeat(rng.permutation(n_groups), 3)
+    return x, y, groups
+
+
+def _every_second_group(groups: np.ndarray) -> np.ndarray:
+    """The rows of the groups with an even number, as an example of the training rows of a fold."""
+    return np.flatnonzero(groups % 2 == 0)
+
+
+def test_best_candidate_idxs_from_subsample_fits_on_all_rows_if_they_are_few():
+    # given: fewer rows than the logistic regression may be fit on
+    x, y, groups = _gen_candidates()
+    idxs = _every_second_group(groups)
+    assert len(idxs) < fdr._BEST_CANDIDATE_MAX_FIT_ROWS
+
+    # when
+    best = fdr._best_candidate_idxs_from_subsample(x, y, groups, idxs, random_state=0)
+
+    # then: the same rows as from a logistic regression on a copy of these rows
+    expected = idxs[
+        fdr._best_candidate_positions(x[idxs], y[idxs], groups[idxs], random_state=0)
+    ]
+    np.testing.assert_array_equal(best, expected)
+
+
+def test_best_candidate_idxs_from_subsample_fits_on_a_subsample_of_many_rows():
+    # given: more rows than the logistic regression may be fit on
+    x, y, groups = _gen_candidates()
+    idxs = _every_second_group(groups)
+
+    # when
+    with (
+        patch.object(fdr, "_BEST_CANDIDATE_MAX_FIT_ROWS", 500),
+        patch.object(
+            fdr, "_fit_best_candidate_model", wraps=fdr._fit_best_candidate_model
+        ) as mock_fit,
+    ):
+        best = fdr._best_candidate_idxs_from_subsample(
+            x, y, groups, idxs, random_state=0
+        )
+        fitted_x = mock_fit.call_args.args[0]
+
+    # then: the fit gets 500 different rows, all of them among the given rows
+    fitted_rows = np.flatnonzero((x[:, None] == fitted_x[None]).all(axis=2).any(axis=1))
+    assert len(fitted_x) == len(fitted_rows) == 500
+    assert np.isin(fitted_rows, idxs).all()
+    # and every group of the given rows gets one row, almost always the one with the lowest first feature
+    assert (np.diff(best) > 0).all()
+    np.testing.assert_array_equal(np.sort(groups[best]), np.unique(groups[idxs]))
+    lowest = pd.DataFrame({"g": groups, "f": x[:, 0]}).groupby("g")["f"].idxmin()
+    assert np.isin(best, lowest.to_numpy()).mean() > 0.95
+
+
+def test_best_candidate_idxs_from_subsample_draws_the_subsample_from_the_random_state():
+    # given
+    x, y, groups = _gen_candidates()
+    idxs = _every_second_group(groups)
+
+    def _fitted_x_and_best(random_state: int) -> tuple[np.ndarray, np.ndarray]:
+        with (
+            patch.object(fdr, "_BEST_CANDIDATE_MAX_FIT_ROWS", 500),
+            patch.object(
+                fdr, "_fit_best_candidate_model", wraps=fdr._fit_best_candidate_model
+            ) as mock_fit,
+        ):
+            best = fdr._best_candidate_idxs_from_subsample(
+                x, y, groups, idxs, random_state
+            )
+        return mock_fit.call_args.args[0], best
+
+    # when
+    fitted_x, best = _fitted_x_and_best(random_state=0)
+    fitted_x_again, best_again = _fitted_x_and_best(random_state=0)
+    fitted_x_other, _ = _fitted_x_and_best(random_state=1)
+
+    # then: the same random state gives the same subsample and the same best candidates, another one another subsample
+    np.testing.assert_array_equal(fitted_x, fitted_x_again)
+    np.testing.assert_array_equal(best, best_again)
+    assert not np.array_equal(fitted_x, fitted_x_other)
+
+
+@pytest.mark.parametrize("chunk_rows", [1, 7, 1500, 4499, 4500, 4501])
+def test_best_candidate_idxs_from_subsample_does_not_depend_on_the_chunks(chunk_rows):
+    # given: 4500 rows, scored in chunks that divide them, leave a rest, or hold all of them
+    x, y, groups = _gen_candidates()
+    idxs = _every_second_group(groups)
+    assert len(idxs) == 4500
+    in_one_chunk = fdr._best_candidate_idxs_from_subsample(
+        x, y, groups, idxs, random_state=0
+    )
+
+    # when
+    with patch.object(fdr, "_BEST_CANDIDATE_CHUNK_ROWS", chunk_rows):
+        best = fdr._best_candidate_idxs_from_subsample(
+            x, y, groups, idxs, random_state=0
+        )
+
+    # then
+    np.testing.assert_array_equal(best, in_one_chunk)
+
+
 class _FitRecordingClassifier:
     """Scores by the first feature; records the rows it was fitted on."""
 

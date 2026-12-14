@@ -9,7 +9,7 @@ from typing import TYPE_CHECKING
 
 import numpy as np
 from sklearn.linear_model import LogisticRegression
-from sklearn.pipeline import make_pipeline
+from sklearn.pipeline import Pipeline, make_pipeline
 from sklearn.preprocessing import StandardScaler
 
 from alphadia.exceptions import TooFewPSMError
@@ -40,6 +40,11 @@ _MAX_FDR_CLASSIFIER_REINITS = 3
 # With `train_on_best_candidate`, the classifier trains on the best candidate of each of these groups.
 BEST_CANDIDATE_GROUP_COLUMN = "precursor_idx"
 _BEST_CANDIDATE_MAX_ITER = 100
+# With cross-fitting, the logistic regression that picks the best candidates of a fold is fit on at most this many rows.
+# It has only one weight per feature, and its fit on all training rows of every fold was the main cost of cross-fitting.
+_BEST_CANDIDATE_MAX_FIT_ROWS = 500_000
+# The logistic regression scores this many rows at a time, to keep the copies of the features small.
+_BEST_CANDIDATE_CHUNK_ROWS = 2_000_000
 
 # Cross-fitting keeps the rows of each of these groups in one fold. An elution group holds a target, its decoy and all
 # their candidates, which share the peak group and are too similar to count as unseen for each other.
@@ -49,10 +54,10 @@ CROSS_FIT_GROUP_COLUMN = "elution_group_idx"
 CROSS_FIT_FOLDS = 3
 
 
-def _best_candidate_positions(
-    x: np.ndarray, y: np.ndarray, groups: np.ndarray, random_state: int | None
-) -> np.ndarray:
-    """Sorted positions of each group's row with the lowest decoy logit of a logistic regression fit on all rows."""
+def _fit_best_candidate_model(
+    x: np.ndarray, y: np.ndarray, random_state: int | None
+) -> Pipeline:
+    """Fit the logistic regression that ranks the candidates of a group by their decoy logit."""
     logistic_regression = make_pipeline(
         StandardScaler(),
         LogisticRegression(
@@ -60,11 +65,53 @@ def _best_candidate_positions(
         ),
     )
     logistic_regression.fit(x, y)
-    decoy_logit = logistic_regression.decision_function(x)
+    return logistic_regression
+
+
+def _lowest_logit_positions(decoy_logit: np.ndarray, groups: np.ndarray) -> np.ndarray:
+    """Sorted positions of each group's row with the lowest decoy logit."""
     order = np.lexsort((decoy_logit, groups))
     is_first_of_group = np.ones(len(order), dtype=bool)
     is_first_of_group[1:] = groups[order][1:] != groups[order][:-1]
     return np.sort(order[is_first_of_group])
+
+
+def _best_candidate_positions(
+    x: np.ndarray, y: np.ndarray, groups: np.ndarray, random_state: int | None
+) -> np.ndarray:
+    """Sorted positions of each group's row with the lowest decoy logit of a logistic regression fit on all rows."""
+    logistic_regression = _fit_best_candidate_model(x, y, random_state)
+    return _lowest_logit_positions(logistic_regression.decision_function(x), groups)
+
+
+def _best_candidate_idxs_from_subsample(
+    x: np.ndarray,
+    y: np.ndarray,
+    groups: np.ndarray,
+    idxs: np.ndarray,
+    random_state: int | None,
+) -> np.ndarray:
+    """The rows among `idxs` with the lowest decoy logit of their group, in the order of `idxs`.
+
+    As `_best_candidate_positions` for the rows `idxs`, but the logistic regression is fit on at most
+    `_BEST_CANDIDATE_MAX_FIT_ROWS` of them, drawn at random with `random_state`, and scores all of them in chunks.
+    """
+    idxs_model = idxs
+    if len(idxs) > _BEST_CANDIDATE_MAX_FIT_ROWS:
+        idxs_model = np.sort(
+            np.random.default_rng(random_state).choice(
+                idxs, _BEST_CANDIDATE_MAX_FIT_ROWS, replace=False
+            )
+        )
+    logistic_regression = _fit_best_candidate_model(
+        x[idxs_model], y[idxs_model], random_state
+    )
+
+    decoy_logit = np.empty(len(idxs), dtype=np.float64)
+    for start in range(0, len(idxs), _BEST_CANDIDATE_CHUNK_ROWS):
+        chunk = slice(start, start + _BEST_CANDIDATE_CHUNK_ROWS)
+        decoy_logit[chunk] = logistic_regression.decision_function(x[idxs[chunk]])
+    return idxs[_lowest_logit_positions(decoy_logit, groups[idxs])]
 
 
 def _is_collapsed(proba: np.ndarray) -> bool:
@@ -165,7 +212,7 @@ def _cross_fit_and_score(  # noqa: PLR0913 # too many arguments
 
     One classifier is fit per fold, on the rows of the other folds. Every fit starts from a copy of `classifier`, so
     `classifier` itself is not fit. With `best_candidate_groups`, each fit uses only the best candidate of each of
-    these groups among its rows.
+    these groups among its rows, see `_best_candidate_idxs_from_subsample`.
 
     The folds are fit one after the other: only one copy of the training rows is in memory at a time.
     """
@@ -175,14 +222,9 @@ def _cross_fit_and_score(  # noqa: PLR0913 # too many arguments
         idxs_score = np.flatnonzero(folds == fold)
         idxs_fit = np.flatnonzero(folds != fold)
         if best_candidate_groups is not None:
-            idxs_fit = idxs_fit[
-                _best_candidate_positions(
-                    x[idxs_fit],
-                    y[idxs_fit],
-                    best_candidate_groups[idxs_fit],
-                    random_state,
-                )
-            ]
+            idxs_fit = _best_candidate_idxs_from_subsample(
+                x, y, best_candidate_groups, idxs_fit, random_state
+            )
         logger.info(
             f"cross-fitting fold {fold + 1}/{len(fold_ids)}: fit on {len(idxs_fit):,} rows of the other folds, "
             f"scoring {len(idxs_score):,} rows"
@@ -252,7 +294,8 @@ def perform_fdr(  # noqa: C901, PLR0912, PLR0913, PLR0915 # too complex, too man
 
     train_on_best_candidate : bool, default=False
         Train the classifier only on the most target-like candidate of each precursor, as picked by a logistic
-        regression on all training rows. All rows are still scored.
+        regression on all training rows. With `cross_fit`, the logistic regression of a fold is fit on at most
+        `_BEST_CANDIDATE_MAX_FIT_ROWS` random training rows of the fold. All rows are still scored.
 
     fdr_heuristic : float, default=0.1
         The FDR heuristic to use for the initial selection of PSMs before fragment competition
