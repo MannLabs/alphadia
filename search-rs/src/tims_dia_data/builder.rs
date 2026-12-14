@@ -3,8 +3,8 @@ use timsrust::core::{Converter, FrameIons, FrameReaderError, TofIndex};
 use timsrust::tdf::TdfFrameReader;
 use timsrust::{MzConverter, TimsTofPath};
 
-use super::layout::{Ms2Frame, RunLayout};
-use super::observation::TimsQuadrupoleObservation;
+use super::layout::RunLayout;
+use super::observation::{stored_intensity, TimsQuadrupoleObservation};
 use crate::mz_index::{MZIndex, MZ_END, MZ_START};
 
 /// TOF indices below this are binned through a lookup table, the rest one by one.
@@ -52,74 +52,385 @@ impl<'a> TofBinner<'a> {
     }
 }
 
-/// One peak before sorting: (m/z bin, cycle, scan, intensity).
-type Staged = (u32, u16, u16, f32);
+/// The peaks of one frame: (m/z bin, scan, intensity), sorted by (m/z bin, scan), with the raw events on the same
+/// (m/z bin, scan) summed.
+pub(super) type FramePeaks = Vec<(u32, u16, f32)>;
 
-/// Builds one observation per window group, one group at a time, so only that group's
-/// staged peaks are alive next to the finished ones: 12 bytes per peak, and up to twice
-/// that while `fill_group` merges its frames into one buffer.
-/// Peaks that land on the same (m/z bin, cycle, scan) are summed.
+/// How the raw events of a run become peaks.
+#[derive(Clone, Copy, Debug)]
+pub struct ReadOptions {
+    /// Read the MS1 frames; without, the MS1 observation has no peaks.
+    pub read_ms1: bool,
+}
+
+/// Frames read at once; a larger chunk uses more memory.
+const CHUNK_FRAMES: usize = 128;
+
+/// The raw events of one frame: for every scan, its TOF indices in ascending order with their intensities.
+pub(super) struct FrameEvents {
+    pub scan_offsets: Vec<usize>,
+    pub tof: Vec<u32>,
+    pub intensity: Vec<u32>,
+}
+
+impl FrameEvents {
+    fn read(reader: &TdfFrameReader, frame_index: usize) -> Result<Option<Self>, String> {
+        let Some(ions) = read_frame_ions(reader, frame_index)? else {
+            return Ok(None);
+        };
+        let scan_offsets = ions.scan_offsets().clone();
+        let mut tof: Vec<u32> = ions.tof_indices().iter().map(|t| u32::from(*t)).collect();
+        let mut intensity: Vec<u32> = ions.intensities().iter().map(|i| u32::from(*i)).collect();
+        for scan in scan_offsets.windows(2) {
+            let range = scan[0]..scan[1];
+            if !tof[range.clone()].is_sorted() {
+                let mut pairs: Vec<(u32, u32)> = tof[range.clone()]
+                    .iter()
+                    .copied()
+                    .zip(intensity[range.clone()].iter().copied())
+                    .collect();
+                pairs.sort_unstable();
+                for (k, (t, i)) in pairs.into_iter().enumerate() {
+                    tof[range.start + k] = t;
+                    intensity[range.start + k] = i;
+                }
+            }
+        }
+        Ok(Some(Self {
+            scan_offsets,
+            tof,
+            intensity,
+        }))
+    }
+
+    fn scan_count(&self) -> usize {
+        self.scan_offsets.len() - 1
+    }
+}
+
+/// The peaks of a run: one observation per window group, and the MS1 frames.
+pub struct RunPeaks {
+    pub ms2: Vec<TimsQuadrupoleObservation>,
+    /// All MS1 frames in one observation, with the cycle of each frame as its cycle; no isolation windows.
+    pub ms1: TimsQuadrupoleObservation,
+}
+
+/// Builds one observation per window group, then the MS1 observation, one at a time. Each observation reads its
+/// frames twice, to count its peaks and then to place them, so building needs little more memory than the
+/// finished observations.
 pub fn build_observations(
     path: &TimsTofPath,
     reader: &TdfFrameReader,
     layout: &RunLayout,
-) -> Result<Vec<TimsQuadrupoleObservation>, String> {
+    options: &ReadOptions,
+) -> Result<RunPeaks, String> {
     let mz_converter = path.mz_converter().ok_or("no m/z converter")?;
     let mz_index = MZIndex::global();
     let binner = TofBinner::new(&mz_converter, mz_index);
-    layout
+    let num_scans = layout.scan_mobility.len();
+    let read = |frame_index: usize| frame_peaks(reader, frame_index, &binner, num_scans);
+    let ms2 = layout
         .scan_windows
         .iter()
         .enumerate()
         .map(|(group, scan_windows)| {
             let mut obs = TimsQuadrupoleObservation::new(scan_windows.clone());
-            let staged = stage_frames(
-                reader,
-                &frames_of(layout, group),
-                &binner,
-                scan_windows.len(),
-            )?;
-            fill_group(&mut obs, staged, mz_index.len())?;
+            let frames: Vec<(usize, u16)> = layout
+                .ms2_frames
+                .iter()
+                .filter(|f| f.group == group)
+                .map(|f| (f.frame_index, f.cycle))
+                .collect();
+            fill_observation(&mut obs, &frames, mz_index.len(), read)?;
             Ok(obs)
         })
-        .collect()
+        .collect::<Result<Vec<_>, String>>()?;
+
+    let mut ms1 = TimsQuadrupoleObservation::new(vec![None; num_scans]);
+    let ms1_frames = if options.read_ms1 {
+        layout
+            .ms1_frames
+            .iter()
+            .enumerate()
+            .map(|(cycle, &frame_index)| {
+                u16::try_from(cycle)
+                    .map(|cycle| (frame_index, cycle))
+                    .map_err(|_| "runs with more than 65,536 cycles are not supported".to_string())
+            })
+            .collect::<Result<Vec<_>, String>>()?
+    } else {
+        Vec::new()
+    };
+    fill_observation(&mut ms1, &ms1_frames, mz_index.len(), read)?;
+    Ok(RunPeaks { ms2, ms1 })
 }
 
-fn frames_of(layout: &RunLayout, group: usize) -> Vec<&Ms2Frame> {
-    layout
-        .ms2_frames
-        .iter()
-        .filter(|f| f.group == group)
-        .collect()
+/// The peaks of frame `frame_index` on the m/z index. A frame with more scans than `num_scans`, the scan count
+/// of the run's first frame with data, is an error rather than peaks silently left out.
+fn frame_peaks(
+    reader: &TdfFrameReader,
+    frame_index: usize,
+    binner: &TofBinner,
+    num_scans: usize,
+) -> Result<FramePeaks, String> {
+    let Some(frame) = FrameEvents::read(reader, frame_index)? else {
+        return Ok(Vec::new());
+    };
+    if frame.scan_count() > num_scans {
+        return Err(format!(
+            "frame {frame_index} has {} scans but the run's first frame with data has {num_scans}",
+            frame.scan_count()
+        ));
+    }
+    let mut peaks = Vec::with_capacity(frame.tof.len());
+    for scan in 0..frame.scan_count() {
+        for index in frame.scan_offsets[scan]..frame.scan_offsets[scan + 1] {
+            let bin = binner.bin(frame.tof[index]);
+            if bin != OUT_OF_RANGE {
+                // TimsDIAData::read checks that every scan index fits in u16
+                peaks.push((bin, scan as u16, frame.intensity[index] as f32));
+            }
+        }
+    }
+    sum_same_bin_and_scan(&mut peaks);
+    Ok(peaks)
 }
 
-/// Sorts the staged peaks of one window group by (m/z bin, cycle) into `obs`.
-pub(super) fn fill_group(
+/// Sorts the peaks of one frame by (m/z bin, scan) and sums the peaks on the same (m/z bin, scan).
+pub(super) fn sum_same_bin_and_scan(peaks: &mut FramePeaks) {
+    // the intensity in the key keeps the order, and so the f32 sums, reproducible
+    peaks.sort_unstable_by_key(|p| (p.0, p.1, p.2.to_bits()));
+    peaks.dedup_by(|peak, kept| {
+        let same = (peak.0, peak.1) == (kept.0, kept.1);
+        if same {
+            kept.2 += peak.2;
+        }
+        same
+    });
+}
+
+/// Fills `obs` with the peaks of `frames`, (frame index, cycle) in order of cycle, sorted by (m/z bin, cycle,
+/// scan). `read` gives the peaks of a frame; it is called twice per frame, to count and to place the peaks, and
+/// must give the same peaks both times.
+///
+/// Each thread counts and places the peaks of its own range of m/z bins, while the next frames are read.
+pub(super) fn fill_observation(
     obs: &mut TimsQuadrupoleObservation,
-    per_frame: Vec<Vec<Staged>>,
+    frames: &[(usize, u16)],
     num_bins: usize,
+    read: impl Fn(usize) -> Result<FramePeaks, String> + Sync,
 ) -> Result<(), String> {
-    let mut staged: Vec<Staged> = Vec::with_capacity(per_frame.iter().map(Vec::len).sum::<usize>());
-    for frame in per_frame {
-        staged.extend(frame);
-    }
-    // scan and intensity in the key keep the order, and so the f32 sums, reproducible
-    staged.par_sort_unstable_by_key(|p| (p.0, p.1, p.2, p.3.to_bits()));
-    merge_duplicates(&mut staged);
-    u32::try_from(staged.len()).map_err(|_| "more than 4e9 peaks in one window group")?;
+    let read_chunk = |chunk: &[(usize, u16)]| {
+        chunk
+            .par_iter()
+            .map(|&(frame_index, _)| read(frame_index))
+            .collect::<Result<Vec<_>, String>>()
+    };
+    let chunks: Vec<&[(usize, u16)]> = frames.chunks(CHUNK_FRAMES).collect();
 
+    let mut counts = vec![0u32; num_bins];
+    let count_ranges = equal_bin_ranges(num_bins);
+    for_each_read_chunk(&chunks, &read_chunk, |peaks, _| {
+        split_by_ranges(&mut counts, &count_ranges)
+            .into_par_iter()
+            .zip(&count_ranges)
+            .for_each(|(counts, range)| {
+                for frame_peaks in peaks {
+                    for &(bin, _, _) in peaks_in_bins(frame_peaks, range) {
+                        counts[bin as usize - range.start] += 1;
+                    }
+                }
+            });
+    })?;
+    let num_peaks: u64 = counts.iter().map(|&c| c as u64).sum();
+    u32::try_from(num_peaks).map_err(|_| "more than 4e9 peaks in one observation")?;
     let mut slice_starts = vec![0u32; num_bins + 1];
-    for p in &staged {
-        slice_starts[p.0 as usize + 1] += 1;
-    }
     for bin in 0..num_bins {
-        slice_starts[bin + 1] += slice_starts[bin];
+        slice_starts[bin + 1] = slice_starts[bin] + counts[bin];
     }
+    drop(counts);
 
+    let num_peaks = num_peaks as usize;
+    obs.cycle_indices = vec![0; num_peaks];
+    obs.scan_indices = vec![0; num_peaks];
+    obs.intensities = vec![0; num_peaks];
+    let place_ranges = balanced_bin_ranges(&slice_starts);
+    let peak_ranges: Vec<std::ops::Range<usize>> = place_ranges
+        .iter()
+        .map(|r| slice_starts[r.start] as usize..slice_starts[r.end] as usize)
+        .collect();
+    let mut next: Vec<u32> = slice_starts[..num_bins].to_vec();
+    let mut overflow: Vec<Vec<(u32, f32)>> = vec![Vec::new(); place_ranges.len()];
+    {
+        let mut parts: Vec<PlaceTarget> = split_by_ranges(&mut next, &place_ranges)
+            .into_iter()
+            .zip(split_by_ranges(&mut obs.cycle_indices, &peak_ranges))
+            .zip(split_by_ranges(&mut obs.scan_indices, &peak_ranges))
+            .zip(split_by_ranges(&mut obs.intensities, &peak_ranges))
+            .zip(overflow.iter_mut())
+            .zip(place_ranges.iter().zip(&peak_ranges))
+            .map(
+                |(((((next, cycles), scans), intensities), overflow), (bins, peaks))| PlaceTarget {
+                    bins: bins.clone(),
+                    first_peak: peaks.start,
+                    slice_starts: &slice_starts,
+                    next,
+                    cycles,
+                    scans,
+                    intensities,
+                    overflow,
+                },
+            )
+            .collect();
+        for_each_read_chunk(&chunks, &read_chunk, |peaks, chunk| {
+            parts
+                .par_iter_mut()
+                .try_for_each(|part| part.place(peaks, chunk))
+        })
+        .and_then(|results| results.into_iter().collect::<Result<(), String>>())?;
+    }
+    obs.overflow = overflow.concat();
+    obs.overflow.sort_unstable_by_key(|&(peak, _)| peak);
     obs.slice_starts = slice_starts;
-    obs.cycle_indices = staged.iter().map(|p| p.1).collect();
-    obs.scan_indices = staged.iter().map(|p| p.2).collect();
-    obs.intensities = staged.iter().map(|p| p.3).collect();
+    check_peak_order(&obs.slice_starts, &obs.cycle_indices, &obs.scan_indices)
+}
+
+/// Number of m/z bin ranges that threads count and place in parallel.
+const BIN_RANGES: usize = 256;
+
+/// Calls `process` on the peaks of every chunk in order, and reads the next chunk while it runs.
+fn for_each_read_chunk<'a, R, T>(
+    chunks: &[&'a [(usize, u16)]],
+    read_chunk: &R,
+    mut process: impl FnMut(&[FramePeaks], &'a [(usize, u16)]) -> T + Send,
+) -> Result<Vec<T>, String>
+where
+    R: Fn(&[(usize, u16)]) -> Result<Vec<FramePeaks>, String> + Sync,
+    T: Send,
+{
+    let mut results = Vec::with_capacity(chunks.len());
+    let Some(first) = chunks.first() else {
+        return Ok(results);
+    };
+    let mut current = read_chunk(first)?;
+    for (i, chunk) in chunks.iter().enumerate() {
+        let (result, next) = rayon::join(
+            || process(&current, chunk),
+            || chunks.get(i + 1).map(|next| read_chunk(next)).transpose(),
+        );
+        results.push(result);
+        match next? {
+            Some(next) => current = next,
+            None => break,
+        }
+    }
+    Ok(results)
+}
+
+/// Where one thread places the peaks of its m/z bins: the next position of each bin and the peak columns of the
+/// bins, which start at peak `first_peak`. `slice_starts` are the first peaks of all bins.
+struct PlaceTarget<'a> {
+    bins: std::ops::Range<usize>,
+    first_peak: usize,
+    slice_starts: &'a [u32],
+    next: &'a mut [u32],
+    cycles: &'a mut [u16],
+    scans: &'a mut [u16],
+    intensities: &'a mut [u16],
+    overflow: &'a mut Vec<(u32, f32)>,
+}
+
+impl PlaceTarget<'_> {
+    fn place(&mut self, peaks: &[FramePeaks], chunk: &[(usize, u16)]) -> Result<(), String> {
+        for (frame_peaks, &(_, cycle)) in peaks.iter().zip(chunk) {
+            for &(bin, scan, intensity) in peaks_in_bins(frame_peaks, &self.bins) {
+                let position = &mut self.next[bin as usize - self.bins.start];
+                let peak = *position as usize;
+                if peak >= self.slice_starts[bin as usize + 1] as usize {
+                    return Err("a frame gave more peaks when read again".into());
+                }
+                let i = peak - self.first_peak;
+                self.cycles[i] = cycle;
+                self.scans[i] = scan;
+                self.intensities[i] = stored_intensity(peak, intensity, self.overflow);
+                *position += 1;
+            }
+        }
+        Ok(())
+    }
+}
+
+/// The peaks of a frame, sorted by bin, whose m/z bin is in `bins`.
+fn peaks_in_bins<'p>(
+    peaks: &'p [(u32, u16, f32)],
+    bins: &std::ops::Range<usize>,
+) -> &'p [(u32, u16, f32)] {
+    let start = peaks.partition_point(|p| (p.0 as usize) < bins.start);
+    let stop = peaks.partition_point(|p| (p.0 as usize) < bins.end);
+    &peaks[start..stop]
+}
+
+/// `BIN_RANGES` ranges of about the same number of bins over `num_bins` bins.
+fn equal_bin_ranges(num_bins: usize) -> Vec<std::ops::Range<usize>> {
+    let size = num_bins.div_ceil(BIN_RANGES).max(1);
+    (0..num_bins)
+        .step_by(size)
+        .map(|start| start..(start + size).min(num_bins))
+        .collect()
+}
+
+/// About `BIN_RANGES` ranges of bins with about the same number of peaks each, from the bin starts `slice_starts`.
+fn balanced_bin_ranges(slice_starts: &[u32]) -> Vec<std::ops::Range<usize>> {
+    let num_bins = slice_starts.len() - 1;
+    let num_peaks = slice_starts[num_bins] as usize;
+    let per_range = num_peaks.div_ceil(BIN_RANGES).max(1);
+    let mut ranges = Vec::with_capacity(BIN_RANGES);
+    let mut start = 0;
+    while start < num_bins {
+        let target = slice_starts[start] as usize + per_range;
+        let stop = slice_starts
+            .partition_point(|&s| (s as usize) < target)
+            .clamp(start + 1, num_bins);
+        ranges.push(start..stop);
+        start = stop;
+    }
+    ranges
+}
+
+/// Disjoint mutable parts of `values`, one per range of `ranges`, which must be ascending and adjacent.
+fn split_by_ranges<'v, V>(
+    values: &'v mut [V],
+    ranges: &[std::ops::Range<usize>],
+) -> Vec<&'v mut [V]> {
+    let mut parts = Vec::with_capacity(ranges.len());
+    let mut rest = values;
+    let mut offset = 0;
+    for range in ranges {
+        let (_, tail) = rest.split_at_mut(range.start - offset);
+        let (part, tail) = tail.split_at_mut(range.len());
+        parts.push(part);
+        rest = tail;
+        offset = range.end;
+    }
+    parts
+}
+
+/// Fails unless the peaks of every m/z bin are in strict order of (cycle, scan); two frames of one cycle on the
+/// same (m/z bin, scan) break it, as an observation has one frame per cycle.
+fn check_peak_order(
+    slice_starts: &[u32],
+    cycle_indices: &[u16],
+    scan_indices: &[u16],
+) -> Result<(), String> {
+    let out_of_order = slice_starts.par_windows(2).any(|w| {
+        let (start, stop) = (w[0] as usize, w[1] as usize);
+        (start + 1..stop).any(|i| {
+            (cycle_indices[i], scan_indices[i]) <= (cycle_indices[i - 1], scan_indices[i - 1])
+        })
+    });
+    if out_of_order {
+        return Err("the frames of an observation are not one per cycle in order of cycle".into());
+    }
     Ok(())
 }
 
@@ -149,52 +460,4 @@ pub(super) fn first_scan_count(reader: &TdfFrameReader) -> Result<usize, String>
         }
     }
     Err("no frame has data".into())
-}
-
-/// Sums sorted peaks on the same (m/z bin, cycle, scan) in place.
-fn merge_duplicates(sorted: &mut Vec<Staged>) {
-    sorted.dedup_by(|peak, kept| {
-        let same = (peak.0, peak.1, peak.2) == (kept.0, kept.1, kept.2);
-        if same {
-            kept.3 += peak.3;
-        }
-        same
-    });
-    sorted.shrink_to_fit();
-}
-
-/// All raw peaks of every frame. The run's first frame with data sets the scan count
-/// (`num_scans`); a frame with more scans is an error rather than peaks silently left out.
-fn stage_frames(
-    reader: &TdfFrameReader,
-    frames: &[&Ms2Frame],
-    binner: &TofBinner,
-    num_scans: usize,
-) -> Result<Vec<Vec<Staged>>, String> {
-    frames
-        .par_iter()
-        .map(|frame| {
-            let Some(ions) = read_frame_ions(reader, frame.frame_index)? else {
-                return Ok(Vec::new());
-            };
-            if ions.scan_count() > num_scans {
-                return Err(format!(
-                    "frame {} has {} scans but the run's first frame with data has {num_scans}",
-                    frame.frame_index,
-                    ions.scan_count()
-                ));
-            }
-            let mut staged = Vec::with_capacity(ions.tof_indices().len());
-            for scan in 0..ions.scan_count() {
-                for (tof, intensity) in ions.read_scan(scan) {
-                    let bin = binner.bin(u32::from(tof));
-                    if bin != OUT_OF_RANGE {
-                        // TimsDIAData::read checks that every scan index fits in u16
-                        staged.push((bin, frame.cycle, scan as u16, u32::from(intensity) as f32));
-                    }
-                }
-            }
-            Ok(staged)
-        })
-        .collect()
 }

@@ -15,7 +15,10 @@ pub struct TimsQuadrupoleObservation {
     pub(crate) slice_starts: Vec<u32>,
     pub(crate) cycle_indices: Vec<u16>,
     pub(crate) scan_indices: Vec<u16>,
-    pub(crate) intensities: Vec<f32>,
+    /// Intensity of every peak; `u16::MAX` marks an intensity of at least `u16::MAX`, which `overflow` holds.
+    pub(crate) intensities: Vec<u16>,
+    /// (peak, intensity) of the peaks with an intensity of at least `u16::MAX`, by peak.
+    pub(crate) overflow: Vec<(u32, f32)>,
 }
 
 impl TimsQuadrupoleObservation {
@@ -33,6 +36,7 @@ impl TimsQuadrupoleObservation {
             cycle_indices: Vec::new(),
             scan_indices: Vec::new(),
             intensities: Vec::new(),
+            overflow: Vec::new(),
         }
     }
 
@@ -60,9 +64,30 @@ impl TimsQuadrupoleObservation {
         self.intensities.len()
     }
 
+    /// The intensity of peak `peak`.
+    #[inline]
+    pub fn intensity(&self, peak: usize) -> f32 {
+        let stored = self.intensities[peak];
+        if stored < u16::MAX {
+            return f32::from(stored);
+        }
+        let i = self
+            .overflow
+            .binary_search_by_key(&(peak as u32), |&(p, _)| p)
+            .expect("every peak at u16::MAX has an overflow entry");
+        self.overflow[i].1
+    }
+
+    /// Stores `intensity` as the intensity of peak `peak`. The overflow must be sorted by peak after the last call.
+    #[cfg(test)]
+    pub(crate) fn set_intensity(&mut self, peak: usize, intensity: f32) {
+        self.intensities[peak] = stored_intensity(peak, intensity, &mut self.overflow);
+    }
+
     pub fn memory_footprint_bytes(&self) -> usize {
         self.slice_starts.len() * std::mem::size_of::<u32>()
-            + self.num_peaks() * (std::mem::size_of::<u16>() * 2 + std::mem::size_of::<f32>())
+            + self.num_peaks() * std::mem::size_of::<u16>() * 3
+            + self.overflow.len() * std::mem::size_of::<(u32, f32)>()
             + self.scan_windows.len() * std::mem::size_of::<Option<[f32; 2]>>()
     }
 
@@ -95,13 +120,54 @@ impl TimsQuadrupoleObservation {
                 if scan_mask[scan] {
                     add(
                         cycle_idx - cycle_start_idx,
-                        self.intensities[peak],
+                        self.intensity(peak),
                         mz_index.mz[mz_idx],
                         scan,
                     );
                 }
             }
         }
+    }
+
+    /// Like `QuadrupoleObservation::fill_closest_mz_slice`, but only peaks on a scan set in `scan_mask` count.
+    #[allow(clippy::too_many_arguments)]
+    pub fn fill_closest_mz_slice(
+        &self,
+        mz_index: &MZIndex,
+        scan_mask: &[bool],
+        closest_mz: &mut ArrayViewMut1<f32>,
+        cycle_start_idx: usize,
+        cycle_stop_idx: usize,
+        mass_tolerance: f32,
+        mz: f32,
+    ) {
+        self.for_each_peak(
+            mz_index,
+            scan_mask,
+            cycle_start_idx,
+            cycle_stop_idx,
+            mass_tolerance,
+            mz,
+            |idx, intensity, actual_mz, _| {
+                let current = &mut closest_mz[idx];
+                if intensity > 0.0
+                    && (*current == 0.0 || (actual_mz - mz).abs() < (*current - mz).abs())
+                {
+                    *current = actual_mz;
+                }
+            },
+        );
+    }
+}
+
+/// The stored value of the intensity of peak `peak`: the intensity itself if it is an integer below `u16::MAX`,
+/// otherwise `u16::MAX` with the intensity in `overflow`.
+pub(crate) fn stored_intensity(peak: usize, intensity: f32, overflow: &mut Vec<(u32, f32)>) -> u16 {
+    if intensity < f32::from(u16::MAX) && intensity.fract() == 0.0 && intensity >= 0.0 {
+        intensity as u16
+    } else {
+        overflow.push((peak as u32, intensity));
+        u16::MAX
     }
 }
 

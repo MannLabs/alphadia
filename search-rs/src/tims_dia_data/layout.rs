@@ -30,6 +30,8 @@ pub(super) struct FrameMeta {
 pub(super) struct Cycles {
     /// RT of the MS1 frame of every cycle.
     pub cycle_rt_seconds: Vec<f32>,
+    /// Frame index of the MS1 frame of every cycle.
+    pub ms1_frames: Vec<usize>,
     pub ms2_frames: Vec<Ms2Frame>,
     /// Quadrupole settings id of every window group.
     pub settings_ids: Vec<usize>,
@@ -40,12 +42,14 @@ pub(super) struct Cycles {
 pub(super) fn assign_cycles(frames: impl IntoIterator<Item = FrameMeta>) -> Result<Cycles, String> {
     let mut cycles = Cycles {
         cycle_rt_seconds: Vec::new(),
+        ms1_frames: Vec::new(),
         ms2_frames: Vec::new(),
         settings_ids: Vec::new(),
     };
     for frame in frames {
         if frame.is_ms1 {
             cycles.cycle_rt_seconds.push(frame.rt_seconds);
+            cycles.ms1_frames.push(frame.frame_index);
             continue;
         }
         let Some(last_cycle) = cycles.cycle_rt_seconds.len().checked_sub(1) else {
@@ -110,6 +114,8 @@ pub(super) struct RunLayout {
     /// RT in seconds of each frame, in cycle order: slot 0 is the MS1 frame,
     /// slot `g + 1` the frame of window group `g`. Length `num_cycles * cycle_len`.
     pub frame_rt_seconds: Vec<f32>,
+    /// Frame index of the MS1 frame of every cycle.
+    pub ms1_frames: Vec<usize>,
     pub ms2_frames: Vec<Ms2Frame>,
     /// Per window group, the isolation window of every scan, `None` where the quadrupole was not set.
     pub scan_windows: Vec<Vec<Option<[f32; 2]>>>,
@@ -173,6 +179,7 @@ impl RunLayout {
 
         Ok(Self {
             frame_rt_seconds: frame_rt_seconds(&cycles),
+            ms1_frames: cycles.ms1_frames,
             ms2_frames: cycles.ms2_frames,
             scan_windows,
             scan_mobility,
