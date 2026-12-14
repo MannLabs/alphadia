@@ -56,13 +56,6 @@ impl<'a> TofBinner<'a> {
 /// (m/z bin, scan) summed.
 pub(super) type FramePeaks = Vec<(u32, u16, f32)>;
 
-/// How the raw events of a run become peaks.
-#[derive(Clone, Copy, Debug)]
-pub struct ReadOptions {
-    /// Read the MS1 frames; without, the MS1 observation has no peaks.
-    pub read_ms1: bool,
-}
-
 /// Frames read at once; a larger chunk uses more memory.
 const CHUNK_FRAMES: usize = 128;
 
@@ -122,7 +115,6 @@ pub fn build_observations(
     path: &TimsTofPath,
     reader: &TdfFrameReader,
     layout: &RunLayout,
-    options: &ReadOptions,
 ) -> Result<RunPeaks, String> {
     let mz_converter = path.mz_converter().ok_or("no m/z converter")?;
     let mz_index = MZIndex::global();
@@ -147,20 +139,16 @@ pub fn build_observations(
         .collect::<Result<Vec<_>, String>>()?;
 
     let mut ms1 = TimsQuadrupoleObservation::new(vec![None; num_scans]);
-    let ms1_frames = if options.read_ms1 {
-        layout
-            .ms1_frames
-            .iter()
-            .enumerate()
-            .map(|(cycle, &frame_index)| {
-                u16::try_from(cycle)
-                    .map(|cycle| (frame_index, cycle))
-                    .map_err(|_| "runs with more than 65,536 cycles are not supported".to_string())
-            })
-            .collect::<Result<Vec<_>, String>>()?
-    } else {
-        Vec::new()
-    };
+    let ms1_frames = layout
+        .ms1_frames
+        .iter()
+        .enumerate()
+        .map(|(cycle, &frame_index)| {
+            u16::try_from(cycle)
+                .map(|cycle| (frame_index, cycle))
+                .map_err(|_| "runs with more than 65,536 cycles are not supported".to_string())
+        })
+        .collect::<Result<Vec<_>, String>>()?;
     fill_observation(&mut ms1, &ms1_frames, mz_index.len(), read)?;
     Ok(RunPeaks { ms2, ms1 })
 }

@@ -44,15 +44,11 @@ impl TimsDIAData {
     /// Reads a diaPASEF `.d` folder.
     ///
     /// Raises `ValueError` if the folder cannot be read or is not a diaPASEF run.
-    ///
-    /// Without `read_ms1`, the run has no MS1 peaks.
     #[staticmethod]
-    #[pyo3(signature = (path, read_ms1 = true))]
-    pub fn from_bruker(path: &str, read_ms1: bool, py: Python<'_>) -> PyResult<Self> {
-        let options = builder::ReadOptions { read_ms1 };
+    pub fn from_bruker(path: &str, py: Python<'_>) -> PyResult<Self> {
         py.detach(|| {
             // timsrust can panic on malformed metadata; report it like any read error
-            std::panic::catch_unwind(|| Self::read(path, &options)).unwrap_or_else(|payload| {
+            std::panic::catch_unwind(|| Self::read(path)).unwrap_or_else(|payload| {
                 Err(format!(
                     "timsrust failed to read {path}: {}",
                     panic_message(payload.as_ref())
@@ -160,7 +156,7 @@ fn panic_message(payload: &(dyn std::any::Any + Send)) -> &str {
 }
 
 impl TimsDIAData {
-    pub fn read(path: &str, options: &builder::ReadOptions) -> Result<Self, String> {
+    pub fn read(path: &str) -> Result<Self, String> {
         let path = TimsTofPath::new(path).map_err(|e| e.to_string())?;
         let reader: TdfFrameReader = path.frame_reader().map_err(|e| e.to_string())?;
         let num_scans = builder::first_scan_count(&reader)?;
@@ -171,7 +167,7 @@ impl TimsDIAData {
         }
 
         let layout = RunLayout::read(&path, &reader, num_scans)?;
-        let peaks = builder::build_observations(&path, &reader, &layout, options)?;
+        let peaks = builder::build_observations(&path, &reader, &layout)?;
 
         let mut cycle = Array4::from_elem((1, layout.cycle_len(), num_scans, 2), -1.0f32);
         for (group, windows) in layout.scan_windows.iter().enumerate() {
