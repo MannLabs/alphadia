@@ -374,7 +374,9 @@ class _RecordingScoringParameters:
 
 def _ms1_handler():
     """A handler on DIA data with MS1 scans and a library with isotopes."""
-    handler = _create_handler({"search": {"top_k_fragments_scoring": 12}})
+    handler = _create_handler(
+        {"search": {"top_k_fragments_scoring": 12, "isolation_windows": False}}
+    )
     handler._dia_data.has_ms1 = True
     handler._spectral_library.has_isotopes = True
     return handler
@@ -439,7 +441,9 @@ def test_score_candidates_trims_the_heap_only_after_the_full_scoring(  # noqa: P
     trims_the_heap,
 ):
     # Given: a handler
-    handler = _create_handler({"search": {"top_k_fragments_scoring": 12}})
+    handler = _create_handler(
+        {"search": {"top_k_fragments_scoring": 12, "isolation_windows": False}}
+    )
 
     # When: the handler scores the candidates with the feature set
     handler.score_candidates(MagicMock(name="candidates"), feature_set)

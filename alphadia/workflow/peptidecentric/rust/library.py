@@ -321,7 +321,7 @@ class RustSpectralLibrary:
 
         The annotations belong to the whole library, so the result does not depend on `for_run` or `subset`.
         """
-        return self._annotations[column].reindex(precursor_idx).to_numpy()
+        return self._annotations.values(precursor_idx, [column])[column]
 
     def log_stats(self) -> None:
         """Log basic statistics of the library, as `LogFlatLibraryStats` does for alphabase libraries."""
