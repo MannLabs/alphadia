@@ -127,6 +127,10 @@ class OptimizationHandler(ABC, Generic[ExtractionHandlerT]):
     Each extraction backend has its own subclass, which extracts the batches of the optimization lock and performs FDR on them.
     """
 
+    # Whether the precursor m/z is calibrated after the calibration loop, in an MS1 calibration of its own, see
+    # `_calibrate_ms1`. Otherwise the calibration rounds calibrate it with the other values.
+    CALIBRATES_MS1_AFTER_LOOP = False
+
     def __init__(
         self,
         config: Config,
@@ -164,6 +168,28 @@ class OptimizationHandler(ABC, Generic[ExtractionHandlerT]):
         if self._dia_data.has_mobility:
             names.append(SearchTolerance.MOBILITY_ERROR)
         return names
+
+    def _loop_tolerances(self) -> list[str]:
+        """Return the names of the tolerances that the calibration rounds set."""
+        return [
+            name
+            for name in self._active_tolerances()
+            if not (
+                self.CALIBRATES_MS1_AFTER_LOOP and name == SearchTolerance.MS1_ERROR
+            )
+        ]
+
+    def _loop_precursor_estimators(self) -> list[str] | None:
+        """Return the names of the precursor estimators that the calibration rounds fit, None for all."""
+        if not self.CALIBRATES_MS1_AFTER_LOOP:
+            return None
+        return [
+            name
+            for name in self._calibration_manager.estimator_groups[
+                CalibrationGroups.PRECURSOR
+            ]
+            if name != CalibrationEstimators.MZ
+        ]
 
     def _target_tolerance(self, name: str) -> float | None:
         """Return the target of a targeted parameter, or None for an automatic parameter."""
@@ -284,16 +310,23 @@ class OptimizationHandler(ABC, Generic[ExtractionHandlerT]):
         In every case, the main search uses the tolerances of the best checkpoint and the latest calibration. An automatic RT tolerance holds `TOLERANCE_QUANTILE` of the true matches of the last search,
         weighted by the classifier, see `_main_search_tolerances`.
 
+        With `CALIBRATES_MS1_AFTER_LOOP`, the rounds leave the precursor m/z and the MS1 tolerance out, and an MS1
+        calibration on the identifications of the last search sets them after the loop, see `_calibrate_ms1`.
+
         Each calibration applies its peak parameters and the RT prior of its search to the optimization manager, see
         `_calibrate`. Searches before the first calibration have no RT prior. Returns the tolerances of the main
         search, which the caller applies.
         """
         log_string = self._reporter.log_string
         max_calibrations = self._config["calibration"]["max_steps"]
-        names = self._active_tolerances()
+        names = self._loop_tolerances()
 
         recalibration_handler = RecalibrationHandler(
-            self._config, self._calibration_manager, self._reporter, self._figure_path
+            self._config,
+            self._calibration_manager,
+            self._reporter,
+            self._figure_path,
+            precursor_estimators=self._loop_precursor_estimators(),
         )
 
         log_string("Starting initial search for precursors.", verbosity="progress")
@@ -435,11 +468,15 @@ class OptimizationHandler(ABC, Generic[ExtractionHandlerT]):
                 "No checkpoint to take forward, keeping the initial tolerances.",
                 verbosity="warning",
             )
-            result = CalibrationResult(self._optimization_manager.tolerances(names))
+            tolerances = self._optimization_manager.tolerances(names)
         else:
-            result = CalibrationResult(
-                self._main_search_tolerances(best_checkpoint, search)
-            )
+            tolerances = self._main_search_tolerances(best_checkpoint, search)
+        if (
+            self.CALIBRATES_MS1_AFTER_LOOP
+            and SearchTolerance.MS1_ERROR in self._active_tolerances()
+        ):
+            tolerances[SearchTolerance.MS1_ERROR] = self._calibrate_ms1(search)
+        result = CalibrationResult(tolerances)
         log_string(
             "Search parameter optimization finished. Values taken forward for search are:",
             verbosity="progress",
@@ -472,6 +509,109 @@ class OptimizationHandler(ABC, Generic[ExtractionHandlerT]):
             self._optimization_manager.update(
                 rt_prior=(rt_distribution.scale, rt_distribution.df)
             )
+
+    def _calibrate_ms1(self, search: LockSearch[ExtractionHandlerT]) -> float:
+        """Calibrate the precursor m/z on the MS1 of the identifications of `search` and return the MS1 tolerance.
+
+        This MS1 calibration follows the calibration loop, see `CALIBRATES_MS1_AFTER_LOOP`. Each round scores the MS1
+        of the identifications at the current MS1 tolerance and precursor m/z calibration, see `_score_ms1`, fits the
+        precursor m/z estimator on those with an M0 peak and proposes the MS1 tolerance from them, see
+        `_propose_ms1_tolerance`. The rounds stop when the tolerance converged, see `_has_converged`, or after
+        `calibration.max_steps` rounds.
+
+        Returns the proposed tolerance of the last round, or the current tolerance when there are no identifications
+        with an M0 peak or the tolerance could not be fitted.
+        """
+        name = SearchTolerance.MS1_ERROR
+        identifications = search.precursor_df[is_identification(search.precursor_df)]
+        tolerance = self._optimization_manager.ms1_error
+        for n_round in range(1, self._config["calibration"]["max_steps"] + 1):
+            ms1_identifications = identifications
+            if len(identifications) > 0:
+                ms1_df = self._score_ms1(search, identifications)
+                ms1_identifications = ms1_df[ms1_df["ms1_ppm_signed"] != 0]
+            proposed = None
+            if len(ms1_identifications) > 0:
+                self._calibration_manager.fit(
+                    ms1_identifications,
+                    CalibrationGroups.PRECURSOR,
+                    figure_path=self._figure_path,
+                    estimator_names=[CalibrationEstimators.MZ],
+                )
+                proposed = self._propose_ms1_tolerance(ms1_identifications, tolerance)
+            if proposed is None:
+                reason = (
+                    "could not be fitted"
+                    if len(ms1_identifications) > 0
+                    else "found no identification with an M0 peak"
+                )
+                self._reporter.log_string(
+                    f"MS1 calibration {reason}, keeping {name} {tolerance:.2f}.",
+                    verbosity="warning",
+                )
+                return tolerance
+            self._reporter.log_string(
+                f"MS1 calibration round {n_round}: {len(ms1_identifications)} of {len(identifications)} "
+                f"identifications with an M0 peak; {name} {tolerance:.2f} -> {proposed:.2f}",
+                verbosity="progress",
+            )
+            converged = self._has_converged(name, {name: tolerance}, {name: proposed})
+            tolerance = proposed
+            if converged:
+                break
+            self._optimization_manager.update(ms1_error=tolerance)
+        return tolerance
+
+    def _propose_ms1_tolerance(
+        self, ms1_identifications: pd.DataFrame, window: float
+    ) -> float | None:
+        """Propose the MS1 tolerance from the calibrated MS1 residuals of the identifications, searched at `window`.
+
+        A targeted MS1 tolerance takes its target. The MS1 peak closest to an identified precursor is another
+        precursor's when its own is missing, so the residuals spread over the whole window and their
+        `TOLERANCE_QUANTILE` interval, which `_propose_tolerance` takes, could not shrink. The tolerance is therefore
+        `TOLERANCE_FACTOR` times the `TOLERANCE_QUANTILE` interval of the true matches, see
+        `TrueMatchDistribution.fit_with_background`. Returns None when it could not be fitted.
+        """
+        name = SearchTolerance.MS1_ERROR
+        target = self._target_tolerance(name)
+        if target is not None:
+            return target
+        estimator = self._calibration_manager.get_estimator(
+            CalibrationGroups.PRECURSOR, CalibrationEstimators.MZ
+        )
+        if not estimator.is_fitted:
+            return None
+        fit = TrueMatchDistribution.fit_with_background(
+            estimator.calc_deviation(ms1_identifications)[:, 2], window
+        )
+        if fit is None:
+            return None
+        distribution, background_share = fit
+        interval = distribution.interval(CalibrationLoop.TOLERANCE_QUANTILE)
+        self._reporter.log_string(
+            f"MS1 residuals at {window:.2f} ppm: true matches scale {distribution.scale:.2f} ppm, background share "
+            f"{background_share:.2f}, {CalibrationLoop.TOLERANCE_QUANTILE:.0%} interval {'-' if interval is None else f'{interval:.2f}'} ppm",
+            verbosity="progress",
+        )
+        return (
+            None
+            if interval is None
+            else CalibrationLoop.TOLERANCE_FACTOR[name] * interval
+        )
+
+    def _score_ms1(
+        self, search: LockSearch[ExtractionHandlerT], identifications: pd.DataFrame
+    ) -> pd.DataFrame:
+        """Score the MS1 of the `identifications` of `search` with the current MS1 tolerance and calibration.
+
+        Returns one row per identification that `search` extracted, with `mz_library`, the observed MS1 m/z
+        `mz_observed` and its mass error `ms1_ppm_signed`, which is 0 without an M0 peak at the apex. Only the
+        backends with `CALIBRATES_MS1_AFTER_LOOP` implement it.
+        """
+        raise NotImplementedError(
+            f"{type(self).__name__} calibrates the MS1 in the calibration rounds."
+        )
 
     def _main_search_tolerances(
         self, checkpoint: CalibrationCheckpoint, search: LockSearch[ExtractionHandlerT]
