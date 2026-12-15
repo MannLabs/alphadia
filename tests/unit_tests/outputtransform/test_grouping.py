@@ -284,3 +284,72 @@ def test_heuristic_grouping_target_decoy_independence(
         combined[combined["decoy"] == 1].reset_index(drop=True),
         decoys_only.reset_index(drop=True),
     )
+
+
+def _library_peptides(annotations: list[str]) -> pd.DataFrame:
+    """One target and one decoy library peptide for each protein annotation."""
+    return pd.DataFrame(
+        {
+            "pg": annotations * 2,
+            "sequence": [f"T{i}" for i in range(len(annotations))]
+            + [f"D{i}" for i in range(len(annotations))],
+            "decoy": [0] * len(annotations) + [1] * len(annotations),
+        }
+    )
+
+
+def test_library_peptides_of_a_heuristic_group_are_the_peptides_that_can_belong_to_it():
+    """Test the group of the peptides shared by two proteins is held against the shared library peptides only."""
+    # given: A has 4 own library peptides, B has 2, and 1 peptide is shared. All three groups are identified as
+    # targets. Among the decoys only A is a master protein, so the shared decoy peptide belongs to the decoy group A.
+    library_peptide_df = _library_peptides(["A"] * 4 + ["B"] * 2 + ["A;B"])
+    psm_df = pd.DataFrame(
+        {
+            "pg": ["A", "B", "A;B", "A"],
+            "pg_master": ["A", "B", "A", "A"],
+            "decoy": [0, 0, 0, 1],
+        }
+    )
+
+    # when
+    counts = grouping.count_library_peptides_per_group(
+        psm_df, library_peptide_df, "heuristic"
+    )
+
+    # then
+    library_peptides = counts.set_index(["pg", "decoy"])["library_peptides"].to_dict()
+    assert library_peptides == {("A", 0): 4, ("B", 0): 2, ("A;B", 0): 1, ("A", 1): 5}
+
+
+def test_library_peptides_of_a_parsimony_group_are_the_peptides_of_its_master_protein():
+    # given: the shared peptide can go to A or to B
+    library_peptide_df = _library_peptides(["A"] * 4 + ["B"] * 2 + ["A;B"])
+    psm_df = pd.DataFrame(
+        {"pg": ["A", "B", "A"], "pg_master": ["A", "B", "A"], "decoy": [0, 0, 1]}
+    )
+
+    # when
+    counts = grouping.count_library_peptides_per_group(
+        psm_df, library_peptide_df, "maximum_parsimony"
+    )
+
+    # then
+    library_peptides = counts.set_index(["pg", "decoy"])["library_peptides"].to_dict()
+    assert library_peptides == {("A", 0): 5, ("B", 0): 3, ("A", 1): 5}
+
+
+def test_library_peptides_of_a_library_group_are_the_peptides_with_its_annotation():
+    # given: with the library strategy the annotation is the group, as in a library with frozen groups
+    library_peptide_df = _library_peptides(["A"] * 4 + ["B"] * 2 + ["A;B"])
+    psm_df = pd.DataFrame(
+        {"pg": ["A", "A;B"], "pg_master": ["A", "A;B"], "decoy": [0, 0]}
+    )
+
+    # when
+    counts = grouping.count_library_peptides_per_group(
+        psm_df, library_peptide_df, "library"
+    )
+
+    # then: the group C of no library peptide has no row
+    library_peptides = counts.set_index(["pg", "decoy"])["library_peptides"].to_dict()
+    assert library_peptides == {("A", 0): 4, ("A;B", 0): 1}

@@ -332,19 +332,21 @@ def _protein_fdr_config(group_level: str) -> dict:
 def test_build_precursor_table_gives_the_protein_fdr_the_library_peptides_of_the_group_level(
     mock_perform_protein_fdr, tmp_path
 ):
-    """Test without an MBR library the protein FDR gets the library peptides by the names of the group level."""
-    # given
+    """Test without an MBR library the protein FDR gets the library peptides of each group at the group level."""
+    # given: two precursors of the gene AGENE, which has three target peptides in the library
     raw_folder = tmp_path / "run_0"
     raw_folder.mkdir()
-    psm_df = mock_precursor_df(n_precursor=100).assign(run="run_0")
+    psm_df = mock_precursor_df(n_precursor=2).assign(
+        run="run_0", genes="AGENE", proteins="APROT", decoy=0
+    )
     psm_df.to_parquet(raw_folder / "psm.parquet", index=False)
     mock_perform_protein_fdr.side_effect = lambda psm_df, _: psm_df.assign(pg_qval=0.0)
     library_precursor_df = pd.DataFrame(
         {
-            "proteins": ["APROT", "BPROT"],
-            "genes": ["AGENE", "BGENE"],
-            "decoy": [0, 1],
-            "sequence": ["PEPTIDEA", "PEPTIDEB"],
+            "proteins": ["APROT", "APROT", "APROT", "BPROT"],
+            "genes": ["AGENE", "AGENE", "AGENE", "BGENE"],
+            "decoy": [0, 0, 0, 0],
+            "sequence": ["PEPTIDEA", "PEPTIDEB", "PEPTIDEC", "PEPTIDED"],
         }
     )
 
@@ -356,13 +358,7 @@ def test_build_precursor_table_gives_the_protein_fdr_the_library_peptides_of_the
     # then
     pd.testing.assert_frame_equal(
         mock_perform_protein_fdr.call_args.args[1],
-        pd.DataFrame(
-            {
-                "pg": ["AGENE", "BGENE"],
-                "decoy": [0, 1],
-                "sequence": ["PEPTIDEA", "PEPTIDEB"],
-            }
-        ),
+        pd.DataFrame({"pg": ["AGENE"], "decoy": [0], "library_peptides": [3]}),
     )
 
 

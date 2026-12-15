@@ -4,6 +4,10 @@ import numpy as np
 import pandas as pd
 from numpy.typing import NDArray
 
+from alphadia.constants.keys import InferenceStrategy
+
+PROTEIN_DELIMITER = ";"
+
 
 def _group_and_parsimony(
     precursor_idx: NDArray[np.int64],
@@ -200,3 +204,88 @@ def perform_grouping(
         unique_psm_df = pd.concat([target_df, decoy_df])
 
     return psm_df.merge(unique_psm_df, on="precursor_idx", how="left")
+
+
+def _groups_of_library_annotation(
+    annotation: str, inference_strategy: str, master_proteins: set[str]
+) -> list[str]:
+    """The protein groups that a library peptide with the protein annotation `annotation` can belong to."""
+    if inference_strategy == InferenceStrategy.LIBRARY:
+        return [annotation]
+    proteins = annotation.split(PROTEIN_DELIMITER)
+    if inference_strategy == InferenceStrategy.MAXIMUM_PARSIMONY:
+        # every group is one master protein, and a shared peptide goes to one of its proteins
+        return proteins
+    # heuristic: same rule as `_group_decoy_class`
+    return [PROTEIN_DELIMITER.join(sorted(set(proteins) & master_proteins))]
+
+
+def count_library_peptides_per_group(
+    psm_df: pd.DataFrame,
+    library_peptide_df: pd.DataFrame,
+    inference_strategy: str,
+) -> pd.DataFrame:
+    """Count for each protein group of `psm_df` the target peptides of the library that can belong to it.
+
+    A library peptide is given its group by the rule that formed the groups of `psm_df`, so the identified peptides of
+    a group and its library peptides count the same thing:
+
+    - library: the peptides with the protein annotation of the group.
+    - maximum_parsimony: the peptides of the master protein.
+    - heuristic: the peptides whose proteins, restricted to the master proteins, are the proteins of the group. The
+      group A;B of the peptides shared by A and B holds the shared peptides only, not all peptides of A and of B.
+
+    Targets and decoys are grouped apart, so they have their own master proteins. A decoy group carries the protein
+    names of its targets and is held against the target peptides of the library.
+
+    Parameters
+    ----------
+    psm_df : pd.DataFrame
+        Precursors after `apply_protein_inference`, with the columns `pg`, `pg_master` and `decoy`.
+    library_peptide_df : pd.DataFrame
+        Library precursors with the columns `pg` (protein annotation at the group level), `decoy` and `sequence`.
+    inference_strategy : str
+        The `InferenceStrategy` that formed the groups of `psm_df`.
+
+    Returns
+    -------
+    pd.DataFrame
+        One row per group of `psm_df` that has library peptides, with the columns `pg`, `decoy` and
+        `library_peptides`.
+    """
+    targets = library_peptide_df.loc[
+        library_peptide_df["decoy"] == 0, ["pg", "sequence"]
+    ].drop_duplicates()
+    targets = targets.assign(pg=targets["pg"].astype(str))
+    annotations = targets["pg"].unique()
+
+    counts = []
+    for decoy, class_df in psm_df.groupby("decoy"):
+        master_proteins = set(class_df["pg_master"].astype(str).unique())
+        group_of_annotation = pd.DataFrame(
+            {
+                "annotation": annotations,
+                "pg": [
+                    _groups_of_library_annotation(
+                        annotation, inference_strategy, master_proteins
+                    )
+                    for annotation in annotations
+                ],
+            }
+        ).explode("pg")
+        group_of_annotation = group_of_annotation[
+            group_of_annotation["pg"].isin(class_df["pg"].unique())
+        ]
+        library_peptides = (
+            targets.rename(columns={"pg": "annotation"})
+            .merge(group_of_annotation, on="annotation")
+            .groupby("pg")["sequence"]
+            .nunique()
+            .rename("library_peptides")
+            .reset_index()
+        )
+        counts.append(library_peptides.assign(decoy=decoy))
+
+    if not counts:
+        return pd.DataFrame(columns=["pg", "decoy", "library_peptides"])
+    return pd.concat(counts, ignore_index=True)[["pg", "decoy", "library_peptides"]]
