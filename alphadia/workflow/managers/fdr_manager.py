@@ -9,6 +9,7 @@ import xxhash
 
 from alphadia.fdr import fdr
 from alphadia.fdr.classifiers import Classifier
+from alphadia.fragcomp.fragcomp import TIE_RATIO
 from alphadia.workflow.config import Config
 from alphadia.workflow.managers.base import BaseManager
 
@@ -88,7 +89,6 @@ class FDRManager(BaseManager):
         self._classifiers: dict[str, Classifier] = {}
 
         self._compete_for_fragments = config["search"]["compete_for_fragments"]
-        self._competition_tie_ratio = config["search"]["fragment_competition_tie_ratio"]
 
         self._dia_data = dia_data
 
@@ -185,7 +185,7 @@ class FDRManager(BaseManager):
                 else None,
                 dia_data=self._dia_data,
                 train_on_best_candidate=train_on_best_candidate,
-                competition_tie_ratio=self._competition_tie_ratio,
+                competition_tie_ratio=TIE_RATIO,
                 competition_tie_group_of=competition_tie_group_of,
                 figure_path=self.figure_path,
                 random_state=random_state,

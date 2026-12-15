@@ -13,6 +13,7 @@ import alphadia
 from alphadia.calibration.estimator import CalibrationEstimator
 from alphadia.constants.keys import SearchTolerance
 from alphadia.fdr.classifiers import BinaryClassifierLegacyNewBatching
+from alphadia.fragcomp.fragcomp import TIE_RATIO
 from alphadia.workflow.managers.base import BaseManager
 from alphadia.workflow.managers.calibration_manager import (
     CalibrationManager,
@@ -355,7 +356,6 @@ def _create_fdr_manager() -> FDRManager:
         config={
             "search": {
                 "compete_for_fragments": False,
-                "fragment_competition_tie_ratio": 5.0,
             }
         },
         dia_data=None,
@@ -397,7 +397,7 @@ def test_fdr_manager_fit_predict_passes_the_near_tie_settings(perform_fdr):
 
     # Then: perform_fdr gets both
     kwargs = perform_fdr.call_args.kwargs
-    assert kwargs["competition_tie_ratio"] == 5.0
+    assert kwargs["competition_tie_ratio"] == TIE_RATIO
     assert kwargs["competition_tie_group_of"] is tie_group_of
 
 

@@ -21,6 +21,9 @@ logger = logging.getLogger(__name__)
 
 DEFAULT_RT_TOLERANCE_SECONDS = 3.0
 DEFAULT_MASS_TOLERANCE_PPM = 15.0
+# Near ties: a winner whose classifier probability is less than this many times that of a PSM it removes is removed as
+# well, because the scores cannot decide which of the two is correct. 1.0 would keep every winner.
+TIE_RATIO = 5.0
 
 
 def compete_for_fragments(  # noqa: PLR0913 # too many arguments
