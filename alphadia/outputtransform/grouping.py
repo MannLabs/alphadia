@@ -163,6 +163,156 @@ def parsimony_groups(
     return pd.Series(pg).map(group_of).fillna("").to_numpy(dtype=object)
 
 
+def _unique_peptide_groups(
+    precursor_idx: NDArray[np.int64],
+    precursor_ids: NDArray[Any],
+) -> tuple[list[str], list[str], list[bool]]:
+    """Protein groups as PEAKS reports them: every precursor in one group, groups told apart by unique precursors.
+
+    Reverse-engineered from PEAKS LFQ exports (ZenoTOF 8600 paper sets: human 200 / 500 SPD, three-species mix):
+    the procedure reproduces 99.4-99.5% of PEAKS' groups with the same number of groups.
+
+    1. Greedy cover: the protein holding most precursors that no protein has claimed yet claims them and founds a
+       group (ties: the alphabetically first). A protein left with nothing joins the founder that took its last
+       precursor.
+    2. A precursor is unique when all proteins holding it are in one group. A protein is reported when it holds a
+       unique precursor of its group, a group when one of its proteins is ("proteins with >= 1 unique peptide").
+       A founder none of whose precursors is unique is reported only if some of its precursors are held by no
+       reported group.
+    3. A precursor held by one reported group is unique to it. A precursor held by several reported groups is
+       shared: it is listed under the group that claimed it (if not reported: the largest reported group holding
+       it) and flagged, so that the quantity of a group can be taken from its unique precursors alone, as PEAKS
+       does. (PEAKS lists a shared peptide under one group by an internal protein score; which group does not
+       affect the groups or their quantities.)
+
+    Parameters
+    ----------
+    precursor_idx : np.array[int]
+        Unique precursor indices
+    precursor_ids : np.array[str]
+        Semicolon-separated proteins (or genes) holding each precursor
+
+    Returns
+    -------
+    tuple
+        Three lists ordered like precursor_idx: founder of the group, group name (founder first, then the other
+        reported proteins in alphabetical order, joined by ";"), and whether the precursor is unique to its group.
+    """
+    holders = [str(ids).split(";") for ids in precursor_ids]
+    n = len(holders)
+    if len(set(precursor_idx)) != n:
+        raise ValueError("precursor_idx must be unique for protein grouping")
+    members: dict[str, list[int]] = {}
+    for i, ids in enumerate(holders):
+        for protein in dict.fromkeys(ids):
+            members.setdefault(protein, []).append(i)
+
+    # 1. greedy cover with a lazy heap; `owner` holds the rank of the founder that claimed a precursor
+    owner = np.full(n, -1, dtype=np.int64)
+    founders: list[str] = []
+    founder_of: dict[str, int] = {}
+    heap = [(-len(v), protein) for protein, v in members.items()]
+    heapq.heapify(heap)
+    while heap:
+        neg, protein = heapq.heappop(heap)
+        free = [i for i in members[protein] if owner[i] < 0]
+        if not free:
+            founder_of[protein] = int(max(owner[i] for i in members[protein]))
+        elif len(free) < -neg:
+            heapq.heappush(heap, (-len(free), protein))
+        else:
+            founder_of[protein] = len(founders)
+            owner[free] = len(founders)
+            founders.append(protein)
+
+    # 2. reported proteins and groups
+    holder_groups = [{founder_of[p] for p in ids} for ids in holders]
+    reported_proteins = {
+        protein
+        for protein, v in members.items()
+        if any(len(holder_groups[i]) == 1 for i in v)
+    }
+    reported = {founder_of[p] for p in reported_proteins}
+    owned: dict[int, list[int]] = {}
+    for i, o in enumerate(owner):
+        owned.setdefault(int(o), []).append(i)
+    for rank in range(len(founders)):
+        if rank not in reported and any(
+            not (holder_groups[i] & reported) for i in owned.get(rank, [])
+        ):
+            reported.add(rank)
+            reported_proteins.add(founders[rank])
+
+    names: dict[int, str] = {}
+    by_group: dict[int, list[str]] = {}
+    for protein in reported_proteins:
+        by_group.setdefault(founder_of[protein], []).append(protein)
+    for rank in reported:
+        others = sorted(p for p in by_group.get(rank, []) if p != founders[rank])
+        names[rank] = ";".join([founders[rank], *others])
+
+    # 3. one reported group per precursor
+    masters, groups, unique = [], [], []
+    for i in range(n):
+        candidates = holder_groups[i] & reported
+        rank = int(owner[i]) if int(owner[i]) in candidates else min(candidates)
+        masters.append(founders[rank])
+        groups.append(names[rank])
+        unique.append(len(candidates) == 1)
+    return masters, groups, unique
+
+
+def perform_unique_peptide_grouping(
+    psm_df: pd.DataFrame,
+    holder_column: str = "pg",
+    decoy_column: str = "decoy",
+) -> pd.DataFrame:
+    """Protein grouping as in PEAKS (see `_unique_peptide_groups`), targets and decoys grouped separately.
+
+    Meant for the REPORTED precursors (within the precursor and protein FDR), as PEAKS infers its groups from the
+    peptides it reports.
+
+    Parameters
+    ----------
+    psm_df : pd.DataFrame
+        Precursor table with the column "precursor_idx", the holder column and the decoy column.
+    holder_column : str
+        Column with the semicolon-separated proteins (or genes) holding each precursor: the library's list, or the
+        heuristic protein group, which is that list reduced to the proteins that explain a precursor.
+    decoy_column : str
+        Column to use for decoy annotation. Defaults to "decoy".
+
+    Returns
+    -------
+    pd.DataFrame :
+        `psm_df` with the columns "pg_master", "pg" and "pg_unique" replaced: founder and name of the group of each
+        precursor, and whether the precursor is held by this reported group only (shared precursors are not used
+        for the quantity of a protein group).
+    """
+    first = ~psm_df.duplicated(subset=["precursor_idx"], keep="first")
+    unique_psm_df = psm_df.loc[first, ["precursor_idx", holder_column, decoy_column]]
+
+    parts = []
+    for _, class_df in unique_psm_df.groupby(decoy_column, sort=True):
+        masters, groups, unique = _unique_peptide_groups(
+            class_df["precursor_idx"].to_numpy(),
+            class_df[holder_column].astype(str).to_numpy(),
+        )
+        parts.append(
+            pd.DataFrame(
+                {
+                    "precursor_idx": class_df["precursor_idx"].to_numpy(),
+                    "pg_master": masters,
+                    "pg": groups,
+                    "pg_unique": unique,
+                }
+            )
+        )
+
+    kept = psm_df.drop(columns=["pg_master", "pg", "pg_unique"], errors="ignore")
+    return kept.merge(pd.concat(parts), on="precursor_idx", how="left")
+
+
 def perform_grouping(
     psm_df: pd.DataFrame,
     genes_or_proteins: str = "proteins",

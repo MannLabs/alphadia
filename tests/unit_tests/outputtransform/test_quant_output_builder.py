@@ -744,3 +744,46 @@ class TestIntensityDriftCorrectionPath:
         mock_fragment_drift.assert_called_once()
         mock_precursor_drift.assert_not_called()
         assert mock_quantselect.call_count == 3
+
+
+class TestSharedPrecursorsStayOutOfProteinGroups:
+    """fdr.unique_peptide_groups: precursors shared between reported groups do not enter a group's quantity."""
+
+    def test_shared_precursors_are_left_out_at_the_protein_level(
+        self, varmodel_psm_df, varmodel_config
+    ):
+        # Given precursor 1 (hash 20) of PG001 is shared with another group and reads 3-fold instead of 2-fold
+        psm_df = varmodel_psm_df.assign(
+            pg_unique=varmodel_psm_df["mod_seq_charge_hash"] != 20
+        )
+        feature_dfs = _varmodel_feature_dfs()
+        shared = feature_dfs["intensity"]["mod_seq_charge_hash"] == 20
+        feature_dfs["intensity"].loc[shared, "run2"] *= 1.5
+        builder = QuantOutputBuilder(psm_df, varmodel_config)
+
+        # When
+        level_dfs = builder._quantify_with_varmodel_precursors(
+            builder._requested_quant_level_configs(), feature_dfs
+        )
+
+        # Then the protein group follows its unique precursor
+        protein_df = level_dfs[QuantificationLevelName.PROTEIN].set_index("pg")
+        np.testing.assert_allclose(
+            protein_df.loc["PG001", "run2"] / protein_df.loc["PG001", "run1"],
+            2.0,
+            rtol=0.05,
+        )
+        # and the shared precursor is still quantified on its own level
+        precursor_df = level_dfs[QuantificationLevelName.PRECURSOR].set_index(
+            "mod_seq_charge_hash"
+        )
+        np.testing.assert_allclose(
+            precursor_df.loc[20, "run2"] / precursor_df.loc[20, "run1"], 3.0, rtol=0.05
+        )
+
+    def test_every_precursor_is_used_without_the_flag(
+        self, varmodel_psm_df, varmodel_config
+    ):
+        builder = QuantOutputBuilder(varmodel_psm_df, varmodel_config)
+        intensity_df = _varmodel_feature_dfs()["intensity"]
+        assert builder._for_protein_groups(intensity_df) is intensity_df

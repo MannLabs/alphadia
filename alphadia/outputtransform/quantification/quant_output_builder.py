@@ -109,6 +109,14 @@ class QuantOutputBuilder:
         self.psm_df = psm_df
         self.config = config
         self._psm_no_decoys_df = psm_df[psm_df["decoy"] == 0]
+        # fdr.unique_peptide_groups: precursors shared between reported protein groups, which do not
+        # enter the quantity of a protein group (as in PEAKS)
+        self._shared_precursor_hashes: set = set()
+        if "pg_unique" in psm_df.columns:
+            shared = ~self._psm_no_decoys_df["pg_unique"].astype(bool)
+            self._shared_precursor_hashes = set(
+                self._psm_no_decoys_df.loc[shared, QuantificationLevelKey.PRECURSOR]
+            )
         self._normalization_method = config["search_output"][
             "normalization_method"
         ].lower()
@@ -177,6 +185,20 @@ class QuantOutputBuilder:
         }
 
         return lfq_results, merge_quant_levels_to_psm(self.psm_df, level_dfs)
+
+    def _for_protein_groups(self, ion_df: pd.DataFrame) -> pd.DataFrame:
+        """Rows of `ion_df` (fragments or precursors) that enter the protein group quantities: all of them, or with
+        fdr.unique_peptide_groups those of precursors unique to their group."""
+        if not self._shared_precursor_hashes:
+            return ion_df
+        keep = ~ion_df[QuantificationLevelKey.PRECURSOR].isin(
+            self._shared_precursor_hashes
+        )
+        logger.info(
+            f"Protein groups are quantified from unique precursors: {int((~keep).sum()):,} of {len(ion_df):,} "
+            "rows belong to precursors shared between groups and are left out"
+        )
+        return ion_df[keep]
 
     def _is_drift_corrected(self) -> bool:
         return self.config["search_output"]["intensity_drift_correction"]
@@ -265,6 +287,8 @@ class QuantOutputBuilder:
             filtered_intensity_df = self._filter_fragments(
                 feature_dfs_dict, quantlevel_config.quant_level
             )
+            if quantlevel_config.level_name == QuantificationLevelName.PROTEIN:
+                filtered_intensity_df = self._for_protein_groups(filtered_intensity_df)
             level_dfs[quantlevel_config.level_name] = direct_lfq(
                 intensity_df=filtered_intensity_df,
                 lfq_config=quantlevel_config,
@@ -322,7 +346,7 @@ class QuantOutputBuilder:
             if quantlevel_config.level_name == QuantificationLevelName.PROTEIN:
                 # a protein group is rolled up from its most complete precursors only
                 level_precursor_df = select_most_complete_ions(
-                    precursor_df,
+                    self._for_protein_groups(precursor_df),
                     QuantificationLevelKey.PROTEIN,
                     self.config["search_output"]["pg_precursor_completeness"],
                 )

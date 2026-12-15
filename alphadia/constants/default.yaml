@@ -399,6 +399,12 @@ fdr:
   # how are proteins inferred from peptides: "library", "heuristic" or "maximum_parsimony"
   inference_strategy: "heuristic"
 
+  # Report protein groups as PEAKS does, built from the precursors that passed the precursor and protein FDR (the
+  # FDR itself runs on the groups of `inference_strategy` as before): every precursor belongs to exactly one group,
+  # a group is reported when it holds a precursor of its own, and the quantity of a group is taken from its unique
+  # precursors only. Precursors held by several reported groups are listed under one of them with pg.unique = False.
+  # The number of groups is that of maximum parsimony (pg.parsimony). Applies to every step of a multistep search.
+  unique_peptide_groups: False
 
   # === advanced settings ===
   # whether to enable competitive scoring during FDR control

@@ -27,7 +27,10 @@ from alphadia.outputtransform.df_builders import (
     log_stat_df,
     transfer_library_stat_df,
 )
-from alphadia.outputtransform.grouping import parsimony_groups
+from alphadia.outputtransform.grouping import (
+    parsimony_groups,
+    perform_unique_peptide_grouping,
+)
 from alphadia.outputtransform.outputaccumulator import (
     AccumulationBroadcaster,
     TransferLearningAccumulator,
@@ -127,6 +130,12 @@ class SearchPlanOutput:
         # decoys whether the outputs keep decoys or not
         psm_df = self._build_precursor_table(folder_list, library_precursor_df)
 
+        # The MBR library keeps the groups the protein FDR ran on: the MBR step reads its protein q-values from them
+        # by name, and infers its own groups from the proteins they list.
+        fdr_groups_psm_df = psm_df
+        if self.config["fdr"].get("unique_peptide_groups", False):
+            psm_df = self._regroup_by_unique_peptides(psm_df)
+
         # every output is written as soon as it is built, so a later failure does not
         # discard the outputs already on disk
         self._write_table(
@@ -141,7 +150,7 @@ class SearchPlanOutput:
                 raise ValueError(
                     "Passing base spectral library is required for MBR library building."
                 )
-            mbr_spec_lib = self._build_mbr_library(base_spec_lib, psm_df)
+            mbr_spec_lib = self._build_mbr_library(base_spec_lib, fdr_groups_psm_df)
             if mbr_spec_lib is not None:
                 self._write_library(mbr_spec_lib, SearchPlanFiles.MBR_LIBRARY_FILE_NAME)
 
@@ -395,6 +404,47 @@ class SearchPlanOutput:
 
         log_protein_fdr_summary(psm_df)
 
+        return psm_df
+
+    def _regroup_by_unique_peptides(self, psm_df: pd.DataFrame) -> pd.DataFrame:
+        """Replace the heuristic protein groups of the reported precursors by groups as PEAKS reports them.
+
+        The heuristic inference writes a peptide shared by the proteins A and B as a group "A;B" of its own next to
+        "A" and "B": three quantified rows for two proteins, and 14% more groups than there are (HEK, H032_E384).
+        PEAKS reports two groups, lists the shared peptide under one of them and takes the quantity of each group
+        from its unique peptides only (three-species mix H032_E378, 24 runs: the protein area follows the unique
+        peptides in 249 of 249 groups whose unique and shared peptides differ between the runs). The same is done
+        here, see `grouping._unique_peptide_groups`:
+
+        - `pg`, `pg_master`: the group of the precursor; every precursor in exactly one group, a group has at least
+          one precursor of its own. The number of groups is that of maximum parsimony (`pg_parsimony`), or one or
+          two below it when a parsimony group has no precursor of its own.
+        - `pg_unique`: False for a precursor that several reported groups hold. It is listed under one of them and
+          left out of the protein group quantities.
+        - `pg_qval`, `pg_qval_run`, `pg_first_pass`: the best value among the heuristic groups that went into the
+          group. The protein FDR itself is unchanged: it ran on the heuristic groups, and only precursors of groups
+          that passed it are here.
+        """
+        n_before = psm_df.loc[psm_df["decoy"] == 0, "pg"].nunique()
+        # the table is a concatenation of the runs, so its index repeats
+        psm_df = perform_unique_peptide_grouping(
+            psm_df.reset_index(drop=True), holder_column="pg"
+        )
+        psm_df["pg_qval"] = psm_df.groupby(["pg", "decoy"])["pg_qval"].transform("min")
+        if "pg_qval_run" in psm_df.columns:
+            psm_df["pg_qval_run"] = psm_df.groupby(["run", "pg", "decoy"])[
+                "pg_qval_run"
+            ].transform("min")
+        if "pg_first_pass" in psm_df.columns:
+            psm_df["pg_first_pass"] = psm_df.groupby(["run", "pg", "decoy"])[
+                "pg_first_pass"
+            ].transform("any")
+        targets = psm_df[psm_df["decoy"] == 0].drop_duplicates("precursor_idx")
+        logger.info(
+            f"Protein groups by unique peptides: {targets['pg'].nunique():,} groups from {n_before:,} heuristic "
+            f"ones; {int((~targets['pg_unique']).sum()):,} of {len(targets):,} precursors are shared between "
+            "reported groups and left out of the protein group quantities"
+        )
         return psm_df
 
     def _run_protein_fdr(self, psm_df: pd.DataFrame) -> pd.DataFrame:

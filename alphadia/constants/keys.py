@@ -255,6 +255,9 @@ class ProteinGroupOutputCols(metaclass=ConstantsClass):
     QVAL_RUN = "pg.qval_run"
     # maximum-parsimony group of the precursor, for counting protein groups (DIA-NN-comparable)
     PARSIMONY = "pg.parsimony"
+    # fdr.unique_peptide_groups: the precursor is held by this reported group only (shared precursors are listed
+    # under one group and left out of the protein group quantities)
+    UNIQUE = "pg.unique"
     # MBR step: at least one precursor of the group passed the FDR in the first pass of the same run
     FIRST_PASS = "pg.first_pass"
     INTENSITY = "pg.intensity"
@@ -329,6 +332,7 @@ INTERNAL_TO_OUTPUT_MAPPING = {
     "pg_qval": ProteinGroupOutputCols.QVAL,
     "pg_qval_run": ProteinGroupOutputCols.QVAL_RUN,
     "pg_parsimony": ProteinGroupOutputCols.PARSIMONY,
+    "pg_unique": ProteinGroupOutputCols.UNIQUE,
     "first_pass": PrecursorOutputCols.FIRST_PASS,
     "pg_first_pass": ProteinGroupOutputCols.FIRST_PASS,
     "run": OutputRawCols.NAME,

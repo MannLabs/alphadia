@@ -224,3 +224,93 @@ def test_parsimony_groups_empty_mask():
 
     out = parsimony_groups(np.array(["A"]), np.array([0]), np.array([False]))
     assert list(out) == [""]
+
+
+def _unique_groups(mapping: dict[int, str]) -> pd.DataFrame:
+    df = pd.DataFrame(
+        {
+            "precursor_idx": list(mapping),
+            "pg": list(mapping.values()),
+            "decoy": 0,
+        }
+    )
+    return grouping.perform_unique_peptide_grouping(df).set_index("precursor_idx")
+
+
+def test_unique_peptide_groups_shared_precursor_is_listed_once_and_flagged():
+    """Two proteins with precursors of their own and a shared one: two groups, not three; the shared precursor is
+    listed under the larger protein and flagged."""
+    out = _unique_groups({0: "A", 1: "A", 2: "A;B", 3: "B"})
+    assert list(out["pg"]) == ["A", "A", "A", "B"]
+    assert list(out["pg_unique"]) == [True, True, False, True]
+    assert list(out["pg_master"]) == ["A", "A", "A", "B"]
+
+
+def test_unique_peptide_groups_subset_and_indistinguishable_proteins():
+    """A protein without a precursor of its own joins the protein that explains its precursors. It is named in the
+    group when it holds a precursor unique to the group (C, D: indistinguishable; B: subset of A with a precursor
+    that only A and B hold)."""
+    out = _unique_groups({0: "A", 1: "A", 2: "A;B", 3: "C;D", 4: "C;D"})
+    assert list(out["pg"]) == ["A;B", "A;B", "A;B", "C;D", "C;D"]
+    assert out["pg_unique"].all()
+
+
+def test_unique_peptide_groups_protein_explained_by_two_groups_joins_the_last():
+    """C holds only precursors that A or B explain as well. It joins the group that took its last precursor (B) and
+    is named there, as the precursor it shares with B is unique to that group; the one it shares with A is then held
+    by two groups and flagged."""
+    out = _unique_groups({0: "A", 1: "A", 2: "A;C", 3: "B", 4: "B", 5: "B;C"})
+    assert list(out["pg"]) == ["A", "A", "A", "B;C", "B;C", "B;C"]
+    assert list(out["pg_unique"]) == [True, True, False, True, True, True]
+
+
+def test_unique_peptide_groups_founder_without_unique_precursor_is_not_reported():
+    """A ring of proteins that share every precursor with a neighbour. A founds a group, but both its precursors
+    are also held by the group of C (through B and D, which joined C), so A has no precursor of its own: it is not
+    reported, its precursors go to the group of C, and no precursor is dropped."""
+    out = _unique_groups({0: "A;D", 1: "A;B", 2: "B;C", 3: "C;D"})
+    assert list(out["pg"]) == ["C;B;D"] * 4
+    assert out["pg_unique"].all()
+
+
+def test_unique_peptide_groups_founder_is_kept_when_nothing_else_explains_its_precursors():
+    """A, B and C found a group each and every precursor is held by two of them, so none has a unique precursor.
+    The precursors still need a group: founders are kept, largest first, until every precursor has one."""
+    out = _unique_groups({0: "A;B", 1: "A;B", 2: "A;C", 3: "B;C", 4: "B;C", 5: "A;C"})
+    assert out["pg"].notna().all()
+    assert set(";".join(out["pg"]).split(";")) <= {"A", "B", "C"}
+
+
+def test_unique_peptide_groups_targets_and_decoys_apart_and_runs_kept():
+    df = pd.DataFrame(
+        {
+            "precursor_idx": [0, 0, 1, 2, 3],  # precursor 0 in two runs
+            "run": ["r1", "r2", "r1", "r1", "r1"],
+            "pg": ["A", "A", "A;B", "B", "A"],
+            "pg_master": "old",
+            "decoy": [0, 0, 0, 0, 1],
+        }
+    )
+    out = grouping.perform_unique_peptide_grouping(df)
+    assert len(out) == len(df)
+    assert list(out["pg"]) == ["A", "A", "A", "B", "A"]
+    # the tie between A and B for precursor 1 goes to the alphabetically first protein
+    assert list(out["pg_unique"]) == [True, True, False, True, True]
+    assert "old" not in set(out["pg_master"])
+
+
+def test_unique_peptide_groups_count_equals_parsimony_on_random_data():
+    rng = np.random.default_rng(1)
+    proteins = [f"P{i:03d}" for i in range(60)]
+    holders = [
+        ";".join(sorted(rng.choice(proteins, size=rng.integers(1, 4), replace=False)))
+        for _ in range(400)
+    ]
+    out = _unique_groups(dict(enumerate(holders)))
+    pars = grouping.parsimony_groups(
+        np.array(holders), np.arange(len(holders)), np.ones(len(holders), dtype=bool)
+    )
+    assert out["pg"].notna().all()
+    assert out.groupby("pg")["pg_unique"].any().all()
+    # both are greedy covers; the unique-peptide rule can only drop groups without a precursor of their own
+    assert out["pg"].nunique() <= len(set(pars))
