@@ -10,7 +10,8 @@ use std::path::Path;
 /// Reads the flat spectral library in `path`.
 ///
 /// The library values are the search values. All columns of `LibraryColumns` are required, except the
-/// isotope abundances `i_0`, `i_1`, ..., which are read up to the first that is missing.
+/// isotope abundances `i_0`, `i_1`, ..., which are read up to the first that is missing, and the library
+/// ion mobility `mobility_library`.
 pub fn read_flat_hdf(path: &Path) -> Result<SpecLibFlat, String> {
     let file = HdfFile::open(path)?;
     let precursors = file.dataframe(PRECURSOR_GROUP)?;
@@ -37,6 +38,11 @@ pub fn read_flat_hdf(path: &Path) -> Result<SpecLibFlat, String> {
         fragment_type: fragments.column("type")?,
         precursor_isotope_intensity: Vec::new(),
         num_isotopes: 0,
+        precursor_mobility_library: if precursors.has_column("mobility_library")? {
+            precursors.column("mobility_library")?
+        } else {
+            Vec::new()
+        },
     };
     let isotopes = precursors.numbered_columns::<f32>("i_")?;
     let columns = columns.with_isotopes(&isotopes)?;

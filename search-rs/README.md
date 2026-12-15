@@ -75,7 +75,7 @@ Omit the `--release` extension for a developer build.
 
 5. **Run tests:**
    ```bash
-   cargo test --workspace
+   cargo test --workspace        # Rust tests
    ```
 
 ## Repository Layout

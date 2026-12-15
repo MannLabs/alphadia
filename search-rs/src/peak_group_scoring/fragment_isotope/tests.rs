@@ -20,6 +20,7 @@ fn precursor() -> Precursor {
         mz_library: 500.0,
         rt: 10.0,
         rt_library: 10.0,
+        mobility: f32::NAN,
         naa: 20,
         fragment_mz: FRAGMENT_MZ.to_vec(),
         fragment_mz_library: FRAGMENT_MZ.to_vec(),
