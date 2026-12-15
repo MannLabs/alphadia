@@ -4,7 +4,6 @@ import pandas as pd
 from alphadia_search_rs import FeatureSet
 
 from alphadia.constants.keys import CalibCols
-from alphadia.exceptions import GenericUserError
 from alphadia.workflow.peptidecentric.optimization_handler import (
     ExtractedBatch,
     LockSearch,
@@ -21,16 +20,13 @@ from alphadia.workflow.peptidecentric.rust.optimization_lock import (
     RustOptimizationLock,
 )
 
-# The names of the feature sets that `calibration.feature_set` can select. None of them has MS1 features.
-CALIBRATION_FEATURE_SETS = ("Calibration", "CalibrationFragmentIsotope")
-
 
 class RustOptimizationHandler(OptimizationHandler[RustExtractionHandler]):
     """Optimization on the Rust backend: each batch is scored and quantified separately, then FDR-filtered.
 
-    The calibration rounds score the feature set of `calibration.feature_set`, which has no MS1 features. The
-    precursor m/z and the MS1 tolerance are calibrated after the rounds, on the MS1 apex statistics of
-    `FeatureSet.Ms1Calibration`.
+    The calibration rounds score `FeatureSet.CalibrationFragmentIsotope`: the core features and the fragment isotope
+    features of the main search, without MS1 features. The precursor m/z and the MS1 tolerance are calibrated after
+    the rounds, on the MS1 apex statistics of `FeatureSet.Ms1Calibration`.
     """
 
     CALIBRATES_MS1_AFTER_LOOP = True
@@ -45,7 +41,7 @@ class RustOptimizationHandler(OptimizationHandler[RustExtractionHandler]):
         candidates = extraction_handler.select_candidates(score_cutoff=None)
 
         precursor_w_features_df = extraction_handler.score_candidates(
-            candidates, self._calibration_feature_set()
+            candidates, FeatureSet.CalibrationFragmentIsotope
         )
 
         precursor_quantified_df, fragments_df = extraction_handler.quantify_candidates(
@@ -72,16 +68,6 @@ class RustOptimizationHandler(OptimizationHandler[RustExtractionHandler]):
         return ExtractedBatch(
             candidates, precursor_quantified_w_features_df, fragments_df
         )
-
-    def _calibration_feature_set(self) -> FeatureSet:
-        """Return the feature set of the calibration rounds, see `calibration.feature_set`."""
-        name = self._config["calibration"]["feature_set"]
-        if name not in CALIBRATION_FEATURE_SETS:
-            raise GenericUserError(
-                "INVALID_CALIBRATION_FEATURE_SET",
-                f"calibration.feature_set is '{name}', it must be one of {', '.join(CALIBRATION_FEATURE_SETS)}.",
-            )
-        return getattr(FeatureSet, name)
 
     def _perform_fdr(
         self, extraction_handler: RustExtractionHandler, batch: ExtractedBatch

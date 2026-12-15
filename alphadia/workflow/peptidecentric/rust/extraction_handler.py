@@ -115,8 +115,8 @@ class RustExtractionHandler(ExtractionHandler):
         candidates : CandidateCollection
             Selected candidates
         feature_set : FeatureSet
-            The feature set of `calibration.feature_set` for the calibration rounds, `FeatureSet.Ms1Calibration` for
-            the MS1 calibration after them, `FeatureSet.Full` for the final round
+            `FeatureSet.CalibrationFragmentIsotope` for the calibration rounds, `FeatureSet.Ms1Calibration` for the MS1
+            calibration after them, `FeatureSet.Full` for the final round
 
         Returns
         -------
