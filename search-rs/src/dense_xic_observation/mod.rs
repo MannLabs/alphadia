@@ -32,14 +32,14 @@ impl<'a, T: DIADataTrait> XicExtractor<'a, T> {
     /// The extractor of given quadrupole observations.
     pub fn for_observations(
         dia_data: &'a T,
-        obs_indices: Vec<usize>,
+        observations: Vec<(usize, ScanFilterOf<T>)>,
         cycle_start_idx: usize,
         cycle_stop_idx: usize,
         mass_tolerance: f32,
     ) -> Self {
         Self {
             dia_data,
-            obs_indices,
+            observations,
             cycle_start_idx,
             cycle_stop_idx,
             mass_tolerance,

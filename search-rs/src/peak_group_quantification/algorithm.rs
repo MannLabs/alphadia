@@ -47,9 +47,12 @@ pub(super) fn quantify_generic<T: DIADataTrait + Sync>(
                     );
                     if params.isotope_windows {
                         // None if the precursor charge is unknown: then only the own window is quantified
-                        if let Some(isolation) =
-                            IsolatedPrecursor::new(dia_data, precursor.mz, precursor.charge)
-                        {
+                        if let Some(isolation) = IsolatedPrecursor::new(
+                            dia_data,
+                            precursor.mz,
+                            precursor.charge,
+                            precursor.mobility_filter(params.mobility_tolerance),
+                        ) {
                             return isotope_windows::quantify(
                                 params, dia_data, &precursor, &eligible, &isolation, candidate,
                             );

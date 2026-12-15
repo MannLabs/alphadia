@@ -91,7 +91,8 @@ pub trait DIADataTrait {
 /// Trait for quadrupole observation types that support XIC slice filling
 pub trait QuadrupoleObservationTrait {
     /// Which peaks of the observation belong to the precursor, `()` when all of them do.
-    type ScanFilter;
+    /// `PartialEq` and `Clone` let the isolation windows of a precursor be compared and extracted by their scans.
+    type ScanFilter: PartialEq + Clone;
 
     /// The m/z index of the peak of `cycle_idx` closest to `mz` within the mass tolerance, or `None` without a peak
     fn closest_peak_in_cycle(

@@ -188,8 +188,7 @@ mod fragment_isotopes {
 mod isotope_windows {
     use super::QuantificationParameters;
     use crate::candidate::Candidate;
-    use crate::dia_data::{AlphaRawView, DIAData};
-    use crate::dia_data_builder::DIADataBuilder;
+    use crate::dia_data::DIAData;
     use crate::isolation::IsolatedPrecursor;
     use crate::isotope::{isotope_eligible_fragments, MONOISOTOPIC};
     use crate::peak_group_quantification::algorithm::quantify_precursor;
@@ -198,7 +197,7 @@ mod isotope_windows {
         dia_data_with_isotopes, library, APEX_CYCLE, FRAGMENTS,
     };
     use crate::precursor::Precursor;
-    use numpy::ndarray::{Array1, Array4};
+    use crate::traits::MobilityFilter;
 
     const NUM_CYCLES: usize = 20;
     /// Fragment signal in the scans of the second window, relative to the first
@@ -224,53 +223,22 @@ mod isotope_windows {
     /// `SECOND_WINDOW_SIGNAL` of the intensity.
     fn two_window_run() -> DIAData {
         let windows = [(499.0, 500.3, 1.0), (500.3, 502.0, SECOND_WINDOW_SIGNAL)];
-        let (mut peak_mz, mut peak_intensity) = (Vec::new(), Vec::new());
-        let (mut peak_start, mut peak_stop) = (Vec::new(), Vec::new());
-        let (mut lower, mut upper, mut delta_scan, mut cycle_idx, mut rt) =
-            (Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new());
+        let mut spectra = Vec::new();
         for cycle in 0..NUM_CYCLES {
             let elution = 5.0 - (cycle as f32 - APEX_CYCLE as f32).abs();
-            for (scan, &(low, high, signal)) in windows.iter().enumerate() {
-                peak_start.push(peak_mz.len() as i64);
-                if elution > 0.0 {
-                    for (mz, intensity) in FRAGMENTS {
-                        peak_mz.push(mz);
-                        peak_intensity.push(intensity * elution * 100.0 * signal);
-                    }
-                }
-                peak_stop.push(peak_mz.len() as i64);
-                lower.push(low);
-                upper.push(high);
-                delta_scan.push(scan as i64);
-                cycle_idx.push(cycle as i64);
-                rt.push(cycle as f32 * 2.0 + scan as f32);
+            for (scan, &(_, _, signal)) in windows.iter().enumerate() {
+                let peaks = if elution > 0.0 {
+                    FRAGMENTS
+                        .iter()
+                        .map(|&(mz, intensity)| (mz, intensity * elution * 100.0 * signal))
+                        .collect()
+                } else {
+                    Vec::new()
+                };
+                spectra.push((cycle as f32 * 2.0 + scan as f32, peaks));
             }
         }
-        let mut cycle = Array4::<f32>::zeros((1, 2, 1, 2));
-        for (scan, &(low, high, _)) in windows.iter().enumerate() {
-            cycle[[0, scan, 0, 0]] = low;
-            cycle[[0, scan, 0, 1]] = high;
-        }
-        let (delta_scan, lower, upper) = (
-            Array1::from(delta_scan),
-            Array1::from(lower),
-            Array1::from(upper),
-        );
-        let (peak_start, peak_stop) = (Array1::from(peak_start), Array1::from(peak_stop));
-        let (cycle_idx, rt) = (Array1::from(cycle_idx), Array1::from(rt));
-        let (peak_mz, peak_intensity) = (Array1::from(peak_mz), Array1::from(peak_intensity));
-        DIADataBuilder::from_alpha_raw(&AlphaRawView::new(
-            delta_scan.view(),
-            lower.view(),
-            upper.view(),
-            peak_start.view(),
-            peak_stop.view(),
-            cycle_idx.view(),
-            rt.view(),
-            peak_mz.view(),
-            peak_intensity.view(),
-            cycle.view(),
-        ))
+        DIAData::from_spectra(&windows.map(|(low, high, _)| [low, high]), &spectra)
     }
 
     #[test]
@@ -281,7 +249,9 @@ mod isotope_windows {
         let (precursor, eligible) = precursor();
 
         // When: the precursor is quantified over its isotope windows and with the M+1 rows of the own window
-        let isolation = IsolatedPrecursor::new(&run, precursor.mz, precursor.charge).unwrap();
+        let isolation =
+            IsolatedPrecursor::new(&run, precursor.mz, precursor.charge, MobilityFilter::Any)
+                .unwrap();
         let over_windows =
             quantify(&params, &run, &precursor, &eligible, &isolation, &apex()).unwrap();
         let (precursor, eligible) = self::precursor();
@@ -309,7 +279,9 @@ mod isotope_windows {
         let run = two_window_run();
         let params = QuantificationParameters::new();
         let (precursor, eligible) = precursor();
-        let isolation = IsolatedPrecursor::new(&run, precursor.mz, precursor.charge).unwrap();
+        let isolation =
+            IsolatedPrecursor::new(&run, precursor.mz, precursor.charge, MobilityFilter::Any)
+                .unwrap();
 
         // When: the precursor is quantified over its isotope windows and in its own window
         let over_windows =

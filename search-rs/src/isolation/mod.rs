@@ -23,7 +23,7 @@ use crate::constants::{AVERAGINE_MPLUS1_RATIO_PER_DA, ISOTOPE_SPACING, PROTON_MA
 use crate::dense_xic_observation::XicExtractor;
 use crate::isotope::{isotope_mz, IsotopeOffset, MONOISOTOPIC};
 use crate::precursor::Precursor;
-use crate::traits::DIADataTrait;
+use crate::traits::{DIADataTrait, MobilityFilter, ScanFilterOf};
 
 /// Precursor isotope peaks in the model: M0 to M+4. The peaks above M+4 hold less than 2 % of a 3 kDa peptide.
 pub const N_PRECURSOR_ISOTOPES: usize = 5;
@@ -36,9 +36,9 @@ const AVERAGINE_PLUS2_ATOMS_PER_DA: f64 = 4.32e-5;
 const MIN_EXPECTED: f64 = 1e-4;
 
 /// One isolation window that isolates a part of a precursor.
-pub struct IsolatedWindow {
-    /// the quadrupole observations of the window
-    pub obs_indices: Vec<usize>,
+pub struct IsolatedWindow<T: DIADataTrait> {
+    /// the quadrupole observations of the window, each with its scan restriction
+    pub observations: Vec<(usize, ScanFilterOf<T>)>,
     /// whether the window isolates each precursor isotope peak
     pub isolates: [bool; N_PRECURSOR_ISOTOPES],
 }
@@ -67,23 +67,33 @@ impl SignalRow {
 
 /// The isolation of one precursor: the windows that isolate at least one of its isotope peaks. The window of the
 /// monoisotopic peak is first (`OWN_WINDOW`).
-pub struct IsolatedPrecursor {
+pub struct IsolatedPrecursor<T: DIADataTrait> {
     /// neutral monoisotopic mass
     mass: f32,
-    pub windows: Vec<IsolatedWindow>,
+    pub windows: Vec<IsolatedWindow<T>>,
 }
 
-impl IsolatedPrecursor {
+impl<T: DIADataTrait> IsolatedPrecursor<T> {
     /// None if no window isolates the precursor m/z or the charge is unknown (0).
-    pub fn new<T: DIADataTrait>(dia_data: &T, precursor_mz: f32, charge: u8) -> Option<Self> {
+    ///
+    /// Two isotope peaks share a window only if they are isolated by the same scans of the same observations, so
+    /// that the mobility filter restricts the scans of every isotope peak like those of the monoisotopic peak.
+    pub fn new(
+        dia_data: &T,
+        precursor_mz: f32,
+        charge: u8,
+        mobility: MobilityFilter,
+    ) -> Option<Self> {
         if charge == 0 {
             return None;
         }
-        let mut windows: Vec<IsolatedWindow> = Vec::new();
+        let mut windows: Vec<IsolatedWindow<T>> = Vec::new();
         for k in 0..N_PRECURSOR_ISOTOPES {
-            let obs_indices = dia_data
-                .get_valid_observations(precursor_mz + k as f32 * ISOTOPE_SPACING / charge as f32);
-            if obs_indices.is_empty() {
+            let observations = dia_data.select_observations(
+                precursor_mz + k as f32 * ISOTOPE_SPACING / charge as f32,
+                mobility,
+            );
+            if observations.is_empty() {
                 if k == 0 {
                     return None;
                 }
@@ -91,14 +101,14 @@ impl IsolatedPrecursor {
             }
             match windows
                 .iter_mut()
-                .find(|window| window.obs_indices == obs_indices)
+                .find(|window| window.observations == observations)
             {
                 Some(window) => window.isolates[k] = true,
                 None => {
                     let mut isolates = [false; N_PRECURSOR_ISOTOPES];
                     isolates[k] = true;
                     windows.push(IsolatedWindow {
-                        obs_indices,
+                        observations,
                         isolates,
                     });
                 }
@@ -172,7 +182,7 @@ impl IsolatedPrecursor {
     }
 
     /// The XIC and the observed m/z of each row: rows x cycles.
-    pub fn extract<T: DIADataTrait>(
+    pub fn extract(
         &self,
         dia_data: &T,
         precursor: &Precursor,
@@ -196,7 +206,7 @@ impl IsolatedPrecursor {
             }
             XicExtractor::for_observations(
                 dia_data,
-                window.obs_indices.clone(),
+                window.observations.clone(),
                 cycle_start,
                 cycle_stop,
                 mass_tolerance,

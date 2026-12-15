@@ -1,14 +1,15 @@
 use super::*;
+use crate::dia_data::DIAData;
 use crate::isotope::MPLUS1;
 
-fn isolated(windows: &[[bool; N_PRECURSOR_ISOTOPES]], mass: f32) -> IsolatedPrecursor {
+fn isolated(windows: &[[bool; N_PRECURSOR_ISOTOPES]], mass: f32) -> IsolatedPrecursor<DIAData> {
     IsolatedPrecursor {
         mass,
         windows: windows
             .iter()
             .enumerate()
             .map(|(index, &isolates)| IsolatedWindow {
-                obs_indices: vec![index],
+                observations: vec![(index, ())],
                 isolates,
             })
             .collect(),

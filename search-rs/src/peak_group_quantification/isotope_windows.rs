@@ -34,7 +34,7 @@ pub(super) fn quantify<T: DIADataTrait>(
     dia_data: &T,
     precursor: &Precursor,
     isotope_eligible: &[bool],
-    isolation: &IsolatedPrecursor,
+    isolation: &IsolatedPrecursor<T>,
     candidate: &Candidate,
 ) -> Option<PrecursorQuantified> {
     let (cycle_start, cycle_stop, cycle_center) = (
