@@ -380,8 +380,16 @@ def perform_fdr(  # noqa: C901, PLR0912, PLR0913, PLR0915 # too complex, too man
     # The other candidates of a precursor are mostly noise peaks whose target label is wrong.
     idxs_fit = idxs_train
     # With cross-fitting, each fold picks its training rows from the other folds.
+    # X and y are in `row_order`, so the elution groups and the precursors of the rows are taken in that order too.
     folds = (
-        _cross_fit_folds(psm_df, y, cross_fit_folds, random_state)
+        _cross_fit_folds(
+            psm_df[psm_df.columns.intersection([CROSS_FIT_GROUP_COLUMN])].take(
+                row_order
+            ),
+            y,
+            cross_fit_folds,
+            random_state,
+        )
         if cross_fit_folds >= _MIN_CROSS_FIT_FOLDS
         else None
     )
@@ -413,7 +421,7 @@ def perform_fdr(  # noqa: C901, PLR0912, PLR0913, PLR0915 # too complex, too man
             X,
             y,
             folds,
-            psm_df[BEST_CANDIDATE_GROUP_COLUMN].to_numpy()
+            psm_df[BEST_CANDIDATE_GROUP_COLUMN].to_numpy()[row_order]
             if train_on_best_candidate
             else None,
             random_state,
