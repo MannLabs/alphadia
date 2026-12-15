@@ -72,6 +72,8 @@ class CalibCols(metaclass=ConstantsClass):
     MZ_OBSERVED = "mz_observed"
     MZ_LIBRARY = "mz_library"
     MZ_CALIBRATED = "mz_calibrated"
+    # fragment m/z the search starts at when the mass scale of the run was measured to be off before the search
+    MZ_INITIAL = "mz_initial"
 
     RT_OBSERVED = "rt_observed"
     RT_LIBRARY = "rt_library"

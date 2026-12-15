@@ -267,6 +267,16 @@ ztscan:
   # (+-20 to 26 ppm on a 6.4 min gradient and at 0.25 ng); 1.5 x (about +-20 ppm) is within about 1% of the best on
   # every 250 ng set and loses the least at low load.
   ms2_tolerance_fwhm_factor: 1.5
+  # The offset of the fragment m/z scale is measured on every run before the search, on ions of known mass (y1 of
+  # lysine and arginine, five polysiloxane background ions; alphadia/raw_data/ztscan.py, measure_mass_offset_ppm) and
+  # logged. When it is at least this many ppm (either sign) the search starts with its fragment window
+  # (search_initial.ms2_tolerance) centred on the measured offset; the calibration of the search then takes over as
+  # usual. Below it nothing changes, so runs of a calibrated instrument are searched as before. Why: a run that is off
+  # by more than the window is searched on the edge of its peaks, finds few precursors and reports a small offset
+  # (HeLa QC 2026-12-15: fragments at -45 ppm, 18k instead of about 100k precursors, reported -2 ppm).
+  initial_mass_offset_min_ppm: 10.0
+  # from this offset on (either sign) the log says that the instrument needs a mass calibration.
+  mass_offset_warning_ppm: 15.0
   # m/z window (+-) of the fragment quantification = this factor x the same FWHM. From a window scan on mixed-species
   # runs of 13.4 ppm (SCIEX_8600.md, 3.9): the ratio error is lowest and flat from +-24 to 32 ppm, 2.1 x is the middle
   # (+-28 ppm). The factor belongs to the acquisition mode: conventional DIA spectra of the same instrument show wider

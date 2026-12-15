@@ -81,6 +81,38 @@ _IQR_PER_SIGMA = 1.349
 # Neighbouring samples belong to one peak when they are at most this many TOF sampling steps apart.
 _FWHM_MAX_GAP_STEPS = 1.6
 
+# --- fragment mass offset of the run, measured before the search ---
+# Reference ions (name, m/z, m/z of the precursor that has to be transmitted or None for every spectrum). The y1 ions
+# of lysine and arginine are in almost every MS2 spectrum of a tryptic digest. The polysiloxanes [(CH3)2SiO]n + H+
+# are ambient background ions, present in blanks as well; in MS2 they are read in the spectra of the Q1 steps that
+# transmit them: the precursor that survives fragmentation (n = 5, 6) and its fragment after the loss of CH4
+# (n = 5, 6, 7), which is the stronger of the two. Five of them, measured on a HeLa run, a HEK run and a blank: the
+# surviving precursors of n = 7 to 9 hold too few ions, and their strongest neighbour is another species.
+MASS_REFERENCE_IONS = (
+    ("y1 K", 147.11280, None),
+    ("y1 R", 175.11895, None),
+    ("siloxane n=5", 371.10124, 371.10124),
+    ("siloxane n=6", 445.12003, 445.12003),
+    ("siloxane n=5 - CH4", 355.06994, 371.10124),
+    ("siloxane n=6 - CH4", 429.08873, 445.12003),
+    ("siloxane n=7 - CH4", 503.10752, 519.13882),
+)
+# ppm, range around a reference ion that is searched and the bin width of the histogram its peak is found in.
+_MASS_RANGE_PPM = 150.0
+_MASS_BIN_PPM = 2.5
+# Spectra read per reference ion: for an ion of every spectrum as runs of consecutive cycles spread over the Q1
+# range, for a transmitted precursor every `_MASS_CYCLE_STEP`-th cycle of its Q1 steps.
+_MASS_N_SPECTRA = 12000
+_MASS_N_RUNS = 60
+_MASS_CYCLE_STEP = 2
+# A reference ion counts when its peak holds this many ions above the flat level and stands this many times above it.
+_MASS_MIN_IONS = 300.0
+_MASS_MIN_PROMINENCE = 5.0
+# Reference ions agree when they lie within this distance of their median (the offset of a TOF changes smoothly with
+# m/z; an ion further away is an interfering species), and at least this many have to agree for an offset.
+_MASS_MAX_SPREAD_PPM = 25.0
+_MASS_MIN_AGREEING = 3
+
 
 def is_ztscan_hdf(hdf_path: str) -> bool:
     """Return whether an HDF file is a de-summed ZT Scan run."""
@@ -513,6 +545,130 @@ def fwhm_ppm_from_resolution(resolution: float, at_mz: float) -> float:
     return float(1e6 / resolution * np.sqrt(at_mz / _FWHM_REFERENCE_MZ))
 
 
+def measure_mass_offset_ppm(
+    ms2_df: pd.DataFrame,
+    mz_values: np.ndarray,
+    ion_counts: np.ndarray,
+    tof_peak_fwhm_ppm: float,
+    reference_ions: tuple = MASS_REFERENCE_IONS,
+) -> tuple[float | None, pd.DataFrame]:
+    """Measure the offset of the fragment m/z scale of a run from ions of known mass, without identifications.
+
+    The search starts with a fixed fragment window around the library m/z and calibrates the mass scale on what it
+    identifies there. A run whose mass scale is off by more than that window is searched on the edge of its peaks:
+    few precursors are found, and the offset the search reports is that of the edge (HeLa QC of 2026-12-15, ZenoTOF
+    8600: fragments at -45 ppm, 18k instead of about 100k precursors, reported offset -2 ppm). This measurement does
+    not depend on the window.
+
+    For every reference ion all ions within `_MASS_RANGE_PPM` of its m/z are collected from a sample of the spectra
+    that can hold it. Its offset is the ion-weighted centre of the strongest peak of that histogram, taken within one
+    TOF peak width; unrelated ions spread evenly over the range. The reference ions have to agree: those further than
+    `_MASS_MAX_SPREAD_PPM` from the median are dropped as interfering species (the strongest signal near y1 R of a
+    5 ng run was an unrelated ion at -127 ppm), and fewer than `_MASS_MIN_AGREEING` agreeing ions give no offset.
+
+    The offset of a TOF depends on m/z (same QC run: -27 ppm at m/z 147, -37 at 175, -45 for typical fragments), so
+    the median over the reference ions only places the first window of the search; the calibration of the search then
+    fits the dependence on m/z.
+
+    Parameters
+    ----------
+    ms2_df
+        MS2 spectra sorted by Q1 position, then cycle, with `peak_start_idx`, `peak_stop_idx`, `isolation_lower_mz`
+        and `isolation_upper_mz` (the calibrated isolation windows).
+    mz_values, ion_counts
+        Peak arrays the spectra point into.
+    tof_peak_fwhm_ppm
+        FWHM of a TOF peak at `_FWHM_REFERENCE_MZ`, see `measure_tof_peak_fwhm_ppm`.
+    reference_ions
+        (name, m/z, m/z of the precursor that has to be transmitted or None) per ion.
+
+    Returns
+    -------
+    tuple[float | None, pd.DataFrame]
+        The offset in ppm (measured - true; None when the reference ions do not agree), and one row per reference ion
+        with its offset, the ions in its peak, the flat level per bin and whether it was used.
+    """
+    start = ms2_df["peak_start_idx"].to_numpy()
+    stop = ms2_df["peak_stop_idx"].to_numpy()
+    lower = ms2_df["isolation_lower_mz"].to_numpy()
+    upper = ms2_df["isolation_upper_mz"].to_numpy()
+    run_length = max(_MASS_N_SPECTRA // _MASS_N_RUNS, 1)
+    run_starts = np.linspace(
+        0, max(len(start) - run_length - 1, 0), _MASS_N_RUNS
+    ).astype(int)
+    every_spectrum = np.unique(
+        np.concatenate([np.arange(s, min(s + run_length, len(start))) for s in run_starts])
+    )
+    edges = np.arange(-_MASS_RANGE_PPM, _MASS_RANGE_PPM + _MASS_BIN_PPM, _MASS_BIN_PPM)
+    centres = edges[:-1] + _MASS_BIN_PPM / 2
+
+    # the spectra of every reference ion, then one pass over all of them: a spectrum is read once
+    ions_of_spectrum: dict[int, list[int]] = {}
+    n_spectra = []
+    for k, (_, _, transmitted_mz) in enumerate(reference_ions):
+        if transmitted_mz is None:
+            spectra = every_spectrum
+        else:
+            spectra = np.flatnonzero((lower <= transmitted_mz) & (transmitted_mz <= upper))[
+                ::_MASS_CYCLE_STEP
+            ]
+        n_spectra.append(len(spectra))
+        for i in spectra:
+            ions_of_spectrum.setdefault(int(i), []).append(k)
+    collected = [([], []) for _ in reference_ions]
+    for i in sorted(ions_of_spectrum):
+        if stop[i] <= start[i]:
+            continue
+        spectrum_mz = mz_values[start[i] : stop[i]]
+        spectrum_ions = ion_counts[start[i] : stop[i]]
+        for k in ions_of_spectrum[i]:
+            mz = reference_ions[k][1]
+            near = np.abs(spectrum_mz - mz) < mz * _MASS_RANGE_PPM * 1e-6
+            if near.any():
+                collected[k][0].append((spectrum_mz[near].astype(np.float64) - mz) / mz * 1e6)
+                collected[k][1].append(spectrum_ions[near].astype(np.float64))
+
+    rows = []
+    for k, (name, mz, _) in enumerate(reference_ions):
+        deviations, weights = collected[k]
+        row = {"ion": name, "mz": mz, "n_spectra": n_spectra[k], "offset_ppm": np.nan,
+               "peak_ions": 0.0, "flat_ions_per_bin": 0.0, "used": False}  # fmt: skip
+        if deviations:
+            deviations, weights = np.concatenate(deviations), np.concatenate(weights)
+            histogram = np.histogram(deviations, edges, weights=weights)[0]
+            smoothed = np.convolve(histogram, np.ones(3), mode="same")
+            peak = centres[int(np.argmax(smoothed))]
+            # the width of a TOF peak is constant in flight time: in ppm it falls with the square root of m/z
+            half_width = max(
+                tof_peak_fwhm_ppm * np.sqrt(_FWHM_REFERENCE_MZ / mz) * 0.75, _MASS_BIN_PPM
+            )
+            in_peak = np.abs(deviations - peak) <= half_width
+            flat = float(np.median(histogram[np.abs(centres - peak) > 2 * half_width]))
+            n_bins = 2 * half_width / _MASS_BIN_PPM
+            peak_ions = float(weights[in_peak].sum() - flat * n_bins)
+            row |= {"peak_ions": peak_ions, "flat_ions_per_bin": flat}
+            # a maximum at the end of the range is the flank of something outside it
+            inside = abs(peak) + half_width < _MASS_RANGE_PPM
+            if (
+                inside
+                and peak_ions >= _MASS_MIN_IONS
+                and peak_ions >= _MASS_MIN_PROMINENCE * flat * n_bins
+            ):
+                row["offset_ppm"] = float(np.average(deviations[in_peak], weights=weights[in_peak]))
+        rows.append(row)
+    table = pd.DataFrame(rows)
+
+    offsets = table["offset_ppm"].to_numpy()
+    found = np.isfinite(offsets)
+    if found.sum() < _MASS_MIN_AGREEING:
+        return None, table
+    agreeing = found & (np.abs(offsets - np.median(offsets[found])) <= _MASS_MAX_SPREAD_PPM)
+    if agreeing.sum() < _MASS_MIN_AGREEING:
+        return None, table
+    table["used"] = agreeing
+    return float(np.median(offsets[agreeing])), table
+
+
 def _pooled_width(offsets: np.ndarray, weights: np.ndarray) -> float:
     """Return `2.355 x IQR / 1.349` of weighted offsets: the FWHM of a Gaussian with the same central half."""
     order = np.argsort(offsets)
@@ -577,10 +733,39 @@ class SciexZTScan(AlphaRaw):
         self.q1_calibration: dict | None = None
         self.q1_step: float | None = None
         self.tof_peak_fwhm_ppm: float | None = None
+        self.ms2_mass_offset_ppm: float | None = None
+        self.ms2_mass_offset_table: pd.DataFrame | None = None
 
         self.spectrum_df, self.peak_df = self._read(raw_file_path)
         self._set_isolation_windows(q1_window, q1_calibration_from, tof_resolution)
+        self._measure_mass_offset()
         self._preprocess_raw_data()
+
+    def _measure_mass_offset(self) -> None:
+        """Measure the offset of the fragment m/z scale on reference ions, see `measure_mass_offset_ppm`."""
+        time_start = time.time()
+        ms2_df, _ = _ms2_by_position(self.spectrum_df)
+        self.ms2_mass_offset_ppm, self.ms2_mass_offset_table = measure_mass_offset_ppm(
+            ms2_df,
+            self.peak_df["mz"].to_numpy(),
+            self.peak_df["intensity"].to_numpy(),
+            self.tof_peak_fwhm_ppm,
+        )
+        table = self.ms2_mass_offset_table
+        per_ion = ", ".join(
+            f"{row.ion} {row.offset_ppm:+.1f}{'' if row.used else ' (not used)'}"
+            for row in table[np.isfinite(table["offset_ppm"])].itertuples()
+        )
+        if self.ms2_mass_offset_ppm is None:
+            logger.info(
+                "ZT Scan: fragment mass offset not measured, fewer than "
+                f"{_MASS_MIN_AGREEING} reference ions agree ({per_ion or 'none found'})"
+            )
+        else:
+            logger.info(
+                f"ZT Scan: fragment mass offset {self.ms2_mass_offset_ppm:+.1f} ppm (median of "
+                f"{int(table['used'].sum())} reference ions: {per_ion}), measured in {time.time() - time_start:.0f} s"
+            )
 
     @staticmethod
     def _read(raw_file_path: str) -> tuple[pd.DataFrame, pd.DataFrame]:

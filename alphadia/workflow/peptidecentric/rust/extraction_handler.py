@@ -117,11 +117,15 @@ class RustExtractionHandler(ExtractionHandler):
             spectral_library,
         )
 
+        fragment_mz_column = column_name_handler.get_fragment_mz_column()
+        if fragment_mz_column not in spectral_library.fragment_df.columns:
+            # a library built during the search (requantification) has no initial fragment m/z of its own
+            fragment_mz_column = CalibCols.MZ_LIBRARY
         self._speclib_rust: SpecLibFlatRust = speclib_to_rust(
             spectral_library,
             rt_column=column_name_handler.get_rt_column(),
             precursor_mz_column=column_name_handler.get_precursor_mz_column(),
-            fragment_mz_column=column_name_handler.get_fragment_mz_column(),
+            fragment_mz_column=fragment_mz_column,
         )
 
     def _select_candidates(self) -> pd.DataFrame:

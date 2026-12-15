@@ -12,6 +12,7 @@ from alphadia.raw_data.ztscan import (
     calibrate_q1,
     fwhm_ppm_from_resolution,
     is_ztscan_hdf,
+    measure_mass_offset_ppm,
     measure_tof_peak_fwhm_ppm,
 )
 
@@ -429,3 +430,90 @@ def test_calibrate_q1_on_a_method_with_fine_steps_and_a_narrow_transmission():
     assert calibration["fwhm"] == pytest.approx(1.2, abs=0.1)
     assert ztscan.block_length(0.25) > ztscan._BLOCK
 
+
+
+def _reference_ion_run(
+    offset_ppm: float,
+    ions_per_spectrum: float = 2.0,
+    interferer: tuple[str, float] | None = None,
+    n_cycles: int = 60,
+) -> tuple[pd.DataFrame, np.ndarray, np.ndarray]:
+    """Simulate MS2 spectra holding the reference ions of `ztscan.MASS_REFERENCE_IONS`, shifted by `offset_ppm`.
+
+    Every ion is a Gaussian TOF peak (13 ppm FWHM at m/z 500) in the spectra that can hold it, on top of ions spread
+    evenly over +-150 ppm. `interferer` = (ion name, ppm): a stronger unrelated peak next to that ion.
+    """
+    rng = np.random.default_rng(1)
+    positions = 360.0 + 0.8 * np.arange(250)
+    rows, mzs, ions = [], [], []
+    n_peaks = 0
+    for position in positions:
+        for cycle in range(n_cycles):
+            spectrum_mz = []
+            for name, mz, transmitted_mz in ztscan.MASS_REFERENCE_IONS:
+                if transmitted_mz is not None and not (
+                    position - 1.5 <= transmitted_mz <= position + 1.5
+                ):
+                    continue
+                sigma_ppm = 13.0 * np.sqrt(500.0 / mz) / 2.3548
+                n_ions = rng.poisson(ions_per_spectrum * (1 if transmitted_mz is None else 20))
+                deviations = [rng.normal(offset_ppm, sigma_ppm, n_ions)]
+                deviations.append(rng.uniform(-150, 150, rng.poisson(0.2)))
+                if interferer is not None and interferer[0] == name:
+                    deviations.append(rng.normal(interferer[1], sigma_ppm, 5 * n_ions))
+                spectrum_mz.append(mz * (1 + np.concatenate(deviations) * 1e-6))
+            spectrum_mz = np.sort(np.concatenate(spectrum_mz))
+            rows.append((position, cycle, position - 1.5, position + 1.5, n_peaks, n_peaks + len(spectrum_mz)))
+            n_peaks += len(spectrum_mz)
+            mzs.append(spectrum_mz)
+            ions.append(np.ones(len(spectrum_mz)))
+    spectrum_df = pd.DataFrame(
+        rows,
+        columns=["precursor_mz", "cycle", "isolation_lower_mz", "isolation_upper_mz",
+                 "peak_start_idx", "peak_stop_idx"],
+    )  # fmt: skip
+    return spectrum_df, np.concatenate(mzs), np.concatenate(ions).astype(np.float32)
+
+
+@pytest.mark.parametrize("offset_ppm", [-45.0, 0.0, 30.0])
+def test_measure_mass_offset_ppm_recovers_the_offset_of_the_run(offset_ppm):
+    """Test that the offset of the fragment m/z scale is read from the reference ions, far outside a 30 ppm window too."""
+    # Given: a run whose reference ions all lie `offset_ppm` from their true m/z
+    spectrum_df, mz_values, ion_counts = _reference_ion_run(offset_ppm)
+
+    # When
+    offset, table = measure_mass_offset_ppm(spectrum_df, mz_values, ion_counts, 13.0)
+
+    # Then: every reference ion is found at the offset
+    assert offset == pytest.approx(offset_ppm, abs=1.5)
+    assert table["used"].all()
+    np.testing.assert_allclose(table["offset_ppm"], offset_ppm, atol=3.0)
+
+
+def test_measure_mass_offset_ppm_drops_a_reference_ion_with_an_interfering_species():
+    """Test that an ion whose strongest neighbour is another species does not move the offset."""
+    # Given: a run at -40 ppm with a five times stronger unrelated peak 90 ppm above y1 R
+    spectrum_df, mz_values, ion_counts = _reference_ion_run(-40.0, interferer=("y1 R", 50.0))
+
+    # When
+    offset, table = measure_mass_offset_ppm(spectrum_df, mz_values, ion_counts, 13.0)
+
+    # Then: y1 R reads the interferer and is not used; the others give the offset
+    y1_r = table.set_index("ion").loc["y1 R"]
+    assert y1_r["offset_ppm"] == pytest.approx(50.0, abs=3.0)
+    assert not y1_r["used"]
+    assert table["used"].sum() == len(table) - 1
+    assert offset == pytest.approx(-40.0, abs=1.5)
+
+
+def test_measure_mass_offset_ppm_gives_no_offset_without_enough_reference_ions():
+    """Test that a run with too few ions of the reference species gives no offset rather than a guess."""
+    # Given: a near-empty run
+    spectrum_df, mz_values, ion_counts = _reference_ion_run(-40.0, ions_per_spectrum=0.002, n_cycles=10)
+
+    # When
+    offset, table = measure_mass_offset_ppm(spectrum_df, mz_values, ion_counts, 13.0)
+
+    # Then
+    assert offset is None
+    assert not table["used"].any()

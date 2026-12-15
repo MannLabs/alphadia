@@ -5,7 +5,7 @@ import numpy as np
 import pandas as pd
 from alphabase.spectral_library.flat import SpecLibFlat
 
-from alphadia.constants.keys import FeatureTransform
+from alphadia.constants.keys import CalibCols, FeatureTransform
 from alphadia.fdr.classifiers import BinaryClassifierLegacyNewBatching
 from alphadia.workflow import base
 from alphadia.workflow.config import Config
@@ -137,6 +137,14 @@ class PeptideCentricWorkflow(base.WorkflowBase, ABC):
             self.spectral_library,
             self.config["search"]["channel_filter"],
         )
+        if self._initial_fragment_mass_offset_ppm is not None:
+            # the run's mass scale is off: the search starts at the shifted fragment m/z, the library m/z stays what
+            # the calibration is fitted against and what is reported
+            fragment_df = self.spectral_library.fragment_df
+            fragment_df[CalibCols.MZ_INITIAL] = (
+                fragment_df[CalibCols.MZ_LIBRARY]
+                * (1 + self._initial_fragment_mass_offset_ppm * 1e-6)
+            ).astype(fragment_df[CalibCols.MZ_LIBRARY].dtype)
 
     @abstractmethod
     def _classifier_feature_columns(self) -> list[str]:
@@ -153,6 +161,11 @@ class PeptideCentricWorkflow(base.WorkflowBase, ABC):
             self.calibration_manager,
             dia_data_has_ms1=self.dia_data.has_ms1,
             dia_data_has_mobility=self.dia_data.has_mobility,
+            fragment_mz_initial_column=(
+                CalibCols.MZ_INITIAL
+                if self._initial_fragment_mass_offset_ppm is not None
+                else None
+            ),
         )
 
     def _save_managers(self):

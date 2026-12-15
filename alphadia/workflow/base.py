@@ -86,6 +86,9 @@ class WorkflowBase(ABC):
         # m/z window (+- ppm) of the fragment quantification, where it was derived from the peak width measured on
         # the raw file. None = derived from the MS2 tolerance of the search.
         self._quant_tolerance_ppm: float | None = None
+        # Offset (ppm, measured - true) of the fragment m/z scale, measured on the raw file before the search, where it
+        # is large enough to move the first fragment window of the search. None = the search starts at the library m/z.
+        self._initial_fragment_mass_offset_ppm: float | None = None
         # m/z by which the isolation windows are widened on each side for the fragment quantification (ZT Scan,
         # ztscan.quant_q1_fwhm_factor). 0 = the windows of the search.
         self._quant_isolation_margin: float = 0.0
@@ -220,6 +223,21 @@ class WorkflowBase(ABC):
                 f"ZT Scan: target MS2 tolerance {ms2_target:.2f} ppm = {factor:g} x the FWHM of a TOF peak of this file",
                 verbosity="progress",
             )
+        offset = dia_data.ms2_mass_offset_ppm
+        if offset is not None:
+            if abs(offset) >= config_ztscan["mass_offset_warning_ppm"]:
+                self.reporter.log_string(
+                    f"!!! ZT Scan: THE FRAGMENT MASS SCALE OF THIS RUN IS OFF BY {offset:+.1f} ppm (reference ions, "
+                    "before the search). The instrument needs a mass calibration.",
+                    verbosity="warning",
+                )
+            if abs(offset) >= config_ztscan["initial_mass_offset_min_ppm"]:
+                self._initial_fragment_mass_offset_ppm = float(offset)
+                self.reporter.log_string(
+                    f"ZT Scan: the search starts with its fragment window centred at {offset:+.1f} ppm from the "
+                    "library m/z, until the fragment m/z calibration is fitted",
+                    verbosity="progress",
+                )
         if (q1_steps := config_ztscan["fragment_competition_q1_steps"]) > 0:
             self._fragment_competition_q1_distance = q1_steps * dia_data.q1_step
             self.reporter.log_string(

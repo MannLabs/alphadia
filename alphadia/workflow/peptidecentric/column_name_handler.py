@@ -20,11 +20,20 @@ class ColumnNameHandler:
         *,
         dia_data_has_ms1: bool,
         dia_data_has_mobility: bool,
+        fragment_mz_initial_column: str | None = None,
     ) -> None:
-        """Initializes the ColumnNameHandler."""
+        """Initializes the ColumnNameHandler.
+
+        Parameters
+        ----------
+        fragment_mz_initial_column
+            Column of the fragment m/z the search starts at, as long as the fragment m/z calibration is not fitted.
+            None = the library m/z. Set when the mass scale of the run was measured to be off before the search.
+        """
         self._estimator_groups = calibration_manager.estimator_groups
         self._dia_data_has_ms1 = dia_data_has_ms1
         self._dia_data_has_mobility = dia_data_has_mobility
+        self._fragment_mz_initial_column = fragment_mz_initial_column
 
     def get_precursor_mz_column(self) -> str:
         """Get the precursor m/z column name.
@@ -50,7 +59,8 @@ class ColumnNameHandler:
     def get_fragment_mz_column(self) -> str:
         """Get the fragment m/z column name.
 
-        This function will return CalibCols.MZ_CALIBRATED if fragment MZ calibration has happened, otherwise it will return CalibCols.MZ_LIBRARY.
+        This function will return CalibCols.MZ_CALIBRATED if fragment MZ calibration has happened, otherwise it will return CalibCols.MZ_LIBRARY
+        (or the column of the initial fragment m/z, if one was set).
 
         Returns
         -------
@@ -62,7 +72,7 @@ class ColumnNameHandler:
         ].is_fitted:
             return CalibCols.MZ_CALIBRATED
 
-        return CalibCols.MZ_LIBRARY
+        return self._fragment_mz_initial_column or CalibCols.MZ_LIBRARY
 
     def get_rt_column(self) -> str:
         """Get the precursor rt column name.
