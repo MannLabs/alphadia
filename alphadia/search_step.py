@@ -57,11 +57,18 @@ from alphadia.workflow.peptidecentric.peptidecentric import PeptideCentricWorkfl
 from alphadia.workflow.peptidecentric.python.workflow import (
     PythonPeptideCentricWorkflow,
 )
+from alphadia.workflow.peptidecentric.rust.base_library import (
+    build_rust_library,
+    unsupported_reason,
+)
 from alphadia.workflow.peptidecentric.rust.library import RustSpectralLibrary
+from alphadia.workflow.peptidecentric.rust.mapper import set_thread_count
 from alphadia.workflow.peptidecentric.rust.workflow import RustPeptideCentricWorkflow
 
 SPECLIB_FILE_NAME = "speclib.hdf"
 SPECLIB_FLAT_FILE_NAME = "speclib_flat.hdf"
+# the precursor annotations of a library that `build_rust_library` built, removed after the step
+LIBRARY_ANNOTATIONS_FILE_NAME = "library_annotations.parquet"
 
 WORKFLOW_CLASSES: dict[str, type[PeptideCentricWorkflow]] = {
     ExtractionBackend.PYTHON: PythonPeptideCentricWorkflow,
@@ -390,6 +397,26 @@ class SearchStep:
 
         # 4. prepare library for search
         # This part is always performed, even if a fully compliant library is provided
+        top_k_fragments = max(
+            self.config["search"]["top_k_fragments_selection"],
+            self.config["search"]["top_k_fragments_scoring"],
+        )
+        if self._builds_rust_library(spectral_library):
+            logger.progress("Building spectral library for alphadia-search-rs")
+            # the build starts the thread pool of alphadia-search-rs, which keeps its first thread count
+            set_thread_count(thread_count)
+            self.spectral_library = build_rust_library(
+                spectral_library,
+                decoy_type=self.config["fdr"]["decoy_type"],
+                top_k_fragments=top_k_fragments,
+                min_fragment_intensity=self.config["search"]["min_fragment_intensity"],
+                annotation_path=os.path.join(
+                    self.output_folder, LIBRARY_ANNOTATIONS_FILE_NAME
+                ),
+            )
+            self.spectral_library.log_stats()
+            return
+
         prepare_pipeline = ProcessingPipeline(
             [
                 DecoyGenerator(
@@ -397,10 +424,7 @@ class SearchStep:
                     mp_process_num=thread_count,
                 ),
                 FlattenLibrary(
-                    max(
-                        self.config["search"]["top_k_fragments_selection"],
-                        self.config["search"]["top_k_fragments_scoring"],
-                    ),
+                    top_k_fragments,
                     self.config["search"]["min_fragment_intensity"],
                 ),
                 InitFlatColumns(),
@@ -423,6 +447,25 @@ class SearchStep:
             self.spectral_library = RustSpectralLibrary.from_speclib(
                 self.spectral_library
             )
+
+    def _builds_rust_library(self, spectral_library: SpecLibBase) -> bool:
+        """Whether `load_library` builds the Rust library directly from the base library `spectral_library`.
+
+        This is the case for the Rust backend, unless the search needs the alphabase flat library or the library
+        is not supported, see `unsupported_reason`.
+        """
+        if not self._is_rust_backend(self.config, []):
+            return False
+        if (
+            self.config["multiplexing"]["enabled"]
+            or self.config["general"]["save_flat_library"]
+        ):
+            return False
+        reason = unsupported_reason(spectral_library, self.config["fdr"]["decoy_type"])
+        if reason is not None:
+            logger.info(f"Building the library with alphabase: {reason}")
+            return False
+        return True
 
     def _validate_multiplexing(self):
         """Validate that the spectral library contains the required channels for multiplexing."""
@@ -715,6 +758,11 @@ class SearchStep:
         workflow.timing_manager.save()
 
     def _clean(self):
+        annotations_path = Path(self.output_folder) / LIBRARY_ANNOTATIONS_FILE_NAME
+        try:
+            annotations_path.unlink(missing_ok=True)
+        except Exception as e:
+            logger.exception(f"Error removing {annotations_path}: {e}")
         if not self.config["general"]["save_library"]:
             library_path = Path(self.output_folder) / SPECLIB_FILE_NAME
             try:
