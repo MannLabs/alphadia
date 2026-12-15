@@ -175,7 +175,7 @@ def test_select_candidates_passes_the_identified_precursors(mock_selection):
 
 
 def _fdr_handler(fit_predict):
-    config = {"fdr": {"competitive_scoring": True, "fdr": 0.01}}
+    config = {"fdr": {"competitive_scoring": True, "fdr": 0.01, "cross_fit_folds": 3}}
     fdr_manager = MagicMock(name="fdr_manager")
     fdr_manager.fit_predict.side_effect = fit_predict
     return _create_handler(config, fdr_manager=fdr_manager), fdr_manager
@@ -301,9 +301,9 @@ def test_perform_fdr_cross_fits_only_the_final_round(final_round):
     # When: the handler performs FDR
     handler.perform_fdr(features_df, pd.DataFrame(), final_round=final_round)
 
-    # Then: only the final round is cross-fitted
+    # Then: only the final round is cross-fitted, in the folds of the config
     kwargs = fdr_manager.fit_predict.call_args.kwargs
-    assert kwargs["cross_fit"] is final_round
+    assert kwargs["cross_fit_folds"] == (3 if final_round else 0)
 
 
 @pytest.mark.parametrize("fragment_isotopes", [False, True])

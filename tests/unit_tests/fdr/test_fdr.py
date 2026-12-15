@@ -711,6 +711,20 @@ def test_assign_folds_depends_only_on_the_random_state():
     assert (folds != fdr._assign_folds(groups, n_folds=3, random_state=1)).any()
 
 
+@pytest.mark.parametrize("n_folds", [2, 5])
+def test_assign_folds_spreads_the_groups_over_the_given_number_of_folds(n_folds):
+    # given
+    groups = np.repeat(np.arange(300), 2)
+
+    # when
+    folds = fdr._assign_folds(groups, n_folds=n_folds, random_state=0)
+
+    # then: every fold has the same number of groups
+    np.testing.assert_array_equal(
+        np.bincount(folds[::2]), np.full(n_folds, 300 // n_folds)
+    )
+
+
 class _RowRecordingClassifier(Classifier):
     """Scores by the first feature. Records the last feature of the rows of each fit and of the rows it scored then.
 
@@ -780,7 +794,7 @@ def test_perform_fdr_cross_fit_scores_every_elution_group_without_fitting_on_it(
         ["feature", "elution_group_feature"],
         psm_df,
         psm_df["decoy"].to_numpy() == 1,
-        cross_fit=True,
+        cross_fit_folds=3,
         random_state=0,
     )
 
@@ -812,7 +826,7 @@ def test_perform_fdr_cross_fit_trains_on_the_best_candidate_of_the_other_folds()
         psm_df,
         psm_df["decoy"].to_numpy() == 1,
         train_on_best_candidate=True,
-        cross_fit=True,
+        cross_fit_folds=3,
         random_state=0,
     )
 
@@ -884,13 +898,161 @@ def test_perform_fdr_falls_back_to_one_fit_if_it_cannot_cross_fit(make_psm_df):
         ["feature", "precursor_feature"],
         psm_df,
         psm_df["decoy"].to_numpy() == 1,
-        cross_fit=True,
+        cross_fit_folds=3,
         random_state=0,
     )
 
     # then: no error, one fit as without cross-fitting
     _assert_fits_once_on_the_training_rows(classifier, psm_df)
     assert set(result["precursor_idx"]) == set(psm_df["precursor_idx"])
+
+
+@pytest.mark.parametrize("cross_fit_folds", [0, 1])
+def test_perform_fdr_fits_once_with_fewer_than_two_cross_fit_folds(cross_fit_folds):
+    # given
+    psm_df = _gen_elution_group_psm_df()
+    classifier = _RowRecordingClassifier()
+
+    # when
+    fdr.perform_fdr(
+        classifier,
+        ["feature", "elution_group_feature"],
+        psm_df,
+        psm_df["decoy"].to_numpy() == 1,
+        cross_fit_folds=cross_fit_folds,
+        random_state=0,
+    )
+
+    # then
+    _assert_fits_once_on_the_training_rows(classifier, psm_df)
+
+
+def test_perform_fdr_cross_fits_in_the_given_number_of_folds():
+    # given: the elution group is the last feature
+    psm_df = _gen_elution_group_psm_df()
+    classifier = _RowRecordingClassifier()
+
+    # when
+    fdr.perform_fdr(
+        classifier,
+        ["feature", "elution_group_feature"],
+        psm_df,
+        psm_df["decoy"].to_numpy() == 1,
+        cross_fit_folds=5,
+        random_state=0,
+    )
+
+    # then: five fits, each on four fifths of the elution groups, score the remaining fifth
+    assert len(classifier.calls) == 5
+    for fitted, scored in classifier.calls:
+        assert len(np.unique(fitted)) == 240
+        assert len(np.unique(scored)) == 60
+        assert not np.isin(scored, fitted).any()
+
+
+class _CollapsingCrossFitClassifier(_RowRecordingClassifier):
+    """Gives all rows the same probability in the first `n_collapsed` cross-fits."""
+
+    def __init__(self, n_collapsed: int = 0):
+        super().__init__()
+        self.n_collapsed = n_collapsed
+        self.n_cross_fits = 0
+
+    def cross_fit_predict_proba(self, x, y, folds, fit_rows=None):
+        self.n_cross_fits += 1
+        if self.n_cross_fits <= self.n_collapsed:
+            return np.full((len(x), 2), 0.5)
+        return super().cross_fit_predict_proba(x, y, folds, fit_rows)
+
+
+@pytest.mark.parametrize(("n_collapsed", "n_cross_fits"), [(0, 1), (2, 3), (9, 4)])
+def test_perform_fdr_cross_fits_again_after_a_collapse(n_collapsed, n_cross_fits):
+    # given: a classifier whose first cross-fits collapse
+    psm_df = _gen_elution_group_psm_df()
+    classifier = _CollapsingCrossFitClassifier(n_collapsed)
+
+    # when
+    fdr.perform_fdr(
+        classifier,
+        ["feature", "elution_group_feature"],
+        psm_df,
+        psm_df["decoy"].to_numpy() == 1,
+        cross_fit_folds=3,
+        random_state=0,
+    )
+
+    # then: it cross-fits until the probabilities are spread, but at most three more times
+    assert classifier.n_cross_fits == n_cross_fits
+
+
+def _gen_cross_fit_rows() -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Features, decoy labels and folds of 3000 elution groups with a target and a decoy row each."""
+    rng = np.random.default_rng(0)
+    y = np.tile([0.0, 1.0], 3000)
+    x = rng.normal(size=(len(y), 3)) + y[:, None]
+    folds = fdr._assign_folds(np.repeat(np.arange(3000), 2), 3, random_state=0)
+    return x, y, folds
+
+
+@pytest.mark.parametrize("fit_on_a_subset", [False, True])
+@pytest.mark.parametrize("hyperparameter_tuning", [False, True])
+def test_rust_classifier_cross_fit_matches_a_copy_fit_for_each_fold(
+    fit_on_a_subset, hyperparameter_tuning
+):
+    # given: folds of the same size, so that every fold has the batch size and learning rate of its own fit
+    x, y, folds = _gen_cross_fit_rows()
+    fit_rows = None
+    if fit_on_a_subset:
+        fit_rows = [np.flatnonzero(folds != fold)[:3000] for fold in range(3)]
+    classifier = RustMLPClassifier(
+        batch_size=100, hyperparameter_tuning=hyperparameter_tuning, random_state=0
+    )
+
+    # when
+    proba = classifier.cross_fit_predict_proba(x, y, folds, fit_rows)
+
+    # then: the same probabilities as from a copy of the classifier that is fit and predicts for each fold
+    expected = Classifier.cross_fit_predict_proba(
+        RustMLPClassifier(
+            batch_size=100, hyperparameter_tuning=hyperparameter_tuning, random_state=0
+        ),
+        x,
+        y,
+        folds,
+        fit_rows,
+    )
+    np.testing.assert_array_equal(proba, expected)
+    assert not classifier.fitted
+    assert np.median(proba[y == 1, 1]) > np.median(proba[y == 0, 1]) + 0.1
+
+
+def test_rust_classifier_cross_fit_starts_every_call_from_another_seed():
+    # given
+    x, y, folds = _gen_cross_fit_rows()
+    classifier = RustMLPClassifier(batch_size=100, random_state=0)
+
+    # when: the classifier cross-fits twice, as after a collapse
+    first = classifier.cross_fit_predict_proba(x, y, folds)
+    second = classifier.cross_fit_predict_proba(x, y, folds)
+
+    # then
+    assert not np.array_equal(first, second)
+
+
+def test_rust_classifier_cross_fit_uses_the_raw_features_for_few_rows():
+    # given: fewer rows to fit on than the quantile transform needs
+    x, y, folds = _gen_cross_fit_rows()
+    x, y, folds = x[:1500], y[:1500], folds[:1500]
+    classifier = RustMLPClassifier(batch_size=100, random_state=0)
+
+    # when
+    proba = classifier.cross_fit_predict_proba(x, y, folds)
+
+    # then: as the fit of a copy for each fold, which also uses the raw features
+    expected = Classifier.cross_fit_predict_proba(
+        RustMLPClassifier(batch_size=100, random_state=0), x, y, folds
+    )
+    np.testing.assert_array_equal(proba, expected)
 
 
 def _cross_fit_proba(random_state: int) -> pd.Series:
@@ -904,7 +1066,7 @@ def _cross_fit_proba(random_state: int) -> pd.Series:
         ["feature", "feature_2"],
         psm_df,
         psm_df["decoy"].to_numpy() == 1,
-        cross_fit=True,
+        cross_fit_folds=3,
         random_state=random_state,
     )
     return result.set_index("row").sort_index()

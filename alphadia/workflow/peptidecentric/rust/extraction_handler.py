@@ -314,7 +314,7 @@ class RustExtractionHandler(ExtractionHandler):
             the candidates that enter fragment competition are quantified.
         final_round : bool, default=False
             Whether this is the FDR of the final search, which leaves `FINAL_ROUND_EXCLUDED_FEATURES` out and
-            cross-fits the scores, see `fdr.perform_fdr`.
+            cross-fits the scores in `fdr.cross_fit_folds` folds, see `fdr.perform_fdr`.
         train_on_best_candidate : bool, optional
             Train the classifier only on the most target-like candidate of each precursor.
         max_qval : float, optional
@@ -345,7 +345,9 @@ class RustExtractionHandler(ExtractionHandler):
             train_on_best_candidate=train_on_best_candidate,
             # Only the final round starts from a new classifier, so that no fold has seen the PSMs it scores. The
             # calibration rounds train one classifier further on overlapping batches.
-            cross_fit=final_round,
+            cross_fit_folds=self._config["fdr"]["cross_fit_folds"]
+            if final_round
+            else 0,
         )
         return precursor_fdr_df[
             precursor_fdr_df["qval"]
