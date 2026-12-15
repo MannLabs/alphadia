@@ -6,6 +6,7 @@ import pandas as pd
 import pytest
 from alphadia_search_rs import CandidateCollection, FeatureSet, OptimizationContext
 
+from alphadia.fdr.fdr import CROSS_FIT_FOLDS
 from alphadia.workflow.peptidecentric.rust.extraction_handler import (
     RustExtractionHandler,
 )
@@ -154,7 +155,7 @@ def test_select_candidates_passes_the_rt_prior_and_the_score_cutoff(
 
 
 def _fdr_handler(fit_predict):
-    config = {"fdr": {"competitive_scoring": True, "fdr": 0.01, "cross_fit_folds": 3}}
+    config = {"fdr": {"competitive_scoring": True, "fdr": 0.01}}
     fdr_manager = MagicMock(name="fdr_manager")
     fdr_manager.fit_predict.side_effect = fit_predict
     return _create_handler(config, fdr_manager=fdr_manager), fdr_manager
@@ -282,7 +283,7 @@ def test_perform_fdr_cross_fits_only_the_final_round(final_round):
 
     # Then: only the final round is cross-fitted, in the folds of the config
     kwargs = fdr_manager.fit_predict.call_args.kwargs
-    assert kwargs["cross_fit_folds"] == (3 if final_round else 0)
+    assert kwargs["cross_fit_folds"] == (CROSS_FIT_FOLDS if final_round else 0)
 
 
 @pytest.mark.parametrize("fragment_isotopes", [False, True])

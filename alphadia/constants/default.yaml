@@ -311,11 +311,6 @@ fdr:
   channel_wise_fdr: false
   # optimizes the batch size and learning rate of the neural network
   enable_nn_hyperparameter_tuning: true
-  # final FDR round of the rust backend only: with 2 or more folds, every PSM is scored by a classifier that was not
-  # fit on it. The elution groups (a target, its decoy and all their candidates) are split into this many folds and
-  # each fold is scored by a classifier fit on the other folds. More folds give each fit more PSMs, but every fold
-  # costs one more fit. 0 = one classifier fit on 80% of the PSMs scores all of them.
-  cross_fit_folds: 3
 
 search_output:
   # Whether to combine the per-run results of all raw files into the search output.

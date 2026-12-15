@@ -49,6 +49,9 @@ _BEST_CANDIDATE_CHUNK_ROWS = 2_000_000
 # Cross-fitting keeps the rows of each of these groups in one fold. An elution group holds a target, its decoy and all
 # their candidates, which share the peak group and are too similar to count as unseen for each other.
 CROSS_FIT_GROUP_COLUMN = "elution_group_idx"
+# The final FDR round of the Rust backend splits the elution groups into this many folds. More folds give each fit more
+# PSMs, but every fold costs one more fit.
+CROSS_FIT_FOLDS = 5
 _MIN_CROSS_FIT_FOLDS = 2
 
 
