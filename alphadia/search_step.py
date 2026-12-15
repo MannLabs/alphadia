@@ -730,18 +730,19 @@ class SearchStep:
         )
         return base_spec_lib
 
-    def _library_precursor_df(self) -> pd.DataFrame | None:
-        """Return the library precursors with at least the columns that `SearchPlanOutput.build` uses.
-
-        `SearchPlanOutput.build` uses the table only if it has the column `pg_qval`. For a Rust library without
-        `pg_qval`, the result is None.
-        """
+    def _library_precursor_df(self) -> pd.DataFrame:
+        """Return the library precursors with at least the columns that `SearchPlanOutput.build` uses."""
         if isinstance(self.spectral_library, RustSpectralLibrary):
-            if "pg_qval" not in self.spectral_library.columns:
-                return None
-            return self.spectral_library.get_precursor_df(
-                columns=["proteins", "decoy", "pg_qval"]
-            )
+            columns = ["proteins", "decoy"]
+            if "pg_qval" in self.spectral_library.columns:
+                columns.append("pg_qval")
+            else:
+                # the protein FDR counts the library peptides of each protein group
+                columns.append("sequence")
+                group_level = self.config["fdr"]["group_level"]
+                if group_level not in columns:
+                    columns.append(group_level)
+            return self.spectral_library.get_precursor_df(columns=columns)
         return self.spectral_library.precursor_df
 
     def _process_raw_file(

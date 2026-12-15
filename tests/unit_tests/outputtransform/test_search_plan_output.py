@@ -135,7 +135,9 @@ def test_search_plan_output_integration(normalization_method, tmp_path):
             timing_manager.save()
 
     # when
-    SearchPlanOutput(config, temp_folder).build(raw_folders, None)
+    SearchPlanOutput(config, temp_folder).build(
+        raw_folders, None, psm_base_df[["proteins", "decoy", "sequence"]]
+    )
 
     # then
     psm_df = pd.read_parquet(
@@ -312,3 +314,68 @@ def test_build_loads_the_base_library_only_for_the_mbr_library(tmp_path):
     mock_write_library.assert_called_once_with(
         mock_build_mbr_library.return_value, SearchPlanFiles.MBR_LIBRARY_FILE_NAME
     )
+
+
+def _protein_fdr_config(group_level: str) -> dict:
+    return {
+        "general": {"thread_count": 1, "save_figures": False},
+        "fdr": {
+            "fdr": 0.01,
+            "inference_strategy": InferenceStrategy.LIBRARY,
+            "group_level": group_level,
+            "keep_decoys": False,
+        },
+    }
+
+
+@patch("alphadia.outputtransform.search_plan_output.perform_protein_fdr")
+def test_build_precursor_table_gives_the_protein_fdr_the_library_peptides_of_the_group_level(
+    mock_perform_protein_fdr, tmp_path
+):
+    """Test without an MBR library the protein FDR gets the library peptides by the names of the group level."""
+    # given
+    raw_folder = tmp_path / "run_0"
+    raw_folder.mkdir()
+    psm_df = mock_precursor_df(n_precursor=100).assign(run="run_0")
+    psm_df.to_parquet(raw_folder / "psm.parquet", index=False)
+    mock_perform_protein_fdr.side_effect = lambda psm_df, _: psm_df.assign(pg_qval=0.0)
+    library_precursor_df = pd.DataFrame(
+        {
+            "proteins": ["APROT", "BPROT"],
+            "genes": ["AGENE", "BGENE"],
+            "decoy": [0, 1],
+            "sequence": ["PEPTIDEA", "PEPTIDEB"],
+        }
+    )
+
+    # when
+    SearchPlanOutput(
+        _protein_fdr_config("genes"), str(tmp_path)
+    )._build_precursor_table([str(raw_folder)], library_precursor_df)
+
+    # then
+    pd.testing.assert_frame_equal(
+        mock_perform_protein_fdr.call_args.args[1],
+        pd.DataFrame(
+            {
+                "pg": ["AGENE", "BGENE"],
+                "decoy": [0, 1],
+                "sequence": ["PEPTIDEA", "PEPTIDEB"],
+            }
+        ),
+    )
+
+
+def test_build_precursor_table_raises_if_the_protein_fdr_has_no_library(tmp_path):
+    # given
+    raw_folder = tmp_path / "run_0"
+    raw_folder.mkdir()
+    mock_precursor_df(n_precursor=100).assign(run="run_0").to_parquet(
+        raw_folder / "psm.parquet", index=False
+    )
+
+    # when / then
+    with pytest.raises(ValueError, match="needs the precursor table"):
+        SearchPlanOutput(
+            _protein_fdr_config("proteins"), str(tmp_path)
+        )._build_precursor_table([str(raw_folder)], None)
