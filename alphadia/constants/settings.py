@@ -40,6 +40,9 @@ class CalibrationLoop:
     CONVERGENCE_THRESHOLD = 0.1
     # Stop when the identification rate of a round is more than this share below the best checkpoint.
     MAX_IDENTIFICATION_LOSS = 0.05
+    # The loss must exceed `MAX_IDENTIFICATION_LOSS` by this number of standard deviations of the counting noise of the
+    # two rates. A warm-up round holds a few hundred identifications, whose count alone varies by several percent.
+    IDENTIFICATION_LOSS_SIGMAS = 2.0
     # Function evaluations of a likelihood fit of the true matches. The default of scipy, 200 per parameter, ends
     # about one fit in ten of the MS1 residuals before it converged.
     MAX_FIT_EVALUATIONS = 4000
