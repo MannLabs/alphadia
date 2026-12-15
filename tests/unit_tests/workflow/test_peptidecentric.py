@@ -561,6 +561,27 @@ def test_calibration_goes_on_when_the_identification_loss_is_within_the_counting
     )
 
 
+def test_converged_tolerances_go_forward_when_an_earlier_round_had_a_higher_rate():
+    """Test that the main search takes the tolerances of the converged round, not those of an earlier round whose
+    identification rate is higher within the noise."""
+    # Given: the second round has 40 identifications, the third 38 and the tolerances converge in the third
+    handler, _ = _create_calibration_loop_handler(
+        identifications_per_round=[20, 40, 38],
+        rt_residual_intervals=[100.0, 70.0, 68.0],
+    )
+
+    # When: the handler runs the calibration loop
+    with patch(
+        "alphadia.workflow.peptidecentric.optimization_handler.RecalibrationHandler"
+    ):
+        result = handler.search_parameter_optimization()
+
+    # Then: the main search takes the tolerance that the converged round searched with
+    assert result.tolerances[SearchTolerance.RT_ERROR] == pytest.approx(
+        RT_TOLERANCE_FACTOR * 70.0
+    )
+
+
 def test_identification_loss_is_measured_per_elution_group():
     """Test that fewer identifications on a smaller lock do not count as a loss when the identification rate holds."""
     # Given: the lock shrinks to 500 elution groups after the second round and finds 30 instead of 40 identifications

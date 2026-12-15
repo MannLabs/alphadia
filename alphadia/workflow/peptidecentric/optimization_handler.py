@@ -332,8 +332,8 @@ class OptimizationHandler(ABC, Generic[ExtractionHandlerT]):
         - The plan has no batches left before the target.
 
         When the tolerances converged, the loop refits the classifier on the last search while the classifier
-        identifies more precursors and calibrates on the best refit, see `_converge_classifier`. The best refit is a
-        checkpoint with the tolerances of the converged round.
+        identifies more precursors and calibrates on the best refit, see `_converge_classifier`. The tolerances of the
+        converged round go forward to the main search.
 
         In every case, the main search uses the tolerances of the best checkpoint and the latest calibration. An automatic RT tolerance holds `TOLERANCE_QUANTILE` of the true matches of the last search,
         weighted by the classifier, see `_main_search_tolerances`.
@@ -461,6 +461,9 @@ class OptimizationHandler(ABC, Generic[ExtractionHandlerT]):
                 )
             ):
                 log_string("Tolerances converged.", verbosity="progress")
+                # The converged round did not lose identifications, so its tolerances go forward even when an
+                # earlier round with wider tolerances had a rate that is higher within the noise.
+                best_checkpoint = checkpoint
                 refit = self._converge_classifier(search, n_identified)
                 if refit is not None:
                     search = refit.search
@@ -470,16 +473,11 @@ class OptimizationHandler(ABC, Generic[ExtractionHandlerT]):
                         refit.identifications,
                         refit.fragments,
                     )
-                    refit_checkpoint = CalibrationCheckpoint(
+                    best_checkpoint = CalibrationCheckpoint(
                         n_identifications=len(refit.identifications),
                         n_elution_groups=self._optlock.total_elution_groups,
                         tolerances=current_tolerances,
                     )
-                    if (
-                        refit_checkpoint.identification_rate
-                        >= best_checkpoint.identification_rate
-                    ):
-                        best_checkpoint = refit_checkpoint
                 break
 
             self._optimization_manager.update(**next_tolerances)
