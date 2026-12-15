@@ -679,6 +679,9 @@ class SearchStep:
                     workflow.reporter.__exit__(None, None, None)
                 del workflow
 
+        # the loop variable keeps the library alive, `_build_search_output` releases it
+        speclib = None
+
         try:
             if self.config["search_output"]["enabled"]:
                 self._build_search_output(workflow_folder_list)
@@ -698,31 +701,47 @@ class SearchStep:
         return raw_files_with_errors
 
     def _build_search_output(self, workflow_folder_list: list[str]) -> None:
-        """Combine the per-run results of all raw files into the search output."""
-        if self.config["general"]["save_mbr_library"]:
-            # TODO: find a way to avoid loading the library again from disk
-            base_spec_lib = SpecLibBase()
-            base_spec_lib.load_hdf(
-                os.path.join(self.output_folder, SPECLIB_FILE_NAME),
-                load_mod_seq=True,
-            )
-        else:
-            base_spec_lib = None
+        """Combine the per-run results of all raw files into the search output.
+
+        The output does not search the library again. The library is released before the output is built, so that it
+        is not in memory together with the base library and the quantification tables.
+        """
+        library_precursor_df = self._library_precursor_df()
+        self.spectral_library = None
+        release_memory()
 
         output = SearchPlanOutput(self.config, self.output_folder)
         output.build(
             workflow_folder_list,
-            base_spec_lib,
-            self._library_precursor_df(),
+            # the output loads the library only for the MBR library, and releases it before the quantification
+            self._load_base_spec_lib
+            if self.config["general"]["save_mbr_library"]
+            else None,
+            library_precursor_df,
         )
 
-    def _library_precursor_df(self) -> pd.DataFrame:
-        """Return the library precursors with at least the columns that `SearchPlanOutput.build` uses."""
+    def _load_base_spec_lib(self) -> SpecLibBase:
+        """Load the base library that `load_library` saved before it added the decoys."""
+        # TODO: find a way to avoid loading the library again from disk
+        base_spec_lib = SpecLibBase()
+        base_spec_lib.load_hdf(
+            os.path.join(self.output_folder, SPECLIB_FILE_NAME),
+            load_mod_seq=True,
+        )
+        return base_spec_lib
+
+    def _library_precursor_df(self) -> pd.DataFrame | None:
+        """Return the library precursors with at least the columns that `SearchPlanOutput.build` uses.
+
+        `SearchPlanOutput.build` uses the table only if it has the column `pg_qval`. For a Rust library without
+        `pg_qval`, the result is None.
+        """
         if isinstance(self.spectral_library, RustSpectralLibrary):
-            columns = ["proteins", "decoy"]
-            if "pg_qval" in self.spectral_library.columns:
-                columns.append("pg_qval")
-            return self.spectral_library.get_precursor_df(columns=columns)
+            if "pg_qval" not in self.spectral_library.columns:
+                return None
+            return self.spectral_library.get_precursor_df(
+                columns=["proteins", "decoy", "pg_qval"]
+            )
         return self.spectral_library.precursor_df
 
     def _process_raw_file(
