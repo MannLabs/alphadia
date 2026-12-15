@@ -1,3 +1,4 @@
+use super::cross_fit::{self, QuantileConfig};
 use super::network::{self, TrainConfig};
 use super::quantile::{self, test_access};
 use super::sklearn_fixture as sklearn;
@@ -483,4 +484,350 @@ fn test_mid_rank_bounds_maps_ties_at_the_highest_quantile_to_their_middle() {
         "{}",
         mid[0]
     );
+}
+
+/// The fold of each of the groups `0..n_groups`, with `rows_per_group` rows per group.
+fn folds_of_groups(n_groups: i64, rows_per_group: usize, n_folds: usize) -> Vec<usize> {
+    let groups: Vec<i64> = (0..n_groups)
+        .flat_map(|g| std::iter::repeat_n(g, rows_per_group))
+        .collect();
+    cross_fit::assign_folds(&groups, n_folds, 3).unwrap()
+}
+
+/// The logits of `score_rows` from the quantiles and the network fit on `fit_rows`, through the
+/// functions behind `fdr_quantile_fit`, `fdr_quantile_transform`, `fdr_mlp_fit` and
+/// `fdr_mlp_predict`.
+fn fit_and_predict(
+    x: &[f32],
+    n_features: usize,
+    y: &[f32],
+    fit_rows: &[usize],
+    score_rows: &[usize],
+    quantiles: &QuantileConfig,
+    config: &TrainConfig,
+) -> Vec<f32> {
+    let gather = |rows: &[usize]| -> Vec<f32> {
+        rows.iter()
+            .flat_map(|&r| x[r * n_features..(r + 1) * n_features].to_vec())
+            .collect()
+    };
+    let (n_fit, n_quantiles) = (fit_rows.len(), quantiles.n_quantiles);
+    let x_fit = gather(fit_rows);
+    let y_fit: Vec<f32> = fit_rows.iter().map(|&r| y[r]).collect();
+    let q = quantile::fit(&x_fit, n_fit, n_features, n_quantiles, None, config.seed).unwrap();
+    let transform = |x: &[f32]| {
+        quantile::transform_with_backend(
+            fixed_backend(),
+            x,
+            x.len() / n_features,
+            n_features,
+            &q,
+            n_quantiles,
+            quantiles.mid_rank_bounds,
+        )
+        .unwrap()
+    };
+    let x_fit = transform(&x_fit);
+    let params = network::train_with_backend(
+        fixed_backend(),
+        &x_fit,
+        n_fit,
+        n_features,
+        &y_fit,
+        config,
+        None,
+    )
+    .unwrap();
+    network::predict_with_backend(
+        fixed_backend(),
+        &transform(&gather(score_rows)),
+        score_rows.len(),
+        n_features,
+        &config.hidden_layers,
+        &params,
+    )
+    .unwrap()
+}
+
+#[test]
+fn test_assign_folds_keeps_groups_together_and_spreads_them_evenly() {
+    // Given 7 groups with 1 to 3 rows each, in mixed row order
+    let groups: Vec<i64> = vec![40, -7, 12, 40, 3, 99, 12, 40, 5, 3, 21, -7];
+
+    // When assigning 3 folds
+    let folds = cross_fit::assign_folds(&groups, 3, 1).unwrap();
+
+    // Then the rows of a group share a fold, and the folds hold 3, 2 and 2 groups
+    let mut fold_of_group = std::collections::BTreeMap::new();
+    for (group, &fold) in groups.iter().zip(&folds) {
+        assert_eq!(*fold_of_group.entry(group).or_insert(fold), fold);
+    }
+    let mut groups_per_fold = [0; 3];
+    for &fold in fold_of_group.values() {
+        groups_per_fold[fold] += 1;
+    }
+    groups_per_fold.sort_unstable();
+    assert_eq!(groups_per_fold, [2, 2, 3]);
+}
+
+#[test]
+fn test_assign_folds_depends_on_the_groups_and_the_seed_only() {
+    // Given 30 groups, once with one row each and once with two rows each in reverse order
+    let groups: Vec<i64> = (0..30).collect();
+    let doubled_reversed: Vec<i64> = (0..30).rev().flat_map(|g| [g, g]).collect();
+
+    // When assigning folds with the same seed and with another seed
+    let folds = cross_fit::assign_folds(&groups, 3, 1).unwrap();
+    let folds_doubled_reversed = cross_fit::assign_folds(&doubled_reversed, 3, 1).unwrap();
+    let folds_other_seed = cross_fit::assign_folds(&groups, 3, 2).unwrap();
+
+    // Then a group keeps its fold with the same seed, and the other seed gives other folds
+    for (row, &group) in doubled_reversed.iter().enumerate() {
+        assert_eq!(folds_doubled_reversed[row], folds[group as usize]);
+    }
+    assert_ne!(folds, folds_other_seed);
+}
+
+#[test]
+fn test_assign_folds_rejects_one_fold_and_fewer_groups_than_folds() {
+    // Given rows of 2 groups
+    let groups: Vec<i64> = vec![1, 1, 2];
+
+    // When asking for 1 fold and for 3 folds, then both fail
+    assert!(cross_fit::assign_folds(&groups, 1, 0).is_err());
+    assert!(cross_fit::assign_folds(&groups, 3, 0).is_err());
+}
+
+#[test]
+fn test_cross_fit_matches_a_fit_per_fold_on_the_other_folds() {
+    // Given a separable problem in 3 folds of groups of two rows
+    let mut rng = StdRng::seed_from_u64(10);
+    let (n_rows, n_features, n_folds) = (600, 12, 3);
+    let (x, y) = separable(&mut rng, n_rows, n_features);
+    let folds = folds_of_groups(n_rows as i64 / 2, 2, n_folds);
+    let quantiles = QuantileConfig {
+        n_quantiles: 21,
+        mid_rank_bounds: true,
+    };
+    let config = TrainConfig {
+        epochs: 10,
+        batch_size: 32,
+        ..config()
+    };
+    let rows_where = |keep: &dyn Fn(usize, usize) -> bool| -> Vec<usize> {
+        (0..n_rows).filter(|&r| keep(r, folds[r])).collect()
+    };
+    // all rows of the other folds, or only every second pair of them (a pair has both labels)
+    let all_rows: Vec<Vec<usize>> = (0..n_folds)
+        .map(|fold| rows_where(&|_, f| f != fold))
+        .collect();
+    let half_of_rows: Vec<Vec<usize>> = (0..n_folds)
+        .map(|fold| rows_where(&|r, f| f != fold && r % 4 < 2))
+        .collect();
+
+    for (fit_rows, expected_fit_rows) in [(None, &all_rows), (Some(&half_of_rows), &half_of_rows)] {
+        // When cross-fitting
+        let logits = cross_fit::cross_fit_with_backend(
+            fixed_backend(),
+            &x,
+            n_features,
+            &y,
+            &folds,
+            fit_rows.map(Vec::as_slice),
+            Some(&quantiles),
+            &config,
+        )
+        .unwrap();
+
+        // Then the rows of each fold have bit for bit the logits of quantiles and a network that
+        // were fit on the fit rows of the fold alone
+        for (fold, fit_rows) in expected_fit_rows.iter().enumerate() {
+            let score_rows = rows_where(&|_, f| f == fold);
+            let expected = fit_and_predict(
+                &x,
+                n_features,
+                &y,
+                fit_rows,
+                &score_rows,
+                &quantiles,
+                &config,
+            );
+            let cross_fitted: Vec<f32> = score_rows.iter().map(|&r| logits[r]).collect();
+            assert_eq!(cross_fitted, expected, "fold {fold}");
+        }
+        assert!(accuracy(&logits, &y) > 0.95, "{}", accuracy(&logits, &y));
+    }
+}
+
+#[test]
+fn test_cross_fit_without_quantiles_trains_on_the_raw_features() {
+    // Given a separable problem in 2 folds
+    let mut rng = StdRng::seed_from_u64(11);
+    let (n_rows, n_features) = (512, 12);
+    let (x, y) = separable(&mut rng, n_rows, n_features);
+    let folds = folds_of_groups(n_rows as i64, 1, 2);
+
+    // When cross-fitting without a quantile transform
+    let logits = cross_fit::cross_fit_with_backend(
+        fixed_backend(),
+        &x,
+        n_features,
+        &y,
+        &folds,
+        None,
+        None,
+        &config(),
+    )
+    .unwrap();
+
+    // Then the rows of fold 0 have the logits of a network trained on the raw rows of fold 1
+    let rows_of =
+        |fold: usize| -> Vec<usize> { (0..n_rows).filter(|&r| folds[r] == fold).collect() };
+    let gather = |rows: &[usize]| -> Vec<f32> {
+        rows.iter()
+            .flat_map(|&r| x[r * n_features..(r + 1) * n_features].to_vec())
+            .collect()
+    };
+    let (score_rows, fit_rows) = (rows_of(0), rows_of(1));
+    let y_fit: Vec<f32> = fit_rows.iter().map(|&r| y[r]).collect();
+    let params = network::train_with_backend(
+        fixed_backend(),
+        &gather(&fit_rows),
+        fit_rows.len(),
+        n_features,
+        &y_fit,
+        &config(),
+        None,
+    )
+    .unwrap();
+    let expected = network::predict_with_backend(
+        fixed_backend(),
+        &gather(&score_rows),
+        score_rows.len(),
+        n_features,
+        &[32, 16],
+        &params,
+    )
+    .unwrap();
+    let cross_fitted: Vec<f32> = score_rows.iter().map(|&r| logits[r]).collect();
+    assert_eq!(cross_fitted, expected);
+}
+
+#[test]
+fn test_cross_fit_gives_the_same_logits_with_any_thread_count() {
+    // Given a separable problem in 3 folds, with batches of several row units
+    let mut rng = StdRng::seed_from_u64(12);
+    let (n_rows, n_features) = (3072, 12);
+    let (x, y) = separable(&mut rng, n_rows, n_features);
+    let folds = folds_of_groups(n_rows as i64 / 2, 2, 3);
+    let quantiles = QuantileConfig {
+        n_quantiles: 21,
+        mid_rank_bounds: true,
+    };
+    let config = TrainConfig {
+        batch_size: 1000,
+        ..config()
+    };
+
+    // When cross-fitting on one thread and on five threads
+    let cross_fit_on = |threads: usize| {
+        let pool = rayon::ThreadPoolBuilder::new()
+            .num_threads(threads)
+            .build()
+            .unwrap();
+        pool.install(|| {
+            cross_fit::cross_fit_with_backend(
+                fixed_backend(),
+                &x,
+                n_features,
+                &y,
+                &folds,
+                None,
+                Some(&quantiles),
+                &config,
+            )
+        })
+        .unwrap()
+    };
+
+    // Then the logits are bit-identical
+    assert_eq!(cross_fit_on(1), cross_fit_on(5));
+}
+
+#[test]
+fn test_cross_fit_scores_a_fold_in_several_chunks() {
+    // Given a fold of more rows than one score chunk, and few fit rows
+    let mut rng = StdRng::seed_from_u64(13);
+    let (n_rows, n_features, n_fit) = (140_000, 4, 512);
+    let (x, y) = separable(&mut rng, n_rows, n_features);
+    let folds: Vec<usize> = (0..n_rows).map(|r| r % 2).collect();
+    let fit_rows: Vec<Vec<usize>> = (0..2)
+        .map(|fold| (0..n_fit).map(|i| 2 * i + 1 - fold).collect())
+        .collect();
+    let quantiles = QuantileConfig {
+        n_quantiles: 11,
+        mid_rank_bounds: true,
+    };
+    let config = TrainConfig {
+        hidden_layers: vec![4],
+        epochs: 1,
+        ..config()
+    };
+
+    // When cross-fitting
+    let logits = cross_fit::cross_fit_with_backend(
+        fixed_backend(),
+        &x,
+        n_features,
+        &y,
+        &folds,
+        Some(&fit_rows),
+        Some(&quantiles),
+        &config,
+    )
+    .unwrap();
+
+    // Then the logits are those of scoring each fold at once
+    for (fold, fit_rows) in fit_rows.iter().enumerate() {
+        let score_rows: Vec<usize> = (0..n_rows).filter(|&r| folds[r] == fold).collect();
+        let expected = fit_and_predict(
+            &x,
+            n_features,
+            &y,
+            fit_rows,
+            &score_rows,
+            &quantiles,
+            &config,
+        );
+        let cross_fitted: Vec<f32> = score_rows.iter().map(|&r| logits[r]).collect();
+        assert_eq!(cross_fitted, expected, "fold {fold}");
+    }
+}
+
+#[test]
+fn test_cross_fit_rejects_invalid_input() {
+    // Given 8 rows in 2 folds
+    let mut rng = StdRng::seed_from_u64(14);
+    let (n_rows, n_features) = (8, 12);
+    let (x, y) = separable(&mut rng, n_rows, n_features);
+    let folds = [0, 0, 0, 0, 1, 1, 1, 1];
+    let cross_fit = |y: &[f32], folds: &[usize], fit_rows: Option<&[Vec<usize>]>| {
+        cross_fit::cross_fit(&x, n_features, y, folds, fit_rows, None, &config())
+    };
+
+    // When a fold is fit on one of its own rows, a fit row does not exist, a fold has no fit
+    // rows, the fit rows miss a fold, all rows are in one fold or the labels miss a row
+    let cases = [
+        cross_fit(&y, &folds, Some(&[vec![4, 5, 0], vec![0, 1]])),
+        cross_fit(&y, &folds, Some(&[vec![4, 8], vec![0, 1]])),
+        cross_fit(&y, &folds, Some(&[vec![4, 5], vec![]])),
+        cross_fit(&y, &folds, Some(&[vec![4, 5]])),
+        cross_fit(&y, &[0; 8], None),
+        cross_fit(&y[1..], &folds, None),
+    ];
+
+    // Then every cross-fit fails
+    for (i, logits) in cases.iter().enumerate() {
+        assert!(logits.is_err(), "case {i}");
+    }
 }

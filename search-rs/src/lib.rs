@@ -116,5 +116,7 @@ fn alphadia_search_rs(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(fdr_classifier::fdr_quantile_transform, m)?)?;
     m.add_function(wrap_pyfunction!(fdr_classifier::fdr_mlp_fit, m)?)?;
     m.add_function(wrap_pyfunction!(fdr_classifier::fdr_mlp_predict, m)?)?;
+    m.add_function(wrap_pyfunction!(fdr_classifier::fdr_cross_fit_folds, m)?)?;
+    m.add_function(wrap_pyfunction!(fdr_classifier::fdr_mlp_cross_fit, m)?)?;
     Ok(())
 }
