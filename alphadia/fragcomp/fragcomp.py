@@ -23,7 +23,7 @@ DEFAULT_RT_TOLERANCE_SECONDS = 3.0
 DEFAULT_MASS_TOLERANCE_PPM = 15.0
 
 
-def compete_for_fragments(
+def compete_for_fragments(  # noqa: PLR0913 # too many arguments
     psm_df: pd.DataFrame,
     frag_df: pd.DataFrame,
     dia_data: DiaDataRust,
