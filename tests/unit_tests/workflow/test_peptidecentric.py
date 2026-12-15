@@ -277,7 +277,7 @@ def _rt_distribution(interval: float) -> MagicMock:
     distribution = MagicMock(
         spec=TrueMatchDistribution, scale=20.0, df=5.0, window=200.0
     )
-    distribution.interval.return_value = interval
+    distribution.core_interval.return_value = interval
     return distribution
 
 
@@ -426,7 +426,9 @@ def test_main_search_takes_the_true_match_interval_of_an_automatic_rt_tolerance(
         result = handler.search_parameter_optimization()
 
     # Then: the main search uses the true match interval for RT and the target for the targeted ms2 tolerance
-    distribution.interval.assert_called_once_with(CalibrationLoop.TOLERANCE_QUANTILE)
+    distribution.core_interval.assert_called_once_with(
+        CalibrationLoop.RT_TOLERANCE_SCALES
+    )
     assert result.tolerances[SearchTolerance.RT_ERROR] == 55.0
     assert result.tolerances[SearchTolerance.MS2_ERROR] == 10.0
 
@@ -490,7 +492,7 @@ def test_main_search_keeps_a_targeted_rt_tolerance():
         result = handler.search_parameter_optimization()
 
     # Then: the main search uses the target
-    distribution.interval.assert_not_called()
+    distribution.core_interval.assert_not_called()
     assert result.tolerances[SearchTolerance.RT_ERROR] == 150.0
 
 

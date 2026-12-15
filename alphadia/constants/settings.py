@@ -22,13 +22,19 @@ class CalibrationLoop:
     TOLERANCE_QUANTILE = 0.99
     # ... times this factor. Only automatic parameters use the factor. Targeted parameters take their target.
     # The calibration rounds search RT 3 times wider than the identifications, so that the last search shows the tail of
-    # the true matches. The main search takes the RT interval of the true matches, see `TrueMatchDistribution`.
+    # the true matches. The main search takes `RT_TOLERANCE_SCALES` times the scale of the true matches.
     TOLERANCE_FACTOR = {
         SearchTolerance.MS2_ERROR: 1.2,
         SearchTolerance.MS1_ERROR: 1.2,
         SearchTolerance.RT_ERROR: 3.0,
         SearchTolerance.MOBILITY_ERROR: 1.2,
     }
+    # The RT tolerance of the main search is this multiple of the scale of the RT distribution of the true matches, see
+    # `TrueMatchDistribution.core_interval`. The scale is stable between replicates. A quantile of the fitted
+    # distribution is not, because it follows the fitted degrees of freedom. The median ratio of the 99% interval to
+    # the scale was 3.1 on the benchmark sets, but 3.1 lost about 2% of the identifications on 22 min gradients, whose
+    # tail holds true matches.
+    RT_TOLERANCE_SCALES = 4.0
     # The RT tolerance of the main search spans at least this number of DIA cycles, so that it covers the sampling of
     # the elution peak even when the RT prediction is near perfect, as in an MBR step.
     MIN_RT_TOLERANCE_CYCLES = 10
