@@ -136,6 +136,7 @@ pub(crate) struct LibraryData {
     pub fragment_annotations: FragmentAnnotations,
     pub precursor_isotope_intensity: Vec<f32>,
     pub num_isotopes: usize,
+    pub precursor_mobility_library: Vec<f32>,
 }
 
 /// Returns `values` as `u32`, or `Err` if a value is larger than `u32::MAX`.
@@ -176,6 +177,7 @@ impl LibraryData {
             fragment_annotations,
             precursor_isotope_intensity: columns.precursor_isotope_intensity,
             num_isotopes: columns.num_isotopes,
+            precursor_mobility_library: columns.precursor_mobility_library,
         })
     }
 
