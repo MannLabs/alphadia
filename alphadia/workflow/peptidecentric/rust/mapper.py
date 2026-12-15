@@ -22,32 +22,32 @@ def set_thread_count(thread_count: int) -> None:
     set_num_threads(thread_count)
 
 
+# Spectrum and peak columns of alpharaw that `DiaDataRust.from_alpharaw` reads, with their types. `rt` is in minutes.
+RUST_SPECTRUM_COLUMNS = {
+    "rt": np.float32,
+    "isolation_lower_mz": np.float32,
+    "isolation_upper_mz": np.float32,
+    "peak_start_idx": np.int64,
+    "peak_stop_idx": np.int64,
+}
+RUST_PEAK_COLUMNS = {"mz": np.float32, "intensity": np.float32}
+
+
 def dia_data_to_rust(dia_data: DiaData) -> "DiaDataRust":  # noqa: F821
-    """Convert DIA data to the alphadia-search-rs format."""
+    """Convert DIA data to the alphadia-search-rs format, see `DiaDataRust.from_alpharaw`.
 
-    spectrum_df = dia_data.spectrum_df
-    peak_df = dia_data.peak_df
-
-    cycle_len = dia_data.cycle.shape[1]
-    spectrum_df_len = len(dia_data.spectrum_df)
-
-    delta_scan_idx = np.tile(
-        np.arange(cycle_len), int(spectrum_df_len / cycle_len + 1)
-    )[:spectrum_df_len]
-    cycle_idx = np.repeat(np.arange(int(spectrum_df_len / cycle_len + 1)), cycle_len)[
-        :spectrum_df_len
-    ]
-
-    return DiaDataRust.from_arrays(
-        delta_scan_idx.astype(np.int64),
-        spectrum_df["isolation_lower_mz"].values.astype(np.float32),
-        spectrum_df["isolation_upper_mz"].values.astype(np.float32),
-        spectrum_df["peak_start_idx"].values.astype(np.int64),
-        spectrum_df["peak_stop_idx"].values.astype(np.int64),
-        cycle_idx.astype(np.int64),
-        spectrum_df["rt"].values.astype(np.float32) * 60,
-        peak_df["mz"].values.astype(np.float32),
-        peak_df["intensity"].values.astype(np.float32),
+    All spectra go to alphadia-search-rs, MS1 scans included. alphadia-search-rs keeps the MS1 scans on their own time
+    axis, apart from the MS2 cycle.
+    """
+    return DiaDataRust.from_alpharaw(
+        {
+            column: dia_data.spectrum_df[column].to_numpy(dtype=dtype)
+            for column, dtype in RUST_SPECTRUM_COLUMNS.items()
+        },
+        {
+            column: dia_data.peak_df[column].to_numpy(dtype=dtype)
+            for column, dtype in RUST_PEAK_COLUMNS.items()
+        },
         dia_data.cycle.astype(np.float32),
     )
 
@@ -70,27 +70,6 @@ def candidates_of(
         psm_df["precursor_idx"].to_numpy(dtype=np.uint64),
         psm_df["rank"].to_numpy(dtype=np.uint64),
     )
-
-
-def candidates_to_rust(
-    candidates_df: pd.DataFrame, dia_data: DiaDataRust
-) -> CandidateCollection:
-    """Convert a candidates DataFrame to the alphadia-search-rs format."""
-
-    cycle_len = dia_data.cycle.shape[1]
-
-    candidates = CandidateCollection.from_arrays(
-        candidates_df["precursor_idx"].values.astype(np.uint64),
-        candidates_df["rank"].values.astype(np.uint64),
-        candidates_df["score"].values.astype(np.float32),
-        candidates_df["scan_center"].values.astype(np.uint64),
-        candidates_df["scan_start"].values.astype(np.uint64),
-        candidates_df["scan_stop"].values.astype(np.uint64),
-        candidates_df["frame_center"].values.astype(np.uint64) // cycle_len,
-        candidates_df["frame_start"].values.astype(np.uint64) // cycle_len,
-        candidates_df["frame_stop"].values.astype(np.uint64) // cycle_len,
-    )
-    return candidates
 
 
 def to_features_df(
@@ -126,6 +105,26 @@ def to_features_df(
     return features_df
 
 
+def observed_ms1_mz(
+    features_df: pd.DataFrame, spectral_library: RustSpectralLibrary
+) -> np.ndarray:
+    """Return the observed MS1 m/z of each candidate.
+
+    It is the search precursor m/z of `spectral_library` shifted by `ms1_ppm_signed`, the mass error of M0 at the apex
+    of `FeatureSet.Ms1Calibration`. Without M0 signal at the apex it is the search m/z.
+    """
+    search_mz = (
+        spectral_library.get_precursor_df(
+            features_df["precursor_idx"].to_numpy(),
+            columns=[spectral_library.precursor_mz_column],
+        )
+        .set_index("precursor_idx")[spectral_library.precursor_mz_column]
+        .reindex(features_df["precursor_idx"].to_numpy())
+        .to_numpy()
+    )
+    return search_mz * (1 + features_df["ms1_ppm_signed"].to_numpy() * 1e-6)
+
+
 def parse_quantification(
     quantified_speclib: "SpecLibFlatQuantified",  # noqa: F821
     dia_data: DiaDataRust,
@@ -142,7 +141,7 @@ def parse_quantification(
     precursor_df = pd.DataFrame(precursor_dict).rename(
         columns={"idx": "precursor_idx"}
     )  # TODO: remove when #96 is merged
-    cycle_len = dia_data.cycle.shape[1]
+    cycle_len = dia_data.cycle_len
     for bound in ["start", "center", "stop"]:
         precursor_df[f"frame_{bound}"] = (
             precursor_df.pop(f"cycle_{bound}").astype(np.int64) * cycle_len
