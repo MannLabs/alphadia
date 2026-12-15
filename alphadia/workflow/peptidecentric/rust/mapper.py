@@ -1,5 +1,7 @@
 """Conversion between alphaDIA and alphadia-search-rs data structures."""
 
+import logging
+
 import numpy as np
 import pandas as pd
 from alphadia_search_rs import (
@@ -16,10 +18,19 @@ from alphadia.constants.keys import CalibCols
 from alphadia.raw_data import DiaData
 from alphadia.workflow.peptidecentric.rust.library import RustSpectralLibrary
 
+logger = logging.getLogger()
+
 
 def set_thread_count(thread_count: int) -> None:
-    """Set the number of threads used by alphadia-search-rs."""
-    set_num_threads(thread_count)
+    """Set the number of threads used by alphadia-search-rs.
+
+    The thread pool belongs to the process and is set by the first caller. A later call with another thread count
+    keeps the pool of the first one, and says so.
+    """
+    try:
+        set_num_threads(thread_count)
+    except ValueError as error:
+        logger.warning(f"Keeping the thread pool of alphadia-search-rs: {error}")
 
 
 # Spectrum and peak columns of alpharaw that `DiaDataRust.from_alpharaw` reads, with their types. `rt` is in minutes.

@@ -32,7 +32,7 @@ import numpy as np
 import pandas as pd
 from alphabase.spectral_library import base
 from alphabase.spectral_library.flat import SpecLibFlat
-from tqdm import tqdm
+from alphadia_search_rs import transfer_library_quality_control
 
 from alphadia.constants.keys import CalibCols, SearchStepFiles
 
@@ -495,46 +495,26 @@ def ms2_quality_control(
         control filters.
     """
 
-    use_for_ms2 = np.zeros(len(spec_lib_base.precursor_df), dtype=bool)
-
     precursor_df = spec_lib_base.precursor_df
-    fragment_intensity_df = spec_lib_base.fragment_intensity_df
-    fragment_correlation_df = spec_lib_base._fragment_correlation_df
+    intensities = np.ascontiguousarray(
+        spec_lib_base.fragment_intensity_df.to_numpy(dtype=np.float32)
+    )
+    correlations = np.ascontiguousarray(
+        spec_lib_base._fragment_correlation_df.to_numpy(dtype=np.float32)
+    )
 
-    for i, (start_idx, stop_idx) in tqdm(
-        enumerate(
-            zip(
-                precursor_df["frag_start_idx"],
-                precursor_df["frag_stop_idx"],
-                strict=True,
-            )
-        )
-    ):
-        # get XIC correlations and intensities for the precursor
-        fragment_correlation_view = fragment_correlation_df.iloc[start_idx:stop_idx]
-        flat_correlation = fragment_correlation_view.values.flatten()
+    use_for_ms2 = transfer_library_quality_control(
+        intensities,
+        correlations,
+        precursor_df["frag_start_idx"].to_numpy(dtype=np.int64),
+        precursor_df["frag_stop_idx"].to_numpy(dtype=np.int64),
+        precursor_correlation_cutoff,
+        fragment_correlation_ratio,
+    )
 
-        fragment_intensity_view = fragment_intensity_df.iloc[start_idx:stop_idx]
-        flat_intensity = fragment_intensity_view.values.flatten()
-
-        # calculate the median correlation for the precursor
-        intensity_mask = flat_intensity > 0.0
-        median_correlation = (
-            np.median(flat_correlation[intensity_mask]) if intensity_mask.any() else 0.0
-        )
-
-        # use the precursor for MS2 learning if the median correlation is above the cutoff
-        use_for_ms2[i] = median_correlation > precursor_correlation_cutoff
-
-        # Fix: Use iloc to modify the original DataFrame instead of the view
-        spec_lib_base.fragment_intensity_df.iloc[start_idx:stop_idx] = (
-            fragment_intensity_view.values
-            * (
-                fragment_correlation_view
-                > median_correlation * fragment_correlation_ratio
-            )
-        )
-
+    spec_lib_base._fragment_intensity_df = pd.DataFrame(
+        intensities, columns=spec_lib_base.fragment_intensity_df.columns
+    )
     spec_lib_base.precursor_df["use_for_ms2"] = use_for_ms2
 
     return spec_lib_base

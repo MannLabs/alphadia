@@ -58,6 +58,7 @@ from alphadia.workflow.peptidecentric.python.workflow import (
     PythonPeptideCentricWorkflow,
 )
 from alphadia.workflow.peptidecentric.rust.library import RustSpectralLibrary
+from alphadia.workflow.peptidecentric.rust.mapper import set_thread_count
 from alphadia.workflow.peptidecentric.rust.workflow import RustPeptideCentricWorkflow
 
 SPECLIB_FILE_NAME = "speclib.hdf"
@@ -135,6 +136,10 @@ class SearchStep:
         self._init_alphabase()
 
         torch.set_num_threads(self._config["general"]["thread_count"])
+
+        # The Rust thread pool is global and cannot be changed once a parallel step has run, so it is set before
+        # the first of them, which is the library preparation.
+        set_thread_count(self._config["general"]["thread_count"])
 
         self._np_rng = self._get_random_number_generator()
 
@@ -369,7 +374,7 @@ class SearchStep:
                     drop_decoys=self.config["library_loading"]["drop_decoys"],
                 ),
                 AnnotateFasta(self.fasta_path_list),
-                IsotopeGenerator(n_isotopes=4, mp_process_num=thread_count),
+                IsotopeGenerator(n_isotopes=4),
                 RTNormalization(),
             ]
         )

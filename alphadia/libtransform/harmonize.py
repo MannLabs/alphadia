@@ -6,6 +6,7 @@ from alphabase.protein import fasta
 from alphabase.spectral_library.base import SpecLibBase
 
 from alphadia.libtransform.base import ProcessingStep
+from alphadia.libtransform.precursor_isotope import calc_precursor_isotope_intensity
 from alphadia.utils import get_isotope_columns
 
 logger = logging.getLogger()
@@ -159,7 +160,7 @@ class AnnotateFasta(ProcessingStep):
 
 
 class IsotopeGenerator(ProcessingStep):
-    def __init__(self, n_isotopes: int = 4, mp_process_num: int = 8) -> None:
+    def __init__(self, n_isotopes: int = 4) -> None:
         """Generate isotope information for the spectral library.
         Expects a `SpecLibBase` object as input and will return a `SpecLibBase` object.
 
@@ -171,7 +172,6 @@ class IsotopeGenerator(ProcessingStep):
         """
         super().__init__()
         self.n_isotopes = n_isotopes
-        self.mp_process_num = mp_process_num
 
     def validate(self, input: SpecLibBase) -> bool:
         """Validate the input object. It is expected that the input is a `SpecLibBase` object."""
@@ -187,9 +187,8 @@ class IsotopeGenerator(ProcessingStep):
             )
             return input
 
-        input.calc_precursor_isotope_intensity(
-            max_isotope=self.n_isotopes,
-            mp_process_num=self.mp_process_num,
+        calc_precursor_isotope_intensity(
+            input.precursor_df, max_isotope=self.n_isotopes
         )
         return input
 
