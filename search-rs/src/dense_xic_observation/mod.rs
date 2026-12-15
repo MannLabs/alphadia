@@ -1,12 +1,13 @@
-use crate::traits::{DIADataTrait, QuadrupoleObservationTrait};
+use crate::quadrupole_observation::add_peak_with_mz;
+use crate::traits::{DIADataTrait, MobilityFilter, QuadrupoleObservationTrait, ScanFilterOf};
 use numpy::ndarray::Array2;
 use std::ops::Range;
 
 /// The quadrupole observations of one precursor m/z and the cycles of one candidate, for the XICs of any list of m/z.
 pub struct XicExtractor<'a, T: DIADataTrait> {
     dia_data: &'a T,
-    /// the quadrupole observations whose isolation window contains the precursor m/z
-    obs_indices: Vec<usize>,
+    /// the quadrupole observations that isolated the precursor, each with its scan restriction
+    observations: Vec<(usize, ScanFilterOf<T>)>,
     cycle_start_idx: usize,
     cycle_stop_idx: usize,
     mass_tolerance: f32,
@@ -16,13 +17,14 @@ impl<'a, T: DIADataTrait> XicExtractor<'a, T> {
     pub fn new(
         dia_data: &'a T,
         precursor_mz: f32,
+        mobility: MobilityFilter,
         cycle_start_idx: usize,
         cycle_stop_idx: usize,
         mass_tolerance: f32,
     ) -> Self {
         Self {
             dia_data,
-            obs_indices: dia_data.get_valid_observations(precursor_mz),
+            observations: dia_data.select_observations(precursor_mz, mobility),
             cycle_start_idx,
             cycle_stop_idx,
             mass_tolerance,
@@ -35,7 +37,10 @@ impl<'a, T: DIADataTrait> XicExtractor<'a, T> {
 
     /// The quadrupole observations that the XICs come from.
     pub fn into_obs_indices(self) -> Vec<usize> {
-        self.obs_indices
+        self.observations
+            .into_iter()
+            .map(|(obs_idx, _)| obs_idx)
+            .collect()
     }
 
     /// Adds the XIC at each (row, m/z) pair of `rows` to that row of `xic` (rows x cycles).
@@ -55,16 +60,12 @@ impl<'a, T: DIADataTrait> XicExtractor<'a, T> {
     {
         let mz_values = &self.dia_data.mz_index().mz;
         self.for_each_row_peak(rows, |row, cycle, intensity, mz_idx| {
-            xic[[row, cycle]] += intensity;
-            if intensity > 0.0 {
-                let previous_intensity = xic[[row, cycle]] - intensity;
-                dense_mz[[row, cycle]] = if previous_intensity == 0.0 {
-                    mz_values[mz_idx]
-                } else {
-                    (dense_mz[[row, cycle]] * previous_intensity + mz_values[mz_idx] * intensity)
-                        / xic[[row, cycle]]
-                };
-            }
+            add_peak_with_mz(
+                &mut xic[[row, cycle]],
+                &mut dense_mz[[row, cycle]],
+                intensity,
+                mz_values[mz_idx],
+            );
         });
     }
 
@@ -79,11 +80,12 @@ impl<'a, T: DIADataTrait> XicExtractor<'a, T> {
             .into_iter()
             .map(|(row, mz)| (row, mz_index.tolerance_range(mz, self.mass_tolerance)))
             .collect();
-        for &obs_idx in &self.obs_indices {
-            let obs = &self.dia_data.quadrupole_observations()[obs_idx];
+        for (obs_idx, scan_filter) in &self.observations {
+            let obs = &self.dia_data.quadrupole_observations()[*obs_idx];
             for (row, mz_indices) in &rows {
                 let row = *row;
                 obs.for_each_peak(
+                    scan_filter,
                     mz_indices.clone(),
                     self.cycle_start_idx,
                     self.cycle_stop_idx,
@@ -123,6 +125,7 @@ impl DenseXICObservation {
     pub fn new<T: DIADataTrait>(
         dia_data: &T,
         precursor_mz: f32,
+        mobility: MobilityFilter,
         cycle_start_idx: usize,
         cycle_stop_idx: usize,
         mass_tolerance: f32,
@@ -131,6 +134,7 @@ impl DenseXICObservation {
         let extractor = XicExtractor::new(
             dia_data,
             precursor_mz,
+            mobility,
             cycle_start_idx,
             cycle_stop_idx,
             mass_tolerance,
@@ -182,6 +186,7 @@ impl DenseXICMZObservation {
     pub fn new<T: DIADataTrait>(
         dia_data: &T,
         precursor_mz: f32,
+        mobility: MobilityFilter,
         cycle_start_idx: usize,
         cycle_stop_idx: usize,
         mass_tolerance: f32,
@@ -190,6 +195,7 @@ impl DenseXICMZObservation {
         let extractor = XicExtractor::new(
             dia_data,
             precursor_mz,
+            mobility,
             cycle_start_idx,
             cycle_stop_idx,
             mass_tolerance,

@@ -14,6 +14,7 @@ fn precursor(fragment_mz: &[f32], fragment_charge: &[u8]) -> Precursor {
         mz_library: 500.0,
         rt: 10.0,
         rt_library: 10.0,
+        mobility: f32::NAN,
         naa: 20,
         fragment_mz: fragment_mz.to_vec(),
         fragment_mz_library: fragment_mz.to_vec(),
@@ -25,6 +26,7 @@ fn precursor(fragment_mz: &[f32], fragment_charge: &[u8]) -> Precursor {
         fragment_position: (2..2 + n as u8).collect(),
         fragment_type: vec![FragmentType::Y; n],
         fragment_isotope: vec![MONOISOTOPIC; n],
+        isotopes: None,
     }
 }
 

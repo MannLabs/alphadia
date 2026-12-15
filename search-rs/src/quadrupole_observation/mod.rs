@@ -1,4 +1,7 @@
+use crate::constants::PPM;
+use crate::mz_index::MZIndex;
 use crate::traits::QuadrupoleObservationTrait;
+use numpy::ndarray::ArrayViewMut1;
 use std::ops::Range;
 
 #[cfg(test)]
@@ -6,6 +9,22 @@ mod tests;
 
 /// Number of peaks of one m/z index up to which the first peak of a cycle range is searched from the start
 const MAX_PEAKS_FOR_LINEAR_SEARCH: usize = 16;
+
+/// Adds a peak of `intensity` at `mz` to the XIC value `xic`, and updates `mean_mz` to the intensity-weighted mean m/z
+/// of the peaks added to `xic`.
+#[inline(always)]
+pub fn add_peak_with_mz(xic: &mut f32, mean_mz: &mut f32, intensity: f32, mz: f32) {
+    *xic += intensity;
+    // A peak without intensity must not move the mean, and the first peak with intensity replaces the 0 placeholder.
+    if intensity > 0.0 {
+        let previous_intensity = *xic - intensity;
+        *mean_mz = if previous_intensity == 0.0 {
+            mz
+        } else {
+            (*mean_mz * previous_intensity + mz * intensity) / *xic
+        };
+    }
+}
 
 /// Optimized QuadrupoleObservation structure
 ///
@@ -117,6 +136,35 @@ impl QuadrupoleObservation {
         }
     }
 
+    /// For each cycle in `cycle_start_idx..cycle_stop_idx`, the m/z of the peak closest to `mz` within
+    /// `mass_tolerance` (ppm), into `closest_mz`; 0 where the cycle has no peak. Unlike the intensity-weighted m/z of
+    /// `add_peak_with_mz`, another peak in the tolerance does not shift it. The m/z is that of the peak's
+    /// `mz_index` bin.
+    pub fn fill_closest_mz_slice(
+        &self,
+        mz_index: &MZIndex,
+        closest_mz: &mut ArrayViewMut1<f32>,
+        cycle_start_idx: usize,
+        cycle_stop_idx: usize,
+        mass_tolerance: f32,
+        mz: f32,
+    ) {
+        self.for_each_peak(
+            mz_index.tolerance_range(mz, mass_tolerance),
+            cycle_start_idx,
+            cycle_stop_idx,
+            |cycle, intensity, mz_idx| {
+                let actual_mz = mz_index.mz[mz_idx];
+                let current = &mut closest_mz[cycle];
+                if intensity > 0.0
+                    && (*current == 0.0 || (actual_mz - mz).abs() < (*current - mz).abs())
+                {
+                    *current = actual_mz;
+                }
+            },
+        );
+    }
+
     /// Calculate memory footprint of this optimized observation
     pub fn memory_footprint_bytes(&self) -> usize {
         let mut total_size = 0;
@@ -140,9 +188,37 @@ impl QuadrupoleObservation {
 }
 
 impl QuadrupoleObservationTrait for QuadrupoleObservation {
+    type ScanFilter = ();
+
+    fn closest_peak_in_cycle(
+        &self,
+        mz_index: &MZIndex,
+        _scan_filter: &(),
+        cycle_idx: usize,
+        mass_tolerance: f32,
+        mz: f32,
+    ) -> Option<usize> {
+        let delta_mz = mz * mass_tolerance * PPM;
+        mz_index
+            .mz_range_indices(mz - delta_mz, mz + delta_mz)
+            .filter(|&mz_idx| {
+                let start = self.slice_starts[mz_idx] as usize;
+                let stop = self.slice_starts[mz_idx + 1] as usize;
+                self.cycle_indices[start..stop]
+                    .binary_search(&(cycle_idx as u16))
+                    .is_ok()
+            })
+            .min_by(|&a, &b| {
+                (mz_index.mz[a] - mz)
+                    .abs()
+                    .total_cmp(&(mz_index.mz[b] - mz).abs())
+            })
+    }
+
     #[inline(always)]
     fn for_each_peak(
         &self,
+        _scan_filter: &(),
         mz_indices: Range<usize>,
         cycle_start_idx: usize,
         cycle_stop_idx: usize,

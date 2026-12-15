@@ -1,3 +1,4 @@
+use crate::constants::PPM;
 use numpy::ndarray::Array1;
 use once_cell::sync::Lazy;
 use std::ops::Range;
@@ -103,7 +104,7 @@ impl MZIndex {
 
     /// The indices of the m/z values within `mass_tolerance` (ppm) of `mz`.
     pub fn tolerance_range(&self, mz: f32, mass_tolerance: f32) -> Range<usize> {
-        let delta_mz = mz * mass_tolerance * 1e-6;
+        let delta_mz = mz * mass_tolerance * PPM;
         self.mz_range_indices(mz - delta_mz, mz + delta_mz)
     }
 }
