@@ -161,20 +161,23 @@ def _assign_folds(
 
 
 def _cross_fit_folds(
-    psm_df: pd.DataFrame, y: np.ndarray, n_folds: int, random_state: int | None
+    groups: np.ndarray | None,
+    y: np.ndarray,
+    n_folds: int,
+    random_state: int | None,
 ) -> np.ndarray | None:
     """Return the cross-fit fold of every PSM, or None if the PSMs cannot be cross-fitted.
 
-    Cross-fitting needs the elution groups, at least `n_folds` of them, and targets and decoys outside of every fold
-    to fit on. Otherwise the caller falls back to one fit for all PSMs.
+    `groups` is the elution group of every PSM, in the order of `y`. Cross-fitting needs the elution groups, at least
+    `n_folds` of them, and targets and decoys outside of every fold to fit on. Otherwise the caller falls back to one
+    fit for all PSMs.
     """
-    if CROSS_FIT_GROUP_COLUMN not in psm_df.columns:
+    if groups is None:
         logger.warning(
             f"no cross-fitting of the FDR classifier: column {CROSS_FIT_GROUP_COLUMN} is missing"
         )
         return None
 
-    groups = psm_df[CROSS_FIT_GROUP_COLUMN].to_numpy()
     n_groups = len(np.unique(groups))
     if n_groups < n_folds:
         logger.warning(
@@ -349,7 +352,20 @@ def perform_fdr(  # noqa: C901, PLR0912, PLR0913, PLR0915 # too complex, too man
     if random_state is not None:
         logger.info(f"Using random state {random_state} for FDR calculation")
 
-    psm_df = psm_df.take(np.concatenate([target_rows, decoy_rows]))
+    # X and y hold the targets first and the decoys after them. The groups of the rows are read here in that order
+    # from the table as it came in, so that they belong to the rows of X whether or not the table is reordered too.
+    row_order = np.concatenate([target_rows, decoy_rows])
+    cross_fit_groups = (
+        psm_df[CROSS_FIT_GROUP_COLUMN].to_numpy()[row_order]
+        if CROSS_FIT_GROUP_COLUMN in psm_df.columns
+        else None
+    )
+    best_candidate_groups = (
+        psm_df[BEST_CANDIDATE_GROUP_COLUMN].to_numpy()[row_order]
+        if train_on_best_candidate
+        else None
+    )
+    psm_df = psm_df.take(row_order)
     X = psm_df[available_columns].to_numpy()
     y = np.concatenate([np.zeros(n_target), np.ones(n_decoy)])
 
@@ -370,7 +386,7 @@ def perform_fdr(  # noqa: C901, PLR0912, PLR0913, PLR0915 # too complex, too man
     idxs_fit = idxs_train
     # With cross-fitting, each fold picks its training rows from the other folds.
     folds = (
-        _cross_fit_folds(psm_df, y, cross_fit_folds, random_state)
+        _cross_fit_folds(cross_fit_groups, y, cross_fit_folds, random_state)
         if cross_fit_folds >= _MIN_CROSS_FIT_FOLDS
         else None
     )
@@ -379,7 +395,7 @@ def perform_fdr(  # noqa: C901, PLR0912, PLR0913, PLR0915 # too complex, too man
             _best_candidate_positions(
                 X[idxs_train],
                 y_train,
-                psm_df[BEST_CANDIDATE_GROUP_COLUMN].to_numpy()[idxs_train],
+                best_candidate_groups[idxs_train],
                 random_state,
             )
         ]
@@ -404,9 +420,7 @@ def perform_fdr(  # noqa: C901, PLR0912, PLR0913, PLR0915 # too complex, too man
             X,
             y,
             folds,
-            psm_df[BEST_CANDIDATE_GROUP_COLUMN].to_numpy()
-            if train_on_best_candidate
-            else None,
+            best_candidate_groups,
             random_state,
         )
     else:
