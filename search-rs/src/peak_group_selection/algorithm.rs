@@ -92,9 +92,9 @@ pub(super) fn find_local_maxima(array: &Array1<f32>, offset: usize) -> (Vec<usiz
 
 /// The first `count` maxima that are separate peaks, in the order of `maxima_indices`.
 ///
-/// `maxima_indices` holds the local maxima of `score` in descending score order (see `find_local_maxima`), and
-/// `score[j]` belongs to the index `offset + j`. A maximum is a separate peak if, between it and every better
-/// separate peak, the score falls to `min_prominence` or more below the score of the maximum.
+/// `maxima_indices` holds the local maxima of `score` in descending score order (see `find_local_maxima`).
+/// The value `score[j]` belongs to the index `offset + j`. A maximum is a separate peak if the score falls by
+/// `min_prominence` or more below it between it and each better separate peak.
 ///
 /// The tail of an abundant peptide gives small maxima on a slowly falling score. They have no such valley towards
 /// the peak, so they are not candidates of their own.
@@ -193,6 +193,7 @@ fn search_precursor_generic<T: DIADataTrait>(
     let dense_xic_obs = DenseXICObservation::new(
         dia_data,
         precursor.mz,
+        precursor.mobility_filter(params.mobility_tolerance),
         cycle_start_idx,
         cycle_stop_idx,
         mass_tolerance,

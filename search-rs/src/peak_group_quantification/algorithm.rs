@@ -100,6 +100,7 @@ pub(super) fn quantify_precursor<T: DIADataTrait>(
     let dense_xic_mz_obs = DenseXICMZObservation::new(
         dia_data,
         precursor.mz,
+        precursor.mobility_filter(params.mobility_tolerance),
         cycle_start,
         cycle_stop,
         params.tolerance_ppm,
