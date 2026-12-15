@@ -15,7 +15,6 @@ logger = logging.getLogger()
 MAX_PRECURSOR_QVAL_FOR_PROTEIN_SCORING = 0.01
 NO_EVIDENCE_QVAL = 1.0
 
-PROTEIN_DELIMITER = ";"
 # The score takes the logarithm of the precursor probability.
 MIN_PROBA = 1e-300
 # Weight of the coverage term of the protein group score. With 1, the identified peptides and the coverage count the
@@ -25,19 +24,8 @@ COVERAGE_WEIGHT = 1.0
 MIN_COVERAGE = 1e-4
 
 
-def _library_peptides_per_protein(library_peptide_df: pd.DataFrame) -> pd.Series:
-    """Count the target peptides (unique sequences) that the library holds for each protein."""
-    targets = library_peptide_df.loc[
-        library_peptide_df["decoy"] == 0, ["pg", "sequence"]
-    ].drop_duplicates()
-    by_protein = targets.assign(
-        protein=targets["pg"].str.split(PROTEIN_DELIMITER)
-    ).explode("protein")
-    return by_protein.groupby("protein")["sequence"].nunique()
-
-
 def _score_protein_groups(
-    confident: pd.DataFrame, library_peptide_df: pd.DataFrame
+    confident: pd.DataFrame, group_size_df: pd.DataFrame
 ) -> pd.DataFrame:
     """Score each protein group, target or decoy, from its confident precursors. Lower is better.
 
@@ -47,20 +35,18 @@ def _score_protein_groups(
       evidence for the group.
     - peptides: the number of identified peptides (unique sequences) of the group, over all runs. The best precursor
       alone ranks a protein with one good precursor like one with twenty.
-    - coverage: peptides over the number of target peptides that the library holds for the protein, clipped to
-      MIN_COVERAGE and 1. A large protein collects more false peptides by chance, so the same number of peptides counts
-      less for it. For a group of several proteins, the library peptide counts of its proteins are averaged.
+    - coverage: peptides over the number of library peptides that can belong to the group, clipped to MIN_COVERAGE
+      and 1. A large group collects more false peptides by chance, so the same number of peptides counts less for it.
 
-    A decoy group carries the protein names of its targets, so it is held against the same library peptide count.
     The score has no fitted parameter and no random state.
 
     Parameters
     ----------
     confident : pd.DataFrame
         Confident precursors with the columns `pg`, `decoy`, `proba` and `sequence`.
-    library_peptide_df : pd.DataFrame
-        Library precursors with the columns `pg` (the proteins of the precursor, separated by PROTEIN_DELIMITER),
-        `decoy` and `sequence`.
+    group_size_df : pd.DataFrame
+        The library peptides of each group, with the columns `pg`, `decoy` and `library_peptides`, see
+        `grouping.count_library_peptides_per_group`. A group that is missing is scored with MIN_COVERAGE.
 
     Returns
     -------
@@ -76,15 +62,9 @@ def _score_protein_groups(
     if (groups["decoy"] == 0).sum() == 0 or (groups["decoy"] == 1).sum() == 0:
         raise TooFewProteinsError("protein FDR needs target and decoy groups")
 
-    library_peptides = _library_peptides_per_protein(library_peptide_df)
-    pg = groups["pg"].drop_duplicates()
-    by_protein = pd.DataFrame(
-        {"pg": pg, "protein": pg.str.split(PROTEIN_DELIMITER)}
-    ).explode("protein")
-    by_protein["library_peptides"] = by_protein["protein"].map(library_peptides)
-    group_library_peptides = groups["pg"].map(
-        by_protein.groupby("pg")["library_peptides"].mean()
-    )
+    group_library_peptides = groups.merge(
+        group_size_df, on=["pg", "decoy"], how="left"
+    )["library_peptides"]
     coverage = (
         (groups["n_peptides"] / group_library_peptides).fillna(0).clip(MIN_COVERAGE, 1)
     )
@@ -98,7 +78,7 @@ def _score_protein_groups(
 
 
 def perform_protein_fdr(
-    psm_df: pd.DataFrame, library_peptide_df: pd.DataFrame
+    psm_df: pd.DataFrame, group_size_df: pd.DataFrame
 ) -> pd.DataFrame:
     """Perform protein FDR on PSM dataframe.
 
@@ -109,8 +89,9 @@ def perform_protein_fdr(
     ----------
     psm_df : pd.DataFrame
         Precursors of all runs with the columns `pg`, `decoy`, `proba`, `qval` and `sequence`.
-    library_peptide_df : pd.DataFrame
-        Library precursors with the columns `pg`, `decoy` and `sequence`, for the coverage of the groups.
+    group_size_df : pd.DataFrame
+        The library peptides of each group, with the columns `pg`, `decoy` and `library_peptides`, for the coverage
+        of the groups.
 
     Returns
     -------
@@ -121,7 +102,7 @@ def perform_protein_fdr(
         psm_df["qval"] <= MAX_PRECURSOR_QVAL_FOR_PROTEIN_SCORING,
         ["pg", "decoy", "proba", "sequence"],
     ]
-    protein_features = _score_protein_groups(confident, library_peptide_df)
+    protein_features = _score_protein_groups(confident, group_size_df)
 
     protein_features = fdr.get_q_values(
         protein_features,

@@ -21,6 +21,7 @@ from alphadia.outputtransform.df_builders import (
     log_stat_df,
     transfer_library_stat_df,
 )
+from alphadia.outputtransform.grouping import count_library_peptides_per_group
 from alphadia.outputtransform.outputaccumulator import (
     AccumulationBroadcaster,
     TransferLearningAccumulator,
@@ -370,12 +371,14 @@ class SearchPlanOutput:
                     "The protein FDR needs the precursor table of the searched library."
                 )
             group_level = self.config["fdr"]["group_level"]
-            psm_df = perform_protein_fdr(
+            group_size_df = count_library_peptides_per_group(
                 psm_df,
                 library_precursor_df[[group_level, "decoy", "sequence"]].rename(
                     columns={group_level: "pg"}
                 ),
+                self.config["fdr"]["inference_strategy"],
             )
+            psm_df = perform_protein_fdr(psm_df, group_size_df)
         psm_df = psm_df[psm_df["pg_qval"] <= self.config["fdr"]["fdr"]]
 
         log_protein_fdr_summary(psm_df)
