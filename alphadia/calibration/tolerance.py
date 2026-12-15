@@ -54,6 +54,26 @@ def posterior_error_probability(score: np.ndarray, is_decoy: np.ndarray) -> np.n
     return np.clip(p_decoy / np.maximum(1 - p_decoy, 1e-12), 0, 1)
 
 
+def _minimise(negative_log_likelihood, start) -> optimize.OptimizeResult:
+    """Minimise a likelihood of the true matches with Nelder-Mead, see `MAX_FIT_EVALUATIONS`.
+
+    A fit that did not converge starts once more from where it ended: the new simplex often leaves the flat region
+    that held the first one.
+    """
+    options = {
+        "maxiter": CalibrationLoop.MAX_FIT_EVALUATIONS,
+        "maxfev": CalibrationLoop.MAX_FIT_EVALUATIONS,
+    }
+    fit = optimize.minimize(
+        negative_log_likelihood, start, method="Nelder-Mead", options=options
+    )
+    if not fit.success:
+        fit = optimize.minimize(
+            negative_log_likelihood, fit.x, method="Nelder-Mead", options=options
+        )
+    return fit
+
+
 @dataclass(frozen=True)
 class TrueMatchDistribution:
     """Distribution of the calibrated residuals of the true matches in one search dimension.
@@ -123,7 +143,7 @@ class TrueMatchDistribution:
                 INITIAL_DEGREES_OF_FREEDOM,
             ]
         )
-        fit = optimize.minimize(negative_log_likelihood, start, method="Nelder-Mead")
+        fit = _minimise(negative_log_likelihood, start)
         if not fit.success:
             return None
         scale, df = np.exp(fit.x)
@@ -177,9 +197,7 @@ class TrueMatchDistribution:
         start_scale = max(
             float(np.median(residuals)), window * MIN_INITIAL_SCALE_SHARE_OF_WINDOW
         )
-        fit = optimize.minimize(
-            negative_log_likelihood, [np.log(start_scale), 0.0], method="Nelder-Mead"
-        )
+        fit = _minimise(negative_log_likelihood, [np.log(start_scale), 0.0])
         if not fit.success:
             return None
         return (
