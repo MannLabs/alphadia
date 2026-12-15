@@ -308,7 +308,7 @@ fdr:
   group_level: 'proteins'
 
   # how are proteins inferred from peptides: "library", "heuristic" or "maximum_parsimony"
-  inference_strategy: "heuristic"
+  inference_strategy: "maximum_parsimony"
 
 
   # === advanced settings ===
@@ -329,7 +329,7 @@ fdr:
   # fit on it. The elution groups (a target, its decoy and all their candidates) are split into this many folds and
   # each fold is scored by a classifier fit on the other folds. More folds give each fit more PSMs, but every fold
   # costs one more fit. 0 = one classifier fit on 80% of the PSMs scores all of them.
-  cross_fit_folds: 3
+  cross_fit_folds: 5
 
 search_output:
   # Whether to combine the per-run results of all raw files into the search output.
