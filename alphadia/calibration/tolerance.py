@@ -1,5 +1,6 @@
 """Search tolerances from the calibrated residuals of true matches, weighted by the classifier."""
 
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 
 import numpy as np
@@ -54,7 +55,9 @@ def posterior_error_probability(score: np.ndarray, is_decoy: np.ndarray) -> np.n
     return np.clip(p_decoy / np.maximum(1 - p_decoy, 1e-12), 0, 1)
 
 
-def _minimise(negative_log_likelihood, start) -> optimize.OptimizeResult:
+def _minimise(
+    negative_log_likelihood: Callable[[np.ndarray], float], start: Sequence[float]
+) -> optimize.OptimizeResult:
     """Minimise a likelihood of the true matches with Nelder-Mead, see `MAX_FIT_EVALUATIONS`.
 
     A fit that did not converge starts once more from where it ended: the new simplex often leaves the flat region
