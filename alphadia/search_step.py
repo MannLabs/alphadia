@@ -43,7 +43,7 @@ from alphadia.libtransform.loader import DynamicLoader
 from alphadia.libtransform.multiplex import MultiplexLibrary
 from alphadia.outputtransform.search_plan_output import SearchPlanOutput
 from alphadia.reporting.reporting import init_logging, move_existing_file
-from alphadia.utils import expand_path
+from alphadia.utils import expand_path, release_memory
 from alphadia.workflow.base import WorkflowBase, get_quant_path
 from alphadia.workflow.config import (
     MODIFICATIONS_DELIM,
@@ -417,7 +417,7 @@ class SearchStep:
             self.spectral_library.log_stats()
             return
 
-        prepare_pipeline = ProcessingPipeline(
+        flatten_pipeline = ProcessingPipeline(
             [
                 DecoyGenerator(
                     decoy_type=self.config["fdr"]["decoy_type"],
@@ -427,12 +427,18 @@ class SearchStep:
                     top_k_fragments,
                     self.config["search"]["min_fragment_intensity"],
                 ),
-                InitFlatColumns(),
-                LogFlatLibraryStats(),
             ]
         )
+        flat_library = flatten_pipeline(spectral_library)
+        # the flat library holds all values that the search needs, so the dense fragment tables are released
+        spectral_library = None
+        release_memory()
 
-        self.spectral_library = prepare_pipeline(spectral_library)
+        prepare_pipeline = ProcessingPipeline(
+            [InitFlatColumns(), LogFlatLibraryStats()]
+        )
+        self.spectral_library = prepare_pipeline(flat_library)
+        flat_library = None
 
         if self.config["multiplexing"]["enabled"]:
             self._validate_multiplexing()
@@ -447,6 +453,7 @@ class SearchStep:
             self.spectral_library = RustSpectralLibrary.from_speclib(
                 self.spectral_library
             )
+            release_memory()
 
     def _builds_rust_library(self, spectral_library: SpecLibBase) -> bool:
         """Whether `load_library` builds the Rust library directly from the base library `spectral_library`.
