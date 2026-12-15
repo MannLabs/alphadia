@@ -489,6 +489,11 @@ impl SpecLibFlat {
             fragment_type: flat.fragment_type,
             precursor_isotope_intensity: Vec::new(),
             num_isotopes: 0,
+            precursor_mobility_library: if precursors.contains("mobility_library")? {
+                dict_column(precursors, p, "mobility_library")?
+            } else {
+                Vec::new()
+            },
         };
         let columns = columns
             .with_isotopes(&isotope_columns(precursors)?)
