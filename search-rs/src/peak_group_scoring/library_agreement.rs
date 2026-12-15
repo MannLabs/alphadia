@@ -16,7 +16,8 @@ use smallvec::smallvec;
 use crate::constants::FragmentType;
 use crate::peak_group_scoring::feature_block::feature_block;
 use crate::peak_group_scoring::utils::{
-    calculate_correlation_safe, finite_or_zero, shares, FragmentValues, COELUTION_MIN_CORRELATION,
+    apex_window, calculate_correlation_safe, finite_or_zero, shares, FragmentValues,
+    COELUTION_MIN_CORRELATION,
 };
 use crate::utils::calculate_std;
 
@@ -240,14 +241,7 @@ fn lib_cosine_over_50(
     {
         return 0.0;
     }
-    let apex = median_profile
-        .iter()
-        .enumerate()
-        .max_by(|a, b| a.1.total_cmp(b.1))
-        .map(|(i, _)| i)
-        .unwrap_or(0);
-    let start = apex.saturating_sub(LIB_COSINE_APEX_HALF_WIDTH);
-    let stop = (apex + LIB_COSINE_APEX_HALF_WIDTH + 1).min(n_cycles);
+    let (start, stop) = apex_window(median_profile, LIB_COSINE_APEX_HALF_WIDTH);
 
     let coeluting: FragmentValues<usize> = (0..n_fragments)
         .filter(|&i| correlations[i] > COELUTION_MIN_CORRELATION)

@@ -52,3 +52,20 @@ fn test_outside_all_windows_and_invalid_windows_are_group_0() {
     assert_ne!(groups.group_of(410.0), 0);
     assert_eq!(WindowGroups::new(&[]).group_of(500.0), 0);
 }
+
+#[test]
+fn test_of_observations_groups_the_isolation_windows_of_the_observations() {
+    // given
+    let windows = [[400.0, 425.0], [424.0, 450.0]];
+    let spectra: Vec<(f32, Vec<(f32, f32)>)> = (0..2).map(|i| (i as f32, vec![])).collect();
+    let dia_data = crate::dia_data::DIAData::from_spectra(&windows, &spectra);
+
+    // when
+    let groups = WindowGroups::of_observations(&dia_data.quadrupole_observations);
+
+    // then
+    let expected = WindowGroups::new(&windows);
+    for mz in [399.0, 400.0, 424.0, 424.5, 425.0, 449.0, 450.0] {
+        assert_eq!(groups.group_of(mz), expected.group_of(mz), "{mz}");
+    }
+}
