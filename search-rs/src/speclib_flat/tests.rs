@@ -271,6 +271,7 @@ fn three_precursor_columns() -> LibraryColumns {
         ],
         precursor_isotope_intensity: Vec::new(),
         num_isotopes: 0,
+        precursor_mobility_library: Vec::new(),
     }
 }
 
@@ -696,8 +697,13 @@ fn test_read_flat_hdf_gives_the_same_library_as_new() {
     let library = read_flat_hdf(&path).unwrap();
     std::fs::remove_file(&path).unwrap();
 
-    // Then: the library is the same as the library from the columns
-    let expected = three_precursor_library();
+    // Then: the library is the same as the library from the columns, with the mobility of 0 (none) that
+    // alphabase writes for a library without mobility
+    let expected = SpecLibFlat::new(LibraryColumns {
+        precursor_mobility_library: vec![0.0; 3],
+        ..three_precursor_columns()
+    })
+    .unwrap();
     assert_eq!(library.data, expected.data);
     assert_eq!(library.precursor_mz, expected.precursor_mz);
     assert_eq!(library.precursor_rt, expected.precursor_rt);
@@ -865,4 +871,62 @@ fn test_elution_group_members_include_precursors_outside_the_view() {
 
     // Then: the members come from the whole library
     assert_eq!(members, vec![vec![0, 2], vec![1], vec![0, 2]]);
+}
+
+mod mobility {
+    use super::*;
+
+    /// The library of `three_precursor_columns` with the mobility column `mobility`, given in the column order
+    /// of the precursors 30, 10, 20.
+    fn library(mobility: Vec<f32>) -> Result<SpecLibFlat, String> {
+        SpecLibFlat::new(LibraryColumns {
+            precursor_mobility_library: mobility,
+            ..three_precursor_columns()
+        })
+    }
+
+    /// The mobility of the precursors 10, 20 and 30 of `library`.
+    fn mobility_by_precursor_idx(library: &SpecLibFlat) -> Vec<f32> {
+        (0..3).map(|i| library.get_precursor(i).mobility).collect()
+    }
+
+    #[test]
+    fn test_mobility_is_matched_to_its_precursor() {
+        // Given / When: the mobility column in the column order 30, 10, 20
+        let library = library(vec![1.3, 1.1, 1.2]).unwrap();
+
+        // Then: each precursor has its mobility after the sorting by precursor_idx
+        assert_eq!(mobility_by_precursor_idx(&library), vec![1.1, 1.2, 1.3]);
+        let mut precursor = Precursor::default();
+        library.fill_precursor_filtered(0, ShortIons::Keep, 10, &mut precursor);
+        assert_eq!(precursor.mobility, 1.1);
+    }
+
+    #[test]
+    fn test_without_the_column_or_with_zero_or_nan_there_is_no_mobility() {
+        // Given / When: a library without the mobility column, and one with 0 and NaN for two precursors
+        let without = library(Vec::new()).unwrap();
+        let some = library(vec![0.0, f32::NAN, 1.2]).unwrap();
+
+        // Then: those precursors have no mobility (NaN)
+        assert!(mobility_by_precursor_idx(&without)
+            .iter()
+            .all(|m| m.is_nan()));
+        let mobility = mobility_by_precursor_idx(&some);
+        assert!(mobility[0].is_nan());
+        assert_eq!(mobility[1], 1.2);
+        assert!(mobility[2].is_nan());
+    }
+
+    #[test]
+    fn test_invalid_mobility_is_an_error() {
+        // Given / When / Then: a negative or infinite mobility, or a column of another length
+        for mobility in [
+            vec![1.3, -1.0, 1.2],
+            vec![1.3, f32::INFINITY, 1.2],
+            vec![1.3, 1.1],
+        ] {
+            assert!(library(mobility).is_err());
+        }
+    }
 }

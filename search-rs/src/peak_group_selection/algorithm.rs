@@ -187,7 +187,7 @@ fn search_precursor_generic<T: DIADataTrait>(
     let dense_xic_obs = DenseXICObservation::new(
         dia_data,
         precursor.mz,
-        precursor.mobility_filter(),
+        precursor.mobility_filter(params.mobility_tolerance),
         cycle_start_idx,
         cycle_stop_idx,
         mass_tolerance,

@@ -1954,7 +1954,7 @@ pub(crate) mod feature_sets {
     fn score_run(dia_data: &DIAData, feature_set: FeatureSet) -> CandidateFeatureCollection {
         let mut params = ScoringParameters::new();
         params.feature_set = feature_set;
-        PeakGroupScoring::new(params).score(dia_data, &library(), &candidates())
+        crate::peak_group_scoring::algorithm::score(&params, dia_data, &library(), &candidates())
     }
 
     #[test]
@@ -2200,7 +2200,8 @@ pub(crate) mod feature_sets {
             APEX_CYCLE,
             APEX_CYCLE + 3,
         )]);
-        let scored = PeakGroupScoring::new(params).score(
+        let scored = crate::peak_group_scoring::algorithm::score(
+            &params,
             &target_run_with_isotopes(),
             lib,
             &decoy_at_target_apex,
@@ -2259,6 +2260,7 @@ pub(crate) mod feature_sets {
                 &precursor,
                 &candidate,
                 params.mass_tolerance,
+                crate::traits::MobilityFilter::Any,
                 Some(&eligible),
                 start,
                 stop,
@@ -2402,7 +2404,7 @@ pub(crate) mod feature_sets {
     ) -> CandidateFeatureCollection {
         let mut params = ScoringParameters::new();
         params.feature_set = feature_set;
-        PeakGroupScoring::new(params).score(dia_data, lib, &candidates())
+        crate::peak_group_scoring::algorithm::score(&params, dia_data, lib, &candidates())
     }
 
     #[test]
@@ -2672,12 +2674,16 @@ pub(crate) mod feature_sets {
         let scoring = PeakGroupScoring::new(params);
 
         // when
-        let with = scoring.score(
-            &dia_data_with_ms1(),
-            &library_with_isotopes(),
-            &candidates(),
-        );
-        let without = scoring.score(&dia_data_with_ms1(), &library(), &candidates());
+        let score = |lib: &SpecLibFlat| {
+            crate::peak_group_scoring::algorithm::score(
+                &scoring.params,
+                &dia_data_with_ms1(),
+                lib,
+                &candidates(),
+            )
+        };
+        let with = score(&library_with_isotopes());
+        let without = score(&library());
 
         // then
         let apex = with.iter().find(|f| f.rank == 0).unwrap();
