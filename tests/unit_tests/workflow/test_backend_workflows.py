@@ -5,6 +5,7 @@ from unittest.mock import MagicMock, patch
 import numpy as np
 import pandas as pd
 import pytest
+import yaml
 from alphadia_search_rs import FeatureSet
 
 from alphadia.constants.keys import SearchTolerance
@@ -12,6 +13,7 @@ from alphadia.exceptions import GenericUserError
 from alphadia.fdr.classifiers import BinaryClassifierLegacyNewBatching
 from alphadia.fdr.rust_classifier import RustMLPClassifier
 from alphadia.raw_data.bruker import TimsTOFTranspose
+from alphadia.search_plan import CONSTANTS_FOLDER_PATH
 from alphadia.workflow.managers.optimization_manager import OptimizationManager
 from alphadia.workflow.peptidecentric.optimization_handler import CalibrationResult
 from alphadia.workflow.peptidecentric.python.extraction_handler import (
@@ -171,7 +173,7 @@ def test_process_batch_collects_extraction_before_fdr(mock_optlock_cls, _):
     calls.attach_mock(extraction_handler.perform_fdr, "perform_fdr")
     create_extraction_handler = MagicMock(return_value=extraction_handler)
     handler = RustOptimizationHandler(
-        {},
+        {"calibration": {"feature_set": "Calibration"}},
         MagicMock(),
         MagicMock(),
         MagicMock(),
@@ -195,11 +197,80 @@ def test_process_batch_collects_extraction_before_fdr(mock_optlock_cls, _):
         "feature",
     ]
     extraction_handler.select_candidates.assert_called_once_with(score_cutoff=None)
-    assert extraction_handler.score_candidates.call_args.args[0] is candidates
+    assert extraction_handler.score_candidates.call_args.args == (
+        candidates,
+        FeatureSet.Calibration,
+    )
     assert extraction_handler.quantify_candidates.call_args.args[0] is candidates
     assert search.batch.candidates is candidates
     optlock.update_with_fdr.assert_called_once_with(precursor_fdr_df)
     pd.testing.assert_frame_equal(search.precursor_df, precursor_fdr_df)
+
+
+def _create_rust_optimization_handler(feature_set: str) -> RustOptimizationHandler:
+    """Make a Rust optimization handler whose `calibration.feature_set` is `feature_set`."""
+    with patch(
+        "alphadia.workflow.peptidecentric.rust.optimization_handler.RustOptimizationLock"
+    ):
+        return RustOptimizationHandler(
+            {"calibration": {"feature_set": feature_set}},
+            MagicMock(),
+            MagicMock(),
+            MagicMock(),
+            MagicMock(),
+            MagicMock(),
+            MagicMock(),
+            create_extraction_handler=MagicMock(),
+        )
+
+
+@pytest.mark.parametrize("name", ["CalibrationFragmentIsotope", "Calibration"])
+def test_rust_calibration_rounds_score_the_configured_feature_set(name):
+    """Test that the calibration rounds score the feature set that `calibration.feature_set` names."""
+    # Given: a handler with the feature set name in its config
+    handler = _create_rust_optimization_handler(name)
+    extraction_handler = MagicMock()
+    extraction_handler.score_candidates.return_value = pd.DataFrame(
+        {"precursor_idx": [1], "rank": [0]}
+    )
+    extraction_handler.quantify_candidates.return_value = (
+        pd.DataFrame({"precursor_idx": [1], "rank": [0]}),
+        pd.DataFrame(),
+    )
+
+    # When: the handler extracts a batch
+    handler._extract_batch(extraction_handler)
+
+    # Then: the candidates are scored with that feature set
+    assert extraction_handler.score_candidates.call_args.args[1] == getattr(
+        FeatureSet, name
+    )
+
+
+def test_default_calibration_feature_set_has_the_fragment_isotope_block():
+    """Test that the calibration rounds score the core and the fragment isotope features by default."""
+    # Given: the default config
+    with (CONSTANTS_FOLDER_PATH / "default.yaml").open() as f:
+        default_config = yaml.safe_load(f)
+
+    # When: the handler reads its feature set
+    handler = _create_rust_optimization_handler(
+        default_config["calibration"]["feature_set"]
+    )
+
+    # Then: it is the calibration set with the fragment isotope block
+    assert handler._calibration_feature_set() == FeatureSet.CalibrationFragmentIsotope
+
+
+@pytest.mark.parametrize("name", ["Full", "Ms1Calibration", "calibration"])
+def test_rust_calibration_feature_set_rejects_other_feature_sets(name):
+    """Test that a feature set that is not a calibration feature set gives a user error."""
+    # Given: a handler whose config names a feature set of another search step or an unknown name
+    handler = _create_rust_optimization_handler(name)
+
+    # When / Then: the handler does not score with it
+    with pytest.raises(GenericUserError, match="must be one of"):
+        handler._calibration_feature_set()
 
 
 def test_python_workflow_keeps_dia_data(tmp_path):
