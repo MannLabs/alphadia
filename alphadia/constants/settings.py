@@ -33,8 +33,8 @@ class CalibrationLoop:
     # `TrueMatchDistribution.core_interval`. The scale is stable between replicates. A quantile of the fitted
     # distribution is not, because it follows the fitted degrees of freedom. The median ratio of the 99% interval to
     # the scale was 3.1 on the benchmark sets, but 3.1 lost about 2% of the identifications on 22 min gradients, whose
-    # tail holds true matches.
-    RT_TOLERANCE_SCALES = 4.0
+    # tail holds true matches, and 4 still lost about 1% on the runs with the heaviest tails.
+    RT_TOLERANCE_SCALES = 5.0
     # The RT tolerance of the main search spans at least this number of DIA cycles, so that it covers the sampling of
     # the elution peak even when the RT prediction is near perfect, as in an MBR step.
     MIN_RT_TOLERANCE_CYCLES = 10
