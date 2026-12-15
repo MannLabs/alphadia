@@ -4,11 +4,12 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Callable
+from copy import deepcopy
 from typing import TYPE_CHECKING
 
 import numpy as np
 from sklearn.linear_model import LogisticRegression
-from sklearn.pipeline import make_pipeline
+from sklearn.pipeline import Pipeline, make_pipeline
 from sklearn.preprocessing import StandardScaler
 
 from alphadia.exceptions import TooFewPSMError
@@ -39,12 +40,24 @@ _MAX_FDR_CLASSIFIER_REINITS = 3
 # With `train_on_best_candidate`, the classifier trains on the best candidate of each of these groups.
 BEST_CANDIDATE_GROUP_COLUMN = "precursor_idx"
 _BEST_CANDIDATE_MAX_ITER = 100
+# With cross-fitting, the logistic regression that picks the best candidates of a fold is fit on at most this many rows.
+# It has only one weight per feature, and its fit on all training rows of every fold was the main cost of cross-fitting.
+_BEST_CANDIDATE_MAX_FIT_ROWS = 500_000
+# The logistic regression scores this many rows at a time, to keep the copies of the features small.
+_BEST_CANDIDATE_CHUNK_ROWS = 2_000_000
+
+# Cross-fitting keeps the rows of each of these groups in one fold. An elution group holds a target, its decoy and all
+# their candidates, which share the peak group and are too similar to count as unseen for each other.
+CROSS_FIT_GROUP_COLUMN = "elution_group_idx"
+# Each classifier is fit on two thirds of the elution groups. More folds give each fit more rows, but every fold costs
+# one more fit.
+CROSS_FIT_FOLDS = 3
 
 
-def _best_candidate_positions(
-    x: np.ndarray, y: np.ndarray, groups: np.ndarray, random_state: int | None
-) -> np.ndarray:
-    """Sorted positions of each group's row with the lowest decoy logit of a logistic regression fit on all rows."""
+def _fit_best_candidate_model(
+    x: np.ndarray, y: np.ndarray, random_state: int | None
+) -> Pipeline:
+    """Fit the logistic regression that ranks the candidates of a group by their decoy logit."""
     logistic_regression = make_pipeline(
         StandardScaler(),
         LogisticRegression(
@@ -52,11 +65,53 @@ def _best_candidate_positions(
         ),
     )
     logistic_regression.fit(x, y)
-    decoy_logit = logistic_regression.decision_function(x)
+    return logistic_regression
+
+
+def _lowest_logit_positions(decoy_logit: np.ndarray, groups: np.ndarray) -> np.ndarray:
+    """Sorted positions of each group's row with the lowest decoy logit."""
     order = np.lexsort((decoy_logit, groups))
     is_first_of_group = np.ones(len(order), dtype=bool)
     is_first_of_group[1:] = groups[order][1:] != groups[order][:-1]
     return np.sort(order[is_first_of_group])
+
+
+def _best_candidate_positions(
+    x: np.ndarray, y: np.ndarray, groups: np.ndarray, random_state: int | None
+) -> np.ndarray:
+    """Sorted positions of each group's row with the lowest decoy logit of a logistic regression fit on all rows."""
+    logistic_regression = _fit_best_candidate_model(x, y, random_state)
+    return _lowest_logit_positions(logistic_regression.decision_function(x), groups)
+
+
+def _best_candidate_idxs_from_subsample(
+    x: np.ndarray,
+    y: np.ndarray,
+    groups: np.ndarray,
+    idxs: np.ndarray,
+    random_state: int | None,
+) -> np.ndarray:
+    """The rows among `idxs` with the lowest decoy logit of their group, in the order of `idxs`.
+
+    As `_best_candidate_positions` for the rows `idxs`, but the logistic regression is fit on at most
+    `_BEST_CANDIDATE_MAX_FIT_ROWS` of them, drawn at random with `random_state`, and scores all of them in chunks.
+    """
+    idxs_model = idxs
+    if len(idxs) > _BEST_CANDIDATE_MAX_FIT_ROWS:
+        idxs_model = np.sort(
+            np.random.default_rng(random_state).choice(
+                idxs, _BEST_CANDIDATE_MAX_FIT_ROWS, replace=False
+            )
+        )
+    logistic_regression = _fit_best_candidate_model(
+        x[idxs_model], y[idxs_model], random_state
+    )
+
+    decoy_logit = np.empty(len(idxs), dtype=np.float64)
+    for start in range(0, len(idxs), _BEST_CANDIDATE_CHUNK_ROWS):
+        chunk = slice(start, start + _BEST_CANDIDATE_CHUNK_ROWS)
+        decoy_logit[chunk] = logistic_regression.decision_function(x[idxs[chunk]])
+    return idxs[_lowest_logit_positions(decoy_logit, groups[idxs])]
 
 
 def _is_collapsed(proba: np.ndarray) -> bool:
@@ -65,6 +120,119 @@ def _is_collapsed(proba: np.ndarray) -> bool:
         float(np.std(proba)) < _PROBA_COLLAPSE_STD_THRESHOLD
         or int(np.sum(proba == proba.min())) > _MAX_NUM_PSMS_AT_BEST_PROBA
     )
+
+
+def _fit_and_score(
+    classifier: Classifier,
+    x: np.ndarray,
+    y: np.ndarray,
+    idxs_fit: np.ndarray,
+    idxs_score: np.ndarray | None = None,
+) -> np.ndarray:
+    """Fit `classifier` on the rows `idxs_fit` and return the decoy probability of the rows `idxs_score` (default: all).
+
+    A collapse is usually an unlucky set of start weights, so a new fit from scratch recovers it. The fit is repeated
+    up to `_MAX_FDR_CLASSIFIER_REINITS` times.
+    """
+    x_score = x if idxs_score is None else x[idxs_score]
+    classifier.fit(x[idxs_fit], y[idxs_fit])
+    proba = classifier.predict_proba(x_score)[:, 1]
+
+    n_reinit = 0
+    while _is_collapsed(proba) and n_reinit < _MAX_FDR_CLASSIFIER_REINITS:
+        n_reinit += 1
+        logger.warning(
+            f"FDR classifier collapsed ({np.unique(proba).size:,} unique "
+            f"value(s) over {len(proba):,} PSMs, "
+            f"{int(np.sum(proba == proba.min())):,} at the best "
+            f"one); reinitializing from scratch and retrying "
+            f"({n_reinit}/{_MAX_FDR_CLASSIFIER_REINITS})."
+        )
+        classifier.reset()
+        classifier.fit(x[idxs_fit], y[idxs_fit])
+        proba = classifier.predict_proba(x_score)[:, 1]
+    return proba
+
+
+def _assign_folds(
+    groups: np.ndarray, n_folds: int, random_state: int | None
+) -> np.ndarray:
+    """Return the fold of every row. All rows of a group get the same fold.
+
+    The groups are spread at random and evenly over the folds: the number of groups per fold differs by one at most.
+    """
+    _, group_of_row = np.unique(groups, return_inverse=True)
+    n_groups = int(group_of_row.max()) + 1
+    fold_of_group = np.random.default_rng(random_state).permutation(n_groups) % n_folds
+    return fold_of_group[group_of_row]
+
+
+def _cross_fit_folds(
+    psm_df: pd.DataFrame, y: np.ndarray, random_state: int | None
+) -> np.ndarray | None:
+    """Return the cross-fit fold of every PSM, or None if the PSMs cannot be cross-fitted.
+
+    Cross-fitting needs the elution groups, at least `CROSS_FIT_FOLDS` of them, and targets and decoys outside of
+    every fold to fit on. Otherwise the caller falls back to one fit for all PSMs.
+    """
+    if CROSS_FIT_GROUP_COLUMN not in psm_df.columns:
+        logger.warning(
+            f"no cross-fitting of the FDR classifier: column {CROSS_FIT_GROUP_COLUMN} is missing"
+        )
+        return None
+
+    groups = psm_df[CROSS_FIT_GROUP_COLUMN].to_numpy()
+    n_groups = len(np.unique(groups))
+    if n_groups < CROSS_FIT_FOLDS:
+        logger.warning(
+            f"no cross-fitting of the FDR classifier: {n_groups} elution groups for {CROSS_FIT_FOLDS} folds"
+        )
+        return None
+
+    folds = _assign_folds(groups, CROSS_FIT_FOLDS, random_state)
+    n_decoys_outside = y.sum() - np.bincount(folds, weights=y)
+    n_targets_outside = (1 - y).sum() - np.bincount(folds, weights=1 - y)
+    if n_decoys_outside.min() == 0 or n_targets_outside.min() == 0:
+        logger.warning(
+            "no cross-fitting of the FDR classifier: a fold has no targets or no decoys to fit on"
+        )
+        return None
+    return folds
+
+
+def _cross_fit_and_score(  # noqa: PLR0913 # too many arguments
+    classifier: Classifier,
+    x: np.ndarray,
+    y: np.ndarray,
+    folds: np.ndarray,
+    best_candidate_groups: np.ndarray | None,
+    random_state: int | None,
+) -> np.ndarray:
+    """Return the decoy probability of every row from a classifier that was fit without the fold of the row.
+
+    One classifier is fit per fold, on the rows of the other folds. Every fit starts from a copy of `classifier`, so
+    `classifier` itself is not fit. With `best_candidate_groups`, each fit uses only the best candidate of each of
+    these groups among its rows, see `_best_candidate_idxs_from_subsample`.
+
+    The folds are fit one after the other: only one copy of the training rows is in memory at a time.
+    """
+    proba = np.empty(len(x), dtype=np.float64)
+    fold_ids = np.unique(folds)
+    for fold in fold_ids:
+        idxs_score = np.flatnonzero(folds == fold)
+        idxs_fit = np.flatnonzero(folds != fold)
+        if best_candidate_groups is not None:
+            idxs_fit = _best_candidate_idxs_from_subsample(
+                x, y, best_candidate_groups, idxs_fit, random_state
+            )
+        logger.info(
+            f"cross-fitting fold {fold + 1}/{len(fold_ids)}: fit on {len(idxs_fit):,} rows of the other folds, "
+            f"scoring {len(idxs_score):,} rows"
+        )
+        proba[idxs_score] = _fit_and_score(
+            deepcopy(classifier), x, y, idxs_fit, idxs_score
+        )
+    return proba
 
 
 @manage_torch_threads(max_threads=2)
@@ -83,6 +251,7 @@ def perform_fdr(  # noqa: C901, PLR0912, PLR0913, PLR0915 # too complex, too man
     train_on_best_candidate: bool = False,
     fdr_heuristic: float = 0.1,
     random_state: int | None = None,
+    cross_fit: bool = False,
 ) -> pd.DataFrame:
     """Performs FDR calculation on a dataframe of target and decoy PSMs.
 
@@ -125,13 +294,24 @@ def perform_fdr(  # noqa: C901, PLR0912, PLR0913, PLR0915 # too complex, too man
 
     train_on_best_candidate : bool, default=False
         Train the classifier only on the most target-like candidate of each precursor, as picked by a logistic
-        regression on all training rows. All rows are still scored.
+        regression on all training rows. With `cross_fit`, the logistic regression of a fold is fit on at most
+        `_BEST_CANDIDATE_MAX_FIT_ROWS` random training rows of the fold. All rows are still scored.
 
     fdr_heuristic : float, default=0.1
         The FDR heuristic to use for the initial selection of PSMs before fragment competition
 
     random_state : int, optional
         The random state for train-test split reproducibility.
+
+    cross_fit : bool, default=False
+        Score every PSM with a classifier that was not fit on it. The elution groups (a target, its decoy and all
+        their candidates) are split into `CROSS_FIT_FOLDS` folds, and the PSMs of a fold get the probability of a
+        classifier fit on the other folds. A classifier scores the rows it was fit on in favour of their labels:
+        a false target that was fit as a target scores better than a decoy that was fit as a decoy. The decoys then
+        underestimate the false targets. Scores from a classifier that has not seen the row do not have this bias.
+        Every fold starts from a copy of `classifier`, which should therefore not have been fit on these PSMs before.
+        `classifier` itself is not fit. Without cross-fitting, one fit on 80% of the PSMs scores all PSMs. This is
+        also the fallback if the PSMs cannot be cross-fitted, see `_cross_fit_folds`.
 
     Returns
     -------
@@ -185,7 +365,9 @@ def perform_fdr(  # noqa: C901, PLR0912, PLR0913, PLR0915 # too complex, too man
     y_train, y_test = y[idxs_train], y[idxs_test]
     # The other candidates of a precursor are mostly noise peaks whose target label is wrong.
     idxs_fit = idxs_train
-    if train_on_best_candidate:
+    # With cross-fitting, each fold picks its training rows from the other folds.
+    folds = _cross_fit_folds(psm_df, y, random_state) if cross_fit else None
+    if train_on_best_candidate and folds is None:
         idxs_fit = idxs_train[
             _best_candidate_positions(
                 X[idxs_train],
@@ -197,7 +379,6 @@ def perform_fdr(  # noqa: C901, PLR0912, PLR0913, PLR0915 # too complex, too man
         logger.info(
             f"training on the best candidate of each precursor: {len(idxs_fit):,} of {len(idxs_train):,} rows"
         )
-    classifier.fit(X[idxs_fit], y[idxs_fit])
 
     if competitive:
         group_columns = (
@@ -208,22 +389,19 @@ def perform_fdr(  # noqa: C901, PLR0912, PLR0913, PLR0915 # too complex, too man
     else:
         group_columns = ["precursor_idx"]
 
-    predicted_proba = classifier.predict_proba(X)[:, 1]
-
-    # A collapse is usually an unlucky set of start weights, so a new fit recovers it.
-    n_reinit = 0
-    while _is_collapsed(predicted_proba) and n_reinit < _MAX_FDR_CLASSIFIER_REINITS:
-        n_reinit += 1
-        logger.warning(
-            f"FDR classifier collapsed ({np.unique(predicted_proba).size:,} unique "
-            f"value(s) over {len(predicted_proba):,} PSMs, "
-            f"{int(np.sum(predicted_proba == predicted_proba.min())):,} at the best "
-            f"one); reinitializing from scratch and retrying "
-            f"({n_reinit}/{_MAX_FDR_CLASSIFIER_REINITS})."
+    if folds is not None:
+        predicted_proba = _cross_fit_and_score(
+            classifier,
+            X,
+            y,
+            folds,
+            psm_df[BEST_CANDIDATE_GROUP_COLUMN].to_numpy()
+            if train_on_best_candidate
+            else None,
+            random_state,
         )
-        classifier.reset()
-        classifier.fit(X[idxs_fit], y[idxs_fit])
-        predicted_proba = classifier.predict_proba(X)[:, 1]
+    else:
+        predicted_proba = _fit_and_score(classifier, X, y, idxs_fit)
     del X
     psm_df = psm_df.take(row_order)
     psm_df["_decoy"] = y
