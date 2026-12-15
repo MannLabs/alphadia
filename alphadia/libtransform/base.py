@@ -1,5 +1,6 @@
 """Abstract classes for the library transformations."""
 
+import gc
 import logging
 import typing
 
@@ -55,7 +56,12 @@ class ProcessingPipeline:
         self.steps = steps
 
     def __call__(self, input: typing.Any) -> typing.Any:
-        """Run the pipeline on the input object."""
+        """Run the pipeline on the input object.
+
+        After each step, the garbage collection frees the tables that the step does not need anymore. Tables of a
+        library often have reference cycles, which only the garbage collection frees.
+        """
         for step in self.steps:
             input = step(input)
+            gc.collect()
         return input

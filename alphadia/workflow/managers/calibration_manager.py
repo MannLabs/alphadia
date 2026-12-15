@@ -130,7 +130,7 @@ class CalibrationManager(BaseManager):
         if self._has_mobility:
             precursor_group[CalibrationEstimators.MOBILITY] = CalibrationEstimator(
                 name=CalibrationEstimators.MOBILITY,
-                n_kernels=2,
+                n_kernels=6,
                 transform_deviation=None,
                 input_column=CalibCols.MOBILITY_LIBRARY,
                 target_column=CalibCols.MOBILITY_OBSERVED,

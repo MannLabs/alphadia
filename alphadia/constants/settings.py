@@ -27,11 +27,16 @@ class CalibrationLoop:
         SearchTolerance.MS2_ERROR: 1.2,
         SearchTolerance.MS1_ERROR: 1.2,
         SearchTolerance.RT_ERROR: 3.0,
-        SearchTolerance.MOBILITY_ERROR: 1.2,
+        SearchTolerance.MOBILITY_ERROR: 3.0,
     }
     # The RT tolerance of the main search spans at least this number of DIA cycles, so that it covers the sampling of
     # the elution peak even when the RT prediction is near perfect, as in an MBR step.
     MIN_RT_TOLERANCE_CYCLES = 10
+    # The MS2 tolerance of timsTOF data in ppm. The calibration does not set it: the fragment residuals of the raw,
+    # not centroided peaks show the width of the peaks, so the automatic tolerance shrinks below the best tolerance.
+    TIMSTOF_MS2_TOLERANCE = 15.0
+    # The mobility tolerance of the main search spans at least this number of TIMS scans, as `MIN_RT_TOLERANCE_CYCLES`.
+    MIN_MOBILITY_TOLERANCE_SCANS = 10
     # The true match interval needs at least this expected number of true matches, the sum of 1 - PEP.
     MIN_EXPECTED_TRUE_MATCHES = 3
     # The classifier is refit on the last search at most this number of times, see `_converge_classifier`.

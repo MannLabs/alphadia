@@ -5,7 +5,8 @@ from unittest.mock import MagicMock, patch
 import numpy as np
 import pandas as pd
 import pytest
-from alphadia_search_rs import FeatureSet
+from alphadia_search_rs import DIAData as DiaDataRust
+from alphadia_search_rs import FeatureSet, TimsDIAData
 
 from alphadia.constants.keys import SearchTolerance
 from alphadia.exceptions import GenericUserError
@@ -160,6 +161,7 @@ def test_process_batch_collects_extraction_before_fdr(mock_optlock_cls, _):
         pd.DataFrame({"precursor_idx": [1], "rank": [0], "intensity": [10.0]}),
         fragments_df,
     )
+    extraction_handler.with_observed_mobility_peak_width.side_effect = lambda df: df
     precursor_fdr_df = pd.DataFrame({"precursor_idx": [1], "qval": [0.0]})
     extraction_handler.perform_fdr.return_value = precursor_fdr_df
     optlock = mock_optlock_cls.return_value
@@ -235,6 +237,36 @@ def test_rust_workflow_converts_dia_data(
     mock_set_thread_count.assert_called_once_with(THREAD_COUNT)
     mock_dia_data_to_rust.assert_called_once_with(dia_data)
     assert prepared is mock_dia_data_to_rust.return_value
+
+
+def test_rust_workflow_keeps_timstof_data_of_alphadia_search_rs(tmp_path):
+    # given
+    workflow = _create_workflow(RustPeptideCentricWorkflow, tmp_path)
+    dia_data = MagicMock(spec=TimsDIAData)
+
+    # when
+    prepared = workflow._convert_dia_data(dia_data)
+
+    # then
+    assert prepared is dia_data
+
+
+@pytest.mark.parametrize(
+    ("dia_data_class", "competes"), [(TimsDIAData, False), (DiaDataRust, True)]
+)
+def test_rust_workflow_competes_for_fragments_except_on_timstof_data(
+    tmp_path, dia_data_class, competes
+):
+    # given
+    workflow = _create_workflow(RustPeptideCentricWorkflow, tmp_path)
+    workflow._dia_data = MagicMock(spec=dia_data_class)
+
+    # when
+    dia_data = workflow._fragment_competition_dia_data()
+
+    # then
+    assert (dia_data is workflow._dia_data) is competes
+    assert (dia_data is None) is not competes
 
 
 def test_rust_workflow_rejects_timstof_data(tmp_path):

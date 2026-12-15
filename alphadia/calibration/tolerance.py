@@ -207,3 +207,14 @@ def main_search_rt_tolerance(
     """
     tolerance = interval if interval is not None else loop_tolerance
     return max(tolerance, CalibrationLoop.MIN_RT_TOLERANCE_CYCLES * cycle_duration)
+
+
+def main_search_mobility_tolerance(
+    interval: float | None, loop_tolerance: float, scan_step: float
+) -> float:
+    """Return the automatic mobility tolerance of the main search, in the same way as `main_search_rt_tolerance`.
+
+    It spans at least `MIN_MOBILITY_TOLERANCE_SCANS` TIMS scans of `scan_step` 1/K0.
+    """
+    tolerance = interval if interval is not None else loop_tolerance
+    return max(tolerance, CalibrationLoop.MIN_MOBILITY_TOLERANCE_SCANS * scan_step)

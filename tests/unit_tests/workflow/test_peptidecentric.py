@@ -120,6 +120,7 @@ def _lock_search(handler, precursor_df: pd.DataFrame) -> LockSearch:
         batch=MagicMock(),
         precursor_df=precursor_df,
         rt_tolerance=handler._optimization_manager.rt_error,
+        mobility_tolerance=handler._optimization_manager.mobility_error,
     )
 
 
@@ -324,11 +325,13 @@ def test_calibration_refits_the_classifier_until_identifications_stop_increasing
     ) as recalibration_handler:
         result = handler.search_parameter_optimization()
 
-    # Then: the third refit stops the refits and the last calibration uses the 50 identifications of the second
+    # Then: the third refit stops the refits and the last calibration uses the 50 identifications of the second. The
+    # main search gets them as its identified precursors.
     assert handler._process_batch.call_count == 3
     assert handler._refit_classifier.call_count == 3
     last_call = recalibration_handler.return_value.recalibrate.call_args_list[-1]
     assert len(last_call.args[0]) == 50
+    assert list(optimization_manager.identified_precursor_idx) == list(range(50))
     assert result.tolerances[SearchTolerance.RT_ERROR] == pytest.approx(
         RT_TOLERANCE_FACTOR * 70.0
     )
@@ -767,6 +770,7 @@ def test_true_match_rt_distribution_fits_the_targets_of_the_search():
         batch=MagicMock(),
         precursor_df=precursor_df,
         rt_tolerance=120.0,
+        mobility_tolerance=0.1,
     )
     estimator = handler._calibration_manager.get_estimator.return_value
     estimator.is_fitted = True
@@ -978,3 +982,34 @@ def test_ms1_tolerance_shrinks_below_the_window():
     assert np.percentile(np.abs(residuals), 99) > 20.0
     expected = MS1_TOLERANCE_FACTOR * stats.norm.ppf(0.995) * 1.5
     assert tolerance == pytest.approx(expected, rel=0.15)
+
+
+@pytest.mark.parametrize(
+    ("has_mobility", "expected_ms2_target"),
+    [(True, CalibrationLoop.TIMSTOF_MS2_TOLERANCE), (False, None)],
+)
+def test_timstof_data_has_a_fixed_ms2_tolerance(has_mobility, expected_ms2_target):
+    # Given: a handler with an automatic MS2 tolerance, for data with or without ion mobility
+    with patch(
+        "alphadia.workflow.peptidecentric.rust.optimization_handler.RustOptimizationLock"
+    ):
+        handler = RustOptimizationHandler(
+            {
+                "search_initial": {"num_candidates": 1},
+                "search": {"target_ms2_tolerance": 0.0, "target_rt_tolerance": 0.0},
+                "calibration": {"max_steps": 20},
+            },
+            _create_optimization_manager(100.0, 800.0),
+            MagicMock(),
+            MagicMock(),
+            MagicMock(),
+            MagicMock(),
+            MagicMock(has_ms1=False, has_mobility=has_mobility),
+            create_extraction_handler=MagicMock(),
+        )
+
+    # When: the MS2 target is read
+    ms2_target = handler._target_tolerance(SearchTolerance.MS2_ERROR)
+
+    # Then: timsTOF data has the fixed MS2 tolerance, other data is calibrated
+    assert ms2_target == expected_ms2_target

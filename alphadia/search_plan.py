@@ -20,6 +20,7 @@ from alphadia.search_step import (
     SearchStep,
     logger,
 )
+from alphadia.workflow.base import QUANT_FOLDER_NAME
 
 # TODO the names of the steps need to be adjusted
 TRANSFER_STEP_NAME = "transfer"
@@ -188,7 +189,12 @@ class SearchPlan:
             mbr_step_extra_config = (
                 self._multistep_config[MBR_STEP_NAME]
                 | optimized_values_config
-                | {ConfigKeys.LIBRARY_PATH: mbr_step_library_path}
+                | {
+                    ConfigKeys.LIBRARY_PATH: mbr_step_library_path,
+                    ConfigKeys.FIRST_PASS_QUANT_DIRECTORY: str(
+                        self._library_step_output_dir / QUANT_FOLDER_NAME
+                    ),
+                }
             )
             self.run_step(self._output_dir, mbr_step_extra_config, MBR_STEP_NAME)
 

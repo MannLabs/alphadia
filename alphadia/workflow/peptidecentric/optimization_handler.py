@@ -7,8 +7,10 @@ import numpy as np
 import pandas as pd
 from alphabase.spectral_library.flat import SpecLibFlat
 
+from alphadia.calibration.estimator import CalibrationEstimator
 from alphadia.calibration.tolerance import (
     TrueMatchDistribution,
+    main_search_mobility_tolerance,
     main_search_rt_tolerance,
     posterior_error_probability,
 )
@@ -95,6 +97,7 @@ class LockSearch(Generic[ExtractionHandlerT]):
     batch: ExtractedBatch
     precursor_df: pd.DataFrame
     rt_tolerance: float
+    mobility_tolerance: float
 
 
 @dataclass(frozen=True)
@@ -192,7 +195,12 @@ class OptimizationHandler(ABC, Generic[ExtractionHandlerT]):
         ]
 
     def _target_tolerance(self, name: str) -> float | None:
-        """Return the target of a targeted parameter, or None for an automatic parameter."""
+        """Return the target of a targeted parameter, or None for an automatic parameter.
+
+        The MS2 tolerance of timsTOF data is always `TIMSTOF_MS2_TOLERANCE`.
+        """
+        if name == SearchTolerance.MS2_ERROR and self._dia_data.has_mobility:
+            return CalibrationLoop.TIMSTOF_MS2_TOLERANCE
         target = self._config["search"][_TOLERANCES[name][2]]
         if target <= 0:
             return None
@@ -216,10 +224,43 @@ class OptimizationHandler(ABC, Generic[ExtractionHandlerT]):
         group, estimator_name, _ = _TOLERANCES[name]
         df = fragments_df if group == CalibrationGroups.FRAGMENT else precursor_df
         estimator = self._calibration_manager.get_estimator(group, estimator_name)
+        if name == SearchTolerance.MS2_ERROR:
+            return self._propose_ms2_tolerance(estimator, fragments_df)
         interval = estimator.ci(df, CalibrationLoop.TOLERANCE_QUANTILE)
         if interval is None:
             return None
         return CalibrationLoop.TOLERANCE_FACTOR[name] * interval
+
+    def _propose_ms2_tolerance(
+        self, estimator: CalibrationEstimator, fragments_df: pd.DataFrame
+    ) -> float | None:
+        """Propose the MS2 tolerance from the calibrated fragment residuals of the identifications.
+
+        The fragment peak closest to the m/z of a fragment is another ion's when its own is missing, and the search sees
+        the residuals only within the current MS2 tolerance. The tolerance is therefore `TOLERANCE_FACTOR` times the
+        `TOLERANCE_QUANTILE` interval of the true matches, see `TrueMatchDistribution.fit_with_background`, as for the
+        MS1 tolerance. Returns None when it could not be fitted.
+        """
+        if not estimator.is_fitted:
+            return None
+        window = self._optimization_manager.ms2_error
+        fit = TrueMatchDistribution.fit_with_background(
+            estimator.calc_deviation(fragments_df)[:, 2], window
+        )
+        if fit is None:
+            return None
+        distribution, background_share = fit
+        interval = distribution.interval(CalibrationLoop.TOLERANCE_QUANTILE)
+        self._reporter.log_string(
+            f"MS2 residuals at {window:.2f} ppm: true matches scale {distribution.scale:.2f} ppm, background share "
+            f"{background_share:.2f}, {CalibrationLoop.TOLERANCE_QUANTILE:.0%} interval {'-' if interval is None else f'{interval:.2f}'} ppm",
+            verbosity="progress",
+        )
+        return (
+            None
+            if interval is None
+            else CalibrationLoop.TOLERANCE_FACTOR[SearchTolerance.MS2_ERROR] * interval
+        )
 
     def _get_phase(self, n_identified: int) -> str:
         """Return the calibration phase of the current round, see `search_parameter_optimization`."""
@@ -494,20 +535,26 @@ class OptimizationHandler(ABC, Generic[ExtractionHandlerT]):
     ) -> None:
         """Calibrate on the identifications of `search` and apply the parameters that the next search selects with.
 
-        These are the peak parameters of the identifications and the RT prior: the distribution of the RT residuals of
-        the true matches of the search, see `_true_match_rt_distribution`. When that distribution cannot be fitted, the
-        RT prior of the calibration before stays.
+        These are the peak parameters of the identifications, the identified precursors and the RT prior: the
+        distribution of the RT residuals of the true matches of the search, see `_true_match_rt_distribution`. When that
+        distribution cannot be fitted, the RT prior of the calibration before stays.
         """
         parameters = recalibration_handler.recalibrate(identifications, fragments)
         self._optimization_manager.update(
             fwhm_rt=parameters.fwhm_rt,
             fwhm_mobility=parameters.fwhm_mobility,
             score_cutoff=parameters.score_cutoff,
+            identified_precursor_idx=identifications["precursor_idx"].to_numpy(),
         )
         rt_distribution = self._true_match_rt_distribution(search)
         if rt_distribution is not None:
             self._optimization_manager.update(
                 rt_prior=(rt_distribution.scale, rt_distribution.df)
+            )
+        mobility_distribution = self._true_match_mobility_distribution(search)
+        if mobility_distribution is not None:
+            self._optimization_manager.update(
+                mobility_prior=(mobility_distribution.scale, mobility_distribution.df)
             )
 
     def _calibrate_ms1(self, search: LockSearch[ExtractionHandlerT]) -> float:
@@ -645,6 +692,26 @@ class OptimizationHandler(ABC, Generic[ExtractionHandlerT]):
                 tolerances[SearchTolerance.RT_ERROR],
                 self._cycle_duration(),
             )
+        if (
+            SearchTolerance.MOBILITY_ERROR in tolerances
+            and self._target_tolerance(SearchTolerance.MOBILITY_ERROR) is None
+        ):
+            mobility_distribution = self._true_match_mobility_distribution(search)
+            interval = (
+                None
+                if mobility_distribution is None
+                else mobility_distribution.interval(CalibrationLoop.TOLERANCE_QUANTILE)
+            )
+            if interval is not None:
+                self._reporter.log_string(
+                    f"Mobility interval of the true matches: {interval:.4f} (searched {mobility_distribution.window:.4f}).",
+                    verbosity="progress",
+                )
+            tolerances[SearchTolerance.MOBILITY_ERROR] = main_search_mobility_tolerance(
+                interval,
+                tolerances[SearchTolerance.MOBILITY_ERROR],
+                self._mobility_scan_step(),
+            )
         return tolerances
 
     def _converge_classifier(
@@ -683,6 +750,38 @@ class OptimizationHandler(ABC, Generic[ExtractionHandlerT]):
         """Return the mean duration of a DIA cycle in seconds."""
         cycle_length = self._dia_data.cycle.shape[1]
         return float(np.diff(self._dia_data.rt_values[::cycle_length]).mean())
+
+    def _mobility_scan_step(self) -> float:
+        """Return the mean 1/K0 step between neighbouring TIMS scans."""
+        mobility = np.asarray(self._dia_data.mobility_values, dtype=np.float64)
+        if len(mobility) < 2:
+            return 0.0
+        return float(np.abs(np.diff(mobility)).mean())
+
+    def _true_match_mobility_distribution(
+        self, search: LockSearch[ExtractionHandlerT]
+    ) -> TrueMatchDistribution | None:
+        """Fit the mobility residuals of the true matches of `search`, in the same way as `_true_match_rt_distribution`.
+
+        Returns None for data without ion mobility.
+        """
+        if not self._dia_data.has_mobility:
+            return None
+        estimator = self._calibration_manager.get_estimator(
+            CalibrationGroups.PRECURSOR, CalibrationEstimators.MOBILITY
+        )
+        if estimator is None or not estimator.is_fitted:
+            return None
+        precursor_df = search.precursor_df
+        residuals = estimator.calc_deviation(precursor_df)[:, 2]
+        is_decoy = precursor_df["decoy"].to_numpy() == 1
+        pep = posterior_error_probability(
+            1 - precursor_df["proba"].to_numpy(), is_decoy
+        )
+        valid = ~is_decoy & np.isfinite(residuals)
+        return TrueMatchDistribution.fit(
+            residuals[valid], pep[valid], search.mobility_tolerance
+        )
 
     def _true_match_rt_distribution(
         self, search: LockSearch[ExtractionHandlerT]
@@ -743,6 +842,7 @@ class OptimizationHandler(ABC, Generic[ExtractionHandlerT]):
             batch=batch,
             precursor_df=precursor_df,
             rt_tolerance=self._optimization_manager.rt_error,
+            mobility_tolerance=self._optimization_manager.mobility_error,
         )
 
         self._optlock.update_with_fdr(precursor_df)

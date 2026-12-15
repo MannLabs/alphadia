@@ -1,5 +1,6 @@
 """Extraction handler of the Rust (alphadia-search-rs) backend."""
 
+import numpy as np
 import pandas as pd
 from alphadia_search_rs import (
     CandidateCollection,
@@ -21,6 +22,7 @@ from alphadia.search.python.scoring.scoring import (
     DEFAULT_PRECURSOR_COLUMNS,
     CandidateScoring,
 )
+from alphadia.utils import release_memory, trim_heap
 from alphadia.workflow.config import Config
 from alphadia.workflow.managers.fdr_manager import FDRManager
 from alphadia.workflow.peptidecentric.column_name_handler import ColumnNameHandler
@@ -32,6 +34,12 @@ from alphadia.workflow.peptidecentric.rust.mapper import (
     parse_quantification,
     to_features_df,
 )
+
+# Column of the scored candidates with the observed mobility peak width, see `fwhm_mobility`.
+MOBILITY_FWHM_OBSERVED = "mobility_fwhm_observed"
+# The mobility window of selection in units of the mobility peak width. On ProteoBench diaPASEF, windows narrower
+# than the peak width gave more identifications.
+MOBILITY_PEAK_TOLERANCE_PER_FWHM = 0.5
 
 
 class RustExtractionHandler(ExtractionHandler):
@@ -66,13 +74,23 @@ class RustExtractionHandler(ExtractionHandler):
         )
         self._spectral_library: RustSpectralLibrary = spectral_library
 
-    def select_candidates(self, *, score_cutoff: float | None) -> CandidateCollection:
+    def select_candidates(
+        self,
+        *,
+        score_cutoff: float | None,
+        identified_precursor_idx: np.ndarray | None = None,
+    ) -> CandidateCollection:
         """Select the candidates of the library.
 
         Parameters
         ----------
         score_cutoff : float | None
             If given, only the candidates with a score above it are selected. None selects all candidates.
+        identified_precursor_idx : np.ndarray | None
+            Precursors that the calibration identified. If given with `score_cutoff`, about as many candidates are
+            selected as have a score above the cutoff, chosen by their selection score and selection evidence together:
+            those that are most typical of the best candidates of the identified precursors and least typical of decoy
+            candidates. With too few identified precursors, the candidates above the cutoff are selected.
         """
         self._reporter.log_string(
             f"Extracting batch of {self._spectral_library.num_precursors} precursors",
@@ -90,16 +108,30 @@ class RustExtractionHandler(ExtractionHandler):
                 "rt_tolerance": self._optimization_context.rt_error,
                 "candidate_count": self._optimization_context.num_candidates,
                 "rt_prior": self._optimization_context.rt_prior,
+                "mobility_prior": self._optimization_context.mobility_prior,
                 "score_cutoff": score_cutoff,
+                "mobility_tolerance": self._mobility_tolerance(),
+                "mobility_peak_tolerance": self._mobility_peak_tolerance(),
+                "mobility_matched_filter": self._config["search"][
+                    "selection_mobility_matched_filter"
+                ],
             }
         )
 
         candidates = PeakGroupSelection(selection_params).search(
-            self._dia_data, self._spectral_library.speclib
+            self._dia_data, self._spectral_library.speclib, identified_precursor_idx
         )
+        if score_cutoff is None:
+            selected_by = ""
+        elif identified_precursor_idx is None:
+            selected_by = f" with a score above {score_cutoff}"
+        else:
+            selected_by = (
+                f" for the score cutoff {score_cutoff} and {len(identified_precursor_idx):,} "
+                f"identified precursors"
+            )
         self._reporter.log_string(
-            f"Selected {len(candidates):,} candidates"
-            + ("" if score_cutoff is None else f" with a score above {score_cutoff}")
+            f"Selected {len(candidates):,} candidates{selected_by}"
         )
         return candidates
 
@@ -133,13 +165,43 @@ class RustExtractionHandler(ExtractionHandler):
                 "mass_tolerance": self._optimization_context.ms2_error,
                 "ms1_mass_tolerance": self._optimization_context.ms1_error,
                 "feature_set": feature_set,
+                "mobility_tolerance": self._mobility_tolerance(),
+                "mobility_refine_tolerance": self._mobility_peak_tolerance(),
             }
         )
         candidate_features = PeakGroupScoring(scoring_params).score(
             self._dia_data, self._spectral_library.speclib, candidates
         )
+        if feature_set == FeatureSet.Full:
+            # the scoring threads leave free memory in the heap, which the next steps would otherwise add to
+            trim_heap()
+        features_df = to_features_df(candidate_features, self._spectral_library)
+        del candidate_features
+        if feature_set == FeatureSet.Full:
+            release_memory()
+        return features_df
 
-        return to_features_df(candidate_features, self._spectral_library)
+    def _mobility_tolerance(self) -> float:
+        """The ion mobility tolerance of the search in 1/K0, infinite for data without ion mobility."""
+        if not self._dia_data.has_mobility:
+            return float("inf")
+        return self._optimization_context.mobility_error
+
+    def _mobility_peak_tolerance(self) -> float:
+        """The half width in 1/K0 of the mobility windows of selection, scoring and quantification, infinite for one window.
+
+        A configured value of 0 or less is a factor times the mobility peak width of the last calibration, see
+        `MOBILITY_PEAK_TOLERANCE_PER_FWHM`.
+        """
+        if not self._dia_data.has_mobility:
+            return float("inf")
+        peak_tolerance = self._config["search"]["target_mobility_peak_tolerance"]
+        if peak_tolerance > 0:
+            return peak_tolerance
+        fwhm_mobility = self._optimization_context.fwhm_mobility
+        if not fwhm_mobility > 0:
+            return float("inf")
+        return MOBILITY_PEAK_TOLERANCE_PER_FWHM * fwhm_mobility
 
     def _log_missing_ms1(self) -> None:
         """Log why the MS1 features are 0, if the raw file has no MS1 scans or the library no isotope abundances."""
@@ -185,6 +247,20 @@ class RustExtractionHandler(ExtractionHandler):
         if top_k_fragments is not None:
             quant_params.update({"top_k_fragments": top_k_fragments})
         quant_params.update({"fragment_isotopes": fragment_isotopes})
+        quant_params.update(
+            {
+                "mobility_tolerance": self._mobility_tolerance(),
+                "mobility_refine_tolerance": self._mobility_peak_tolerance(),
+                "tolerance_ppm": self._config.get("search", {}).get(
+                    "quant_tolerance_ppm", 0
+                )
+                or self._optimization_context.ms2_error,
+                "background": self._config.get("search", {}).get("quant_background", 0),
+                "background_share": self._config.get("search", {}).get(
+                    "quant_background_share", 1.0
+                ),
+            }
+        )
 
         quantified_lib = PeakGroupQuantification(quant_params).quantify(
             self._dia_data, self._spectral_library.speclib, candidates
@@ -196,15 +272,31 @@ class RustExtractionHandler(ExtractionHandler):
         precursor_df = self.add_columns_from_library(precursor_df)
 
         if precursor_fdr_df is not None:
-            # fwhm_rt is a scoring feature (not produced by quantification), so it is
+            # fwhm_rt and the observed mobility come from scoring (not from quantification), so they are
             # carried over from the post-FDR precursors into the quantified output.
             precursor_df = precursor_df.merge(
-                precursor_fdr_df[["precursor_idx", "rank", "qval", "proba", "fwhm_rt"]],
+                precursor_fdr_df[
+                    ["precursor_idx", "rank", "qval", "proba", "fwhm_rt"]
+                    + (
+                        [CalibCols.MOBILITY_OBSERVED, MOBILITY_FWHM_OBSERVED]
+                        if self._dia_data.has_mobility
+                        else []
+                    )
+                ],
                 on=["precursor_idx", "rank"],
                 how="left",
             )
+            precursor_df = self.with_observed_mobility_peak_width(precursor_df)
 
         return precursor_df, fragments_df
+
+    def with_observed_mobility_peak_width(
+        self, precursor_df: pd.DataFrame
+    ) -> pd.DataFrame:
+        """Take the observed mobility peak width of scoring as `fwhm_mobility`, for data with ion mobility."""
+        if self._dia_data.has_mobility and MOBILITY_FWHM_OBSERVED in precursor_df:
+            precursor_df["fwhm_mobility"] = precursor_df.pop(MOBILITY_FWHM_OBSERVED)
+        return precursor_df
 
     def add_columns_from_library(
         self, features_or_precursor_df: pd.DataFrame
@@ -223,7 +315,7 @@ class RustExtractionHandler(ExtractionHandler):
         """
         library = self._spectral_library
         rt_column = library.rt_column
-        mobility_column = self._column_name_handler.get_mobility_column()
+        mobility_column = library.mobility_column
         precursor_mz_column = library.precursor_mz_column
         precursor_df_columns = DEFAULT_PRECURSOR_COLUMNS + ["elution_group_idx"]
         isotope_columns = [c for c in library.columns if c.startswith("i_")]
@@ -252,9 +344,10 @@ class RustExtractionHandler(ExtractionHandler):
 
         # dummy values required to satisfy some downstream calculations
         features_or_precursor_df["fwhm_mobility"] = -1
-        features_or_precursor_df[CalibCols.MOBILITY_OBSERVED] = (
-            DEFAULT_VALUE_NO_MOBILITY
-        )
+        if not self._dia_data.has_mobility:
+            features_or_precursor_df[CalibCols.MOBILITY_OBSERVED] = (
+                DEFAULT_VALUE_NO_MOBILITY
+            )
 
         return features_or_precursor_df
 

@@ -4,7 +4,7 @@ import time
 
 import pandas as pd
 from alphabase.spectral_library.flat import SpecLibFlat
-from alphadia_search_rs import CandidateCollection, FeatureSet
+from alphadia_search_rs import CandidateCollection, FeatureSet, TimsDIAData
 from alphadia_search_rs import DIAData as DiaDataRust
 
 from alphadia.exceptions import GenericUserError
@@ -92,7 +92,10 @@ class RustPeptideCentricWorkflow(PeptideCentricWorkflow):
         """The candidates of the PSMs of `extraction`. The transfer library requantification gets exactly these PSMs."""
         return self._identified_candidates
 
-    def _fragment_competition_dia_data(self) -> DiaDataRust:
+    def _fragment_competition_dia_data(self) -> DiaDataRust | None:
+        """The DIA data of the raw file, None for timsTOF data, which has no fragment competition, as in the Python backend."""
+        if isinstance(self.dia_data, TimsDIAData):
+            return None
         return self.dia_data
 
     def _create_classifier_base(self) -> RustMLPClassifier:
@@ -140,7 +143,12 @@ class RustPeptideCentricWorkflow(PeptideCentricWorkflow):
             ),
         )
 
-    def _convert_dia_data(self, dia_data: DiaData) -> DiaDataRust:
+    def _convert_dia_data(
+        self, dia_data: DiaData | TimsDIAData
+    ) -> DiaDataRust | TimsDIAData:
+        if isinstance(dia_data, TimsDIAData):
+            return dia_data
+
         if isinstance(dia_data, TimsTOFTranspose):
             raise GenericUserError(
                 "NOT_SUPPORTED_BY_RUST",
@@ -169,7 +177,8 @@ class RustPeptideCentricWorkflow(PeptideCentricWorkflow):
         extraction_handler = self._create_extraction_handler(self.spectral_library)
 
         candidates = extraction_handler.select_candidates(
-            score_cutoff=self.optimization_manager.score_cutoff
+            score_cutoff=self.optimization_manager.score_cutoff,
+            identified_precursor_idx=self.optimization_manager.identified_precursor_idx,
         )
 
         precursor_w_features_df = extraction_handler.score_candidates(
@@ -187,6 +196,9 @@ class RustPeptideCentricWorkflow(PeptideCentricWorkflow):
         )
 
         self._identified_candidates = candidates_of(candidates, precursor_fdr_df)
+        # The scored candidates of the whole library are most of the memory of a search. Quantification under that
+        # memory pressure took four times longer.
+        del candidates, precursor_w_features_df
         precursor_df, fragments_df = extraction_handler.quantify_candidates(
             self._identified_candidates,
             precursor_fdr_df,

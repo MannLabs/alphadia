@@ -50,6 +50,7 @@ class ConfigKeys(metaclass=ConstantsClass):
     RAW_PATHS = "raw_paths"
     FASTA_PATHS = "fasta_paths"
     QUANT_DIRECTORY = "quant_directory"
+    FIRST_PASS_QUANT_DIRECTORY = "first_pass_quant_directory"
 
     # level 0, with child elements
     GENERAL = ConstantNamespace(
