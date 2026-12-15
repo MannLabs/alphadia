@@ -364,7 +364,12 @@ def _create_fdr_manager() -> FDRManager:
     return FDRManager(
         feature_columns=FDR_TEST_FEATURES,
         classifier_base=FDR_TEST_BASE_CLASSIFIER,
-        config={"search": {"compete_for_fragments": False}},
+        config={
+            "search": {
+                "compete_for_fragments": False,
+                "fragment_competition_tie_ratio": 5.0,
+            }
+        },
         dia_data=None,
     )
 
@@ -385,6 +390,27 @@ def test_fdr_manager_fit_predict_leaves_out_excluded_columns(perform_fdr):
 
     # Then: the classifier uses feature_a only
     assert perform_fdr.call_args.args[1] == ["feature_a"]
+
+
+@patch("alphadia.workflow.managers.fdr_manager.fdr.perform_fdr")
+def test_fdr_manager_fit_predict_passes_the_near_tie_settings(perform_fdr):
+    """Test that fragment competition gets the near-tie ratio of the config and the group lookup of the caller."""
+    # Given: an FDR manager with a near-tie ratio of 5 in its config, and a group lookup
+    fdr_manager = _create_fdr_manager()
+    tie_group_of = MagicMock(name="tie_group_of")
+
+    # When: the manager fits with the lookup
+    fdr_manager.fit_predict(
+        fdr_testdata(FDR_TEST_FEATURES),
+        decoy_strategy="precursor",
+        competitive=False,
+        competition_tie_group_of=tie_group_of,
+    )
+
+    # Then: perform_fdr gets both
+    kwargs = perform_fdr.call_args.kwargs
+    assert kwargs["competition_tie_ratio"] == 5.0
+    assert kwargs["competition_tie_group_of"] is tie_group_of
 
 
 @patch("alphadia.workflow.managers.fdr_manager.fdr.perform_fdr")

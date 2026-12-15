@@ -465,7 +465,7 @@ def _run_perform_fdr_with_mocked_competition(**fragment_kwargs):
     """
     psm_df = _gen_psm_df()
     with patch.object(
-        fdr, "compete_for_fragments", side_effect=lambda psm_df, *_: psm_df
+        fdr, "compete_for_fragments", side_effect=lambda psm_df, *_, **__: psm_df
     ) as mock_compete:
         fdr.perform_fdr(
             _CollapsingClassifier(n_collapses=0),
@@ -507,6 +507,32 @@ def test_perform_fdr_prefers_given_fragments_over_the_provider():
     # Then: the given fragments go to the competition, and the provider is not asked
     provider.assert_not_called()
     assert mock_compete.call_args.args[1] is df_fragments
+
+
+def test_perform_fdr_passes_the_near_tie_settings_to_the_competition():
+    # Given: a near-tie ratio and a group lookup
+    tie_group_of = MagicMock(name="tie_group_of")
+
+    # When: perform_fdr runs with fragments
+    mock_compete = _run_perform_fdr_with_mocked_competition(
+        df_fragments=pd.DataFrame(),
+        competition_tie_ratio=5.0,
+        competition_tie_group_of=tie_group_of,
+    )
+
+    # Then: the competition gets both
+    assert mock_compete.call_args.kwargs == {
+        "tie_ratio": 5.0,
+        "tie_group_of": tie_group_of,
+    }
+
+
+def test_perform_fdr_has_no_near_tie_rule_without_near_tie_settings():
+    # When: perform_fdr runs with fragments and without near-tie settings (the ratio of a search is in the config)
+    mock_compete = _run_perform_fdr_with_mocked_competition(df_fragments=pd.DataFrame())
+
+    # Then: the competition keeps every winner
+    assert mock_compete.call_args.kwargs == {"tie_ratio": 1.0, "tie_group_of": None}
 
 
 def test_best_candidate_positions_picks_the_most_target_like_row_of_each_group():

@@ -334,6 +334,15 @@ class RustExtractionHandler(ExtractionHandler):
             )
             return fragments_df
 
+        def sequence_group(precursor_idx: np.ndarray) -> np.ndarray:
+            # Near ties of fragment competition: two precursors with the same sequence (two localizations of a
+            # modification, or two candidates of one precursor) do not remove each other, because the sequence is
+            # not in doubt. The PSMs of a calibration round come from several batches, so the lookup uses the whole
+            # library and not the view of the current batch.
+            return pd.factorize(
+                self._spectral_library.annotation("sequence", precursor_idx)
+            )[0]
+
         fragments_given = isinstance(fragments, pd.DataFrame)
         precursor_fdr_df = self._fdr_manager.fit_predict(
             features_df,
@@ -348,6 +357,7 @@ class RustExtractionHandler(ExtractionHandler):
             cross_fit_folds=self._config["fdr"]["cross_fit_folds"]
             if final_round
             else 0,
+            competition_tie_group_of=sequence_group,
         )
         return precursor_fdr_df[
             precursor_fdr_df["qval"]

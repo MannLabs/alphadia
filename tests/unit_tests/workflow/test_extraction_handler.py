@@ -306,6 +306,32 @@ def test_perform_fdr_cross_fits_only_the_final_round(final_round):
     assert kwargs["cross_fit_folds"] == (3 if final_round else 0)
 
 
+def test_perform_fdr_groups_near_ties_by_the_sequence_of_the_whole_library():
+    # Given: an FDR step that accepts all precursors, and a library in which precursors 1 and 3 share a sequence
+    def fit_predict(features_df, **kwargs):
+        return features_df.assign(qval=0.0)
+
+    handler, fdr_manager = _fdr_handler(fit_predict)
+    features_df, _ = _fdr_inputs()
+    sequences = {1: "PEPTIDEA", 2: "PEPTIDEB", 3: "PEPTIDEA"}
+    annotation = handler._spectral_library.annotation
+    annotation.side_effect = lambda _, precursor_idx: np.array(
+        [sequences[i] for i in precursor_idx]
+    )
+
+    # When: the handler performs FDR and the FDR step asks for the groups of some precursors
+    handler.perform_fdr(features_df, pd.DataFrame())
+    tie_group_of = fdr_manager.fit_predict.call_args.kwargs["competition_tie_group_of"]
+    groups = tie_group_of(np.array([3, 2, 1, 2]))
+
+    # Then: the sequences come from the annotations of the whole library, and precursors with the same sequence
+    # are in the same group
+    assert annotation.call_args.args[0] == "sequence"
+    assert groups[0] == groups[2]
+    assert groups[1] == groups[3]
+    assert groups[0] != groups[1]
+
+
 @pytest.mark.parametrize("fragment_isotopes", [False, True])
 def test_quantify_candidates_sets_the_fragment_isotopes_of_the_quantification(
     fragment_isotopes,

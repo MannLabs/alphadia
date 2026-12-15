@@ -316,6 +316,13 @@ class RustSpectralLibrary:
                 precursor_df[column] = values[column]
         return precursor_df
 
+    def annotation(self, column: str, precursor_idx: np.ndarray) -> np.ndarray:
+        """Return an annotation column for the given precursors, also for precursors outside this view.
+
+        The annotations belong to the whole library, so the result does not depend on `for_run` or `subset`.
+        """
+        return self._annotations[column].reindex(precursor_idx).to_numpy()
+
     def log_stats(self) -> None:
         """Log basic statistics of the library, as `LogFlatLibraryStats` does for alphabase libraries."""
         elution_group_idx = self.get_precursor_df(columns=["elution_group_idx"])[
