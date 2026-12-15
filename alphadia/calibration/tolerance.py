@@ -216,6 +216,14 @@ class TrueMatchDistribution:
         interval = float(stats.t(self.df, scale=self.scale).ppf(0.5 + quantile / 2))
         return interval if interval <= self.window else None
 
+    def core_interval(self, scales: float) -> float | None:
+        """Return `scales` times the scale of the true matches, an interval that does not depend on the fitted tail.
+
+        None when the interval is wider than the window: the fit saw the true matches only within it.
+        """
+        interval = scales * self.scale
+        return interval if interval <= self.window else None
+
 
 def main_search_rt_tolerance(
     interval: float | None, loop_tolerance: float, cycle_duration: float

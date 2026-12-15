@@ -187,6 +187,21 @@ def test_true_match_distribution_interval_is_the_central_interval_of_its_t_distr
     assert TrueMatchDistribution(scale=20.0, df=5.0, window=50.0).interval(0.99) is None
 
 
+def test_core_interval_is_a_multiple_of_the_scale_whatever_the_tail():
+    """Test that the core interval ignores the degrees of freedom and is None beyond the fitted window."""
+    # Given: two distributions with scale 20 s, one with a heavy and one with a light tail
+    heavy = TrueMatchDistribution(scale=20.0, df=2.5, window=300.0)
+    light = TrueMatchDistribution(scale=20.0, df=30.0, window=300.0)
+
+    # When / Then: 4 scales are 80 s for both, and an interval wider than the window is None
+    assert heavy.core_interval(4.0) == pytest.approx(80.0)
+    assert light.core_interval(4.0) == pytest.approx(80.0)
+    assert (
+        TrueMatchDistribution(scale=20.0, df=5.0, window=50.0).core_interval(4.0)
+        is None
+    )
+
+
 @pytest.mark.parametrize("background_share", [0.0, 0.4, 0.7])
 def test_fit_with_background_recovers_the_true_matches_and_the_background_share(
     background_share,
