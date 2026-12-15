@@ -1,6 +1,7 @@
 use super::*;
 use crate::isotope::{expected_mplus1_ratio, isotope_mz, MONOISOTOPIC, MPLUS1};
 use crate::speclib_flat::filter_sort_fragments;
+use crate::traits::MobilityFilter;
 
 fn test_precursor() -> Precursor {
     Precursor {
@@ -9,6 +10,7 @@ fn test_precursor() -> Precursor {
         mz_library: 500.5,
         rt: 100.0,
         rt_library: 100.5,
+        mobility: f32::NAN,
         naa: 10,
         fragment_mz: vec![200.0, 300.0, 400.0, 500.0, 600.0],
         fragment_mz_library: vec![200.5, 300.5, 400.5, 500.5, 600.5],
@@ -18,6 +20,7 @@ fn test_precursor() -> Precursor {
         fragment_loss_type: vec![0, 0, 0, 0, 0],
         fragment_number: vec![1, 2, 3, 4, 5],
         fragment_position: vec![1, 2, 3, 4, 5],
+        isotopes: None,
         fragment_type: vec![1, 1, 1, 1, 1],
         fragment_isotope: vec![MONOISOTOPIC; 5],
     }
@@ -129,6 +132,7 @@ fn test_ordering_preservation() {
         mz_library: 500.5,
         rt: 100.0,
         rt_library: 100.5,
+        mobility: f32::NAN,
         naa: 12,
         fragment_mz: vec![600.0, 200.0, 800.0, 100.0, 400.0],
         fragment_mz_library: vec![600.5, 200.5, 800.5, 100.5, 400.5],
@@ -138,6 +142,7 @@ fn test_ordering_preservation() {
         fragment_loss_type: vec![0, 0, 0, 0, 0],
         fragment_number: vec![1, 2, 3, 4, 5],
         fragment_position: vec![1, 2, 3, 4, 5],
+        isotopes: None,
         fragment_type: vec![1, 1, 1, 1, 1],
         fragment_isotope: vec![MONOISOTOPIC; 5],
     };
@@ -176,6 +181,7 @@ fn test_top_k_larger_than_available() {
         mz_library: 500.5,
         rt: 100.0,
         rt_library: 100.5,
+        mobility: f32::NAN,
         naa: 8,
         fragment_mz: vec![300.0, 400.0],
         fragment_mz_library: vec![300.5, 400.5],
@@ -185,6 +191,7 @@ fn test_top_k_larger_than_available() {
         fragment_loss_type: vec![0, 0],
         fragment_number: vec![1, 2],
         fragment_position: vec![1, 2],
+        isotopes: None,
         fragment_type: vec![1, 1],
         fragment_isotope: vec![MONOISOTOPIC; 2],
     };
@@ -216,6 +223,7 @@ fn test_all_zero_intensities_filtered() {
         mz_library: 500.5,
         rt: 100.0,
         rt_library: 100.5,
+        mobility: f32::NAN,
         naa: 6,
         fragment_mz: vec![300.0, 400.0],
         fragment_mz_library: vec![300.5, 400.5],
@@ -225,6 +233,7 @@ fn test_all_zero_intensities_filtered() {
         fragment_loss_type: vec![0, 0],
         fragment_number: vec![1, 2],
         fragment_position: vec![1, 2],
+        isotopes: None,
         fragment_type: vec![1, 1],
         fragment_isotope: vec![MONOISOTOPIC; 2],
     };
@@ -284,4 +293,24 @@ fn test_with_mplus1_rows_adds_one_row_per_eligible_fragment() {
         6.0 * expected_mplus1_ratio(300.0, 1)
     );
     assert_eq!(with_mplus1.fragment_intensity[..3], [6.0, 5.0, 4.0]);
+}
+
+#[test]
+fn test_mobility_filter_carries_mobility_and_tolerance() {
+    let mut precursor = test_precursor();
+    precursor.mobility = 0.9;
+    assert_eq!(
+        precursor.mobility_filter(0.05),
+        MobilityFilter::Window {
+            mobility: 0.9,
+            tolerance: 0.05
+        }
+    );
+}
+
+#[test]
+fn test_mobility_filter_without_library_mobility_is_any() {
+    let mut precursor = test_precursor();
+    precursor.mobility = f32::NAN;
+    assert_eq!(precursor.mobility_filter(0.05), MobilityFilter::Any);
 }
