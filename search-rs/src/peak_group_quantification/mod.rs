@@ -6,8 +6,8 @@
 
 use pyo3::prelude::*;
 
+use crate::any_dia_data::{with_dia_data, AnyDIAData};
 use crate::candidate::CandidateCollection;
-use crate::dia_data::DIAData;
 use crate::{SpecLibFlat, SpecLibFlatQuantified};
 
 mod algorithm;
@@ -30,10 +30,15 @@ impl PeakGroupQuantification {
 
     pub fn quantify(
         &self,
-        dia_data: &DIAData,
+        dia_data: AnyDIAData<'_>,
         lib: &SpecLibFlat,
         candidates: &CandidateCollection,
     ) -> SpecLibFlatQuantified {
-        algorithm::quantify_generic(&self.params, dia_data, lib, candidates)
+        with_dia_data!(dia_data, |data| algorithm::quantify_generic(
+            &self.params,
+            data,
+            lib,
+            candidates
+        ))
     }
 }

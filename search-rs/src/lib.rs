@@ -2,6 +2,7 @@ use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 use pyo3::PyErr;
 
+pub mod any_dia_data;
 pub mod benchmark;
 pub mod calibration;
 pub mod candidate;
@@ -9,7 +10,6 @@ pub mod constants;
 pub mod convolution;
 mod dense_xic_observation;
 pub mod dia_data;
-pub mod dia_data_builder;
 mod fdr_classifier;
 pub mod fragment_competition;
 pub mod intensity_drift;
@@ -30,6 +30,7 @@ mod simd;
 pub mod speclib_flat;
 pub mod speclib_flat_quantified;
 mod threadpool;
+pub mod tims_dia_data;
 pub mod traits;
 pub mod utils;
 pub mod varmodel_quantification;
@@ -48,6 +49,7 @@ use crate::peak_group_scoring::{FeatureSet, PeakGroupScoring, ScoringParameters}
 use crate::peak_group_selection::{PeakGroupSelection, SelectionParameters};
 use crate::speclib_flat::SpecLibFlat;
 use crate::speclib_flat_quantified::SpecLibFlatQuantified;
+use crate::tims_dia_data::TimsDIAData;
 use crate::varmodel_quantification::VarModelQuantification;
 
 #[pyfunction]
@@ -87,6 +89,7 @@ fn get_num_threads() -> PyResult<usize> {
 #[pymodule]
 fn alphadia_search_rs(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<DIAData>()?;
+    m.add_class::<TimsDIAData>()?;
     m.add_class::<SpecLibFlat>()?;
     m.add_class::<SpecLibFlatQuantified>()?;
     m.add_class::<PeakGroupScoring>()?;
