@@ -5,7 +5,9 @@ use crate::candidate::{Candidate, CandidateCollection};
 use crate::dia_data::DIAData;
 use crate::dia_data::Ms1Data;
 use crate::isotope::isotope_eligible_fragments;
-use crate::peak_group_scoring::apex_coincidence::calculate_apex_coincidence_features;
+use crate::peak_group_scoring::apex_coincidence::{
+    calculate_apex_coincidence_features, flank_min_distance, fwhm_cycles,
+};
 use crate::peak_group_scoring::core::calculate_core_features;
 use crate::peak_group_scoring::cross_candidate::{
     has_cross_candidate_blocks, set_cross_candidate_features, CrossCandidateInput,
@@ -32,6 +34,7 @@ use super::ScoringParameters;
 
 /// Whole-run inputs of the blocks, computed once before the candidates are scored; empty for the blocks that the
 /// feature set does not have.
+#[derive(Default)]
 pub struct RunInputs<'a> {
     /// window-share block: None without the block
     pub window_share: Option<WindowShareRunInputs>,
@@ -285,6 +288,7 @@ fn score_candidate_generic<T: DIADataTrait + Sync>(
             &context.dense_xic,
             candidate.cycle_center - context.cycle_start,
             &precursor.fragment_intensity,
+            flank_min_distance(fwhm_cycles(params.fwhm_rt, dia_data.rt_index().delta_t())),
         )
     });
 
@@ -371,7 +375,10 @@ fn matched_peaks<T: DIADataTrait>(
     precursor: &Precursor,
     apex_cycle: usize,
 ) -> Vec<Peak> {
-    let observations = dia_data.select_observations(precursor.mz, precursor.mobility_filter());
+    let observations = dia_data.select_observations(
+        precursor.mz,
+        precursor.mobility_filter(params.mobility_tolerance),
+    );
     let matched_peak = |mz: f32| {
         observations.iter().find_map(|(observation, scan_filter)| {
             dia_data.quadrupole_observations()[*observation]
