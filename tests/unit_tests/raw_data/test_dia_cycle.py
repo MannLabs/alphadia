@@ -1,4 +1,4 @@
-from unittest.mock import MagicMock, patch
+from unittest.mock import patch
 
 import numpy as np
 import pandas as pd
@@ -12,6 +12,17 @@ from alphadia.raw_data.dia_cycle import (
     _normed_auto_correlation,
     determine_dia_cycle,
 )
+
+
+def _ms2_spectra(num_spectra: int) -> pd.DataFrame:
+    return pd.DataFrame(
+        {
+            "ms_level": 2,
+            "isolation_lower_mz": np.zeros(num_spectra),
+            "isolation_upper_mz": np.zeros(num_spectra),
+            "rt": np.arange(num_spectra, dtype=float),
+        }
+    )
 
 
 def test_normed_auto_correlation():
@@ -162,6 +173,7 @@ def test_determine_dia_cycle():
     rt = np.linspace(0, 10, num_spectra)
     df = pd.DataFrame(
         {
+            "ms_level": 2,
             "isolation_lower_mz": isolation_lower,
             "isolation_upper_mz": isolation_upper,
             "rt": rt,
@@ -177,6 +189,34 @@ def test_determine_dia_cycle():
     assert cycle.shape == (1, cycle_length, 1, 2)
     np.testing.assert_array_equal(cycle[0, :, 0, 0], pattern_lower)
     np.testing.assert_array_equal(cycle[0, :, 0, 1], pattern_upper)
+
+
+def test_determine_dia_cycle_ignores_irregular_ms1_scans():
+    # Given: a padding scan, then ten cycles of three MS2 windows, with an MS1 scan after every fourth MS2 scan
+    windows = [(400.0, 500.0), (500.0, 600.0), (600.0, 700.0)]
+    rows = [(2, 100.0, 110.0)]
+    for ms2_scan in range(30):
+        rows.append((2, *windows[ms2_scan % 3]))
+        if ms2_scan % 4 == 3:
+            rows.append((1, -1.0, -1.0))
+    ms_level, window_lower, window_upper = zip(*rows, strict=True)
+    spectra = pd.DataFrame(
+        {
+            "ms_level": ms_level,
+            "isolation_lower_mz": window_lower,
+            "isolation_upper_mz": window_upper,
+            "rt": np.arange(len(rows), dtype=float),
+        }
+    )
+
+    # When
+    cycle, cycle_start, cycle_length = determine_dia_cycle(spectra)
+
+    # Then: the cycle holds the MS2 windows only and starts at the first MS2 scan after the padding
+    assert cycle_length == 3
+    assert cycle_start == 1
+    np.testing.assert_array_equal(cycle[0, :, 0, 0], [400.0, 500.0, 600.0])
+    np.testing.assert_array_equal(cycle[0, :, 0, 1], [500.0, 600.0, 700.0])
 
 
 def test_determine_dia_cycle_invalid_cycle():
@@ -203,6 +243,7 @@ def test_determine_dia_cycle_invalid_cycle():
     rt = np.linspace(0, 10, num_spectra)
     df = pd.DataFrame(
         {
+            "ms_level": 2,
             "isolation_lower_mz": isolation_lower,
             "isolation_upper_mz": isolation_upper,
             "rt": rt,
@@ -223,7 +264,7 @@ def test_determine_dia_cycle_invalid_length(mock_get_cycle_length):
     with pytest.raises(
         NotValidDiaDataError, match="Failed to determine length of DIA cycle"
     ):
-        determine_dia_cycle(MagicMock())
+        determine_dia_cycle(_ms2_spectra(num_spectra=3))
 
 
 @patch("alphadia.raw_data.dia_cycle._get_cycle_length")
@@ -237,7 +278,7 @@ def test_determine_dia_cycle_invalid_start(mock_get_cycle_start, mock_get_cycle_
     with pytest.raises(
         NotValidDiaDataError, match="Failed to determine start of DIA cycle"
     ):
-        determine_dia_cycle(MagicMock())
+        determine_dia_cycle(_ms2_spectra(num_spectra=3))
 
 
 @patch("alphadia.raw_data.dia_cycle._get_cycle_length")
@@ -253,6 +294,7 @@ def test_determine_dia_cycle_invalid_cycle_(
 
     df = pd.DataFrame(
         {
+            "ms_level": [2, 2, 2],
             "rt": [1, 2, 3],
             "isolation_lower_mz": [1, 2, 3],
             "isolation_upper_mz": [1, 2, 3],
