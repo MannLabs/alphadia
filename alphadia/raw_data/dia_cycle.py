@@ -19,9 +19,12 @@ def determine_dia_cycle(
     spectrum_df: pd.DataFrame,
     subset_for_cycle_detection: int = 10000,
 ) -> tuple[np.ndarray[tuple[int, int, int, int], np.dtype[np.float64]], int, int]:
-    """Determine the repeating DIA cycle from a spectrum dataframe.
+    """Determine the repeating DIA cycle from the MS2 spectra of a run.
 
-    Detects the cycle length (number of spectra per cycle) via autocorrelation,
+    The cycle is a cycle of MS2 isolation windows only. MS1 scans are not part of it, so the caller must remove them
+    before the call; their spacing does not need to fit the MS2 cycle.
+
+    Detects the cycle length (number of MS2 spectra per cycle) via autocorrelation,
     finds where the first complete cycle begins, validates consistency, and returns
     the isolation window boundaries for one cycle.
 
@@ -35,11 +38,11 @@ def determine_dia_cycle(
     Parameters
     ----------
     spectrum_df : pandas.DataFrame
-        AlphaRaw compatible spectrum dataframe with columns
+        AlphaRaw compatible spectrum dataframe of the MS2 spectra only, with columns
         ``isolation_lower_mz``, ``isolation_upper_mz``, and ``rt``.
 
     subset_for_cycle_detection : int, default = 10000
-        The number of spectra to use for cycle detection.
+        The number of MS2 spectra to use for cycle detection.
 
     Returns
     -------
@@ -48,10 +51,10 @@ def determine_dia_cycle(
         isolation m/z boundaries for each scan position in the cycle.
 
     cycle_start : int
-        The spectrum index where the first complete cycle begins.
+        The index in the MS2 spectra where the first complete cycle begins.
 
     cycle_length : int
-        The number of spectra per cycle.
+        The number of MS2 spectra per cycle.
 
     """
     logger.info("Determining DIA cycle")
@@ -96,7 +99,7 @@ def _get_cycle_length(cycle_signature: np.ndarray) -> int:
     Returns
     -------
     cycle_length: int
-        The number of spectra per cycle (e.g. 301 = 1 MS1 + 300 MS2 scans), -1 if it could not be determined.
+        The number of MS2 spectra per cycle (e.g. 300 for 300 isolation windows), -1 if it could not be determined.
 
     """
     corr = _normed_auto_correlation(cycle_signature)
