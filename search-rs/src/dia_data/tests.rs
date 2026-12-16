@@ -132,6 +132,14 @@ fn test_build_rejects_invalid_input() {
     let spectrum_lengths = DIAData::build(cycle(), rt(), &[0], &[1], &mz, &mz);
     let peak_lengths = DIAData::build(cycle(), rt(), &[0, 1], &[1, 2], &mz, &mz[..1]);
     let peak_range = DIAData::build(cycle(), rt(), &[0, 1], &[1, 3], &mz, &mz);
+    let ms1_window = DIAData::build(
+        Array4::from_elem((1, 1, 1, 2), -1.0f32),
+        rt(),
+        &[0, 1],
+        &[1, 2],
+        &mz,
+        &mz,
+    );
 
     for result in [
         empty_cycle,
@@ -139,6 +147,7 @@ fn test_build_rejects_invalid_input() {
         spectrum_lengths,
         peak_lengths,
         peak_range,
+        ms1_window,
     ] {
         assert!(result.is_err());
     }
@@ -188,25 +197,31 @@ fn test_array_getters() {
 
 #[test]
 fn test_ms1_scans_become_ms1_data_on_their_own_time_axis() {
-    // Given: one MS1 survey scan (isolation [-1, -1]) and one MS2 window per cycle, two cycles
-    let windows = [[-1.0f32, -1.0], [400.0, 600.0]];
-    let spectra = [
-        (1.0, vec![(500.0, 100.0), (500.5017, 60.0)]),
-        (1.1, vec![(300.0, 5.0)]),
-        (2.0, vec![(500.0, 200.0), (500.5017, 120.0)]),
-        (2.1, vec![(300.0, 7.0)]),
-    ];
+    // Given: an MS1 survey scan (isolation [-1, -1]) before the one MS2 window of each of two cycles
+    let lower = [-1.0f32, 400.0, -1.0, 400.0];
+    let upper = [-1.0f32, 600.0, -1.0, 600.0];
+    let peak_mz = [500.0f32, 500.5017, 300.0, 500.0, 500.5017, 300.0];
+    let peak_intensity = [100.0f32, 60.0, 5.0, 200.0, 120.0, 7.0];
+    let cycle = Array4::from_shape_vec((1, 1, 1, 2), vec![400.0, 600.0]).unwrap();
 
     // When
-    let dia_data = DIAData::from_spectra(&windows, &spectra);
+    let dia_data = DIAData::build_from_run(
+        cycle,
+        array![1.0f32, 1.1, 2.0, 2.1],
+        &lower,
+        &upper,
+        &[0, 2, 3, 5],
+        &[2, 3, 5, 6],
+        &peak_mz,
+        &peak_intensity,
+    )
+    .unwrap();
 
-    // Then: the MS1 scans are not an MS2 window; the MS2 window keeps its scan of the cycle
+    // Then: the MS1 scans are not an MS2 window, and the cycle RT is that of the cycle's MS2 spectrum
     assert!(dia_data.has_ms1());
     assert_eq!(dia_data.quadrupole_observations.len(), 1);
-    assert_eq!(dia_data.observation_slots, vec![1]);
     assert_eq!(dia_data.get_valid_observations(500.0), vec![0]);
-    // the cycle RT is that of the cycle's first spectrum, as without MS1 data
-    assert_eq!(dia_data.rt_index.rt.to_vec(), vec![1.0, 2.0]);
+    assert_eq!(dia_data.rt_index.rt.to_vec(), vec![1.1, 2.1]);
     let ms1 = dia_data.ms1.as_ref().unwrap();
     assert_eq!(ms1.rt_values.to_vec(), vec![1.0, 2.0]);
     assert_eq!(ms1.scan_range(1.5, 10.0), (1, 2));

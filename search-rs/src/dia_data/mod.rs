@@ -23,13 +23,11 @@ const SECONDS_PER_MINUTE: f32 = 60.0;
 pub struct DIAData {
     /// retention time of each DIA cycle (of its first spectrum) and the mean cycle time
     pub rt_index: RTIndex,
-    /// one observation per MS2 isolation window (scan of the DIA cycle); peaks indexed by cycle
+    /// one observation per MS2 isolation window, in the order of the scans of the DIA cycle; peaks indexed by cycle
     pub quadrupole_observations: Vec<QuadrupoleObservation>,
-    /// scan of each quadrupole observation within the DIA cycle
-    pub observation_slots: Vec<usize>,
-    /// retention time of each spectrum in seconds, [n_spectra]
+    /// retention time of each MS2 spectrum in seconds, [n_spectra]
     pub rt_values: Array1<f32>,
-    /// isolation windows of the scans of the DIA cycle, (1, cycle_len, n, 2), as alphaDIA passes it
+    /// MS2 isolation windows of the scans of the DIA cycle, (1, cycle_len, n, 2), as alphaDIA passes it
     pub cycle: Array4<f32>,
     /// MS1 survey scans on their own time axis; None if the run has none
     pub ms1: Option<Ms1Data>,
@@ -48,7 +46,6 @@ impl DIAData {
         Self {
             rt_index: RTIndex::new(),
             quadrupole_observations: Vec::new(),
-            observation_slots: Vec::new(),
             rt_values: Array1::zeros((0,)),
             cycle: Array4::zeros((0, 0, 0, 0)),
             ms1: None,
@@ -158,7 +155,7 @@ impl DIAData {
         PyArray4::from_array(py, &self.cycle)
     }
 
-    /// Number of spectra per cycle.
+    /// Number of MS2 spectra per cycle.
     #[getter]
     pub fn cycle_len(&self) -> usize {
         self.cycle.shape()[1]
@@ -188,16 +185,16 @@ impl DIAData {
 }
 
 impl DIAData {
-    /// Builds the DIA data from spectra in acquisition order.
+    /// Builds the DIA data from MS2 spectra in acquisition order, without MS1 data.
     ///
-    /// `cycle` has the shape `(1, cycle_len, n, 2)`: the isolation window `[lower, upper)` of each
-    /// of the `cycle_len` spectra of a cycle. Spectrum `i` is scan `i % cycle_len` of cycle
+    /// `cycle` has the shape `(1, cycle_len, n, 2)`: the MS2 isolation window `[lower, upper)` of
+    /// each of the `cycle_len` spectra of a cycle. Spectrum `i` is scan `i % cycle_len` of cycle
     /// `i / cycle_len`; the last cycle may be incomplete. `rt_values` is the RT of each spectrum in
     /// seconds. The peaks of spectrum `i` are `peak_start_idx[i]..peak_stop_idx[i]` in `peak_mz` and
-    /// `peak_intensity`.
+    /// `peak_intensity`. Use `build_from_run` for a run with MS1 scans.
     ///
-    /// Returns `Err` if `cycle` has another shape, if the lengths do not agree, or if a peak range
-    /// is not in the peak columns.
+    /// Returns `Err` if `cycle` has another shape or an MS1 window (a negative limit), if the
+    /// lengths do not agree, or if a peak range is not in the peak columns.
     pub fn build(
         cycle: Array4<f32>,
         rt_values: Array1<f32>,
@@ -212,6 +209,11 @@ impl DIAData {
                 cycle.shape()
             ));
         }
+        if cycle.iter().any(|&mz| mz < 0.0) {
+            return Err(
+                "cycle must hold MS2 isolation windows only, got a negative limit".to_string(),
+            );
+        }
         let num_spectra = rt_values.len();
         check_peak_ranges(
             num_spectra,
@@ -222,13 +224,10 @@ impl DIAData {
         )?;
 
         let cycle_len = cycle.shape()[1];
-        let is_ms1_scan = |scan: usize| cycle[[0, scan, 0, 1]] < 0.0;
-        let observation_slots: Vec<usize> =
-            (0..cycle_len).filter(|&scan| !is_ms1_scan(scan)).collect();
         let mz_index = MZIndex::global();
-        let quadrupole_observations = observation_slots
-            .par_iter()
-            .map(|&scan| {
+        let quadrupole_observations = (0..cycle_len)
+            .into_par_iter()
+            .map(|scan| {
                 // Sorted by m/z bin, and by cycle within a bin, because a sort by bin is stable and
                 // the spectra of a scan are visited cycle by cycle.
                 let mut peaks: Vec<(usize, u16, f32)> = (scan..num_spectra)
@@ -252,25 +251,12 @@ impl DIAData {
             })
             .collect();
 
-        let ms1_spectra: Vec<usize> = (0..num_spectra)
-            .filter(|&spectrum| is_ms1_scan(spectrum % cycle_len))
-            .collect();
-        let ms1_rt: Vec<f32> = ms1_spectra.iter().map(|&i| rt_values[i]).collect();
-        let ms1_start: Vec<i64> = ms1_spectra.iter().map(|&i| peak_start_idx[i]).collect();
-        let ms1_stop: Vec<i64> = ms1_spectra.iter().map(|&i| peak_stop_idx[i]).collect();
-        let ms1 = build_ms1(&ms1_rt, &ms1_start, &ms1_stop, peak_mz, peak_intensity)
-            .unwrap_or_else(|e| {
-                eprintln!("Warning: the MS1 scans are not used: {e}");
-                None
-            });
-
         Ok(Self {
             rt_index: RTIndex::from_rt(rt_values.view(), cycle_len),
             quadrupole_observations,
-            observation_slots,
             rt_values,
             cycle,
-            ms1,
+            ms1: None,
         })
     }
 
