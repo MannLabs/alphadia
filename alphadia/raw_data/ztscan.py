@@ -56,6 +56,11 @@ _MIN_IONS_LADDER = (150, 75, 40)
 _MAX_IONS_PER_STEP = 150
 # Every n-th cycle is used.
 _CYCLE_STEP = 4
+# A run with little signal (5 ng without Zeno pulsing: 107 peaks of 40 ions in the sampling above, which reads about
+# 6% of the run) is read again in full: blocks side by side over the whole Q1 range, every cycle, and weaker peaks.
+# On that run this gives 4,782 peaks of at least 20 ions and the transmission width of the method (2.55 Th).
+_DENSE_CYCLE_STEP = 1
+_DENSE_MIN_IONS_LADDER = (40, 20)
 # LOESS: share of the points in each local fit.
 _LOESS_SPAN = 0.3
 # Th, bin width of the pooled transmission profile.
@@ -257,9 +262,90 @@ def calibrate_q1(  # noqa: PLR0915 # too many statements
     offset_range = max(_MIN_RANGE_TH, _RANGE_STEPS * step)
 
     n_block = block_length(step)
+    # blocks side by side: as many as fit without two of them reading the same m/z
+    block_mz_range = (n_block - 1) * step - 2 * offset_range
+    n_dense_blocks = max(
+        _N_BLOCKS,
+        int((len(positions) - n_block - 10) * step / block_mz_range) + 1,
+    )
 
+    error: NotValidDiaDataError | None = None
+    for n_blocks, cycle_step, ladder in (
+        (_N_BLOCKS, _CYCLE_STEP, _MIN_IONS_LADDER),
+        (n_dense_blocks, _DENSE_CYCLE_STEP, _DENSE_MIN_IONS_LADDER),
+    ):
+        is_dense = cycle_step == _DENSE_CYCLE_STEP
+        if is_dense:
+            logger.info(
+                f"ZT Scan: too few unfragmented precursor peaks in the standard sampling ({error}) - reading the "
+                f"whole Q1 range in every cycle"
+            )
+        peaks = _precursor_peaks(
+            start,
+            stop,
+            mz_values,
+            ion_counts,
+            positions,
+            cycle_rank,
+            n_cycles,
+            n_block,
+            offset_range,
+            n_blocks,
+            cycle_step,
+            min(ladder),
+        )
+        if peaks is None:
+            error = error or NotValidDiaDataError(
+                "No unfragmented precursor peaks found to calibrate Q1 on."
+            )
+            continue
+        mz_of_peak, cycle_of_peak, profiles, offsets = peaks
+        rt_of_peak = cycle_rt[cycle_of_peak]
+        ions_of_peak = profiles.sum(1)
+        # Strong peaks first. A run with little signal (a single cell, a 0.25 ng injection) has too few of them, and
+        # weaker peaks are taken: their profiles are noisier one by one, but the calibration pools thousands of them.
+        for min_ions in ladder:
+            is_strong = ions_of_peak >= min_ions
+            try:
+                calibration = _calibrate_on_peaks(
+                    mz_of_peak[is_strong],
+                    rt_of_peak[is_strong],
+                    profiles[is_strong],
+                    offsets[is_strong],
+                    positions,
+                    step,
+                    offset_range,
+                    min_ions,
+                )
+            except NotValidDiaDataError as e:
+                error = e
+            else:
+                calibration["sampling"] = "dense" if is_dense else "standard"
+                return calibration
+    raise error
+
+
+def _precursor_peaks(  # noqa: PLR0913 # too many arguments
+    start: np.ndarray,
+    stop: np.ndarray,
+    mz_values: np.ndarray,
+    ion_counts: np.ndarray,
+    positions: np.ndarray,
+    cycle_rank: np.ndarray,
+    n_cycles: int,
+    n_block: int,
+    offset_range: float,
+    n_blocks: int,
+    cycle_step: int,
+    min_ions: float,
+) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray] | None:
+    """Collect the unfragmented precursor peaks of `n_blocks` blocks of Q1 steps in every `cycle_step`-th cycle.
+
+    A peak is one TOF sample of one cycle, taken over the Q1 steps of its block. Returns its m/z, its cycle (rank),
+    its ions per Q1 step of the block and the Q1 position of these steps minus its m/z, or None without any peak.
+    """
     peak_mz, peak_cycle, peak_offsets, peak_profiles = [], [], [], []
-    for q0 in np.linspace(5, len(positions) - n_block - 5, _N_BLOCKS).astype(int):
+    for q0 in np.linspace(5, len(positions) - n_block - 5, n_blocks).astype(int):
         block_positions = positions[q0 : q0 + n_block]
         mz_lower, mz_upper = (
             block_positions[0] + offset_range,
@@ -268,7 +354,7 @@ def calibrate_q1(  # noqa: PLR0915 # too many statements
         cycles, steps, ions, mzs = [], [], [], []
         for j in range(n_block):
             first_row = (q0 + j) * n_cycles
-            for c in range(0, n_cycles, _CYCLE_STEP):
+            for c in range(0, n_cycles, cycle_step):
                 a, e = start[first_row + c], stop[first_row + c]
                 m = mz_values[a:e]
                 i0 = np.searchsorted(m, mz_lower)
@@ -293,43 +379,20 @@ def calibrate_q1(  # noqa: PLR0915 # too many statements
         mz_of_peak[inverse] = m
         cycle_of_peak = np.zeros(len(unique_keys), np.int64)
         cycle_of_peak[inverse] = k
-        keep = (profiles.sum(1) >= _MIN_IONS_LADDER[-1]) & (
-            profiles.max(1) <= _MAX_IONS_PER_STEP
-        )
+        keep = (profiles.sum(1) >= min_ions) & (profiles.max(1) <= _MAX_IONS_PER_STEP)
         peak_mz.append(mz_of_peak[keep])
         peak_cycle.append(cycle_of_peak[keep])
         peak_profiles.append(profiles[keep])
         peak_offsets.append(block_positions[None, :] - mz_of_peak[keep, None])
 
     if not peak_mz:
-        raise NotValidDiaDataError(
-            "No unfragmented precursor peaks found to calibrate Q1 on."
-        )
-    mz_of_peak = np.concatenate(peak_mz)
-    rt_of_peak = cycle_rt[np.concatenate(peak_cycle)]
-    profiles = np.concatenate(peak_profiles)
-    offsets = np.concatenate(peak_offsets)
-    ions_of_peak = profiles.sum(1)
-
-    # Strong peaks first. A run with little signal (a single cell, a 0.25 ng injection) has too few of them, and
-    # weaker peaks are taken: their profiles are noisier one by one, but the calibration pools thousands of them.
-    error: NotValidDiaDataError | None = None
-    for min_ions in _MIN_IONS_LADDER:
-        is_strong = ions_of_peak >= min_ions
-        try:
-            return _calibrate_on_peaks(
-                mz_of_peak[is_strong],
-                rt_of_peak[is_strong],
-                profiles[is_strong],
-                offsets[is_strong],
-                positions,
-                step,
-                offset_range,
-                min_ions,
-            )
-        except NotValidDiaDataError as e:
-            error = e
-    raise error
+        return None
+    return (
+        np.concatenate(peak_mz),
+        np.concatenate(peak_cycle),
+        np.concatenate(peak_profiles),
+        np.concatenate(peak_offsets),
+    )
 
 
 def _calibrate_on_peaks(  # noqa: PLR0913 # too many arguments

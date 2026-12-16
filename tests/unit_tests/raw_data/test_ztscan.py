@@ -32,8 +32,12 @@ def _simulate_run(
     ions_per_peak: float = 400.0,
     q1_step: float = Q1_STEP,
     transmission_fwhm: float = TRANSMISSION_FWHM,
+    everywhere: bool = False,
 ) -> tuple[pd.DataFrame, np.ndarray, np.ndarray, np.ndarray]:
     """Simulate the MS2 spectra of a ZT Scan run that holds only unfragmented precursor peaks.
+
+    The peaks lie where the standard sampling of the calibration reads them, or with `everywhere` over the whole Q1
+    range and in every cycle.
 
     Every peak has a Gaussian transmission profile of `transmission_fwhm` along Q1, centred on its m/z plus
     `_transmission_centre`. Returns the spectra sorted by Q1 position then cycle, the peak arrays and the Q1 positions.
@@ -45,13 +49,16 @@ def _simulate_run(
     sigma = transmission_fwhm / 2.3548
     offset_range = max(ztscan._MIN_RANGE_TH, ztscan._RANGE_STEPS * q1_step)
     peaks_by_spectrum: dict[tuple[int, int], list[tuple[float, float]]] = {}
-    block_starts = np.linspace(
-        5, n_positions - n_block - 5, ztscan._N_BLOCKS
-    ).astype(int)
+    n_blocks, cycle_step = ztscan._N_BLOCKS, ztscan._CYCLE_STEP
+    if everywhere:
+        block_mz_range = (n_block - 1) * q1_step - 2 * offset_range
+        n_blocks = int((n_positions - n_block - 10) * q1_step / block_mz_range) + 1
+        cycle_step = 1
+    block_starts = np.linspace(5, n_positions - n_block - 5, n_blocks).astype(int)
     for q0 in block_starts:
         mz_lower = positions[q0] + offset_range
         mz_upper = positions[q0 + n_block - 1] - offset_range
-        for cycle in range(0, N_CYCLES, ztscan._CYCLE_STEP):
+        for cycle in range(0, N_CYCLES, cycle_step):
             peak_mzs = np.float32(
                 rng.uniform(mz_lower, mz_upper, n_peaks_per_block_and_cycle)
             )
@@ -517,3 +524,34 @@ def test_measure_mass_offset_ppm_gives_no_offset_without_enough_reference_ions()
     # Then
     assert offset is None
     assert not table["used"].any()
+
+
+def test_calibrate_q1_reads_a_weak_run_in_full():
+    """Test that a run with too few peaks in the standard sampling is calibrated on all its Q1 range and cycles."""
+    # Given: a run whose peaks hold about 25 ions each, two per block and cycle over the whole run
+    spectrum_df, mz_values, ion_counts, positions = _simulate_run(
+        n_peaks_per_block_and_cycle=2, ions_per_peak=25.0, everywhere=True
+    )
+
+    # When: Q1 is calibrated
+    calibration = calibrate_q1(spectrum_df, mz_values, ion_counts, positions)
+
+    # Then: the dense sampling with the lowest ion threshold is used and the transmission is still measured
+    assert calibration["sampling"] == "dense"
+    assert calibration["min_ions"] == 20
+    assert calibration["n_peaks"] >= ztscan.MIN_PEAKS_FOR_Q1_CALIBRATION
+    assert calibration["fwhm"] == pytest.approx(TRANSMISSION_FWHM, abs=0.2)
+    inner = slice(60, -60)
+    np.testing.assert_allclose(
+        calibration["centre"][inner], _transmission_centre(positions[inner] - calibration["centre"][inner]), atol=0.1
+    )
+
+
+def test_calibrate_q1_keeps_the_standard_sampling_when_it_is_enough(simulated_run):
+    """Test that a run with enough peaks is not read in full."""
+    # Given / When
+    calibration = calibrate_q1(*simulated_run)
+
+    # Then
+    assert calibration["sampling"] == "standard"
+
