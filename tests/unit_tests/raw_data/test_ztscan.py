@@ -235,6 +235,38 @@ def test_measure_tof_peak_fwhm_ppm_recovers_the_peak_width():
     assert measured == pytest.approx(fwhm_ppm, rel=0.08)
 
 
+def test_measure_tof_peak_fwhm_ppm_reads_a_sparse_run_in_full():
+    """Test that a run whose spectra hold too few samples for the standard sample is measured on all its spectra."""
+    # Given: 3,000 spectra with a single peak of 20 ppm FWHM each, far fewer samples than a spectrum of the standard
+    # sample needs
+    fwhm_ppm = 20.0
+    peak_mzs = np.array([300.0, 450.0, 600.0, 750.0, 900.0, 1050.0])
+    grid = (np.sqrt(250.0) + 2.0e-5 * np.arange(1_000_000)) ** 2
+    rng = np.random.default_rng(0)
+    mz_values, ion_counts, start = [], [], [0]
+    for i in range(3000):
+        peak_mz = peak_mzs[i % len(peak_mzs)] * (1 + rng.uniform(-2e-5, 2e-5))
+        sigma = peak_mz * fwhm_ppm * np.sqrt(500.0 / peak_mz) * 1e-6 / 2.3548
+        near = grid[np.abs(grid - peak_mz) < 4 * sigma]
+        ions = 20.0 * np.exp(-0.5 * ((near - peak_mz) / sigma) ** 2)
+        mz_values.append(near[ions >= 0.05])
+        ion_counts.append(ions[ions >= 0.05])
+        start.append(start[-1] + len(mz_values[-1]))
+    assert max(len(m) for m in mz_values) < ztscan._FWHM_MIN_SAMPLES_PER_SPECTRUM
+    spectrum_df = pd.DataFrame({"peak_start_idx": start[:-1], "peak_stop_idx": start[1:]})
+
+    # When: the width is measured
+    measured, n_peaks = measure_tof_peak_fwhm_ppm(
+        spectrum_df,
+        np.concatenate(mz_values).astype(np.float32),
+        np.concatenate(ion_counts).astype(np.float32),
+    )
+
+    # Then: it is the simulated width, from the peaks of the whole run
+    assert n_peaks >= ztscan._FWHM_MIN_PEAKS
+    assert measured == pytest.approx(fwhm_ppm, rel=0.08)
+
+
 def test_is_ztscan_hdf_detects_the_ion_count_dataset(tmp_path):
     """Test that only an HDF with ions per Q1 step counts as a ZT Scan file."""
     # Given: an alpharaw HDF with intensities and a de-summed ZT Scan HDF with ion counts

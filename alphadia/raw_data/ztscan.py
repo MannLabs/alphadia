@@ -85,6 +85,15 @@ _FWHM_PER_SIGMA = 2.355
 _IQR_PER_SIGMA = 1.349
 # Neighbouring samples belong to one peak when they are at most this many TOF sampling steps apart.
 _FWHM_MAX_GAP_STEPS = 1.6
+# A run with little signal has too few such peaks in that sample (5 ng without Zeno pulsing: its spectra hold fewer
+# than `_FWHM_MIN_SAMPLES_PER_SPECTRUM` samples). It is read again over up to `_FWHM_DENSE_N_SPECTRA` spectra of any
+# size, with the ion classes below, before the instrument spec is taken. Measured on 5 ng HEK without Zeno pulsing
+# (840,000 spectra, 20 s): 1,141 peaks of 100 to 300 ions, 16.6 ppm; the 250 ng run of that method reads 19.1 ppm in
+# the same class and 14.7 ppm in the class it is measured on (300 to 1000 ions). So the width of a weak run comes out
+# up to a quarter too wide, against the 30.7 ppm of the instrument spec that was taken before. Peaks of 10 to 30
+# ions read 22 to 23 ppm in every run and are not used.
+_FWHM_DENSE_N_SPECTRA = 2_000_000
+_FWHM_DENSE_ION_CLASSES = np.array([30.0, 100.0, 300.0, 1000.0, np.inf])
 
 # --- fragment mass offset of the run, measured before the search ---
 # Reference ions (name, m/z, m/z of the precursor that has to be transmitted or None for every spectrum). The y1 ions
@@ -541,10 +550,60 @@ def measure_tof_peak_fwhm_ppm(
     start = spectrum_df["peak_start_idx"].to_numpy()
     stop = spectrum_df["peak_stop_idx"].to_numpy()
     run_length = _FWHM_N_SPECTRA // _FWHM_N_RUNS
+    error: NotValidDiaDataError | None = None
+    for n_runs, min_samples, ion_classes in (
+        (_FWHM_N_RUNS, _FWHM_MIN_SAMPLES_PER_SPECTRUM, _FWHM_ION_CLASSES),
+        (
+            min(len(start), _FWHM_DENSE_N_SPECTRA) // run_length,
+            _FWHM_MIN_SAMPLES_PER_PEAK,
+            _FWHM_DENSE_ION_CLASSES,
+        ),
+    ):
+        try:
+            widths = [
+                (width, n_peaks)
+                for width, n_peaks in _tof_peak_widths(
+                    start,
+                    stop,
+                    mz_values,
+                    ion_counts,
+                    n_runs,
+                    run_length,
+                    min_samples,
+                    ion_classes,
+                )
+                if n_peaks >= _FWHM_MIN_PEAKS
+            ]
+        except NotValidDiaDataError as e:
+            error = e
+            continue
+        if widths:
+            return min(widths)
+        error = NotValidDiaDataError(
+            f"No ion class with {_FWHM_MIN_PEAKS} isolated TOF peaks, too few to measure the peak width on."
+        )
+    raise error
+
+
+def _tof_peak_widths(  # noqa: PLR0913 # too many arguments
+    start: np.ndarray,
+    stop: np.ndarray,
+    mz_values: np.ndarray,
+    ion_counts: np.ndarray,
+    n_runs: int,
+    run_length: int,
+    min_samples_per_spectrum: int,
+    ion_classes: np.ndarray,
+) -> list[tuple[float, int]]:
+    """Return the pooled peak width (ppm at the reference m/z) and the number of peaks per ion-count class.
+
+    The peaks are read from `n_runs` runs of `run_length` consecutive spectra, spread over the run; spectra with
+    fewer than `min_samples_per_spectrum` samples are left out. A class without peaks has the width NaN.
+    """
     spectra = []
-    for s0 in np.linspace(0, len(start) - run_length - 1, _FWHM_N_RUNS).astype(int):
+    for s0 in np.linspace(0, len(start) - run_length - 1, n_runs).astype(int):
         for i in range(s0, s0 + run_length):
-            if stop[i] - start[i] >= _FWHM_MIN_SAMPLES_PER_SPECTRUM:
+            if stop[i] - start[i] >= min_samples_per_spectrum:
                 spectra.append(
                     (
                         mz_values[start[i] : stop[i]].astype(np.float64),
@@ -558,7 +617,7 @@ def measure_tof_peak_fwhm_ppm(
     spectra = [(m[order], y[order]) for m, y in spectra for order in [np.argsort(m)]]
     sampling_step = _tof_sampling_step(spectra)
 
-    n_classes = len(_FWHM_ION_CLASSES) - 1
+    n_classes = len(ion_classes) - 1
     offsets = [[] for _ in range(n_classes)]
     weights = [[] for _ in range(n_classes)]
     for m, y in spectra:
@@ -570,7 +629,7 @@ def measure_tof_peak_fwhm_ppm(
             ]
         )
         ions = np.add.reduceat(y, cuts[:-1])
-        ion_class = np.searchsorted(_FWHM_ION_CLASSES, ions, side="right") - 1
+        ion_class = np.searchsorted(ion_classes, ions, side="right") - 1
         is_peak = (
             (ion_class >= 0)
             & (ion_class < n_classes)
@@ -586,16 +645,13 @@ def measure_tof_peak_fwhm_ppm(
             )
             weights[ion_class[i]].append(yy / ions[i])
 
-    widths = [
-        (_pooled_width(np.concatenate(o), np.concatenate(w)), len(o))
-        for o, w in zip(offsets, weights, strict=True)
-        if len(o) >= _FWHM_MIN_PEAKS
-    ]
-    if not widths:
-        raise NotValidDiaDataError(
-            f"No ion class with {_FWHM_MIN_PEAKS} isolated TOF peaks, too few to measure the peak width on."
+    return [
+        (
+            _pooled_width(np.concatenate(o), np.concatenate(w)) if o else float("nan"),
+            len(o),
         )
-    return min(widths)
+        for o, w in zip(offsets, weights, strict=True)
+    ]
 
 
 def fwhm_ppm_from_resolution(resolution: float, at_mz: float) -> float:
