@@ -9,6 +9,7 @@ pub mod candidate;
 pub mod constants;
 pub mod convolution;
 mod dense_xic_observation;
+pub mod dia_cycle;
 pub mod dia_data;
 mod fdr_classifier;
 pub mod fragment_competition;
