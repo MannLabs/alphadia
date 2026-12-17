@@ -189,6 +189,67 @@ impl PackedObservation {
         start + first..start + last
     }
 
+    /// Calls `f(mz_idx, j)` for each word `j` of the bins `bins` whose spectrum is in `[k0, k1)`, in the order of the
+    /// words. If the blocks of the bins hold few words, all are read; otherwise, per bin, one binary search finds the
+    /// first word, from the end of the previous bin, and the words of the bin follow it.
+    #[inline(always)]
+    fn for_each_word(
+        &self,
+        bins: std::ops::Range<usize>,
+        k0: u32,
+        k1: u32,
+        mut f: impl FnMut(usize, usize),
+    ) {
+        if bins.is_empty() || k0 >= k1 {
+            return;
+        }
+        let (first_bin, last_bin) = (bins.start, bins.end - 1);
+        let (first_block, last_block) = (first_bin >> BLOCK_BITS, last_bin >> BLOCK_BITS);
+        let num_words =
+            (self.block_starts[last_block + 1] - self.block_starts[first_block]) as usize;
+        if num_words <= SHORT_RUN {
+            // few words: read them all and keep those of the bins and spectra
+            for j in
+                self.block_starts[first_block] as usize..self.block_starts[last_block + 1] as usize
+            {
+                let word = self.peaks[j];
+                let k = word & K_MASK;
+                if k < k0 || k >= k1 {
+                    continue;
+                }
+                // the block of word j: the words of a block are contiguous and the blocks ascend
+                let mut block = first_block;
+                while self.block_starts[block + 1] as usize <= j {
+                    block += 1;
+                }
+                let mz_idx = (block << BLOCK_BITS) | (word >> K_BITS) as usize;
+                if (first_bin..=last_bin).contains(&mz_idx) {
+                    f(mz_idx, j);
+                }
+            }
+            return;
+        }
+        let mut block = usize::MAX;
+        let mut start = 0;
+        let mut words: &[u32] = &[];
+        let mut pos = 0;
+        for mz_idx in bins {
+            if mz_idx >> BLOCK_BITS != block {
+                block = mz_idx >> BLOCK_BITS;
+                start = self.block_starts[block] as usize;
+                words = &self.peaks[start..self.block_starts[block + 1] as usize];
+                pos = 0;
+            }
+            let base = ((mz_idx & BLOCK_MASK) as u64) << K_BITS;
+            let (lower, upper) = (base + u64::from(k0), base + u64::from(k1));
+            pos += words[pos..].partition_point(|&w| u64::from(w) < lower);
+            while pos < words.len() && u64::from(words[pos]) < upper {
+                f(mz_idx, start + pos);
+                pos += 1;
+            }
+        }
+    }
+
     /// The `mz_index` range of `mz ± mass_tolerance` (ppm).
     #[inline]
     fn mz_range(mz_index: &MZIndex, mass_tolerance: f32, mz: f32) -> std::ops::Range<usize> {
@@ -208,54 +269,18 @@ impl PackedObservation {
         mz: f32,
     ) {
         let (k0, k1) = self.spectrum_range(cycle_start_idx, cycle_stop_idx);
-        let bins = Self::mz_range(mz_index, mass_tolerance, mz);
-        if k0 >= k1 || bins.is_empty() {
-            return;
-        }
-        let (first_bin, last_bin) = (bins.start, bins.end - 1);
-        let (first_block, last_block) = (first_bin >> BLOCK_BITS, last_bin >> BLOCK_BITS);
-        let num_words =
-            (self.block_starts[last_block + 1] - self.block_starts[first_block]) as usize;
         let lut = &INTENSITY_OF_CODE;
         let cycles = &self.spectrum_cycle_idx;
-
-        if num_words <= SHORT_RUN {
-            // one pass over the words of the blocks; a word outside the bins or spectra adds 0 to element 0
-            for block in first_block..=last_block {
-                let lower = if block == first_block {
-                    first_bin & BLOCK_MASK
-                } else {
-                    0
-                } as u32;
-                let upper = if block == last_block {
-                    last_bin & BLOCK_MASK
-                } else {
-                    BLOCK_MASK
-                } as u32;
-                let words =
-                    self.block_starts[block] as usize..self.block_starts[block + 1] as usize;
-                for j in words {
-                    let word = self.peaks[j];
-                    let (bin, k) = (word >> K_BITS, word & K_MASK);
-                    let keep = (bin >= lower) & (bin <= upper) & (k >= k0) & (k < k1);
-                    let target = if keep {
-                        cycles[k as usize] as usize - cycle_start_idx
-                    } else {
-                        0
-                    };
-                    dense_xic[target] +=
-                        lut[self.intensities[j] as usize] * f32::from(u8::from(keep));
-                }
-            }
-        } else {
-            for mz_idx in bins {
-                for j in self.word_range(mz_idx, k0, k1) {
-                    let k = self.peaks[j] & K_MASK;
-                    dense_xic[cycles[k as usize] as usize - cycle_start_idx] +=
-                        lut[self.intensities[j] as usize];
-                }
-            }
-        }
+        self.for_each_word(
+            Self::mz_range(mz_index, mass_tolerance, mz),
+            k0,
+            k1,
+            |_, j| {
+                let k = self.peaks[j] & K_MASK;
+                dense_xic[cycles[k as usize] as usize - cycle_start_idx] +=
+                    lut[self.intensities[j] as usize];
+            },
+        );
     }
 
     /// Like `fill_xic_slice`, and the intensity-weighted mean m/z (of the `mz_index` bins) of the peaks of each
@@ -275,29 +300,29 @@ impl PackedObservation {
         if k0 >= k1 {
             return;
         }
-        for mz_idx in Self::mz_range(mz_index, mass_tolerance, mz) {
-            let actual_mz = mz_index.mz[mz_idx];
-            for j in self.word_range(mz_idx, k0, k1) {
+        let lut = &INTENSITY_OF_CODE;
+        let cycles = &self.spectrum_cycle_idx;
+        self.for_each_word(
+            Self::mz_range(mz_index, mass_tolerance, mz),
+            k0,
+            k1,
+            |mz_idx, j| {
                 let k = self.peaks[j] & K_MASK;
-                let relative_idx = self.spectrum_cycle_idx[k as usize] as usize - cycle_start_idx;
-                let intensity = decode_intensity(self.intensities[j]);
-
-                // Always accumulate intensity (even if zero)
+                let relative_idx = cycles[k as usize] as usize - cycle_start_idx;
+                let intensity = lut[self.intensities[j] as usize];
                 dense_xic[relative_idx] += intensity;
-
-                // Update m/z weighted average only for non-zero intensities
+                // the running mean m/z, over the peaks with intensity
                 if intensity > 0.0 {
-                    let prev_total_intensity = dense_xic[relative_idx] - intensity;
-                    if prev_total_intensity == 0.0 {
-                        dense_mz[relative_idx] = actual_mz;
+                    let previous = dense_xic[relative_idx] - intensity;
+                    dense_mz[relative_idx] = if previous == 0.0 {
+                        mz_index.mz[mz_idx]
                     } else {
-                        dense_mz[relative_idx] = (dense_mz[relative_idx] * prev_total_intensity
-                            + actual_mz * intensity)
-                            / dense_xic[relative_idx];
-                    }
+                        (dense_mz[relative_idx] * previous + mz_index.mz[mz_idx] * intensity)
+                            / dense_xic[relative_idx]
+                    };
                 }
-            }
-        }
+            },
+        );
     }
 
     /// For each cycle in `cycle_start_idx..cycle_stop_idx`, the m/z of the peak closest to `mz` within
@@ -316,19 +341,22 @@ impl PackedObservation {
         if k0 >= k1 {
             return;
         }
-        for mz_idx in Self::mz_range(mz_index, mass_tolerance, mz) {
-            let actual_mz = mz_index.mz[mz_idx];
-            for j in self.word_range(mz_idx, k0, k1) {
-                let k = self.peaks[j] & K_MASK;
-                let current =
-                    &mut closest_mz[self.spectrum_cycle_idx[k as usize] as usize - cycle_start_idx];
+        let cycles = &self.spectrum_cycle_idx;
+        self.for_each_word(
+            Self::mz_range(mz_index, mass_tolerance, mz),
+            k0,
+            k1,
+            |mz_idx, j| {
+                let actual_mz = mz_index.mz[mz_idx];
+                let current = &mut closest_mz
+                    [cycles[(self.peaks[j] & K_MASK) as usize] as usize - cycle_start_idx];
                 if self.intensities[j] > 0
                     && (*current == 0.0 || (actual_mz - mz).abs() < (*current - mz).abs())
                 {
                     *current = actual_mz;
                 }
-            }
-        }
+            },
+        );
     }
 
     /// The m/z index of the peak of `cycle_idx` closest to `mz` within `mass_tolerance` (ppm), or `None` without a
@@ -344,13 +372,20 @@ impl PackedObservation {
         if k0 >= k1 {
             return None;
         }
-        Self::mz_range(mz_index, mass_tolerance, mz)
-            .filter(|&mz_idx| !self.word_range(mz_idx, k0, k1).is_empty())
-            .min_by(|&a, &b| {
-                (mz_index.mz[a] - mz)
-                    .abs()
-                    .total_cmp(&(mz_index.mz[b] - mz).abs())
-            })
+        // the first of equally close bins, as the bins ascend
+        let mut closest: Option<(usize, f32)> = None;
+        self.for_each_word(
+            Self::mz_range(mz_index, mass_tolerance, mz),
+            k0,
+            k1,
+            |mz_idx, _| {
+                let distance = (mz_index.mz[mz_idx] - mz).abs();
+                if closest.is_none_or(|(_, best)| distance < best) {
+                    closest = Some((mz_idx, distance));
+                }
+            },
+        );
+        closest.map(|(mz_idx, _)| mz_idx)
     }
 
     /// Summed intensity of all peaks per cycle, [num_cycles].

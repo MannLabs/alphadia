@@ -169,6 +169,46 @@ fn test_fill_xic_and_mz_gives_the_xic_and_the_weighted_mean_mz() {
 }
 
 #[test]
+fn test_fill_xic_and_mz_of_two_observations_gives_the_mean_mz_of_all_peaks() {
+    // given: two observations with a peak in cycle 0, at different m/z bins and intensities
+    let index = MZIndex::global();
+    let low = index.find_closest_index(600.0 - 0.002);
+    let high = index.find_closest_index(600.0 + 0.002);
+    let first =
+        PackedObservation::new([0.0, 1.0], 1, vec![0], &[vec![(low as u32, 100.0)]]).unwrap();
+    let second =
+        PackedObservation::new([0.0, 1.0], 1, vec![0], &[vec![(high as u32, 300.0)]]).unwrap();
+
+    // when: both fill the same row
+    let mut xic = Array1::<f32>::zeros(1);
+    let mut mean_mz = Array1::<f32>::zeros(1);
+    for observation in [&first, &second] {
+        observation.fill_xic_and_mz_slice(
+            index,
+            &mut xic.view_mut(),
+            &mut mean_mz.view_mut(),
+            0,
+            1,
+            20.0,
+            600.0,
+        );
+    }
+
+    // then: the m/z is the mean of both peaks, weighted by their intensities
+    let (i_low, i_high) = (
+        decode_intensity(encode_intensity(100.0)),
+        decode_intensity(encode_intensity(300.0)),
+    );
+    let expected = (index.mz[low] * i_low + index.mz[high] * i_high) / (i_low + i_high);
+    assert_eq!(xic[0], i_low + i_high);
+    assert!(
+        (mean_mz[0] - expected).abs() < 1e-4,
+        "{} vs {expected}",
+        mean_mz[0]
+    );
+}
+
+#[test]
 fn test_two_spectra_of_one_cycle_add_up() {
     let bin = MZIndex::global().find_closest_index(500.0) as u32;
     let peaks = vec![vec![(bin, 1.0)], vec![(bin, 1.0)], vec![(bin, 1.0)]];
