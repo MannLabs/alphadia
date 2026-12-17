@@ -92,11 +92,7 @@ impl MZIndex {
     /// Returns an iterator over the indices of m/z values in the range [lower_mz, upper_mz]
     ///
     /// This finds the first index with m/z >= lower_mz and iterates until the last index with m/z <= upper_mz
-    pub fn mz_range_indices(
-        &self,
-        lower_mz: f32,
-        upper_mz: f32,
-    ) -> impl Iterator<Item = usize> + '_ {
+    pub fn mz_range_indices(&self, lower_mz: f32, upper_mz: f32) -> std::ops::Range<usize> {
         // Find the first index where mz >= lower_mz
         let mut start_idx = 0;
         let mut right = self.mz.len();

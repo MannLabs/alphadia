@@ -17,11 +17,11 @@ use numpy::ndarray::Array2;
 use rayon::prelude::*;
 use std::collections::HashMap;
 
+use crate::packed_observation::PackedObservation;
 use crate::peak_group_scoring::cross_candidate::CrossCandidateInput;
 use crate::peak_group_scoring::feature_block::feature_block;
 use crate::peak_group_scoring::features::CandidateFeature;
 use crate::peak_group_scoring::utils::finite_or_zero;
-use crate::quadrupole_observation::QuadrupoleObservation;
 
 /// Candidates of the same isolation window whose apex lies within this many cycles are compared for the rank and
 /// z-score of the window share.
@@ -81,18 +81,8 @@ pub fn window_share_entry(
 }
 
 /// Summed intensity of all peaks of one quadrupole observation per cycle (length = number of cycles).
-pub fn cycle_intensity_sums(quadrupole_observation: &QuadrupoleObservation) -> Vec<f32> {
-    let mut sums = vec![0.0; quadrupole_observation.num_cycles];
-    for (&cycle, &intensity) in quadrupole_observation
-        .cycle_indices
-        .iter()
-        .zip(&quadrupole_observation.intensities)
-    {
-        if let Some(sum) = sums.get_mut(cycle as usize) {
-            *sum += intensity;
-        }
-    }
-    sums
+pub fn cycle_intensity_sums(quadrupole_observation: &PackedObservation) -> Vec<f32> {
+    quadrupole_observation.cycle_intensity_sums()
 }
 
 /// The whole-run inputs of the window-share block, computed once before the candidates are scored and only if the
@@ -105,7 +95,7 @@ pub struct WindowShareRunInputs {
 }
 
 impl WindowShareRunInputs {
-    pub fn new(quadrupole_observations: &[QuadrupoleObservation]) -> Self {
+    pub fn new(quadrupole_observations: &[PackedObservation]) -> Self {
         Self {
             cycle_intensities: quadrupole_observations
                 .par_iter()

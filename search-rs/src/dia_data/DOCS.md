@@ -77,7 +77,7 @@ Spectrum 122 (cycle 40):     Spectrum 125 (cycle 41):     Spectrum 128 (cycle 42
   peak_mz=687.4, int=31_775    peak_mz=903.5, int=4_260
 ```
 
-## Step 1: Detect the cycle and group by isolation window into QuadrupoleObservation
+## Step 1: Detect the cycle and group by isolation window into PackedObservation
 
 `DIAData::from_alpharaw` detects the cycle from the MS2 signature of the whole run
 (`dia_cycle::detect_dia_cycle`), which gives the `cycle_idx` of each MS2 spectrum and marks the
@@ -90,7 +90,7 @@ instead, see [MS1 survey scans](#ms1-survey-scans). The `[425, 450[` window is o
 `observation_positions[1] == 0.5`:
 
 ```text
-quadrupole_observations[1] = QuadrupoleObservation {
+quadrupole_observations[1] = PackedObservation {
     isolation_window: [425.0, 450.0],
     num_cycles: 3,
     ...
@@ -107,48 +107,46 @@ MZIndex::find_closest_index(687.4) -> mz_index 1_522_472
 MZIndex::find_closest_index(903.5) -> mz_index 1_795_957
 ```
 
-## Step 3: Build transposed arrays sorted by (mz_index, cycle_indices)
+## Step 3: Pack the peaks sorted by (mz_index, k)
 
-Peaks are sorted first by `mz_index`, then by cycle within each `mz_index`:
-
-```text
-position | mz_index  | cycle_indices | intensities
----------|-----------|---------------|------------
-    0    | 1_228_745 |      40       |   12_450
-    1    | 1_228_745 |      41       |   18_820
-    2    | 1_522_472 |      40       |   31_775
-    3    | 1_522_472 |      42       |    9_130
-    4    | 1_795_957 |      41       |    4_260
-```
-
-Each quantity lives in its own range, which makes the arrays below easier to read: positions are
-`0..5`, cycles are `40..43`, m/z bins are around `10^6`, intensities around `10^4`.
-
-## Step 4: Create slice_starts index
-
-`slice_starts[i]` marks where the data for `mz_index` `i` begins in `cycle_indices` / `intensities`,
-and `slice_starts[i + 1]` marks its end:
+Each spectrum of the observation gets an index `k` in acquisition order, and `spectrum_cycle_idx[k]`
+holds its cycle (ascending). In the example, the spectra 122, 125 and 128 are `k = 0, 1, 2` of
+the cycles 40, 41 and 42. Peaks are sorted by `mz_index`, then by `k`, with a stable counting sort,
+so peaks of one spectrum in one bin keep their input order. Each peak becomes one `u32` word, the low
+6 bits of its `mz_index` in bits 31–26 and `k` in bits 25–0, and one `u16` log intensity code:
 
 ```text
-mz_index  | slice_starts[i] | slice_starts[i + 1] | slice
-----------|-----------------|---------------------|----------------
-1_228_745 |        0        |          2          | positions 0..2
-1_522_472 |        2        |          4          | positions 2..4
-1_795_957 |        4        |          5          | positions 4..5
-
-cycle_indices: [40, 41, 40, 42, 41]
-intensities:   [12_450, 18_820, 31_775, 9_130, 4_260]
+position | mz_index  | mz_index & 63 | k | word            | intensity (code)
+---------|-----------|---------------|---|-----------------|-----------------
+    0    | 1_228_745 |       9       | 0 |  9 << 26 | 0    |   12_450
+    1    | 1_228_745 |       9       | 1 |  9 << 26 | 1    |   18_820
+    2    | 1_522_472 |      40       | 0 | 40 << 26 | 0    |   31_775
+    3    | 1_522_472 |      40       | 2 | 40 << 26 | 2    |    9_130
+    4    | 1_795_957 |      53       | 1 | 53 << 26 | 1    |    4_260
 ```
 
-The array covers the whole grid, so its length is `MZIndex::len() + 1` = 2_590_782 and the three
-populated bins above are a tiny excerpt: every entry below 1_228_745 holds `0`, every entry above
-1_795_957 holds `5`, the final one being the end sentinel. An empty bin has
-`slice_starts[i] == slice_starts[i + 1]` and therefore yields a zero-length slice.
+The intensity code is 0 for intensity 0 and `1 + round(ln(max(i, 1)) / ln(1e10) × 65_534)` otherwise,
+decoded through a table of 65_536 `f32`: steps of 0.035 %, at most 0.018 % error from 1 to 1e10.
+
+## Step 4: Create the block index
+
+The block of a peak, `mz_index >> 6`, is not in the word. `block_starts[b]` is the first word of
+block `b`, and `block_starts[b + 1]` its end, one entry per 64 bins (40_481 blocks and the end):
+
+```text
+block  | mz_index range      | block_starts[b] | block_starts[b + 1]
+-------|---------------------|-----------------|--------------------
+19_199 | 1_228_736..1_228_800 |        0        |          2
+23_788 | 1_522_432..1_522_496 |        2        |          4
+28_061 | 1_795_904..1_795_968 |        4        |          5
+```
+
+A peak costs 6 bytes; the block index costs 162 KB per observation.
 
 # MS1 survey scans
 
 The MS1 scans keep their own time axis in `DIAData::ms1` (`Ms1Data`), so they do not need to follow
-the MS2 cycle. All MS1 scans form one `QuadrupoleObservation` built as in steps 2 to 4, with the
+the MS2 cycle. All MS1 scans form one `PackedObservation` built as in steps 2 to 4, with the
 peaks indexed by MS1 scan instead of by cycle, and `rt_values` holds the retention time of each
 scan. In the example, the scans 120, 123 and 126 become MS1 scans 0, 1 and 2.
 
@@ -166,16 +164,18 @@ padding are never read.
 
 # Query Example
 
-To retrieve all observations of m/z 512.3 (`mz_index` 1_228_745):
+To fill the XIC of m/z 512.3 ± tolerance over the cycles `[40, 42)`:
 
 ```text
-let (cycles, ints) = observation.get_slice_data(1_228_745);
-// start = slice_starts[1_228_745] = 0
-// stop  = slice_starts[1_228_746] = 2
-
-cycles = &cycle_indices[0..2] = [40, 41]              // observed in cycles 40 and 41
-ints   = &intensities[0..2]   = [12_450.0, 18_820.0]
+mz_range_indices(...)            -> mz_index 1_228_745..=1_228_745, block 19_199
+block_starts[19_199..19_201]     -> words 0..2
+spectrum_cycle_idx partitions    -> spectra k in [0, 2) are the cycles [40, 42)
+words 0 and 1: bin 9, k 0 and 1  -> dense_xic[0] += 12_450, dense_xic[1] += 18_820
 ```
+
+A short run of words (at most 48) is read in one loop without branches; a long run is searched per
+`mz_index` for `mz_index & 63 << 26 | k0`. Peaks are added in the order (`mz_index`, `k`), so the float
+sums are those of a layout sorted by m/z bin and cycle.
 
 # Ion mobility filter
 

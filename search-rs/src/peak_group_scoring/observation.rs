@@ -22,7 +22,7 @@ use crate::peak_group_scoring::utils::{
 use crate::peak_group_scoring::ScoringParameters;
 use crate::precursor::{Precursor, PrecursorIsotopes};
 use crate::rt_index::RTIndex;
-use crate::traits::{DIADataTrait, MobilityFilter, QuadrupoleObservationTrait};
+use crate::traits::{DIADataTrait, MobilityFilter};
 
 /// The isotope XICs of a candidate's fragments: fragments x cycles each.
 pub struct IsotopeXics {
@@ -347,7 +347,6 @@ impl Ms1Observation {
         for (k, &mz) in traces.iter().enumerate() {
             observation.fill_xic_and_mz_slice(
                 mz_index,
-                &(),
                 &mut dense_xic.row_mut(k),
                 &mut dense_mz.row_mut(k),
                 scan_start_idx,

@@ -1501,21 +1501,17 @@ fn test_apex_window_signal_frac_is_capped_at_one() {
 #[test]
 fn test_cycle_intensity_sums_adds_all_slices_per_cycle() {
     use super::window_share::cycle_intensity_sums;
-    use crate::quadrupole_observation::QuadrupoleObservation;
+    use crate::packed_observation::PackedObservation;
 
-    let mut quadrupole_observation =
-        QuadrupoleObservation::new_with_capacity([100.0, 150.0], 3, 2, 4);
-    quadrupole_observation.add_peak_data(0, 1.0);
-    quadrupole_observation.add_peak_data(2, 2.0);
-    quadrupole_observation.finalize_slice();
-    quadrupole_observation.add_peak_data(0, 3.0);
-    quadrupole_observation.add_peak_data(1, 4.0);
-    quadrupole_observation.finalize_slice();
+    // one spectrum per cycle; the m/z bins 0 and 1
+    let peaks = vec![vec![(0, 1.0), (1, 3.0)], vec![(1, 4.0)], vec![(0, 2.0)]];
+    let quadrupole_observation =
+        PackedObservation::new([100.0, 150.0], 3, vec![0, 1, 2], &peaks).unwrap();
 
-    assert_eq!(
-        cycle_intensity_sums(&quadrupole_observation),
-        vec![4.0, 4.0, 2.0]
-    );
+    let sums = cycle_intensity_sums(&quadrupole_observation);
+    for (sum, expected) in sums.iter().zip([4.0, 4.0, 2.0]) {
+        assert!((sum - expected).abs() <= expected * 2e-4, "{sums:?}");
+    }
 }
 
 #[test]
