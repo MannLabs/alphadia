@@ -60,7 +60,7 @@ impl<'a> RunInputs<'a> {
             .as_ref()
             .filter(|_| reads_ms1 && lib.has_isotopes());
         let observation_positions = if has_ms1_block {
-            observation_positions(dia_data)
+            dia_data.observation_positions.clone()
         } else {
             Vec::new()
         };
@@ -70,16 +70,6 @@ impl<'a> RunInputs<'a> {
             observation_positions,
         }
     }
-}
-
-/// Position of each quadrupole observation within the DIA cycle: its slot over the number of slots.
-fn observation_positions(dia_data: &DIAData) -> Vec<f32> {
-    let num_slots = dia_data.cycle.shape()[1].max(1) as f32;
-    dia_data
-        .observation_slots
-        .iter()
-        .map(|&slot| slot as f32 / num_slots)
-        .collect()
 }
 
 /// Scores the candidates of `dia_data` with the blocks of `params.feature_set`, after computing the whole-run inputs

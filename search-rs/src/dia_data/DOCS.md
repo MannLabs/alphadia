@@ -23,9 +23,12 @@ one row = one scan                       one row = one chromatogram
 | Field | Meaning |
 |---|---|
 | `spectrum_idx` | Position in the flat, global list of spectra. |
-| `cycle_len` | Number of spectra per cycle, `cycle.shape[1]`. `cycle` holds the isolation window of each of them. |
-| `scan` | Position of a spectrum *within* its cycle, `spectrum_idx % cycle_len`. `0` is the MS1 survey scan, `1..n` the MS2 isolation windows in acquisition order. Since every cycle repeats the same sequence, one scan selects the same isolation window in every cycle. |
-| `cycle_idx` | The cycle of a spectrum, `spectrum_idx / cycle_len`. |
+| MS2 signature | The isolation window of each MS2 spectrum, in acquisition order. MS1 spectra (isolation window `[-1, -1]`) are not part of it. |
+| pattern | The shortest sequence of MS2 isolation windows that repeats exactly. Standard DIA: one sweep. 4 alternating schemes of 100 windows: 400 windows (`pattern_len`), 4 cycles (`cycles_per_pattern`). |
+| cycle | One sweep of the isolation windows across the m/z range. A pattern holds one or more cycles. |
+| `cycle_idx` | The cycle of an MS2 spectrum, counted from 0 over the run (`dia_cycle::detect_dia_cycle`). |
+| padding | MS2 spectra outside the region where the pattern repeats, and the incomplete cycle at its start. They are dropped. |
+| observation | All MS2 spectra of one distinct isolation window. For standard DIA this is one scan position of the cycle. A window measured twice per cycle is one observation with two spectra per cycle. |
 | `mz_index` | Bin in the global `MZIndex`, a 1 ppm grid spanning 150 to 2000 m/z (2_590_781 bins). |
 
 # Data Transformation
@@ -62,7 +65,7 @@ spectrum_idx |           scan          |      cycle_idx     | isolation_window
 
 The rest of this example follows `scan == 2`, the `[425, 450[` window. That pick
 is arbitrary: every MS2 window is built the same way, and all of them are built in parallel. The
-window is visited once per cycle, so its three spectra are 122, 125 and 128, `cycle_len` apart.
+window is visited once per cycle, so its three spectra are 122, 125 and 128, three spectra apart.
 
 Peaks of those three spectra (referenced via `peak_start_idx` / `peak_stop_idx`).
 These are fragment m/z, so they are unrelated to the precursor isolation window and generally fall
@@ -74,13 +77,17 @@ Spectrum 122 (cycle 40):     Spectrum 125 (cycle 41):     Spectrum 128 (cycle 42
   peak_mz=687.4, int=31_775    peak_mz=903.5, int=4_260
 ```
 
-## Step 1: Group by scan into QuadrupoleObservation
+## Step 1: Detect the cycle and group by isolation window into QuadrupoleObservation
 
-The spectra `scan, scan + cycle_len, scan + 2 * cycle_len, ...` become one observation, and
-`observation_slots` keeps the scan. The isolation window is taken from `cycle`, `num_cycles` counts
-the spectra of the scan. The MS1 survey scans (isolation window `[-1, -1]`) are not an MS2 window
-and go to `Ms1Data` instead, see [MS1 survey scans](#ms1-survey-scans). The MS1 scan is therefore
-left out, and the `[425, 450[` window is observation 1, with `observation_slots[1] == 2`:
+`DIAData::from_alpharaw` detects the cycle from the MS2 signature of the whole run
+(`dia_cycle::detect_dia_cycle`), which gives the `cycle_idx` of each MS2 spectrum and marks the
+padding. `DIAData::from_cycle` drops the padding and makes one observation per distinct isolation
+window, in order of first appearance. Each spectrum of a window adds its peaks at its `cycle_idx`;
+`num_cycles` is the number of cycles of the run for every observation. `observation_positions` keeps
+the offset of the window's first spectrum in its cycle over the number of MS2 spectra of that cycle.
+The MS1 survey scans (isolation window `[-1, -1]`) are not an MS2 window and go to `Ms1Data`
+instead, see [MS1 survey scans](#ms1-survey-scans). The `[425, 450[` window is observation 1, with
+`observation_positions[1] == 0.5`:
 
 ```text
 quadrupole_observations[1] = QuadrupoleObservation {
@@ -145,16 +152,17 @@ the MS2 cycle. All MS1 scans form one `QuadrupoleObservation` built as in steps 
 peaks indexed by MS1 scan instead of by cycle, and `rt_values` holds the retention time of each
 scan. In the example, the scans 120, 123 and 126 become MS1 scans 0, 1 and 2.
 
-alphaDIA passes all spectra of a run in acquisition order, MS1 and MS2 scans mixed, with a cycle of
-the MS2 scans only (`DIAData::from_alpharaw`, `DIAData::build_from_run`). The MS1 scans are found by
-their isolation window [-1, -1]. The k-th MS2 scan is scan `k % cycle_len` of cycle `k / cycle_len`.
-Thus the MS1 spacing does not need to fit the MS2 cycle. An MS1 scan every 14 scans with 20 MS2
-windows gives the same cycle as an MS1 scan every 21 scans.
+alphaDIA passes all spectra of a run in acquisition order, MS1 and MS2 scans mixed, padding
+included (`DIAData::from_alpharaw`). The MS1 scans are found by their isolation window [-1, -1], and
+the cycle is detected from the MS2 scans only. Thus the MS1 spacing does not need to fit the MS2
+cycle. An MS1 scan every 14 scans with 20 MS2 windows gives the same cycle as an MS1 scan every 21
+scans.
 
-`DIAData::build` also finds an MS1 scan at a fixed scan of the cycle (`scan == 0` above) by its
-isolation window in `cycle`. Either way, the MS1 scans of a candidate are those acquired from the
-start of its first cycle up to the start of the cycle after its last (`Ms1Data::scan_range`), and each
-scan belongs to the last cycle that starts at or before it.
+The RT of a cycle is the RT of its first MS2 spectrum (`RTIndex`). The MS1 scans of a candidate are
+those acquired from the start of its first cycle up to the start of the cycle after its last
+(`Ms1Data::scan_range`), and each scan belongs to the last cycle that starts at or before it. After
+the last cycle, the RT index ends at the first padding MS2 spectrum, so the MS1 scans of trailing
+padding are never read.
 
 # Query Example
 

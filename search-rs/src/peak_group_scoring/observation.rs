@@ -21,6 +21,7 @@ use crate::peak_group_scoring::utils::{
 };
 use crate::peak_group_scoring::ScoringParameters;
 use crate::precursor::{Precursor, PrecursorIsotopes};
+use crate::rt_index::RTIndex;
 use crate::traits::{DIADataTrait, MobilityFilter, QuadrupoleObservationTrait};
 
 /// The isotope XICs of a candidate's fragments: fragments x cycles each.
@@ -163,7 +164,7 @@ impl PeakGroupObservation {
                     precursor.mz,
                     isotopes,
                     candidate,
-                    &dia_data.rt_index().rt,
+                    dia_data.rt_index(),
                     params.ms1_mass_tolerance,
                     has_ms1_block,
                     has_ms1_apex_block,
@@ -319,7 +320,7 @@ pub struct Ms1Observation {
 
 impl Ms1Observation {
     /// The isotope XICs of a precursor at `mono_mz` with `isotopes` over the MS1 scans of `candidate`'s cycles
-    /// (`cycle_rt`: the RT of every cycle of the run), at `ms1_mass_tolerance`; with `accurate`, also M0 and M+1 at
+    /// (`rt_index`: the RT of every cycle of the run and the end of the last one), at `ms1_mass_tolerance`; with `accurate`, also M0 and M+1 at
     /// ACCURATE_PPM; with `closest`, also the m/z of the peak closest to M0 in each scan.
     #[allow(clippy::too_many_arguments)]
     fn new(
@@ -327,16 +328,14 @@ impl Ms1Observation {
         mono_mz: f32,
         isotopes: &PrecursorIsotopes,
         candidate: &Candidate,
-        cycle_rt: &Array1<f32>,
+        rt_index: &RTIndex,
         ms1_mass_tolerance: f32,
         accurate: bool,
         closest: bool,
     ) -> Self {
-        let rt_start = cycle_rt[candidate.cycle_start];
-        let rt_stop = cycle_rt
-            .get(candidate.cycle_stop)
-            .copied()
-            .unwrap_or(f32::INFINITY);
+        let rt_start = rt_index.rt[candidate.cycle_start];
+        // the end of the last cycle, so that the MS1 scans of trailing padding are not read
+        let rt_stop = rt_index.cycle_start_rt(candidate.cycle_stop);
         let (scan_start_idx, scan_stop_idx) = ms1.scan_range(rt_start, rt_stop);
         let n_scans = scan_stop_idx - scan_start_idx;
         let observation = &ms1.quadrupole_observation;
