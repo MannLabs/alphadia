@@ -154,6 +154,7 @@ class RawFileManager(BaseManager):
         logger.info(
             f"{'Pattern len (scans)':<20}: {dia_data.pattern_len} in {dia_data.cycles_per_pattern} cycle(s)"
         )
+        logger.info(f"{'Time segments':<20}: {dia_data.num_segments}")
 
     def _calc_stats(self, dia_data: DiaData):
         """Calculate statistics from the DIA data of the Python backend."""

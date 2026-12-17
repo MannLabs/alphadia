@@ -226,6 +226,7 @@ def test_rust_workflow_converts_dia_data(
         mz_range=(400.0, 600.0),
         pattern_len=4,
         cycles_per_pattern=1,
+        num_segments=1,
         num_cycles=10,
         cycle_duration=6.0,
     )
