@@ -145,16 +145,13 @@ class RawFileManager(BaseManager):
         self.stats = {
             "rt_limit_min": rt_min,
             "rt_limit_max": rt_max,
-            "cycle_length": dia_data.pattern_len / dia_data.cycles_per_pattern,
+            "cycle_length": dia_data.cycle_len,
             "cycle_duration": dia_data.cycle_duration,
             "cycle_number": dia_data.num_cycles,
             "ms2_range_min": mz_min,
             "ms2_range_max": mz_max,
         }
-        logger.info(
-            f"{'Pattern len (scans)':<20}: {dia_data.pattern_len} in {dia_data.cycles_per_pattern} cycle(s)"
-        )
-        logger.info(f"{'Time segments':<20}: {dia_data.num_segments}")
+        logger.info(f"{'Segments':<20}: {dia_data.num_segments}")
 
     def _calc_stats(self, dia_data: DiaData):
         """Calculate statistics from the DIA data of the Python backend."""

@@ -224,8 +224,7 @@ def test_rust_workflow_converts_dia_data(
     mock_dia_data_to_rust.return_value = MagicMock(
         rt_range=(0.0, 60.0),
         mz_range=(400.0, 600.0),
-        pattern_len=4,
-        cycles_per_pattern=1,
+        cycle_len=4.0,
         num_segments=1,
         num_cycles=10,
         cycle_duration=6.0,
