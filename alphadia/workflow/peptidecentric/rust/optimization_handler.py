@@ -30,6 +30,10 @@ class RustOptimizationHandler(OptimizationHandler[RustExtractionHandler]):
 
     CALIBRATES_MS1_AFTER_LOOP = True
 
+    def _cycle_duration(self) -> float:
+        """Return the mean duration of a DIA cycle in seconds, as alphadia-search-rs detected the cycle."""
+        return float(self._dia_data.cycle_duration)
+
     def _create_optimization_lock(self) -> RustOptimizationLock:
         return RustOptimizationLock(self._spectral_library, self._config)
 

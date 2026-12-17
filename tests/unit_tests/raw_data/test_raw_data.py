@@ -4,6 +4,7 @@ import h5py
 import numpy as np
 import pandas as pd
 import pytest
+from alphadia_search_rs import DIAData as DiaDataRust
 
 from alphadia.constants.keys import ExtractionBackend
 from alphadia.exceptions import NotValidDiaDataError
@@ -315,14 +316,14 @@ def test_is_alphatims_hdf_unknown_group_raises(tmp_path):
 
 
 @pytest.mark.parametrize(
-    ("extraction_backend", "keep_ms1"),
-    [(ExtractionBackend.RUST, True), (ExtractionBackend.PYTHON, False)],
+    ("extraction_backend", "preprocess"),
+    [(ExtractionBackend.RUST, False), (ExtractionBackend.PYTHON, True)],
 )
 @patch.object(RawFileManager, "_log_stats")
 @patch.object(RawFileManager, "_calc_stats")
 @patch("alphadia.workflow.managers.raw_file_manager.Thermo")
-def test_raw_file_manager_keeps_ms1_for_the_rust_backend_only(
-    mock_thermo, _calc_stats, _log_stats, extraction_backend, keep_ms1
+def test_raw_file_manager_preprocesses_for_the_python_backend_only(
+    mock_thermo, _calc_stats, _log_stats, extraction_backend, preprocess
 ):
     # given
     config = {
@@ -334,5 +335,34 @@ def test_raw_file_manager_keeps_ms1_for_the_rust_backend_only(
     # when
     manager.get_dia_data_object("run.raw")
 
+    # then: the stats are calculated after the conversion for the backend, not while loading
+    assert mock_thermo.call_args.kwargs["preprocess"] is preprocess
+    _calc_stats.assert_not_called()
+
+
+def test_raw_file_manager_calculates_the_stats_of_the_rust_dia_data():
+    # given
+    dia_data = MagicMock(
+        spec=DiaDataRust,
+        rt_range=(60.0, 600.0),
+        mz_range=(380.0, 980.0),
+        pattern_len=400,
+        cycles_per_pattern=4,
+        cycle_duration=0.5,
+        num_cycles=1080,
+    )
+    manager = RawFileManager({}, reporter=MagicMock())
+
+    # when
+    manager.calc_stats(dia_data)
+
     # then
-    assert mock_thermo.call_args.kwargs["keep_ms1"] is keep_ms1
+    assert manager.stats == {
+        "rt_limit_min": 60.0,
+        "rt_limit_max": 600.0,
+        "cycle_length": 100,
+        "cycle_duration": 0.5,
+        "cycle_number": 1080,
+        "ms2_range_min": 380.0,
+        "ms2_range_max": 980.0,
+    }

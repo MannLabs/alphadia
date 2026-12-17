@@ -225,9 +225,7 @@ class RustExtractionHandler(ExtractionHandler):
         quantified_lib = PeakGroupQuantification(quant_params).quantify(
             self._dia_data, self._spectral_library.speclib, candidates
         )
-        precursor_df, fragments_df = parse_quantification(
-            quantified_lib, self._dia_data
-        )
+        precursor_df, fragments_df = parse_quantification(quantified_lib)
 
         precursor_df = self.add_columns_from_library(precursor_df)
 
