@@ -118,6 +118,7 @@ class WorkflowBase(ABC):
 
         self._dia_data = self._convert_dia_data(self._dia_data)
 
+        raw_file_manager.calc_stats(self._dia_data)
         raw_file_manager.save()
 
         self.reporter.log_event("loading_data", {"progress": 1})

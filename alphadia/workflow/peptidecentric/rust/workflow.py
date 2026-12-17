@@ -154,12 +154,15 @@ class RustPeptideCentricWorkflow(PeptideCentricWorkflow):
 
         dia_data_rust = dia_data_to_rust(dia_data)
 
-        # TODO: remove these asserts
-        assert dia_data.cycle.shape[1] == dia_data_rust.cycle.shape[1]
-        assert all(dia_data.rt_values == dia_data_rust.rt_values)
-
         self.reporter.log_string(
             f"Converting DIA data for alphadia-search-rs took: {time.time() - time_start}"
+        )
+        rt_min, rt_max = dia_data_rust.rt_range
+        mz_min, mz_max = dia_data_rust.mz_range
+        self.reporter.log_string(
+            f"DIA cycle: RT {rt_min / 60:.2f} - {rt_max / 60:.2f} min, m/z {mz_min:.1f} - {mz_max:.1f}, "
+            f"pattern of {dia_data_rust.pattern_len} MS2 spectra in {dia_data_rust.cycles_per_pattern} cycle(s), "
+            f"{dia_data_rust.num_cycles} cycles of {dia_data_rust.cycle_duration:.3f} s"
         )
 
         return dia_data_rust

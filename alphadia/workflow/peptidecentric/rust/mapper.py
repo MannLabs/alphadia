@@ -36,8 +36,8 @@ RUST_PEAK_COLUMNS = {"mz": np.float32, "intensity": np.float32}
 def dia_data_to_rust(dia_data: DiaData) -> "DiaDataRust":  # noqa: F821
     """Convert DIA data to the alphadia-search-rs format, see `DiaDataRust.from_alpharaw`.
 
-    All spectra go to alphadia-search-rs, MS1 scans included. alphadia-search-rs keeps the MS1 scans on their own time
-    axis, apart from the MS2 cycle.
+    All spectra of the run go to alphadia-search-rs as alpharaw reads them, MS1 scans and padding included.
+    alphadia-search-rs detects the DIA cycle, drops the padding and keeps the MS1 scans on their own time axis.
     """
     return DiaDataRust.from_alpharaw(
         {
@@ -48,7 +48,6 @@ def dia_data_to_rust(dia_data: DiaData) -> "DiaDataRust":  # noqa: F821
             column: dia_data.peak_df[column].to_numpy(dtype=dtype)
             for column, dtype in RUST_PEAK_COLUMNS.items()
         },
-        dia_data.cycle.astype(np.float32),
     )
 
 
@@ -127,25 +126,20 @@ def observed_ms1_mz(
 
 def parse_quantification(
     quantified_speclib: "SpecLibFlatQuantified",  # noqa: F821
-    dia_data: DiaDataRust,
 ) -> tuple[pd.DataFrame, pd.DataFrame]:
     """Convert the alphadia-search-rs quantified spectral library into precursor and fragments DataFrames.
 
-    The quantified peak group of each candidate is in cycles. The returned precursors have the peak group in frames.
-    A frame is the cycle times the cycle length. The scan columns are constant, because the data has no scan
-    dimension.
+    The quantified peak group of each candidate (`cycle_start`, `cycle_center`, `cycle_stop`) is left out: the
+    candidates and the features keep it. The scan columns are constant, because the data has no scan dimension.
     """
 
     precursor_dict, fragment_dict = quantified_speclib.to_dict_arrays()
 
-    precursor_df = pd.DataFrame(precursor_dict).rename(
-        columns={"idx": "precursor_idx"}
-    )  # TODO: remove when #96 is merged
-    cycle_len = dia_data.cycle_len
-    for bound in ["start", "center", "stop"]:
-        precursor_df[f"frame_{bound}"] = (
-            precursor_df.pop(f"cycle_{bound}").astype(np.int64) * cycle_len
-        )
+    precursor_df = (
+        pd.DataFrame(precursor_dict)
+        .rename(columns={"idx": "precursor_idx"})  # TODO: remove when #96 is merged
+        .drop(columns=["cycle_start", "cycle_center", "cycle_stop"])
+    )
     precursor_df["scan_start"] = 0
     precursor_df["scan_stop"] = 1
     precursor_df["scan_center"] = 0

@@ -22,7 +22,10 @@ logger = logging.getLogger()
 
 class AlphaRaw(MSData_Base, ABC):
     def __init__(
-        self, centroided: bool = True, save_as_hdf: bool = False, keep_ms1: bool = True
+        self,
+        centroided: bool = True,
+        save_as_hdf: bool = False,
+        preprocess: bool = True,
     ):
         """Abstract class providing data structures and methods for reading and pre-processing raw data.
 
@@ -32,11 +35,13 @@ class AlphaRaw(MSData_Base, ABC):
             If peaks will be centroided after loading, by default True
         save_as_hdf : bool, optional
             If automatically save the data into HDF5 format, by default False
-        keep_ms1 : bool, optional
-            If the MS1 scans are kept in `spectrum_df`, by default True. The Python backend reads the MS2 cycle only.
+        preprocess : bool, optional
+            If the raw data is pre-processed for the Python backend, by default True: the MS1 scans are dropped, the
+            DIA cycle is determined and the data before it is cut off. Without, `spectrum_df` and `peak_df` stay as
+            alpharaw reads them, and the cycle attributes stay None. The Rust backend detects the cycle itself.
         """
         super().__init__(centroided, save_as_hdf)
-        self._keep_ms1 = keep_ms1
+        self._preprocess = preprocess
 
         self.has_mobility: bool = False
         self.has_ms1: bool = True
@@ -78,21 +83,20 @@ class AlphaRaw(MSData_Base, ABC):
         self.frame_max_index: int | None = None
 
     def _preprocess_raw_data(self):
-        """Process the raw data to extract relevant information.
+        """Process the raw data for the Python backend, if `preprocess` is set; see `__init__`.
 
-        The DIA cycle is the cycle of the MS2 scans only, so the MS1 scans do not need to follow it. With `keep_ms1`,
-        `spectrum_df` keeps the MS1 scans between the MS2 scans. The arrays of the cycle hold the MS2 scans only.
+        The MS1 scans are dropped and the DIA cycle of the MS2 scans is determined.
         """
-        if not self._keep_ms1:
-            self.spectrum_df = self.spectrum_df[self.spectrum_df["ms_level"] > 1]
-        is_ms2 = (self.spectrum_df["ms_level"] > 1).to_numpy()
-        self.has_ms1 = not is_ms2.all()
+        if not self._preprocess:
+            return
 
-        ms2_df = self.spectrum_df[is_ms2]
+        self.spectrum_df = self.spectrum_df[self.spectrum_df["ms_level"] > 1]
+        self.has_ms1 = False
+
+        ms2_df = self.spectrum_df
         self.cycle, self._cycle_start, self._cycle_length = determine_dia_cycle(ms2_df)
 
-        first_cycle_position = np.flatnonzero(is_ms2)[self._cycle_start]
-        self.spectrum_df = self.spectrum_df.iloc[first_cycle_position:]
+        self.spectrum_df = self.spectrum_df.iloc[self._cycle_start :]
         ms2_df = ms2_df.iloc[self._cycle_start :]
 
         self.rt_values = ms2_df["rt"].values.astype(np.float32) * 60
@@ -136,8 +140,8 @@ class AlphaRaw(MSData_Base, ABC):
 class AlphaRawBase(AlphaRaw, MSData_Base):
     """Class holding pre-processed raw data in AlphaBase format."""
 
-    def __init__(self, raw_file_path: str, keep_ms1: bool = True):
-        super().__init__(keep_ms1=keep_ms1)
+    def __init__(self, raw_file_path: str, preprocess: bool = True):
+        super().__init__(preprocess=preprocess)
         self.load_hdf(raw_file_path)
         self._preprocess_raw_data()
 
@@ -145,8 +149,8 @@ class AlphaRawBase(AlphaRaw, MSData_Base):
 class MzML(AlphaRaw, MzMLReader):
     """Class holding pre-processed MzML raw data."""
 
-    def __init__(self, raw_file_path: str, keep_ms1: bool = True):
-        super().__init__(keep_ms1=keep_ms1)
+    def __init__(self, raw_file_path: str, preprocess: bool = True):
+        super().__init__(preprocess=preprocess)
         self.load_raw(raw_file_path)
         self._preprocess_raw_data()
 
@@ -154,8 +158,8 @@ class MzML(AlphaRaw, MzMLReader):
 class Sciex(AlphaRaw, SciexWiffData):
     """Class holding pre-processed Sciex raw data."""
 
-    def __init__(self, raw_file_path: str, keep_ms1: bool = True):
-        super().__init__(keep_ms1=keep_ms1)
+    def __init__(self, raw_file_path: str, preprocess: bool = True):
+        super().__init__(preprocess=preprocess)
         self.load_raw(raw_file_path)
         self._preprocess_raw_data()
 
@@ -164,9 +168,9 @@ class Thermo(AlphaRaw, ThermoRawData):
     """Class holding pre-processed Thermo raw data."""
 
     def __init__(
-        self, raw_file_path: str, process_count: int = 10, keep_ms1: bool = True
+        self, raw_file_path: str, process_count: int = 10, preprocess: bool = True
     ):
-        AlphaRaw.__init__(self, keep_ms1=keep_ms1)
+        AlphaRaw.__init__(self, preprocess=preprocess)
         ThermoRawData.__init__(self, process_count=process_count)
         self.load_raw(raw_file_path)
         self._preprocess_raw_data()

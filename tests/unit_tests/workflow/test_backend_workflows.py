@@ -2,7 +2,6 @@
 
 from unittest.mock import MagicMock, patch
 
-import numpy as np
 import pandas as pd
 import pytest
 from alphadia_search_rs import FeatureSet
@@ -221,11 +220,14 @@ def test_rust_workflow_converts_dia_data(
 ):
     # given
     workflow = _create_workflow(RustPeptideCentricWorkflow, tmp_path)
-    dia_data = MagicMock(
-        name="dia_data", cycle=np.zeros((1, 4)), rt_values=np.arange(3)
-    )
+    dia_data = MagicMock(name="dia_data")
     mock_dia_data_to_rust.return_value = MagicMock(
-        cycle=dia_data.cycle, rt_values=dia_data.rt_values
+        rt_range=(0.0, 60.0),
+        mz_range=(400.0, 600.0),
+        pattern_len=4,
+        cycles_per_pattern=1,
+        num_cycles=10,
+        cycle_duration=6.0,
     )
 
     # when
