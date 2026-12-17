@@ -7,14 +7,19 @@ from alphadia.fragcomp.utils import candidate_hash
 
 
 def _dia_data_with_two_windows() -> DIAData:
-    """DIA data with the isolation windows 90 to 110 and 190 to 210 m/z, two cycles and no peaks."""
-    cycle = np.array([[[[90, 110]], [[190, 210]]]], dtype=np.float32)
-    n_spectra = 4
+    """DIA data with the isolation windows 90 to 110 and 190 to 210 m/z, four cycles and no peaks.
+
+    alphadia-search-rs detects the cycle, which needs four cycles.
+    """
+    lower = np.array([90, 190], dtype=np.float32)
+    upper = np.array([110, 210], dtype=np.float32)
+    n_cycles = 4
+    n_spectra = 2 * n_cycles
     return DIAData.from_alpharaw(
         {
             "rt": np.arange(n_spectra, dtype=np.float32),
-            "isolation_lower_mz": np.tile(cycle[0, :, 0, 0], 2),
-            "isolation_upper_mz": np.tile(cycle[0, :, 0, 1], 2),
+            "isolation_lower_mz": np.tile(lower, n_cycles),
+            "isolation_upper_mz": np.tile(upper, n_cycles),
             "peak_start_idx": np.zeros(n_spectra, dtype=np.int64),
             "peak_stop_idx": np.zeros(n_spectra, dtype=np.int64),
         },
@@ -22,7 +27,6 @@ def _dia_data_with_two_windows() -> DIAData:
             "mz": np.zeros(0, dtype=np.float32),
             "intensity": np.zeros(0, dtype=np.float32),
         },
-        cycle,
     )
 
 
