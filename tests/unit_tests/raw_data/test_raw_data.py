@@ -348,6 +348,7 @@ def test_raw_file_manager_calculates_the_stats_of_the_rust_dia_data():
         mz_range=(380.0, 980.0),
         pattern_len=400,
         cycles_per_pattern=4,
+        num_segments=1,
         cycle_duration=0.5,
         num_cycles=1080,
     )

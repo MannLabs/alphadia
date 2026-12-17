@@ -161,7 +161,7 @@ class RustPeptideCentricWorkflow(PeptideCentricWorkflow):
         mz_min, mz_max = dia_data_rust.mz_range
         self.reporter.log_string(
             f"DIA cycle: RT {rt_min / 60:.2f} - {rt_max / 60:.2f} min, m/z {mz_min:.1f} - {mz_max:.1f}, "
-            f"pattern of {dia_data_rust.pattern_len} MS2 spectra in {dia_data_rust.cycles_per_pattern} cycle(s), "
+            f"{dia_data_rust.num_segments} time segment(s), pattern of {dia_data_rust.pattern_len} MS2 spectra in {dia_data_rust.cycles_per_pattern} cycle(s), "
             f"{dia_data_rust.num_cycles} cycles of {dia_data_rust.cycle_duration:.3f} s"
         )
 
