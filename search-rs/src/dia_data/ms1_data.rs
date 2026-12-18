@@ -4,10 +4,11 @@ use numpy::ndarray::Array1;
 
 use crate::quadrupole_observation::QuadrupoleObservation;
 
-/// The MS1 survey scans of a run, on their own time axis, so they do not need to follow the MS2 cycle.
-pub struct Ms1Data {
+/// The MS1 survey scans of a run, on their own time axis, so they do not need to follow the MS2 cycle. On timsTOF
+/// data `O` is `TimsQuadrupoleObservation` and there is one MS1 frame per cycle.
+pub struct Ms1Data<O = QuadrupoleObservation> {
     /// all MS1 scans in one observation; peaks indexed by MS1 scan, not by MS2 cycle
-    pub quadrupole_observation: QuadrupoleObservation,
+    pub quadrupole_observation: O,
     /// retention time of each MS1 scan in seconds, ascending, [n_ms1_scans]
     pub rt_values: Array1<f32>,
 }
@@ -35,6 +36,13 @@ impl Ms1Data {
         })
     }
 
+    pub fn memory_footprint_bytes(&self) -> usize {
+        self.quadrupole_observation.memory_footprint_bytes()
+            + self.rt_values.len() * std::mem::size_of::<f32>()
+    }
+}
+
+impl<O> Ms1Data<O> {
     /// The MS1 scans `[start, stop)` acquired at `rt_start <= rt < rt_stop`.
     pub fn scan_range(&self, rt_start: f32, rt_stop: f32) -> (usize, usize) {
         let rt = self
@@ -45,10 +53,5 @@ impl Ms1Data {
             rt.partition_point(|&t| t < rt_start),
             rt.partition_point(|&t| t < rt_stop),
         )
-    }
-
-    pub fn memory_footprint_bytes(&self) -> usize {
-        self.quadrupole_observation.memory_footprint_bytes()
-            + self.rt_values.len() * std::mem::size_of::<f32>()
     }
 }

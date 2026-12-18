@@ -25,7 +25,10 @@ fn tims_data() -> TimsDIAData {
     TimsDIAData {
         rt_index: RTIndex::from_rt(Array1::from_vec(vec![0.0, 1.0, 2.0]).view(), 1),
         quadrupole_observations: vec![group_0, group_1],
-        ms1: observation(vec![None; 4], 1, [3.0, 30.0, 300.0, 3000.0]),
+        ms1: Some(Ms1Data {
+            quadrupole_observation: observation(vec![None; 4], 1, [3.0, 30.0, 300.0, 3000.0]),
+            rt_values: Array1::from_vec(vec![0.0, 1.0, 2.0]),
+        }),
         scan_mobility: vec![1.5, 1.25, 1.0, 0.75],
         rt_values: Array1::zeros(0),
         cycle: Array4::zeros((0, 0, 0, 0)),
@@ -46,10 +49,7 @@ fn observation(
         .collect();
     obs.cycle_indices = vec![cycle; 4];
     obs.scan_indices = vec![0, 1, 2, 3];
-    obs.intensities = vec![0; 4];
-    for (peak, intensity) in intensities.into_iter().enumerate() {
-        obs.set_intensity(peak, intensity);
-    }
+    obs.intensities = intensities.to_vec();
     obs
 }
 
@@ -221,10 +221,20 @@ mod fill_observation {
         move |i| Ok(frames[i].clone())
     }
 
-    fn intensities(obs: &TimsQuadrupoleObservation) -> Vec<f32> {
-        (0..obs.num_peaks())
-            .map(|peak| obs.intensity(peak))
-            .collect()
+    /// Reads every frame as `first` on its first read and as `again` after that.
+    fn changing_reader(
+        first: FramePeaks,
+        again: FramePeaks,
+    ) -> impl Fn(usize) -> Result<FramePeaks, String> + Sync {
+        let reads = std::sync::atomic::AtomicUsize::new(0);
+        move |_| {
+            let is_first = reads.fetch_add(1, std::sync::atomic::Ordering::SeqCst) == 0;
+            Ok(if is_first {
+                first.clone()
+            } else {
+                again.clone()
+            })
+        }
     }
 
     #[test]
@@ -237,50 +247,34 @@ mod fill_observation {
         let mut obs = TimsQuadrupoleObservation::new(vec![Some([400.0, 500.0]); 4]);
 
         // When
-        fill_observation(&mut obs, &[(0, 0), (1, 1)], NUM_BINS, reader(frames)).unwrap();
+        fill_observation(&mut obs, &[0, 1], NUM_BINS, reader(frames)).unwrap();
 
         // Then
         assert_eq!(obs.slice_starts, vec![0, 3, 3, 4]);
         assert_eq!(obs.cycle_indices, vec![0, 1, 1, 0]);
         assert_eq!(obs.scan_indices, vec![0, 0, 1, 3]);
-        assert_eq!(intensities(&obs), vec![4.0, 4.0, 2.0, 0.5]);
+        assert_eq!(obs.intensities, vec![4.0, 4.0, 2.0, 0.5]);
     }
 
     #[test]
-    fn test_intensities_beyond_u16_and_fractions_are_kept_exactly() {
-        // Given: one frame with an intensity above u16::MAX, one at u16::MAX and a fraction
-        let frames = vec![vec![
-            (0, 0, 70_000.0),
-            (0, 1, 65_535.0),
-            (1, 0, 2.5),
-            (2, 0, 7.0),
-        ]];
+    fn test_the_cycle_of_a_frame_is_its_position() {
+        // Given: frames 5 and 2 of the run, in this order
+        let mut frames = vec![Vec::new(); 6];
+        frames[5] = vec![(1, 0, 1.0)];
+        frames[2] = vec![(1, 0, 2.0)];
         let mut obs = TimsQuadrupoleObservation::new(vec![Some([400.0, 500.0]); 4]);
 
         // When
-        fill_observation(&mut obs, &[(0, 0)], NUM_BINS, reader(frames)).unwrap();
+        fill_observation(&mut obs, &[5, 2], NUM_BINS, reader(frames)).unwrap();
 
-        // Then
-        assert_eq!(intensities(&obs), vec![70_000.0, 65_535.0, 2.5, 7.0]);
-        assert_eq!(obs.overflow.len(), 3);
-    }
-
-    #[test]
-    fn test_frames_out_of_cycle_order_are_an_error() {
-        // Given: the frame of cycle 1 before the frame of cycle 0, on the same bin and scan
-        let frames = vec![vec![(0, 0, 1.0)], vec![(0, 0, 1.0)]];
-        let mut obs = TimsQuadrupoleObservation::new(vec![Some([400.0, 500.0]); 4]);
-
-        // When
-        let result = fill_observation(&mut obs, &[(0, 1), (1, 0)], NUM_BINS, reader(frames));
-
-        // Then
-        assert!(result.is_err());
+        // Then: frame 5 is cycle 0 and frame 2 cycle 1
+        assert_eq!(obs.cycle_indices, vec![0, 1]);
+        assert_eq!(obs.intensities, vec![1.0, 2.0]);
     }
 
     #[test]
     fn test_many_frames_and_bins_give_the_peaks_sorted_by_bin_cycle_and_scan() {
-        // Given: 300 frames, one per cycle, each with peaks spread over 1,000 bins
+        // Given: 300 frames, more than one chunk, each with peaks spread over 1,000 bins
         let num_bins = 1000;
         let frames: Vec<FramePeaks> = (0..300u32)
             .map(|frame| {
@@ -304,14 +298,13 @@ mod fill_observation {
             })
             .collect();
         expected.sort_by_key(|&(bin, cycle, scan, _)| (bin, cycle, scan));
-        let order: Vec<(usize, u16)> = (0..300).map(|i| (i, i as u16)).collect();
+        let order: Vec<usize> = (0..300).collect();
         let mut obs = TimsQuadrupoleObservation::new(vec![Some([400.0, 500.0]); 4]);
 
         // When
         fill_observation(&mut obs, &order, num_bins, reader(frames)).unwrap();
 
         // Then: every peak is in its place
-        assert_eq!(obs.slice_starts[num_bins] as usize, expected.len());
         let actual: Vec<(u32, u16, u16, f32)> = (0..num_bins)
             .flat_map(|bin| {
                 (obs.slice_starts[bin] as usize..obs.slice_starts[bin + 1] as usize)
@@ -322,7 +315,7 @@ mod fill_observation {
                     bin,
                     obs.cycle_indices[peak],
                     obs.scan_indices[peak],
-                    obs.intensity(peak),
+                    obs.intensities[peak],
                 )
             })
             .collect();
@@ -331,20 +324,25 @@ mod fill_observation {
 
     #[test]
     fn test_a_frame_with_more_peaks_when_read_again_is_an_error() {
-        // Given: a frame that has one peak when read first and two peaks after that
-        let reads = std::sync::atomic::AtomicUsize::new(0);
-        let read = |_| {
-            let first = reads.fetch_add(1, std::sync::atomic::Ordering::SeqCst) == 0;
-            Ok(if first {
-                vec![(0, 0, 1.0)]
-            } else {
-                vec![(0, 0, 1.0), (0, 1, 1.0)]
-            })
-        };
+        // Given: a frame with one peak on its first read and two after that
+        let read = changing_reader(vec![(0, 0, 1.0)], vec![(0, 0, 1.0), (0, 1, 1.0)]);
         let mut obs = TimsQuadrupoleObservation::new(vec![Some([400.0, 500.0]); 4]);
 
         // When
-        let result = fill_observation(&mut obs, &[(0, 0)], NUM_BINS, read);
+        let result = fill_observation(&mut obs, &[0], NUM_BINS, read);
+
+        // Then
+        assert!(result.is_err());
+    }
+
+    #[test]
+    fn test_a_frame_with_fewer_peaks_when_read_again_is_an_error() {
+        // Given: a frame with two peaks on its first read and one after that
+        let read = changing_reader(vec![(0, 0, 1.0), (0, 1, 1.0)], vec![(0, 0, 1.0)]);
+        let mut obs = TimsQuadrupoleObservation::new(vec![Some([400.0, 500.0]); 4]);
+
+        // When
+        let result = fill_observation(&mut obs, &[0], NUM_BINS, read);
 
         // Then
         assert!(result.is_err());
@@ -361,26 +359,6 @@ mod fill_observation {
         // Then
         assert_eq!(peaks, vec![(0, 0, 4.0), (0, 1, 2.0)]);
     }
-}
-
-#[test]
-fn test_zero_mobility_tolerance_keeps_the_matching_scan() {
-    let data = tims_data();
-    let mobility = MobilityFilter::Window {
-        mobility: 1.25,
-        tolerance: 0.0,
-    };
-    assert_eq!(xic(&data, 450.0, mobility), vec![0.0, 10.0, 0.0]);
-}
-
-#[test]
-fn test_mobility_outside_the_scan_range_has_no_observation() {
-    let data = tims_data();
-    let mobility = MobilityFilter::Window {
-        mobility: 2.0,
-        tolerance: 0.05,
-    };
-    assert!(data.select_observations(450.0, mobility).is_empty());
 }
 
 mod layout {
@@ -432,6 +410,20 @@ mod layout {
             frame_rt_seconds(&cycles),
             vec![1.0, 1.1, 1.2, 2.0, 2.1, 2.0]
         );
+    }
+
+    #[test]
+    fn test_more_cycles_than_u16_indexes_are_rejected() {
+        // Given: 65,537 MS1 frames, the first with one MS2 frame
+        let frames = std::iter::once(ms1(0, 0.0))
+            .chain(std::iter::once(ms2(1, 7, 0.1)))
+            .chain((2..65_538).map(|i| ms1(i, i as f32)));
+
+        // When
+        let result = assign_cycles(frames);
+
+        // Then
+        assert!(result.is_err());
     }
 
     #[test]
@@ -598,7 +590,8 @@ mod ms1 {
     use super::*;
     use crate::candidate::Candidate;
     use crate::peak_group_scoring::ms1::ISOTOPES_BELOW;
-    use crate::peak_group_scoring::observation::{Ms1Observation, Ms1Source};
+    use crate::peak_group_scoring::observation::Ms1Observation;
+
     use crate::precursor::PrecursorIsotopes;
 
     /// The MS1 slice of a precursor whose monoisotopic m/z is the m/z of the MS1 peaks, over cycles 0-2.
@@ -608,14 +601,15 @@ mod ms1 {
             abundance: vec![1.0, 0.5],
         };
         let candidate = Candidate::new(0, 0, 1.0, 0, 1, 3);
+        let (ms1, scan_filter) = data.ms1(mobility).unwrap();
         Ms1Observation::new(
-            Ms1Source::Tims(data),
+            ms1,
+            &scan_filter,
             FRAGMENT_MZ,
             &isotopes,
             &candidate,
             &data.rt_index.rt,
             10.0,
-            mobility,
             true,
             true,
         )
@@ -671,19 +665,5 @@ mod ms1 {
         // Then: the traces are empty and no peak is closest
         assert_eq!(slice.dense_xic.row(ISOTOPES_BELOW).to_vec(), vec![0.0; 3]);
         assert_eq!(slice.m0_closest_mz, vec![0.0; 3]);
-    }
-
-    #[test]
-    fn test_timstof_data_has_ms1_only_with_ms1_peaks() {
-        // Given: data with MS1 peaks, and the same data without
-        let with_ms1 = tims_data();
-        let mut without_ms1 = tims_data();
-        without_ms1.ms1 = TimsQuadrupoleObservation::new(vec![None; 4]);
-
-        // When
-        let has_ms1 = (with_ms1.has_ms1(), without_ms1.has_ms1());
-
-        // Then
-        assert_eq!(has_ms1, (true, false));
     }
 }

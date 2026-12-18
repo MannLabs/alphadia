@@ -452,6 +452,18 @@ mod scan_filter {
             dense_xic[0] += self.0 + *scan_filter;
             dense_mz[0] += self.0 + *scan_filter;
         }
+
+        fn fill_closest_mz_slice(
+            &self,
+            _mz_index: &MZIndex,
+            _scan_filter: &f32,
+            _closest_mz: &mut ArrayViewMut1<f32>,
+            _cycle_start_idx: usize,
+            _cycle_stop_idx: usize,
+            _mass_tolerance: f32,
+            _mz: f32,
+        ) {
+        }
     }
 
     /// Two different observations, both selected: the first with the mobility tolerance as its

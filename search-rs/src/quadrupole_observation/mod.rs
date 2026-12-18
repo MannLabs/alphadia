@@ -170,6 +170,26 @@ impl QuadrupoleObservation {
 impl crate::traits::QuadrupoleObservationTrait for QuadrupoleObservation {
     type ScanFilter = ();
 
+    fn fill_closest_mz_slice(
+        &self,
+        mz_index: &MZIndex,
+        _scan_filter: &(),
+        closest_mz: &mut ArrayViewMut1<f32>,
+        cycle_start_idx: usize,
+        cycle_stop_idx: usize,
+        mass_tolerance: f32,
+        mz: f32,
+    ) {
+        self.fill_closest_mz_slice(
+            mz_index,
+            closest_mz,
+            cycle_start_idx,
+            cycle_stop_idx,
+            mass_tolerance,
+            mz,
+        );
+    }
+
     fn closest_peak_in_cycle(
         &self,
         mz_index: &crate::mz_index::MZIndex,

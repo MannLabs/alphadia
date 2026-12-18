@@ -1,3 +1,4 @@
+use crate::dia_data::Ms1Data;
 use crate::mz_index::MZIndex;
 use crate::rt_index::RTIndex;
 use numpy::ndarray::ArrayViewMut1;
@@ -83,6 +84,14 @@ pub trait DIADataTrait {
 
     fn memory_footprint_bytes(&self) -> usize;
 
+    /// The MS1 scans of the run, with the scan restriction of a precursor in `mobility`; None without MS1 scans.
+    fn ms1(
+        &self,
+        _mobility: MobilityFilter,
+    ) -> Option<(&Ms1Data<Self::QuadrupoleObservation>, ScanFilterOf<Self>)> {
+        None
+    }
+
     fn memory_footprint_mb(&self) -> f64 {
         self.memory_footprint_bytes() as f64 / (1024.0 * 1024.0)
     }
@@ -121,6 +130,20 @@ pub trait QuadrupoleObservationTrait {
         scan_filter: &Self::ScanFilter,
         dense_xic: &mut ArrayViewMut1<f32>,
         dense_mz: &mut ArrayViewMut1<f32>,
+        cycle_start_idx: usize,
+        cycle_stop_idx: usize,
+        mass_tolerance: f32,
+        mz: f32,
+    );
+
+    /// For each cycle in `cycle_start_idx..cycle_stop_idx`, the m/z of the peak closest to `mz` within
+    /// `mass_tolerance` (ppm), into `closest_mz`; 0 where the cycle has no peak.
+    #[allow(clippy::too_many_arguments)]
+    fn fill_closest_mz_slice(
+        &self,
+        mz_index: &MZIndex,
+        scan_filter: &Self::ScanFilter,
+        closest_mz: &mut ArrayViewMut1<f32>,
         cycle_start_idx: usize,
         cycle_stop_idx: usize,
         mass_tolerance: f32,

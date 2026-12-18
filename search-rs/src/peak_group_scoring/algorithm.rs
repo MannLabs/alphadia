@@ -21,7 +21,7 @@ use crate::peak_group_scoring::ms1::{
     calculate_ms1_apex_features, calculate_ms1_features, fragment_position, Ms1ApexFeatures,
     Ms1Features,
 };
-use crate::peak_group_scoring::observation::{Ms1Source, PeakGroupObservation};
+use crate::peak_group_scoring::observation::PeakGroupObservation;
 use crate::peak_group_scoring::scan_context::{distinct_peaks, Peak};
 use crate::peak_group_scoring::utils::calculate_fwhm_rt;
 use crate::peak_group_scoring::window_share::{window_share_entry, WindowShareRunInputs};
@@ -35,59 +35,37 @@ use super::ScoringParameters;
 /// Whole-run inputs of the blocks, computed once before the candidates are scored; empty for the blocks that the
 /// feature set does not have.
 #[derive(Default)]
-pub struct RunInputs<'a> {
+pub struct RunInputs {
     /// window-share block: None without the block
     pub window_share: Option<WindowShareRunInputs>,
-    /// MS1 and MS1 apex block: the MS1 scans; None without these blocks, without MS1 scans or if the library has no
-    /// isotopes, so that the blocks cost nothing then and every candidate gets 0
-    pub ms1: Option<Ms1Source<'a>>,
     /// MS1 block: position of each quadrupole observation within the DIA cycle (fraction of the cycle), where the
     /// fine features place the fragment profile; empty without the block
     pub observation_positions: Vec<f32>,
 }
 
-impl<'a> RunInputs<'a> {
-    pub fn new(dia_data: &'a DIAData, lib: &SpecLibFlat, params: &ScoringParameters) -> Self {
+impl RunInputs {
+    pub fn new(dia_data: &DIAData, params: &ScoringParameters) -> Self {
         let feature_set = params.feature_set;
         // the scan-context block reads the window-share entry of each candidate too
         let window_share = (feature_set.has_block(FeatureBlockId::WindowShare)
             || feature_set.has_block(FeatureBlockId::ScanContext))
         .then(|| WindowShareRunInputs::new(dia_data.quadrupole_observations()));
-        let has_ms1_block = feature_set.has_block(FeatureBlockId::Ms1);
-        let reads_ms1 = has_ms1_block || feature_set.has_block(FeatureBlockId::Ms1Apex);
-        let ms1 = dia_data
-            .ms1
-            .as_ref()
-            .filter(|_| reads_ms1 && lib.has_isotopes())
-            .map(Ms1Source::Spectra);
-        let observation_positions = if has_ms1_block {
+        let observation_positions = if feature_set.has_block(FeatureBlockId::Ms1) {
             observation_positions(dia_data)
         } else {
             Vec::new()
         };
         Self {
             window_share,
-            ms1,
             observation_positions,
         }
     }
-}
 
-impl<'a> RunInputs<'a> {
-    /// The whole-run inputs of timsTOF data: its MS1 frames and the position of each window group in the cycle,
-    /// after the MS1 frame. It has no window share.
-    pub fn for_tims(
-        dia_data: &'a TimsDIAData,
-        lib: &SpecLibFlat,
-        params: &ScoringParameters,
-    ) -> Self {
-        let feature_set = params.feature_set;
-        let has_ms1_block = feature_set.has_block(FeatureBlockId::Ms1);
-        let reads_ms1 = has_ms1_block || feature_set.has_block(FeatureBlockId::Ms1Apex);
-        let ms1 = (reads_ms1 && lib.has_isotopes() && dia_data.has_ms1())
-            .then_some(Ms1Source::Tims(dia_data));
-        let num_slots = dia_data.cycle_len() as f32;
-        let observation_positions = if has_ms1_block {
+    /// The whole-run inputs of timsTOF data: no window share, and window group `g` in slot `g + 1` of the cycle,
+    /// after the MS1 frame.
+    pub fn for_tims(dia_data: &TimsDIAData, params: &ScoringParameters) -> Self {
+        let observation_positions = if params.feature_set.has_block(FeatureBlockId::Ms1) {
+            let num_slots = dia_data.cycle_len() as f32;
             (0..dia_data.num_observations())
                 .map(|group| (group + 1) as f32 / num_slots)
                 .collect()
@@ -96,7 +74,6 @@ impl<'a> RunInputs<'a> {
         };
         Self {
             window_share: None,
-            ms1,
             observation_positions,
         }
     }
@@ -120,7 +97,7 @@ pub(super) fn score(
     lib: &SpecLibFlat,
     candidates: &CandidateCollection,
 ) -> CandidateFeatureCollection {
-    let run = RunInputs::new(dia_data, lib, params);
+    let run = RunInputs::new(dia_data, params);
     score_generic(params, dia_data, lib, candidates, &run)
 }
 
@@ -239,7 +216,6 @@ fn score_candidate_generic<T: DIADataTrait + Sync>(
         precursor,
         candidate,
         params,
-        run.ms1,
         isotope_eligible,
     );
 

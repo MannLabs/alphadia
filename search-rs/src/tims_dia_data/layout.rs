@@ -8,6 +8,10 @@ use timsrust::core::{Converter, MSLevel, QuadrupoleSettings, ScanIndex};
 use timsrust::tdf::TdfFrameReader;
 use timsrust::TimsTofPath;
 
+/// Observations index cycles with u16.
+const MAX_CYCLES: usize = u16::MAX as usize + 1;
+const TOO_MANY_CYCLES: &str = "runs with more than 65,536 cycles are not supported";
+
 /// An MS2 frame placed in the run's cycles.
 pub(super) struct Ms2Frame {
     pub frame_index: usize,
@@ -55,8 +59,7 @@ pub(super) fn assign_cycles(frames: impl IntoIterator<Item = FrameMeta>) -> Resu
         let Some(last_cycle) = cycles.cycle_rt_seconds.len().checked_sub(1) else {
             continue;
         };
-        let cycle = u16::try_from(last_cycle)
-            .map_err(|_| "runs with more than 65,536 cycles are not supported")?;
+        let cycle = u16::try_from(last_cycle).map_err(|_| TOO_MANY_CYCLES)?;
         let group = match cycles
             .settings_ids
             .iter()
@@ -77,6 +80,9 @@ pub(super) fn assign_cycles(frames: impl IntoIterator<Item = FrameMeta>) -> Resu
     }
     if cycles.cycle_rt_seconds.is_empty() || cycles.settings_ids.is_empty() {
         return Err("no MS1 cycles or no diaPASEF window groups found".into());
+    }
+    if cycles.cycle_rt_seconds.len() > MAX_CYCLES {
+        return Err(TOO_MANY_CYCLES.into());
     }
     check_each_group_once_per_cycle(&cycles)?;
     Ok(cycles)

@@ -52,7 +52,7 @@ impl PeakGroupScoring {
                 &**data,
                 lib,
                 candidates,
-                &algorithm::RunInputs::for_tims(data, lib, &self.params),
+                &algorithm::RunInputs::for_tims(data, &self.params),
             ),
         }
     }
