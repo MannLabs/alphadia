@@ -10,6 +10,8 @@
 
 use numpy::ndarray::Array2;
 
+use crate::peak_group_scoring::utils::apex_window;
+
 /// Cycles on each side of the apex in the context window, without a calibrated peak width
 pub const HALF_WIDTH: usize = 10;
 /// The flank distance in cycles, without a calibrated peak width
@@ -58,14 +60,9 @@ impl ContextWindow {
     /// The context window around `cycle_center` in a run of `num_cycles` cycles.
     pub fn around(cycle_center: usize, fwhm_cycles: Option<f32>, num_cycles: usize) -> Self {
         debug_assert!(cycle_center < num_cycles, "the apex is outside the run");
-        let half_width = half_width(fwhm_cycles);
-        // a very wide peak gives a half width near usize::MAX
-        let stop = cycle_center
-            .saturating_add(half_width)
-            .saturating_add(1)
-            .min(num_cycles);
+        let (start, stop) = apex_window(cycle_center, half_width(fwhm_cycles), num_cycles);
         Self {
-            start: cycle_center.saturating_sub(half_width).min(stop),
+            start,
             stop,
             flank_min_distance: flank_min_distance(fwhm_cycles),
         }

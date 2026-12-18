@@ -9,7 +9,7 @@
 
 use numpy::ndarray::Array2;
 
-use crate::peak_group_scoring::ms1::Ms1Features;
+use crate::peak_group_scoring::ms1::{Ms1Features, APEX_HALF_WIDTH};
 
 /// Tolerance (ppm) of the accurate-mass traces, about 1.7 residual sd of the calibrated MS1 error at 5 ng Astral
 /// (0.9 ppm). The extraction tolerance (4 sd) admits a chance peak at a random peptide m/z in ~40 % of the apex
@@ -18,8 +18,8 @@ use crate::peak_group_scoring::ms1::Ms1Features;
 pub const ACCURATE_PPM: f32 = 1.5;
 
 /// Sets `ms1_m0_accurate_share` and `ms1_m1_accurate_share`: the shares of the apex points (MS1 scans in the apex
-/// cycles `start..stop` of the fragment profile) with M0 and with M+1 signal in the accurate-mass traces. Leaves them unchanged
-/// without accurate traces or apex points.
+/// cycles, at most APEX_HALF_WIDTH from the apex `apex` of the fragment profile) with M0 and with M+1 signal in the
+/// accurate-mass traces. Leaves them unchanged without accurate traces or apex points.
 ///
 /// `dense_xic_accurate` is [2, scan] (rows M0, M+1, extracted at ACCURATE_PPM) and `scan_cycle` the cycle of each scan
 /// among the candidate's cycles; the scans are kept apart because a cycle sum would count a peak once per cycle however
@@ -28,7 +28,7 @@ pub fn set_accuracy_features(
     features: &mut Ms1Features,
     dense_xic_accurate: &Array2<f32>,
     scan_cycle: &[usize],
-    (start, stop): (usize, usize),
+    apex: usize,
 ) {
     if dense_xic_accurate.nrows() < 2 || dense_xic_accurate.ncols() != scan_cycle.len() {
         return;
@@ -36,7 +36,7 @@ pub fn set_accuracy_features(
     let mut hits = [0usize; 2];
     let mut points = 0usize;
     for (scan, &cycle) in scan_cycle.iter().enumerate() {
-        if cycle < start || cycle >= stop {
+        if cycle.abs_diff(apex) > APEX_HALF_WIDTH {
             continue;
         }
         points += 1;

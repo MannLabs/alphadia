@@ -193,12 +193,13 @@ fn score_candidate_generic<T: DIADataTrait + Sync>(
         isotope_eligible,
     );
 
+    let cycle_rt =
+        || &rt_slice(&dia_data.rt_index().rt)[candidate.cycle_start..candidate.cycle_stop];
     // read by the core and the MS1 block, so computed once before the blocks
     let fwhm_rt = calculate_fwhm_rt(
         &observation.median_profile_filtered,
         observation.apex_col,
-        candidate.cycle_start,
-        &dia_data.rt_index().rt,
+        cycle_rt(),
     );
     let core = calculate_core_features(
         &observation,
@@ -272,8 +273,6 @@ fn score_candidate_generic<T: DIADataTrait + Sync>(
 
     // the MS1 slice with the precursor's isotopes, read by the MS1 and the MS1 apex block; None without MS1 data
     let ms1_slice = observation.ms1.as_ref().zip(precursor.isotopes.as_ref());
-    let cycle_rt =
-        || &rt_slice(&dia_data.rt_index().rt)[candidate.cycle_start..candidate.cycle_stop];
     let ms1 = feature_set.has_block(FeatureBlockId::Ms1).then(|| {
         ms1_slice.map_or_else(Ms1Features::default, |(slice, isotopes)| {
             calculate_ms1_features(

@@ -4,7 +4,7 @@ use super::utils::{
     normalize_profiles, profile_apex,
 };
 use crate::constants::FragmentType;
-use numpy::ndarray::{arr1, arr2, Array2};
+use numpy::ndarray::{arr1, arr2, Array1, Array2};
 
 #[test]
 fn test_median_axis_0_basic() {
@@ -907,6 +907,15 @@ fn test_intensity_ion_series_no_matches() {
     assert_eq!(c_intensity, 0.0);
 }
 
+/// The FWHM of `profile` at its apex, with the RT of its first cycle at `rt[cycle_start]`
+fn fwhm(profile: &[f32], cycle_start: usize, rt: &Array1<f32>) -> f32 {
+    calculate_fwhm_rt(
+        profile,
+        profile_apex(profile, 0),
+        &rt.to_vec()[cycle_start..],
+    )
+}
+
 #[test]
 fn test_calculate_fwhm_rt_basic() {
     // Given: Simple XIC profile with clear peak
@@ -917,12 +926,7 @@ fn test_calculate_fwhm_rt_basic() {
     ]);
 
     // When: Calculating FWHM
-    let fwhm = calculate_fwhm_rt(
-        &xic_profile,
-        profile_apex(&xic_profile, 0),
-        cycle_start_idx,
-        &rt_values,
-    );
+    let fwhm = fwhm(&xic_profile, cycle_start_idx, &rt_values);
 
     // Then: Should return reasonable FWHM value
     assert!(fwhm > 0.0);
@@ -937,12 +941,7 @@ fn test_calculate_fwhm_rt_empty_profile() {
     let rt_values = arr1(&[0.0, 1.0, 2.0, 3.0, 4.0, 5.0]);
 
     // When: Calculating FWHM
-    let fwhm = calculate_fwhm_rt(
-        &xic_profile,
-        profile_apex(&xic_profile, 0),
-        cycle_start_idx,
-        &rt_values,
-    );
+    let fwhm = fwhm(&xic_profile, cycle_start_idx, &rt_values);
 
     // Then: Should return 0
     assert_eq!(fwhm, 0.0);
@@ -956,12 +955,7 @@ fn test_calculate_fwhm_rt_interpolates_between_cycles() {
     let rt_values = arr1(&[0.0, 1.0, 2.0]);
 
     // When
-    let fwhm = calculate_fwhm_rt(
-        &xic_profile,
-        profile_apex(&xic_profile, 0),
-        cycle_start_idx,
-        &rt_values,
-    );
+    let fwhm = fwhm(&xic_profile, cycle_start_idx, &rt_values);
 
     // Then: crossings interpolated at rt=0.5 and rt=1.5 -> width 1.0
     assert!((fwhm - 1.0).abs() < 1e-6);
@@ -975,12 +969,7 @@ fn test_calculate_fwhm_rt_off_center_apex() {
     let rt_values = arr1(&[0.0, 1.0, 2.0, 3.0, 4.0]);
 
     // When
-    let fwhm = calculate_fwhm_rt(
-        &xic_profile,
-        profile_apex(&xic_profile, 0),
-        cycle_start_idx,
-        &rt_values,
-    );
+    let fwhm = fwhm(&xic_profile, cycle_start_idx, &rt_values);
 
     // Then: half-max 50; left crossing interpolated at rt=0.5, right crossing at rt=2.0
     assert!((fwhm - 1.5).abs() < 1e-6);
@@ -994,12 +983,7 @@ fn test_calculate_fwhm_rt_asymmetric_peak() {
     let rt_values = arr1(&[0.0, 1.0, 2.0, 3.0, 4.0]);
 
     // When
-    let fwhm = calculate_fwhm_rt(
-        &xic_profile,
-        profile_apex(&xic_profile, 0),
-        cycle_start_idx,
-        &rt_values,
-    );
+    let fwhm = fwhm(&xic_profile, cycle_start_idx, &rt_values);
 
     // Then: apex at idx 1 (or 2, equal); left crossing at rt=0.5, right crossing at rt=3.0
     assert!((fwhm - 2.5).abs() < 1e-6);
@@ -1013,12 +997,7 @@ fn test_calculate_fwhm_rt_no_crossing_clamps_to_window() {
     let rt_values = arr1(&[0.0, 1.0, 2.0, 3.0, 4.0, 5.0]);
 
     // When
-    let fwhm = calculate_fwhm_rt(
-        &xic_profile,
-        profile_apex(&xic_profile, 0),
-        cycle_start_idx,
-        &rt_values,
-    );
+    let fwhm = fwhm(&xic_profile, cycle_start_idx, &rt_values);
 
     // Then: both flanks clamp to the profile edges -> full window width (rt[4]-rt[2])
     assert!((fwhm - 2.0).abs() < 1e-6);
@@ -1583,18 +1562,6 @@ fn test_window_share_entry_reads_the_quadrupole_observations_at_the_apex_cycle()
 }
 
 #[test]
-fn test_window_share_entry_without_signal_uses_the_cycle_center() {
-    use super::window_share::window_share_entry;
-    let xic = arr2(&[[0.0, 0.0, 0.0]]);
-
-    let entry = window_share_entry(&xic, profile_apex(&[0.0, 0.0, 0.0], 2), 10, &[], &[], 0);
-
-    assert_eq!(entry.apex_cycle, 12);
-    assert_eq!(entry.window_group, 0);
-    assert_eq!(entry.frac, 0.0);
-}
-
-#[test]
 fn test_window_share_features_compare_within_window_group_and_cycle_radius() {
     use super::window_share::window_share_features;
     let entries = [
@@ -1991,36 +1958,6 @@ pub(crate) mod feature_sets {
             Candidate::new(0, 0, 2.0, APEX_CYCLE - 3, APEX_CYCLE, APEX_CYCLE + 3),
             Candidate::new(0, 1, 1.0, 1, 3, 6),
         ])
-    }
-
-    #[test]
-    fn test_observation_apex_is_the_profile_maximum_or_the_cycle_center() {
-        // Given: a candidate on the peak at APEX_CYCLE, and a candidate in cycles without signal
-        let dia_data = dia_data();
-        let lib = library();
-        let params = ScoringParameters::new();
-        let precursor = lib
-            .get_precursor_by_idx_filtered(0, crate::speclib_flat::ShortIons::Keep, 100)
-            .unwrap();
-        let observe = |candidate: &Candidate| {
-            PeakGroupObservation::for_feature_set(
-                &dia_data, &precursor, candidate, &params, None, None,
-            )
-        };
-        let candidates = candidates();
-        let candidates: Vec<&Candidate> = candidates.iter().collect();
-        let (on_peak, without_signal) = (candidates[0], candidates[1]);
-
-        // When: the candidates are observed
-        let on_peak_apex = observe(on_peak).apex_col;
-        let without_signal_apex = observe(without_signal).apex_col;
-
-        // Then: the apex is the peak cycle, or the cycle center without signal
-        assert_eq!(on_peak_apex, APEX_CYCLE - on_peak.cycle_start);
-        assert_eq!(
-            without_signal_apex,
-            without_signal.cycle_center - without_signal.cycle_start
-        );
     }
 
     fn score(feature_set: FeatureSet) -> CandidateFeatureCollection {

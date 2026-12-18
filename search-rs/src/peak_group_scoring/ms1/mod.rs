@@ -288,12 +288,7 @@ pub fn calculate_ms1_features(
     );
     features.ms1_iso_m1_err = apex_isotope_ratio_error(&cycle_xic, isotope_intensity, apex);
 
-    set_accuracy_features(
-        &mut features,
-        dense_xic_accurate,
-        &scan_cycle,
-        apex_window(apex, APEX_HALF_WIDTH, fragment_profile.len()),
-    );
+    set_accuracy_features(&mut features, dense_xic_accurate, &scan_cycle, apex);
     if dense_xic.nrows() >= ISOTOPES_BELOW + 2 {
         set_fine_features(
             &mut features,

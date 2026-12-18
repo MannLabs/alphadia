@@ -191,6 +191,7 @@ mod shadow {
     const N: usize = 4;
     const CYCLES: usize = 7;
     const PEAK: [f32; CYCLES] = [0.0, 1.0, 4.0, 10.0, 4.0, 1.0, 0.0];
+    const PEAK_APEX: usize = 3;
 
     fn fragments() -> Array2<f32> {
         let mut xic = Array2::zeros((N, CYCLES));
@@ -215,7 +216,7 @@ mod shadow {
             &fragments(),
             shadow,
             &PEAK,
-            profile_apex(&PEAK, 0),
+            PEAK_APEX,
             &[0.99; N],
             &library(),
             &mz(),
@@ -280,7 +281,7 @@ mod shadow {
             &fragments(),
             &shadow,
             &PEAK,
-            profile_apex(&PEAK, 0),
+            PEAK_APEX,
             &[0.1, 0.99, 0.99, 0.99],
             &library(),
             &mz(),

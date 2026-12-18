@@ -1,5 +1,5 @@
 use crate::constants::FragmentType;
-use numpy::ndarray::{Array1, Array2};
+use numpy::ndarray::Array2;
 use smallvec::{smallvec, SmallVec};
 
 /// Number of fragments of a candidate up to which `FragmentValues` needs no memory from the heap. It is the default
@@ -436,17 +436,12 @@ pub fn intensity_ion_series(
 ///
 /// Parameters:
 /// - xic_profile: Intensity profile (median profile across fragments)
-/// - cycle_start_idx: Index of the profile's first cycle in the RT array
-/// - rt_values: Array of retention time values indexed by cycle
+/// - apex_idx: the column of its apex (`profile_apex`)
+/// - cycle_rt: the retention time of each cycle of the profile
 ///
 /// Returns:
 /// - FWHM in retention time units, or 0.0 if it cannot be calculated
-pub fn calculate_fwhm_rt(
-    xic_profile: &[f32],
-    apex_idx: usize,
-    cycle_start_idx: usize,
-    rt_values: &Array1<f32>,
-) -> f32 {
+pub fn calculate_fwhm_rt(xic_profile: &[f32], apex_idx: usize, cycle_rt: &[f32]) -> f32 {
     let Some(&apex_intensity) = xic_profile.get(apex_idx) else {
         return 0.0;
     };
@@ -455,7 +450,7 @@ pub fn calculate_fwhm_rt(
     }
 
     let half_max = apex_intensity / 2.0;
-    let rt_at = |idx: usize| rt_values[cycle_start_idx + idx];
+    let rt_at = |idx: usize| cycle_rt[idx];
 
     // Interpolate the retention time at which the intensity equals half maximum between an
     // `outer` cycle (at or below half maximum) and the adjacent `inner` cycle towards the
@@ -528,6 +523,7 @@ pub fn profile_apex(median_profile: &[f32], fallback: usize) -> usize {
 
 /// The half-open cycle range [start, stop) of `half_width` cycles on each side of `apex`, clamped to `len` cycles.
 pub(crate) fn apex_window(apex: usize, half_width: usize, len: usize) -> (usize, usize) {
-    let stop = (apex + half_width + 1).min(len);
+    // a very wide peak gives a half width near usize::MAX
+    let stop = apex.saturating_add(half_width).saturating_add(1).min(len);
     (apex.saturating_sub(half_width).min(stop), stop)
 }
