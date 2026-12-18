@@ -173,8 +173,7 @@ ints   = &intensities[0..2]   = [12_450.0, 18_820.0]
 
 Callers pick observations with `DIADataTrait::select_observations(precursor_mz, mobility)`. Each
 selected observation comes with a `ScanFilter`, the associated type of `QuadrupoleObservationTrait`,
-which `fill_xic_slice`, `fill_xic_and_mz_slice` and `closest_peak_in_cycle` apply while reading
-peaks.
+which `for_each_peak` and `closest_peak_in_cycle` apply while reading peaks.
 
 - `DIAData` has no ion mobility dimension. Its `ScanFilter` is `()`, the mobility is ignored and the
   selected observations are exactly those of `DIAData::get_valid_observations`.

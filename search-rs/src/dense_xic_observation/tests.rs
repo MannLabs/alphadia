@@ -405,7 +405,7 @@ mod scan_filter {
     use crate::mz_index::MZIndex;
     use crate::rt_index::RTIndex;
     use crate::traits::{DIADataTrait, QuadrupoleObservationTrait};
-    use numpy::ndarray::ArrayViewMut1;
+    use std::ops::Range;
 
     /// Adds its own value plus its scan filter to the first cycle, so a test can see which
     /// observation was read and which filter reached it.
@@ -425,32 +425,15 @@ mod scan_filter {
             None
         }
 
-        fn fill_xic_slice(
+        fn for_each_peak(
             &self,
-            _mz_index: &MZIndex,
             scan_filter: &f32,
-            dense_xic: &mut ArrayViewMut1<f32>,
+            mz_indices: Range<usize>,
             _cycle_start_idx: usize,
             _cycle_stop_idx: usize,
-            _mass_tolerance: f32,
-            _mz: f32,
+            mut add_peak: impl FnMut(usize, f32, usize),
         ) {
-            dense_xic[0] += self.0 + *scan_filter;
-        }
-
-        fn fill_xic_and_mz_slice(
-            &self,
-            _mz_index: &MZIndex,
-            scan_filter: &f32,
-            dense_xic: &mut ArrayViewMut1<f32>,
-            dense_mz: &mut ArrayViewMut1<f32>,
-            _cycle_start_idx: usize,
-            _cycle_stop_idx: usize,
-            _mass_tolerance: f32,
-            _mz: f32,
-        ) {
-            dense_xic[0] += self.0 + *scan_filter;
-            dense_mz[0] += self.0 + *scan_filter;
+            add_peak(0, self.0 + *scan_filter, mz_indices.start);
         }
     }
 
@@ -535,6 +518,8 @@ mod scan_filter {
             DenseXICMZObservation::new(&MobilityEcho::new(), 500.0, MOBILITY, 0, 2, 10.0, &[300.0]);
         assert_eq!(obs.contributing_obs_indices, vec![0, 1]);
         assert_eq!(obs.dense_xic[[0, 0]], EXPECTED);
-        assert_eq!(obs.dense_mz[[0, 0]], EXPECTED);
+        // both observations give a peak at the first m/z index within the tolerance of 300
+        let first_mz = MZIndex::global().mz[MZIndex::global().tolerance_range(300.0, 10.0).start];
+        assert!((obs.dense_mz[[0, 0]] - first_mz).abs() < 1e-3);
     }
 }
