@@ -85,7 +85,7 @@ The repository is a Cargo workspace with two crates:
 | Crate | Path | Content |
 |---|---|---|
 | `alphadia-search-rs` | `.` (root) | The search and its Python bindings. It builds the `alphadia_search_rs` wheel. |
-| `alphabase-core` | `crates/alphabase-core` | Rust versions of the alphabase functions that the search uses, for example reading alphabase HDF files. No pyo3 and no numpy. |
+| `alphabase-core` | `crates/alphabase-core` | Rust versions of the alphabase functions that the search uses: reading alphabase HDF files, the decoys, the precursor and fragment m/z, and the flattening of a base library. No pyo3 and no numpy. |
 
 `alphabase-core` follows the module paths of alphabase: `alphabase/io/hdf.py` is in `io::hdf`.
 Each function names the alphabase function that it copies. alphabase stays the reference: chemistry

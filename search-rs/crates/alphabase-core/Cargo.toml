@@ -12,6 +12,7 @@ name = "alphabase_core"
 
 [dependencies]
 hdf5-pure = "0.48"
+rayon = "1.10.0"
 
 [lints.clippy]
 # Disable needless_range_loop for clearer indexing in scientific computing
