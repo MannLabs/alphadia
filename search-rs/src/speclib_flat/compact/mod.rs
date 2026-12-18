@@ -106,9 +106,8 @@ fn to_u32(name: &str, values: &[usize]) -> Result<Vec<u32>, String> {
 impl LibraryData {
     /// The compact form of `columns`, whose precursors must be sorted by `precursor_idx`.
     ///
-    /// Returns `Err` if a value of `precursor_idx`, `elution_group_idx`, `flat_frag_start_idx` or
-    /// `flat_frag_stop_idx` is larger than `u32::MAX`, or if the library has more than `MAX_ANNOTATIONS` distinct
-    /// fragment annotations.
+    /// Returns `Err` if an index column has a value larger than `u32::MAX`. Also returns `Err` if the library has
+    /// more than `MAX_ANNOTATIONS` distinct fragment annotations.
     pub fn new(columns: LibraryColumns) -> Result<Self, String> {
         let fragment_annotations = FragmentAnnotations::new(&columns)?;
         Ok(Self {
