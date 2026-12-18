@@ -2225,7 +2225,6 @@ pub(crate) mod feature_sets {
     #[test]
     fn test_the_context_cycles_leave_the_xics_of_the_candidate_unchanged() {
         use crate::isotope::isotope_eligible_fragments;
-        use crate::peak_group_scoring::apex_coincidence::FLANK_MIN_DISTANCE;
         use crate::peak_group_scoring::observation::PeakGroupObservation;
 
         // Given: a candidate in a run with isotope peaks, and a context range wider than the candidate on both sides
