@@ -202,6 +202,4 @@ fn test_architecture_info() {
             expected_natural_backend()
         );
     }
-
-    // The test only reports the backend it runs on; there is nothing to assert.
 }

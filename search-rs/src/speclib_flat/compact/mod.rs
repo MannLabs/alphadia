@@ -14,26 +14,8 @@ pub(crate) struct FragmentAnnotation {
     pub fragment_type: u8,
 }
 
-/// For each fragment, the position of its annotation in the table of distinct annotations.
-///
-/// The positions are `u16` if the table has at most 65536 annotations, else `u32`. A library has far
-/// fewer distinct annotations than that, and the `u16` codes halve the memory of this column, which
-/// holds one entry per fragment. `u32` keeps a library with more annotations working.
-#[derive(Debug, PartialEq)]
-enum AnnotationCodes {
-    U16(Vec<u16>),
-    U32(Vec<u32>),
-}
-
-impl AnnotationCodes {
-    #[inline]
-    fn get(&self, i: usize) -> usize {
-        match self {
-            Self::U16(codes) => codes[i] as usize,
-            Self::U32(codes) => codes[i] as usize,
-        }
-    }
-}
+/// The largest number of distinct fragment annotations that a `u16` code can address.
+const MAX_ANNOTATIONS: usize = u16::MAX as usize + 1;
 
 /// The fragment annotations, as a table of the distinct annotations and a code per fragment.
 ///
@@ -41,15 +23,16 @@ impl AnnotationCodes {
 #[derive(Debug, PartialEq)]
 pub(crate) struct FragmentAnnotations {
     table: Vec<FragmentAnnotation>,
-    codes: AnnotationCodes,
+    /// For each fragment, the position of its annotation in `table`.
+    codes: Vec<u16>,
 }
 
 impl FragmentAnnotations {
-    fn new(columns: &LibraryColumns) -> Self {
-        let num_fragments = columns.fragment_mz_library.len();
+    /// Returns `Err` if the library has more than `MAX_ANNOTATIONS` distinct annotations.
+    fn new(columns: &LibraryColumns) -> Result<Self, String> {
         let mut table = Vec::new();
-        let mut code_of: FxHashMap<FragmentAnnotation, u32> = FxHashMap::default();
-        let codes: Vec<u32> = (0..num_fragments)
+        let mut code_of: FxHashMap<FragmentAnnotation, u16> = FxHashMap::default();
+        let codes = (0..columns.fragment_mz_library.len())
             .map(|i| {
                 let annotation = FragmentAnnotation {
                     cardinality: columns.fragment_cardinality[i],
@@ -59,24 +42,26 @@ impl FragmentAnnotations {
                     position: columns.fragment_position[i],
                     fragment_type: columns.fragment_type[i],
                 };
-                *code_of.entry(annotation).or_insert_with(|| {
-                    table.push(annotation);
-                    (table.len() - 1) as u32
-                })
+                if let Some(&code) = code_of.get(&annotation) {
+                    return Ok(code);
+                }
+                let code = u16::try_from(table.len()).map_err(|_| {
+                    format!(
+                        "The library has more than {MAX_ANNOTATIONS} distinct fragment annotations"
+                    )
+                })?;
+                table.push(annotation);
+                code_of.insert(annotation, code);
+                Ok(code)
             })
-            .collect();
-        let codes = if table.len() <= u16::MAX as usize + 1 {
-            AnnotationCodes::U16(codes.into_iter().map(|code| code as u16).collect())
-        } else {
-            AnnotationCodes::U32(codes)
-        };
-        Self { table, codes }
+            .collect::<Result<Vec<u16>, String>>()?;
+        Ok(Self { table, codes })
     }
 
     /// The annotation of fragment `i`.
     #[inline]
     pub fn get(&self, i: usize) -> &FragmentAnnotation {
-        &self.table[self.codes.get(i)]
+        &self.table[usize::from(self.codes[i])]
     }
 }
 
@@ -109,7 +94,10 @@ fn to_u32(name: &str, values: &[usize]) -> Result<Vec<u32>, String> {
         .iter()
         .map(|&value| {
             u32::try_from(value).map_err(|_| {
-                format!("The column '{name}' has the value {value}, the largest supported value is {}", u32::MAX)
+                format!(
+                    "The column '{name}' has the value {value}, the largest supported value is {}",
+                    u32::MAX
+                )
             })
         })
         .collect()
@@ -119,9 +107,10 @@ impl LibraryData {
     /// The compact form of `columns`, whose precursors must be sorted by `precursor_idx`.
     ///
     /// Returns `Err` if a value of `precursor_idx`, `elution_group_idx`, `flat_frag_start_idx` or
-    /// `flat_frag_stop_idx` is larger than `u32::MAX`.
+    /// `flat_frag_stop_idx` is larger than `u32::MAX`, or if the library has more than `MAX_ANNOTATIONS` distinct
+    /// fragment annotations.
     pub fn new(columns: LibraryColumns) -> Result<Self, String> {
-        let fragment_annotations = FragmentAnnotations::new(&columns);
+        let fragment_annotations = FragmentAnnotations::new(&columns)?;
         Ok(Self {
             precursor_idx: to_u32("precursor_idx", &columns.precursor_idx)?,
             precursor_elution_group_idx: to_u32(
@@ -158,9 +147,6 @@ impl LibraryData {
     }
 
     /// The fragment annotation column `field` of the fragments `range`.
-    ///
-    /// The search reads the annotations one fragment at a time through `annotation`; this builds a
-    /// whole column, which the tests of the decoding compare against the library columns.
     #[cfg(test)]
     pub fn annotation_column(
         &self,
@@ -171,7 +157,6 @@ impl LibraryData {
             .map(|i| field(self.fragment_annotations.get(i)))
             .collect()
     }
-
 }
 
 /// Returns `values[i]` for each position `i` in `rows`.

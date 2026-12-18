@@ -698,11 +698,9 @@ impl SpecLibFlat {
                 "decoy" => gather_rows(rows, &data.precursor_decoy)
                     .into_pyarray(py)
                     .into_any(),
-                "elution_group_idx" => {
-                    gather_usize(rows, &data.precursor_elution_group_idx)
-                        .into_pyarray(py)
-                        .into_any()
-                }
+                "elution_group_idx" => gather_usize(rows, &data.precursor_elution_group_idx)
+                    .into_pyarray(py)
+                    .into_any(),
                 "channel" => gather_rows(rows, &data.precursor_channel)
                     .into_pyarray(py)
                     .into_any(),
@@ -735,7 +733,9 @@ impl SpecLibFlat {
         )?;
         let num_fragments = data.fragment_mz_library.len();
         let annotation_column = |field: fn(&compact::FragmentAnnotation) -> u8| -> Vec<u8> {
-            (0..num_fragments).map(|i| field(data.annotation(i))).collect()
+            (0..num_fragments)
+                .map(|i| field(data.annotation(i)))
+                .collect()
         };
         for (name, column) in [
             ("cardinality", annotation_column(|a| a.cardinality)),
@@ -864,8 +864,7 @@ pub(crate) fn selected_fragments(
     selected
 }
 
-/// Like `gather`, but writes into `target` so that its memory is used again.
-/// Writes the annotations of the fragments `local` into the six annotation columns of `precursor`.
+/// Writes the annotations of the fragments `local` into the annotation columns of `precursor`.
 ///
 /// `local` gives positions within the fragment range of the precursor, which starts at `start`.
 fn fill_annotations(
@@ -892,6 +891,7 @@ fn fill_annotations(
     );
 }
 
+/// Like `gather`, but writes into `target` so that its memory is used again.
 fn gather_into<T: Copy>(indices: &[usize], values: &[T], target: &mut Vec<T>) {
     target.clear();
     target.extend(indices.iter().map(|&i| values[i]));
@@ -902,7 +902,7 @@ pub(crate) fn gather<T: Copy>(indices: &[usize], values: &[T]) -> Vec<T> {
     indices.iter().map(|&i| values[i]).collect()
 }
 
-/// Returns the fragment offset `offset` as `u32`, or `Err` if it is larger than `u32::MAX`.
+/// The fragment offset `offset` as `u32`. Returns `Err` if it is larger than `u32::MAX`.
 fn fragment_offset(offset: usize) -> Result<u32, String> {
     u32::try_from(offset).map_err(|_| format!("A view has more than {} fragments", u32::MAX))
 }
@@ -1273,7 +1273,6 @@ impl SpecLibFlat {
                     &fragment_mz.values
                         [fragment_mz.offsets[i] as usize..fragment_mz.offsets[i + 1] as usize],
                 );
-                // no more values than in `fragment_mz`, whose offsets are u32
                 offsets.push(values.len() as u32);
             }
             FragmentMz { offsets, values }

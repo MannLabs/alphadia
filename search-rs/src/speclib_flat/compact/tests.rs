@@ -61,34 +61,38 @@ fn test_coded_annotations_give_back_the_annotation_columns() {
     // Then: each fragment has its own annotation, and the table holds each distinct annotation once
     assert_eq!(annotation_columns(&data, 4), expected);
     assert_eq!(data.fragment_annotations.table.len(), 3);
-    assert!(matches!(
-        data.fragment_annotations.codes,
-        AnnotationCodes::U16(_)
-    ));
 }
 
 #[test]
-fn test_more_than_65536_distinct_annotations_use_u32_codes() {
-    // Given: 65537 fragments with distinct annotations
-    let annotations: Vec<_> = (0..=u16::MAX as usize + 1)
+fn test_more_distinct_annotations_than_u16_codes_address_are_an_error() {
+    // Given: MAX_ANNOTATIONS + 1 fragments with distinct annotations
+    let annotations: Vec<_> = (0..=MAX_ANNOTATIONS)
         .map(|i| (1, 1 + (i >> 16) as u8, 0, (i >> 8) as u8, i as u8, b'y'))
         .collect();
     let columns = columns_with_fragments(&annotations);
-    let expected_numbers = columns.fragment_number.clone();
+
+    // When: the columns are made compact
+    let result = LibraryData::new(columns);
+
+    // Then: the library is rejected
+    assert!(result.is_err());
+}
+
+#[test]
+fn test_max_annotations_distinct_annotations_are_accepted() {
+    // Given: MAX_ANNOTATIONS fragments with distinct annotations
+    let annotations: Vec<_> = (0..MAX_ANNOTATIONS)
+        .map(|i| (1, 1, 0, (i >> 8) as u8, i as u8, b'y'))
+        .collect();
+    let columns = columns_with_fragments(&annotations);
     let expected_positions = columns.fragment_position.clone();
 
     // When: the columns are made compact
     let data = LibraryData::new(columns).unwrap();
 
-    // Then: the codes are u32, and each fragment keeps its annotation
-    let n = annotations.len();
-    assert!(matches!(
-        data.fragment_annotations.codes,
-        AnnotationCodes::U32(_)
-    ));
-    assert_eq!(data.annotation_column(0..n, |a| a.number), expected_numbers);
+    // Then: each fragment keeps its annotation
     assert_eq!(
-        data.annotation_column(0..n, |a| a.position),
+        data.annotation_column(0..MAX_ANNOTATIONS, |a| a.position),
         expected_positions
     );
 }
