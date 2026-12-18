@@ -1,6 +1,6 @@
 use super::*;
 use crate::dense_xic_observation::DenseXICObservation;
-use crate::traits::{DIADataTrait, MobilityFilter};
+use crate::traits::{DIADataTrait, MobilityFilter, QuadrupoleObservationTrait};
 
 const FRAGMENT_MZ: f32 = 600.0;
 
@@ -433,4 +433,34 @@ fn test_closest_peak_in_cycle_counts_only_scans_in_the_scan_filter() {
     assert_eq!(closest(vec![false, true, false, false], 1), Some(bin));
     assert_eq!(closest(vec![false; 4], 1), None);
     assert_eq!(closest(vec![true; 4], 2), None);
+}
+
+#[test]
+fn test_window_group_of_a_tims_observation_covers_all_its_scan_windows() {
+    // Given: group 0 isolates 400-500 and 900-1000, group 1 isolates 700-800
+    let data = tims_data();
+
+    // When: the window groups of the observations are built
+    let groups = crate::window_groups::WindowGroups::of_observations(&data.quadrupole_observations);
+
+    // Then: both windows of group 0 give one window group, which differs from the group of group 1
+    assert_eq!(groups.group_of(450.0), groups.group_of(950.0));
+    assert_ne!(groups.group_of(450.0), groups.group_of(750.0));
+    assert_eq!(
+        groups.group_of(600.0),
+        crate::window_groups::NO_WINDOW_GROUP
+    );
+}
+
+#[test]
+fn test_cycle_intensity_sums_of_a_tims_observation_add_all_scans() {
+    // Given: group 0 has its peaks in cycle 1, one on each scan
+    let data = tims_data();
+    let group_0 = &data.quadrupole_observations[0];
+
+    // When: the intensities per cycle are summed over the 3 cycles of the run
+    let sums = group_0.cycle_intensity_sums(3);
+
+    // Then: cycle 1 holds the sum of the peaks of all 4 scans
+    assert_eq!(sums, vec![0.0, 1111.0, 0.0]);
 }

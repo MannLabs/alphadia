@@ -169,6 +169,14 @@ impl QuadrupoleObservation {
 impl QuadrupoleObservationTrait for QuadrupoleObservation {
     type ScanFilter = ();
 
+    fn isolation_windows(&self) -> Vec<[f32; 2]> {
+        vec![self.isolation_window]
+    }
+
+    fn cycle_intensity_sums(&self, num_cycles: usize) -> Vec<f32> {
+        cycle_intensity_sums(&self.cycle_indices, &self.intensities, num_cycles)
+    }
+
     fn closest_peak_in_cycle(
         &self,
         mz_index: &MZIndex,
@@ -205,4 +213,19 @@ impl QuadrupoleObservationTrait for QuadrupoleObservation {
     ) {
         self.for_each_peak(mz_indices, cycle_start_idx, cycle_stop_idx, add_peak)
     }
+}
+
+/// The summed intensity of the peaks in each of `num_cycles` cycles, from the cycle and the intensity of every peak.
+pub(crate) fn cycle_intensity_sums(
+    cycle_indices: &[u16],
+    intensities: &[f32],
+    num_cycles: usize,
+) -> Vec<f32> {
+    let mut sums = vec![0.0; num_cycles];
+    for (&cycle, &intensity) in cycle_indices.iter().zip(intensities) {
+        if let Some(sum) = sums.get_mut(cycle as usize) {
+            *sum += intensity;
+        }
+    }
+    sums
 }

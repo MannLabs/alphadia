@@ -5,12 +5,11 @@ use pyo3::types::PyDict;
 use pyo3::{prelude::*, Bound};
 use rayon::prelude::*;
 
-mod ms1_data;
+pub use crate::ms1_data::Ms1Data;
 use crate::mz_index::MZIndex;
 use crate::quadrupole_observation::QuadrupoleObservation;
 use crate::rt_index::RTIndex;
 use crate::utils::dict_array;
-pub use ms1_data::Ms1Data;
 
 const SECONDS_PER_MINUTE: f32 = 60.0;
 
@@ -458,6 +457,19 @@ impl crate::traits::DIADataTrait for DIAData {
 
     fn quadrupole_observations(&self) -> &[Self::QuadrupoleObservation] {
         &self.quadrupole_observations
+    }
+
+    fn ms1(&self) -> Option<&Ms1Data> {
+        self.ms1.as_ref()
+    }
+
+    /// The slot of each quadrupole observation over the number of slots of the cycle.
+    fn observation_positions(&self) -> Vec<f32> {
+        let num_slots = self.cycle.shape()[1].max(1) as f32;
+        self.observation_slots
+            .iter()
+            .map(|&slot| slot as f32 / num_slots)
+            .collect()
     }
 }
 

@@ -1,4 +1,5 @@
 use crate::mz_index::MZIndex;
+use crate::quadrupole_observation::cycle_intensity_sums;
 use crate::traits::QuadrupoleObservationTrait;
 use std::ops::Range;
 
@@ -60,6 +61,19 @@ impl TimsQuadrupoleObservation {
 impl QuadrupoleObservationTrait for TimsQuadrupoleObservation {
     /// Mask over scans: whether a peak on that scan belongs to the precursor.
     type ScanFilter = Vec<bool>;
+
+    /// The distinct isolation windows of the scans of the group.
+    fn isolation_windows(&self) -> Vec<[f32; 2]> {
+        let mut windows: Vec<[f32; 2]> = self.scan_windows.iter().flatten().copied().collect();
+        windows.sort_by(|a, b| a[0].total_cmp(&b[0]).then(a[1].total_cmp(&b[1])));
+        windows.dedup();
+        windows
+    }
+
+    /// Sums the peaks of all scans of the group.
+    fn cycle_intensity_sums(&self, num_cycles: usize) -> Vec<f32> {
+        cycle_intensity_sums(&self.cycle_indices, &self.intensities, num_cycles)
+    }
 
     /// Like `QuadrupoleObservation`, but only peaks on a scan set in `scan_filter` count.
     fn closest_peak_in_cycle(

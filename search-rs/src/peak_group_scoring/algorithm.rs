@@ -2,9 +2,8 @@ use rayon::prelude::*;
 use std::time::Instant;
 
 use crate::candidate::{Candidate, CandidateCollection};
-use crate::dia_data::DIAData;
-use crate::dia_data::Ms1Data;
 use crate::isotope::isotope_eligible_fragments;
+use crate::ms1_data::Ms1Data;
 use crate::peak_group_scoring::apex_coincidence::{
     calculate_apex_coincidence_features, flank_min_distance, fwhm_cycles,
 };
@@ -35,7 +34,6 @@ use super::ScoringParameters;
 
 /// Whole-run inputs of the blocks, computed once before the candidates are scored; empty for the blocks that the
 /// feature set does not have.
-#[derive(Default)]
 pub struct RunInputs<'a> {
     /// window-share block: None without the block
     pub window_share: Option<WindowShareRunInputs>,
@@ -48,20 +46,26 @@ pub struct RunInputs<'a> {
 }
 
 impl<'a> RunInputs<'a> {
-    pub fn new(dia_data: &'a DIAData, lib: &SpecLibFlat, params: &ScoringParameters) -> Self {
+    pub fn new<T: DIADataTrait>(
+        dia_data: &'a T,
+        lib: &SpecLibFlat,
+        params: &ScoringParameters,
+    ) -> Self {
         let feature_set = params.feature_set;
         // the scan-context block reads the window-share entry of each candidate too
         let window_share = (feature_set.has_block(FeatureBlockId::WindowShare)
             || feature_set.has_block(FeatureBlockId::ScanContext))
-        .then(|| WindowShareRunInputs::new(dia_data.quadrupole_observations()));
+        .then(|| {
+            WindowShareRunInputs::new(
+                dia_data.quadrupole_observations(),
+                dia_data.rt_index().rt.len(),
+            )
+        });
         let has_ms1_block = feature_set.has_block(FeatureBlockId::Ms1);
         let reads_ms1 = has_ms1_block || feature_set.has_block(FeatureBlockId::Ms1Apex);
-        let ms1 = dia_data
-            .ms1
-            .as_ref()
-            .filter(|_| reads_ms1 && lib.has_isotopes());
+        let ms1 = dia_data.ms1().filter(|_| reads_ms1 && lib.has_isotopes());
         let observation_positions = if has_ms1_block {
-            observation_positions(dia_data)
+            dia_data.observation_positions()
         } else {
             Vec::new()
         };
@@ -73,36 +77,15 @@ impl<'a> RunInputs<'a> {
     }
 }
 
-/// Position of each quadrupole observation within the DIA cycle: its slot over the number of slots.
-fn observation_positions(dia_data: &DIAData) -> Vec<f32> {
-    let num_slots = dia_data.cycle.shape()[1].max(1) as f32;
-    dia_data
-        .observation_slots
-        .iter()
-        .map(|&slot| slot as f32 / num_slots)
-        .collect()
-}
-
 /// Scores the candidates of `dia_data` with the blocks of `params.feature_set`, after computing the whole-run inputs
 /// of the blocks that need them.
-pub(super) fn score(
-    params: &ScoringParameters,
-    dia_data: &DIAData,
-    lib: &SpecLibFlat,
-    candidates: &CandidateCollection,
-) -> CandidateFeatureCollection {
-    let run = RunInputs::new(dia_data, lib, params);
-    score_generic(params, dia_data, lib, candidates, &run)
-}
-
-/// Generic scoring function that works with any type implementing DIADataTrait
-pub(super) fn score_generic<T: DIADataTrait + Sync>(
+pub(super) fn score<T: DIADataTrait + Sync>(
     params: &ScoringParameters,
     dia_data: &T,
     lib: &SpecLibFlat,
     candidates: &CandidateCollection,
-    run: &RunInputs,
 ) -> CandidateFeatureCollection {
+    let run = &RunInputs::new(dia_data, lib, params);
     let start_time = Instant::now();
     let num_candidates = candidates.len();
 

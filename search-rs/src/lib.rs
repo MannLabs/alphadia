@@ -16,6 +16,7 @@ pub mod intensity_drift;
 pub mod isotope;
 mod kernel;
 mod mlp;
+pub mod ms1_data;
 mod mz_index;
 pub mod optimization_context;
 pub mod peak_group_quantification;

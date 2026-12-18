@@ -1501,8 +1501,8 @@ fn test_apex_window_signal_frac_is_capped_at_one() {
 
 #[test]
 fn test_cycle_intensity_sums_adds_all_slices_per_cycle() {
-    use super::window_share::cycle_intensity_sums;
     use crate::quadrupole_observation::QuadrupoleObservation;
+    use crate::traits::QuadrupoleObservationTrait;
 
     let mut quadrupole_observation =
         QuadrupoleObservation::new_with_capacity([100.0, 150.0], 3, 2, 4);
@@ -1514,7 +1514,7 @@ fn test_cycle_intensity_sums_adds_all_slices_per_cycle() {
     quadrupole_observation.finalize_slice();
 
     assert_eq!(
-        cycle_intensity_sums(&quadrupole_observation),
+        quadrupole_observation.cycle_intensity_sums(3),
         vec![4.0, 4.0, 2.0]
     );
 }

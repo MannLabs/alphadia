@@ -1,3 +1,4 @@
+use crate::ms1_data::Ms1Data;
 use crate::mz_index::MZIndex;
 use crate::rt_index::RTIndex;
 use std::ops::Range;
@@ -63,7 +64,7 @@ pub type ScanFilterOf<T> =
 
 /// Trait for DIA data structures that support peak group scoring
 pub trait DIADataTrait {
-    type QuadrupoleObservation: QuadrupoleObservationTrait;
+    type QuadrupoleObservation: QuadrupoleObservationTrait + Sync;
 
     /// Observations that isolated the precursor, each with the scan restriction to apply while filling XICs.
     fn select_observations(
@@ -75,12 +76,29 @@ pub trait DIADataTrait {
     fn mz_index(&self) -> &MZIndex;
     fn rt_index(&self) -> &RTIndex;
     fn quadrupole_observations(&self) -> &[Self::QuadrupoleObservation];
+
+    /// The MS1 survey scans of the run, `None` if the run has no MS1 peaks.
+    fn ms1(&self) -> Option<&Ms1Data> {
+        None
+    }
+
+    /// Position of each quadrupole observation within the cycle, as a fraction of the cycle. Empty if the run has
+    /// no MS1 peaks, because only the MS1 features use the positions.
+    fn observation_positions(&self) -> Vec<f32> {
+        Vec::new()
+    }
 }
 
 /// Trait for quadrupole observation types that give the peaks of a range of m/z indices and cycles
 pub trait QuadrupoleObservationTrait {
     /// Which peaks of the observation belong to the precursor, `()` when all of them do.
     type ScanFilter;
+
+    /// The isolation windows `[lower, upper]` of the observation.
+    fn isolation_windows(&self) -> Vec<[f32; 2]>;
+
+    /// The summed intensity of all peaks of the observation in each of the `num_cycles` cycles of the run.
+    fn cycle_intensity_sums(&self, num_cycles: usize) -> Vec<f32>;
 
     /// The m/z index of the peak of `cycle_idx` closest to `mz` within the mass tolerance, or `None` without a peak
     fn closest_peak_in_cycle(
