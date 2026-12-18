@@ -8,7 +8,7 @@ use timsrust::core::{Converter, MSLevel, QuadrupoleSettings, ScanIndex};
 use timsrust::tdf::TdfFrameReader;
 use timsrust::TimsTofPath;
 
-/// Observations index cycles with u16.
+/// Observations store the cycle of a peak as u16.
 const MAX_CYCLES: usize = u16::MAX as usize + 1;
 const TOO_MANY_CYCLES: &str = "runs with more than 65,536 cycles are not supported";
 

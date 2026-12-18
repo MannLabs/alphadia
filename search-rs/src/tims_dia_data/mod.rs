@@ -31,7 +31,7 @@ pub use observation::TimsQuadrupoleObservation;
 pub struct TimsDIAData {
     pub(crate) rt_index: RTIndex,
     pub(crate) quadrupole_observations: Vec<TimsQuadrupoleObservation>,
-    /// The MS1 frames, one per cycle, at the cycle RTs; None without MS1 peaks.
+    /// The MS1 frames, one per cycle, at the cycle RTs. None if the MS1 frames have no peaks.
     pub(crate) ms1: Option<Ms1Data<TimsQuadrupoleObservation>>,
     /// 1/K0 of every scan, decreasing with the scan index.
     pub(crate) scan_mobility: Vec<f32>,
@@ -251,7 +251,7 @@ impl DIADataTrait for TimsDIAData {
         self.memory_footprint_bytes()
     }
 
-    /// The MS1 frames, of which only the scans within `mobility` count.
+    /// The MS1 frames. Only the scans within `mobility` count.
     fn ms1(
         &self,
         mobility: MobilityFilter,

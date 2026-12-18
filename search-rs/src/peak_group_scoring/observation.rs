@@ -89,8 +89,8 @@ impl PeakGroupObservation {
     /// With the detection block, the fragment XICs are extracted once over the detection window (`detection::window`,
     /// which holds the candidate's cycles), and the candidate's cycles are copied out of it, so the other blocks see
     /// the same XICs as without it; the detection block reads the monoisotopic XICs of the window. With the MS1 or
-    /// the MS1 apex block, the MS1 slice is extracted from the run's MS1 scans, if it has any and the
-    /// precursor has isotopes; the accurate-mass traces only with the MS1 block. With the
+    /// the MS1 apex block, the observation holds the MS1 slice if the run has MS1 scans and the precursor has
+    /// isotopes. Only the MS1 block extracts the accurate-mass traces. With the
     /// apex-coincidence block, the extraction also covers `apex_coincidence::cycle_range` for `params.fwhm_rt`, and the
     /// observation holds the summed fragment XICs over it.
     pub fn for_feature_set<T: DIADataTrait>(
@@ -319,10 +319,10 @@ pub struct Ms1Observation {
 }
 
 impl Ms1Observation {
-    /// The isotope XICs of a precursor at `mono_mz` with `isotopes` over the MS1 scans of `candidate`'s cycles
-    /// (`cycle_rt`: the RT of every cycle of the run), at `ms1_mass_tolerance`, from the peaks in `scan_filter`. With
-    /// `accurate`, also M0 and M+1 at ACCURATE_PPM; with `closest`, also the m/z of the peak closest to M0 in each
-    /// scan.
+    /// The isotope XICs of a precursor at `mono_mz` over the MS1 scans of the cycles of `candidate`, at
+    /// `ms1_mass_tolerance`. Only the peaks in `scan_filter` count. `cycle_rt` is the RT of every cycle of the run.
+    /// With `accurate`, the slice also holds M0 and M+1 at ACCURATE_PPM. With `closest`, it also holds the m/z of the
+    /// peak closest to M0 in each scan.
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn new<O: QuadrupoleObservationTrait>(
         ms1: &Ms1Data<O>,

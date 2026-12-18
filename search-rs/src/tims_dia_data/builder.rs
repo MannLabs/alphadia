@@ -63,7 +63,8 @@ const CHUNK_FRAMES: usize = 128;
 /// Number of m/z bin ranges that threads count and place in parallel.
 const BIN_RANGES: usize = 256;
 
-/// Builds one observation per window group, then the observation of the MS1 frames, one at a time.
+/// Builds one observation per window group and one observation of the MS1 frames. The observations are built one
+/// after the other, which keeps the memory low.
 pub fn build_observations(
     path: &TimsTofPath,
     reader: &TdfFrameReader,
@@ -84,8 +85,6 @@ pub fn build_observations(
         .iter()
         .enumerate()
         .map(|(group, scan_windows)| {
-            // assign_cycles checks that every cycle but the last has each group once, so the i-th frame of a
-            // group is its frame of cycle i
             let frames: Vec<usize> = layout
                 .ms2_frames
                 .iter()
@@ -143,11 +142,11 @@ pub(super) fn sum_same_bin_and_scan(peaks: &mut FramePeaks) {
     });
 }
 
-/// Fills `obs` with the peaks of `frames`, where frame `i` is cycle `i`, sorted by (m/z bin, cycle, scan).
+/// Fills `obs` with the peaks of `frames`, sorted by m/z bin, cycle and scan. Frame `i` is the frame of cycle `i`.
 ///
-/// A counting sort: the first read of the frames counts the peaks of each bin, the second places each peak in its
-/// slot. Building so needs little more memory than the finished observation. `read` gives the peaks of a frame and
-/// must give the same peaks both times. Threads count and place separate ranges of bins.
+/// Each frame is read two times: first to count the peaks of each bin, then to put each peak in its slot. Thus the
+/// build needs little more memory than the finished observation. `read` must give the same peaks of a frame both
+/// times.
 pub(super) fn fill_observation(
     obs: &mut TimsQuadrupoleObservation,
     frames: &[usize],
@@ -155,8 +154,6 @@ pub(super) fn fill_observation(
     read: impl Fn(usize) -> Result<FramePeaks, String> + Sync,
 ) -> Result<(), String> {
     let bin_ranges = bin_ranges(num_bins);
-
-    // the count of bin b goes to slice_starts[b + 1], which the running sum below turns into the end of bin b
     let mut slice_starts = vec![0u32; num_bins + 1];
     for_each_chunk(frames, &read, |peaks, _| {
         split_by_ranges(&mut slice_starts[1..], &bin_ranges)
@@ -220,7 +217,8 @@ pub(super) fn fill_observation(
 
 const REREAD_DIFFERS: &str = "a frame gave other peaks when read again";
 
-/// Calls `process` with the peaks of every chunk of `frames`, in order, and the position of its first frame.
+/// Gives the peaks of each chunk of `frames` to `process`, in order, with the position of the first frame of the
+/// chunk.
 fn for_each_chunk(
     frames: &[usize],
     read: &(impl Fn(usize) -> Result<FramePeaks, String> + Sync),
@@ -236,8 +234,7 @@ fn for_each_chunk(
     Ok(())
 }
 
-/// One thread's share of the place pass: the bins `bins`, the end and next free peak of each, and the columns of
-/// their peaks, which start at peak `first_peak`.
+/// The part of an observation that one thread fills: a range of m/z bins and the peaks of these bins.
 struct BinRange<'a> {
     bins: Range<usize>,
     first_peak: usize,
@@ -251,7 +248,6 @@ struct BinRange<'a> {
 impl BinRange<'_> {
     fn place(&mut self, peaks: &[FramePeaks], first_cycle: usize) -> Result<(), String> {
         for (k, frame) in peaks.iter().enumerate() {
-            // assign_cycles checks that the cycles fit in u16
             let cycle = (first_cycle + k) as u16;
             for &(bin, scan, intensity) in peaks_in_bins(frame, &self.bins) {
                 let b = bin as usize - self.bins.start;

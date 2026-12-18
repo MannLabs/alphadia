@@ -61,8 +61,7 @@ impl RunInputs {
         }
     }
 
-    /// The whole-run inputs of timsTOF data: no window share, and window group `g` in slot `g + 1` of the cycle,
-    /// after the MS1 frame.
+    /// The whole-run inputs of timsTOF data. In the cycle, each window group comes after the MS1 frame.
     pub fn for_tims(dia_data: &TimsDIAData, params: &ScoringParameters) -> Self {
         let observation_positions = if params.feature_set.has_block(FeatureBlockId::Ms1) {
             let num_slots = dia_data.cycle_len() as f32;

@@ -84,7 +84,7 @@ pub trait DIADataTrait {
 
     fn memory_footprint_bytes(&self) -> usize;
 
-    /// The MS1 scans of the run, with the scan restriction of a precursor in `mobility`; None without MS1 scans.
+    /// The MS1 scans of the run and the scan filter of a precursor in `mobility`. None if the run has no MS1 scans.
     fn ms1(
         &self,
         _mobility: MobilityFilter,
@@ -137,7 +137,7 @@ pub trait QuadrupoleObservationTrait {
     );
 
     /// For each cycle in `cycle_start_idx..cycle_stop_idx`, the m/z of the peak closest to `mz` within
-    /// `mass_tolerance` (ppm), into `closest_mz`; 0 where the cycle has no peak.
+    /// `mass_tolerance` (ppm), into `closest_mz`. A cycle without a peak gets 0.
     #[allow(clippy::too_many_arguments)]
     fn fill_closest_mz_slice(
         &self,

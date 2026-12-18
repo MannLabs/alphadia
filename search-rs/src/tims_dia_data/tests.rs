@@ -264,7 +264,7 @@ mod fill_observation {
         frames[2] = vec![(1, 0, 2.0)];
         let mut obs = TimsQuadrupoleObservation::new(vec![Some([400.0, 500.0]); 4]);
 
-        // When
+        // When: the frames fill one observation
         fill_observation(&mut obs, &[5, 2], NUM_BINS, reader(frames)).unwrap();
 
         // Then: frame 5 is cycle 0 and frame 2 cycle 1
@@ -301,7 +301,7 @@ mod fill_observation {
         let order: Vec<usize> = (0..300).collect();
         let mut obs = TimsQuadrupoleObservation::new(vec![Some([400.0, 500.0]); 4]);
 
-        // When
+        // When: the frames fill one observation
         fill_observation(&mut obs, &order, num_bins, reader(frames)).unwrap();
 
         // Then: every peak is in its place
@@ -328,10 +328,10 @@ mod fill_observation {
         let read = changing_reader(vec![(0, 0, 1.0)], vec![(0, 0, 1.0), (0, 1, 1.0)]);
         let mut obs = TimsQuadrupoleObservation::new(vec![Some([400.0, 500.0]); 4]);
 
-        // When
+        // When: the frame fills an observation
         let result = fill_observation(&mut obs, &[0], NUM_BINS, read);
 
-        // Then
+        // Then: the build fails
         assert!(result.is_err());
     }
 
@@ -341,10 +341,10 @@ mod fill_observation {
         let read = changing_reader(vec![(0, 0, 1.0), (0, 1, 1.0)], vec![(0, 0, 1.0)]);
         let mut obs = TimsQuadrupoleObservation::new(vec![Some([400.0, 500.0]); 4]);
 
-        // When
+        // When: the frame fills an observation
         let result = fill_observation(&mut obs, &[0], NUM_BINS, read);
 
-        // Then
+        // Then: the build fails
         assert!(result.is_err());
     }
 
@@ -419,10 +419,10 @@ mod layout {
             .chain(std::iter::once(ms2(1, 7, 0.1)))
             .chain((2..65_538).map(|i| ms1(i, i as f32)));
 
-        // When
+        // When: the frames are put in cycles
         let result = assign_cycles(frames);
 
-        // Then
+        // Then: the run is rejected
         assert!(result.is_err());
     }
 
