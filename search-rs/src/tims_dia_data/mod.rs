@@ -16,6 +16,7 @@ mod builder;
 mod layout;
 mod observation;
 
+use crate::dia_data::Ms1Data;
 use crate::mz_index::MZIndex;
 use crate::rt_index::RTIndex;
 use crate::traits::{DIADataTrait, MobilityFilter};
@@ -25,11 +26,13 @@ pub use observation::TimsQuadrupoleObservation;
 /// A timsTOF diaPASEF run (diaPASEF, synchro-/slicePASEF) indexed for peptide-centric search.
 ///
 /// Peaks are raw (not centroided) and their intensities are not corrected for the
-/// frame accumulation time. MS1 frames only define the cycles; their peaks are not read.
+/// frame accumulation time. Every cycle starts with one MS1 frame.
 #[pyclass]
 pub struct TimsDIAData {
     pub(crate) rt_index: RTIndex,
     pub(crate) quadrupole_observations: Vec<TimsQuadrupoleObservation>,
+    /// The MS1 frames, one per cycle, at the cycle RTs. None if the MS1 frames have no peaks.
+    pub(crate) ms1: Option<Ms1Data<TimsQuadrupoleObservation>>,
     /// 1/K0 of every scan, decreasing with the scan index.
     pub(crate) scan_mobility: Vec<f32>,
     /// RT of every frame slot in cycle order (MS1, then one frame per window group).
@@ -77,6 +80,10 @@ impl TimsDIAData {
                 .iter()
                 .map(TimsQuadrupoleObservation::memory_footprint_bytes)
                 .sum::<usize>()
+            + self.ms1.as_ref().map_or(0, |ms1| {
+                ms1.quadrupole_observation.memory_footprint_bytes()
+                    + ms1.rt_values.len() * std::mem::size_of::<f32>()
+            })
     }
 
     pub fn memory_footprint_mb(&self) -> f64 {
@@ -88,10 +95,9 @@ impl TimsDIAData {
         true
     }
 
-    /// MS1 peaks are not read.
     #[getter]
     pub fn has_ms1(&self) -> bool {
-        false
+        self.ms1.is_some()
     }
 
     #[getter]
@@ -109,6 +115,12 @@ impl TimsDIAData {
     #[getter]
     pub fn cycle<'py>(&self, py: Python<'py>) -> Bound<'py, PyArray4<f32>> {
         PyArray4::from_array(py, &self.cycle)
+    }
+
+    /// Number of frames per cycle.
+    #[getter]
+    pub fn cycle_len(&self) -> usize {
+        self.cycle.shape()[1]
     }
 }
 
@@ -133,7 +145,7 @@ impl TimsDIAData {
         }
 
         let layout = RunLayout::read(&path, &reader, num_scans)?;
-        let quadrupole_observations = builder::build_observations(&path, &reader, &layout)?;
+        let (quadrupole_observations, ms1) = builder::build_observations(&path, &reader, &layout)?;
 
         let mut cycle = Array4::from_elem((1, layout.cycle_len(), num_scans, 2), -1.0f32);
         for (group, windows) in layout.scan_windows.iter().enumerate() {
@@ -145,9 +157,14 @@ impl TimsDIAData {
             }
         }
 
+        let cycle_rt = Array1::from_vec(layout.cycle_rt_seconds());
         Ok(Self {
-            rt_index: RTIndex::from_rt(Array1::from_vec(layout.cycle_rt_seconds()).view(), 1),
+            rt_index: RTIndex::from_rt(cycle_rt.view(), 1),
             quadrupole_observations,
+            ms1: (ms1.num_peaks() > 0).then(|| Ms1Data {
+                quadrupole_observation: ms1,
+                rt_values: cycle_rt,
+            }),
             scan_mobility: layout.scan_mobility,
             rt_values: Array1::from_vec(layout.frame_rt_seconds),
             cycle,
@@ -204,6 +221,17 @@ impl DIADataTrait for TimsDIAData {
 
     fn memory_footprint_bytes(&self) -> usize {
         self.memory_footprint_bytes()
+    }
+
+    /// The MS1 frames. Only the scans within `mobility` count.
+    fn ms1(
+        &self,
+        mobility: MobilityFilter,
+    ) -> Option<(&Ms1Data<TimsQuadrupoleObservation>, Vec<bool>)> {
+        let ms1 = self.ms1.as_ref()?;
+        let mut mask = vec![false; self.scan_mobility.len()];
+        mask[self.scan_range(mobility)].fill(true);
+        Some((ms1, mask))
     }
 }
 

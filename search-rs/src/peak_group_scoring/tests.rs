@@ -2602,16 +2602,10 @@ pub(crate) mod feature_sets {
                 &precursor,
                 candidate,
                 &calibration_params,
-                dia_data.ms1.as_ref(),
                 None,
             );
             let full = PeakGroupObservation::for_feature_set(
-                &dia_data,
-                &precursor,
-                candidate,
-                &params,
-                dia_data.ms1.as_ref(),
-                None,
+                &dia_data, &precursor, candidate, &params, None,
             );
 
             // then: the blocks see the same XICs over the candidate's cycles as without it
@@ -2656,7 +2650,6 @@ pub(crate) mod feature_sets {
             &precursor,
             candidates.iter().next().unwrap(),
             &params,
-            dia_data.ms1.as_ref(),
             None,
         );
 

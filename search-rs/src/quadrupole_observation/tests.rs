@@ -408,7 +408,7 @@ fn test_fill_closest_mz_slice_keeps_the_peak_closest_to_the_mz() {
     let mut closest = Array1::<f32>::zeros(3);
 
     // when
-    obs.fill_closest_mz_slice(mz_index, &mut closest.view_mut(), 0, 3, 20.0, mz);
+    obs.fill_closest_mz_slice(mz_index, &(), &mut closest.view_mut(), 0, 3, 20.0, mz);
     let (_, weighted) = xic_and_mz_of(&obs, mz_index, 0, 3, 20.0, mz);
 
     // then: the closest peak is the one at the m/z, where the weighted m/z is pulled 8 ppm up; no peak gives 0
