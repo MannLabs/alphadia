@@ -24,7 +24,7 @@ fn two_cycles() -> DIAData {
 #[test]
 fn test_new_is_empty() {
     let dia_data = DIAData::new();
-    assert_eq!(dia_data.num_observations(), 0);
+    assert_eq!(dia_data.quadrupole_observations.len(), 0);
     assert!(dia_data.rt_index.is_empty());
     assert_eq!(dia_data.get_valid_observations(100.0), Vec::<usize>::new());
     assert_eq!(dia_data.rt_range(), (0.0, 0.0));
@@ -35,7 +35,7 @@ fn test_new_is_empty() {
 fn test_build_makes_one_observation_per_scan_with_the_window_of_the_cycle() {
     let dia_data = two_cycles();
 
-    assert_eq!(dia_data.num_observations(), 3);
+    assert_eq!(dia_data.quadrupole_observations.len(), 3);
     for (observation, window) in dia_data.quadrupole_observations.iter().zip(WINDOWS) {
         assert_eq!(observation.isolation_window, window);
         assert_eq!(observation.num_cycles, 2);

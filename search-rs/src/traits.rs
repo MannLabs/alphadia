@@ -75,17 +75,6 @@ pub trait DIADataTrait {
     fn mz_index(&self) -> &MZIndex;
     fn rt_index(&self) -> &RTIndex;
     fn quadrupole_observations(&self) -> &[Self::QuadrupoleObservation];
-
-    // Common functionality that both implementations have
-    fn num_observations(&self) -> usize {
-        self.quadrupole_observations().len()
-    }
-
-    fn memory_footprint_bytes(&self) -> usize;
-
-    fn memory_footprint_mb(&self) -> f64 {
-        self.memory_footprint_bytes() as f64 / (1024.0 * 1024.0)
-    }
 }
 
 /// Trait for quadrupole observation types that give the peaks of a range of m/z indices and cycles

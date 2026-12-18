@@ -240,20 +240,6 @@ fn test_large_data_handling() {
     assert_eq!(intensities[1], 501.0); // slice_idx=5 * 100 + peak_idx=1
 }
 
-#[test]
-fn test_memory_footprint() {
-    let obs = QuadrupoleObservation::new_with_capacity([100.0, 150.0], 10, 100, 1000);
-
-    let memory_bytes = obs.memory_footprint_bytes();
-    assert!(memory_bytes > 0);
-
-    // Should include fixed sizes and empty Vec capacities
-    let expected_min_size = std::mem::size_of::<[f32; 2]>()
-        + std::mem::size_of::<usize>()
-        + 3 * std::mem::size_of::<Vec<u32>>(); // 3 Vec overheads
-    assert!(memory_bytes >= expected_min_size);
-}
-
 /// An observation with the peaks `(cycle, intensity)` of each m/z index.
 fn observation_with_peaks(peaks_per_mz_index: &[&[(u16, f32)]]) -> QuadrupoleObservation {
     let num_peaks = peaks_per_mz_index.iter().map(|peaks| peaks.len()).sum();

@@ -57,33 +57,6 @@ impl TimsDIAData {
     }
 
     #[getter]
-    pub fn num_observations(&self) -> usize {
-        self.quadrupole_observations.len()
-    }
-
-    #[getter]
-    pub fn num_peaks(&self) -> usize {
-        self.quadrupole_observations
-            .iter()
-            .map(TimsQuadrupoleObservation::num_peaks)
-            .sum()
-    }
-
-    pub fn memory_footprint_bytes(&self) -> usize {
-        (self.rt_index.len() + self.scan_mobility.len() + self.rt_values.len() + self.cycle.len())
-            * std::mem::size_of::<f32>()
-            + self
-                .quadrupole_observations
-                .iter()
-                .map(TimsQuadrupoleObservation::memory_footprint_bytes)
-                .sum::<usize>()
-    }
-
-    pub fn memory_footprint_mb(&self) -> f64 {
-        self.memory_footprint_bytes() as f64 / (1024.0 * 1024.0)
-    }
-
-    #[getter]
     pub fn has_mobility(&self) -> bool {
         true
     }
@@ -200,10 +173,6 @@ impl DIADataTrait for TimsDIAData {
 
     fn quadrupole_observations(&self) -> &[TimsQuadrupoleObservation] {
         &self.quadrupole_observations
-    }
-
-    fn memory_footprint_bytes(&self) -> usize {
-        self.memory_footprint_bytes()
     }
 }
 

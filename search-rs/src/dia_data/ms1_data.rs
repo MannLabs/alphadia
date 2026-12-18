@@ -46,9 +46,4 @@ impl Ms1Data {
             rt.partition_point(|&t| t < rt_stop),
         )
     }
-
-    pub fn memory_footprint_bytes(&self) -> usize {
-        self.quadrupole_observation.memory_footprint_bytes()
-            + self.rt_values.len() * std::mem::size_of::<f32>()
-    }
 }

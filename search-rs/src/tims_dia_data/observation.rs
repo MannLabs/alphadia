@@ -55,16 +55,6 @@ impl TimsQuadrupoleObservation {
         }
         any.then_some(mask)
     }
-
-    pub fn num_peaks(&self) -> usize {
-        self.intensities.len()
-    }
-
-    pub fn memory_footprint_bytes(&self) -> usize {
-        self.slice_starts.len() * std::mem::size_of::<u32>()
-            + self.num_peaks() * (std::mem::size_of::<u16>() * 2 + std::mem::size_of::<f32>())
-            + self.scan_windows.len() * std::mem::size_of::<Option<[f32; 2]>>()
-    }
 }
 
 impl QuadrupoleObservationTrait for TimsQuadrupoleObservation {

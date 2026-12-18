@@ -96,24 +96,10 @@ impl<'a, T: DIADataTrait> XicExtractor<'a, T> {
     }
 }
 
-/// Encapsulates a dense XIC matrix with metadata about its construction
+/// A dense XIC matrix
 pub struct DenseXICObservation {
     /// Dense XIC matrix: [fragment_index, cycle_index] -> intensity
     pub dense_xic: Array2<f32>,
-
-    /// Indices of observations that contributed to this dense XIC
-    #[allow(dead_code)] // Metadata for debugging/analysis
-    pub contributing_obs_indices: Vec<usize>,
-
-    /// Cycle range metadata
-    #[allow(dead_code)] // Metadata for debugging/analysis
-    pub cycle_start_idx: usize,
-    #[allow(dead_code)] // Metadata for debugging/analysis
-    pub cycle_stop_idx: usize,
-
-    /// Mass tolerance used for extraction
-    #[allow(dead_code)] // Metadata for debugging/analysis
-    pub mass_tolerance: f32,
 }
 
 impl DenseXICObservation {
@@ -142,38 +128,17 @@ impl DenseXICObservation {
         let mut dense_xic = Array2::zeros((fragment_mz.len(), extractor.num_cycles()));
         extractor.fill_rows(&mut dense_xic, fragment_mz.iter().copied().enumerate());
 
-        Self {
-            dense_xic,
-            contributing_obs_indices: extractor.into_obs_indices(),
-            cycle_start_idx,
-            cycle_stop_idx,
-            mass_tolerance,
-        }
+        Self { dense_xic }
     }
 }
 
-/// Encapsulates dense XIC and m/z matrices with metadata about their construction
-#[allow(dead_code)]
+/// Dense XIC and m/z matrices
 pub struct DenseXICMZObservation {
     /// Dense XIC matrix: [fragment_index, cycle_index] -> intensity
     pub dense_xic: Array2<f32>,
 
     /// Dense m/z matrix: [fragment_index, cycle_index] -> m/z
     pub dense_mz: Array2<f32>,
-
-    /// Indices of observations that contributed to this dense XIC
-    #[allow(dead_code)] // Metadata for debugging/analysis
-    pub contributing_obs_indices: Vec<usize>,
-
-    /// Cycle range metadata
-    #[allow(dead_code)] // Metadata for debugging/analysis
-    pub cycle_start_idx: usize,
-    #[allow(dead_code)] // Metadata for debugging/analysis
-    pub cycle_stop_idx: usize,
-
-    /// Mass tolerance used for extraction
-    #[allow(dead_code)] // Metadata for debugging/analysis
-    pub mass_tolerance: f32,
 }
 
 impl DenseXICMZObservation {
@@ -182,7 +147,6 @@ impl DenseXICMZObservation {
     /// This constructor pattern allows for zero-cost abstractions and full
     /// compiler optimization through monomorphization.
     #[inline]
-    #[allow(dead_code)]
     pub fn new<T: DIADataTrait>(
         dia_data: &T,
         precursor_mz: f32,
@@ -212,10 +176,6 @@ impl DenseXICMZObservation {
         Self {
             dense_xic,
             dense_mz,
-            contributing_obs_indices: extractor.into_obs_indices(),
-            cycle_start_idx,
-            cycle_stop_idx,
-            mass_tolerance,
         }
     }
 }

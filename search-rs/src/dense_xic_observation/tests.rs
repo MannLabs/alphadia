@@ -86,30 +86,6 @@ fn test_empty_fragments() {
 }
 
 #[test]
-fn test_metadata_storage() {
-    // Given: DIA data and specific extraction parameters
-    let dia_data = simple_dia_data();
-    let fragment_mz = vec![200.0];
-
-    // When: Creating a DenseXICObservation with specific parameters
-    let obs = DenseXICObservation::new(
-        &dia_data,
-        200.0,
-        MobilityFilter::Any,
-        10,
-        15,
-        50.0,
-        &fragment_mz,
-    );
-
-    // Then: The metadata should be correctly stored
-    assert_eq!(obs.cycle_start_idx, 10);
-    assert_eq!(obs.cycle_stop_idx, 15);
-    assert_eq!(obs.mass_tolerance, 50.0);
-    assert!(!obs.contributing_obs_indices.is_empty());
-}
-
-#[test]
 fn test_multiple_fragments() {
     // Given: DIA data and multiple fragment m/z values
     let dia_data = simple_dia_data();
@@ -481,10 +457,6 @@ mod scan_filter {
         fn quadrupole_observations(&self) -> &[FilterEcho] {
             &self.observations
         }
-
-        fn memory_footprint_bytes(&self) -> usize {
-            0
-        }
     }
 
     const MOBILITY: MobilityFilter = MobilityFilter::Window {
@@ -507,7 +479,6 @@ mod scan_filter {
             10.0,
             &[300.0, 400.0],
         );
-        assert_eq!(obs.contributing_obs_indices, vec![0, 1]);
         assert_eq!(obs.dense_xic.column(0).to_vec(), vec![EXPECTED, EXPECTED]);
         assert_eq!(obs.dense_xic.column(1).to_vec(), vec![0.0, 0.0]);
     }
@@ -516,7 +487,6 @@ mod scan_filter {
     fn test_xic_mz_gets_the_scan_filter_of_each_selected_observation() {
         let obs =
             DenseXICMZObservation::new(&MobilityEcho::new(), 500.0, MOBILITY, 0, 2, 10.0, &[300.0]);
-        assert_eq!(obs.contributing_obs_indices, vec![0, 1]);
         assert_eq!(obs.dense_xic[[0, 0]], EXPECTED);
         // both observations give a peak at the first m/z index within the tolerance of 300
         let first_mz = MZIndex::global().mz[MZIndex::global().tolerance_range(300.0, 10.0).start];

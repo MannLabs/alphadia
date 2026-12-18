@@ -38,12 +38,6 @@ impl QuantificationParameters {
         }
     }
 
-    #[setter]
-    pub fn set_mobility_tolerance(&mut self, value: f32) -> PyResult<()> {
-        self.mobility_tolerance = check_mobility_tolerance(value).map_err(PyValueError::new_err)?;
-        Ok(())
-    }
-
     pub fn update(&mut self, config: &Bound<'_, PyDict>) -> PyResult<()> {
         if let Some(value) = config.get_item("tolerance_ppm")? {
             self.tolerance_ppm = value.extract::<f32>()?;
