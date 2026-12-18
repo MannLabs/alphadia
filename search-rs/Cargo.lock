@@ -61,6 +61,7 @@ dependencies = [
  "rand 0.9.1",
  "rayon",
  "serial_test",
+ "smallvec",
  "statrs",
  "timsrust",
 ]
