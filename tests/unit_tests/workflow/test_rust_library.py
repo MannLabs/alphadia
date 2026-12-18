@@ -204,6 +204,7 @@ def test_uncalibrated_view_has_no_calibrated_columns_of_the_input_library():
     speclib = _flat_library()
     speclib._precursor_df[CalibCols.RT_CALIBRATED] = 1.0
     speclib._precursor_df[CalibCols.MZ_CALIBRATED] = 1.0
+    speclib._precursor_df[CalibCols.MOBILITY_CALIBRATED] = 1.0
 
     # When: the Rust library is made from it
     library = RustSpectralLibrary.from_speclib(speclib)
@@ -211,6 +212,8 @@ def test_uncalibrated_view_has_no_calibrated_columns_of_the_input_library():
     # Then: the uncalibrated view has no calibrated columns
     assert CalibCols.RT_CALIBRATED not in library.columns
     assert CalibCols.MZ_CALIBRATED not in library.columns
+    assert CalibCols.MOBILITY_CALIBRATED not in library.columns
+    assert library.mobility_column == CalibCols.MOBILITY_LIBRARY
 
 
 @pytest.mark.parametrize("channel_filter", [None, "4"])
@@ -315,3 +318,66 @@ def test_from_speclib_and_from_hdf_take_the_isotope_abundances(tmp_path):
     assert RustSpectralLibrary.from_speclib(with_isotopes).has_isotopes
     assert RustSpectralLibrary.from_hdf(path).has_isotopes
     assert not RustSpectralLibrary.from_speclib(_flat_library()).has_isotopes
+
+
+def _mobility_estimator(batch: pd.DataFrame) -> CalibrationEstimator:
+    """A mobility estimator fitted on a simulated shift of 0.02 1/K0 of the precursors of `batch`."""
+    rng = np.random.default_rng(2)
+    estimator = CalibrationEstimator(
+        "mobility",
+        2,
+        None,
+        CalibCols.MOBILITY_LIBRARY,
+        CalibCols.MOBILITY_OBSERVED,
+        CalibCols.MOBILITY_CALIBRATED,
+    )
+    mobility = batch[CalibCols.MOBILITY_LIBRARY].to_numpy()
+    estimator.fit(
+        pd.DataFrame(
+            {
+                CalibCols.MOBILITY_LIBRARY: mobility,
+                CalibCols.MOBILITY_OBSERVED: mobility
+                + 0.02
+                + rng.normal(0, 0.005, len(mobility)),
+            }
+        ),
+        plot=False,
+    )
+    return estimator
+
+
+def test_calibrated_mobility_is_the_same_as_the_python_calibration():
+    # Given: a run library with library mobility and a mobility estimator fitted on a batch of it
+    speclib = _flat_library(n_precursors=400)
+    rng = np.random.default_rng(3)
+    speclib._precursor_df[CalibCols.MOBILITY_LIBRARY] = rng.uniform(0.7, 1.3, 400)
+    dia_data = _dia_data(30.0, 1800.0, [(400.0, 1000.0)])
+    run_library = RustSpectralLibrary.from_speclib(speclib).for_run(dia_data)
+    batch = speclib.precursor_df.sample(100, random_state=0).copy()
+    estimator = _mobility_estimator(batch)
+
+    column_name_handler = MagicMock()
+    column_name_handler.get_rt_column.return_value = CalibCols.RT_LIBRARY
+    column_name_handler.get_precursor_mz_column.return_value = CalibCols.MZ_LIBRARY
+    column_name_handler.get_fragment_mz_column.return_value = CalibCols.MZ_LIBRARY
+    column_name_handler.get_mobility_column.return_value = CalibCols.MOBILITY_CALIBRATED
+    calibration_manager = MagicMock()
+    calibration_manager.get_estimator.return_value = estimator
+
+    # When: the batch is calibrated with the mobility estimator
+    calibrated = run_library.subset(batch["precursor_idx"].to_numpy()).calibrated(
+        calibration_manager, column_name_handler
+    )
+
+    # Then: the search mobility is the value that the calibration manager writes to the Python library
+    assert calibrated.mobility_column == CalibCols.MOBILITY_CALIBRATED
+    assert calibrated.rt_column == CalibCols.RT_LIBRARY
+    precursor_df = calibrated.get_precursor_df(
+        columns=[CalibCols.MOBILITY_LIBRARY, CalibCols.MOBILITY_CALIBRATED]
+    )
+    expected_df = batch.sort_values("precursor_idx")
+    estimator.predict(expected_df)
+    for column in [CalibCols.MOBILITY_LIBRARY, CalibCols.MOBILITY_CALIBRATED]:
+        np.testing.assert_allclose(
+            precursor_df[column], expected_df[column], rtol=1e-6, err_msg=column
+        )

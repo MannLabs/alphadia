@@ -65,7 +65,11 @@ class RustOptimizationHandler(OptimizationHandler[RustExtractionHandler]):
         )
 
         return ExtractedBatch(
-            candidates, precursor_quantified_w_features_df, fragments_df
+            candidates,
+            extraction_handler.with_observed_mobility_peak_width(
+                precursor_quantified_w_features_df
+            ),
+            fragments_df,
         )
 
     def _perform_fdr(

@@ -9,6 +9,9 @@ library_path: null  # the expected type is steered by general.input_library_type
 raw_paths: []
 fasta_paths: []
 quant_directory: null
+# quant directory of the library step, set by the search plan for the MBR step. The precursors that the library step
+# identified in a raw file keep their fragment quantities from it.
+first_pass_quant_directory: null
 
 general:
 
@@ -29,6 +32,8 @@ general:
   reuse_quant_from: []
   # logging verbosity level (DEBUG, INFO, PROGRESS, WARNING, ERROR)
   log_level: 'INFO'
+  # whether to read the MS1 frames of Bruker .d files with the rust extraction backend, for the MS1 features
+  read_ms1_timstof: true
   # whether to use GPU acceleration for library prediction and scoring
   use_gpu: true
   # whether to save plots to the output folder
@@ -169,6 +174,13 @@ search:
   target_rt_tolerance: 0.0
   # target ion mobility tolerance in 1/K_0. A value of <= 0 enables automatic optimization.
   target_mobility_tolerance: 0.0
+  # Rust backend: half width of the ion mobility windows in 1/K_0 that candidate selection scores separately.
+  # Scoring and quantification use a window of the same half width around the observed mobility of each candidate.
+  # A value of <= 0 enables automatic optimization from the mobility peak width.
+  target_mobility_peak_tolerance: 0.0
+  # Rust backend: score every mobility window for a mobility peak with its apex in the window. Ions at different
+  # mobility can then each give a candidate, and the window of a candidate is centred on its mobility apex.
+  selection_mobility_matched_filter: true
 
   # === advanced settings ===
   # quantification window size in cycles (area calculated from scan_center ± quant_window)
@@ -195,6 +207,15 @@ search:
 
   # quantify the M+1 isotope peak of each fragment as a separate fragment in the main search (rust backend)
   quant_fragment_isotopes: True
+
+  # fragment mass tolerance of the quantification in ppm (rust backend). 0: the calibrated MS2 tolerance of the search
+  quant_tolerance_ppm: 0
+
+  # background removal of the fragment intensities in the quantification (rust backend, experimental):
+  # 0 none, 7 the mean intensity per cycle of the cycles next to the peak window, three window widths on each side
+  quant_background: 0
+  # experimental: share of the flank background level that is removed
+  quant_background_share: 1.0
 
   # === python backend only ===
   # exclude fragments shared between multiple channels

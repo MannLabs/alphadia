@@ -5,6 +5,7 @@ import os
 
 import h5py
 import numpy as np
+from alphadia_search_rs import TimsDIAData, set_num_threads
 
 from alphadia.constants.keys import ExtractionBackend
 from alphadia.exceptions import NotValidDiaDataError
@@ -64,7 +65,7 @@ class RawFileManager(BaseManager):
 
         # deliberately not storing the dia_data object as an instance variable to avoid the saved manager file being too large
 
-    def get_dia_data_object(self, dia_data_path: str) -> DiaData:
+    def get_dia_data_object(self, dia_data_path: str) -> DiaData | TimsDIAData:
         """Get the correct data class depending on the file extension of the DIA data file.
 
         Parameters
@@ -85,7 +86,16 @@ class RawFileManager(BaseManager):
             self._config["search"]["extraction_backend"] == ExtractionBackend.RUST
         )
 
-        if file_extension.lower() == ".d":
+        if file_extension.lower() == ".d" and keep_ms1:
+            raw_data_type = "bruker"
+            # timsrust reads the file in the thread pool of alphadia-search-rs, which has a fixed size once it runs.
+            set_num_threads(self._config["general"]["thread_count"])
+            dia_data = TimsDIAData.from_bruker(
+                dia_data_path,
+                read_ms1=self._config["general"]["read_ms1_timstof"],
+            )
+
+        elif file_extension.lower() == ".d":
             raw_data_type = "bruker"
             dia_data = TimsTOFTranspose(
                 dia_data_path,

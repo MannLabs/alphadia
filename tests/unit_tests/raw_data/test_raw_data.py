@@ -336,3 +336,34 @@ def test_raw_file_manager_keeps_ms1_for_the_rust_backend_only(
 
     # then
     assert mock_thermo.call_args.kwargs["keep_ms1"] is keep_ms1
+
+
+@patch.object(RawFileManager, "_log_stats")
+@patch.object(RawFileManager, "_calc_stats")
+@patch("alphadia.workflow.managers.raw_file_manager.TimsTOFTranspose")
+@patch("alphadia.workflow.managers.raw_file_manager.set_num_threads")
+@patch("alphadia.workflow.managers.raw_file_manager.TimsDIAData")
+def test_raw_file_manager_reads_bruker_data_with_the_backend_reader(
+    mock_tims_dia_data, mock_set_num_threads, mock_timstof, _calc_stats, _log_stats
+):
+    # given: a raw file manager for each backend
+    def manager(extraction_backend):
+        config = {
+            "search": {"extraction_backend": extraction_backend},
+            "general": {
+                "thread_count": 4,
+                "read_ms1_timstof": False,
+            },
+        }
+        return RawFileManager(config, reporter=MagicMock())
+
+    # when: each manager reads a Bruker .d folder
+    rust_dia_data = manager(ExtractionBackend.RUST).get_dia_data_object("run.d")
+    python_dia_data = manager(ExtractionBackend.PYTHON).get_dia_data_object("run.d")
+
+    # then: the Rust backend reads it with alphadia-search-rs after the thread count is set, as configured,
+    # the Python backend with alphatims
+    mock_set_num_threads.assert_called_once_with(4)
+    mock_tims_dia_data.from_bruker.assert_called_once_with("run.d", read_ms1=False)
+    assert rust_dia_data is mock_tims_dia_data.from_bruker.return_value
+    assert python_dia_data is mock_timstof.return_value
