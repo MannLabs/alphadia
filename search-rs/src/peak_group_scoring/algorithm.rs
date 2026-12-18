@@ -26,6 +26,7 @@ use crate::peak_group_scoring::scan_context::{distinct_peaks, Peak};
 use crate::peak_group_scoring::utils::calculate_fwhm_rt;
 use crate::peak_group_scoring::window_share::{window_share_entry, WindowShareRunInputs};
 use crate::precursor::Precursor;
+use crate::speclib_flat::ShortIons;
 use crate::tims_dia_data::TimsDIAData;
 use crate::traits::{DIADataTrait, QuadrupoleObservationTrait};
 use crate::SpecLibFlat;
@@ -123,9 +124,7 @@ pub(super) fn score_generic<T: DIADataTrait + Sync>(
                 // Find precursor by idx (not array position)
                 match lib.get_precursor_by_idx_filtered(
                     candidate.precursor_idx,
-                    true,  // Always filter non-zero intensities for scoring
-                    true,  // Filter Y1 ions by default
-                    false, // Scoring uses the short ions
+                    ShortIons::Keep,
                     params.top_k_fragments,
                 ) {
                     Some(precursor) => {

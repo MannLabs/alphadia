@@ -47,9 +47,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "alphabase-core"
+version = "0.1.0"
+dependencies = [
+ "hdf5-pure",
+ "rayon",
+]
+
+[[package]]
 name = "alphadia-search-rs"
 version = "1.18.1-dev0"
 dependencies = [
+ "alphabase-core",
  "approx 0.4.0",
  "cpufeatures",
  "hdf5-pure",
@@ -61,6 +70,7 @@ dependencies = [
  "rand 0.9.1",
  "rayon",
  "serial_test",
+ "smallvec",
  "statrs",
  "timsrust",
 ]
