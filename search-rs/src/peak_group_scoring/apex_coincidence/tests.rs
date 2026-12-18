@@ -1,6 +1,21 @@
+use numpy::ndarray::Array2;
+
 use super::*;
 use crate::peak_group_scoring::feature_block::FeatureBlock;
 use crate::peak_group_scoring::flank::*;
+
+/// The features of the XICs `xic` with the apex at column `apex`
+fn features(
+    xic: &Array2<f32>,
+    apex: usize,
+    library: &[f32],
+    flank_min_distance: usize,
+) -> ApexCoincidenceFeatures {
+    calculate_apex_coincidence_features(
+        &ContextXic::new(xic.clone(), apex, flank_min_distance),
+        library,
+    )
+}
 
 /// XICs without signal over the full cycle range, and the column of the apex
 fn empty_xic(n_fragments: usize) -> (Array2<f32>, usize) {
@@ -39,8 +54,8 @@ fn test_apex_hits_on_quiet_traces_are_stronger_evidence_than_on_busy_traces() {
     let library = [1.0f32; 6];
 
     // When: the features of the two candidates are calculated
-    let quiet = calculate_apex_coincidence_features(&quiet_xic, apex, &library, FLANK_MIN_DISTANCE);
-    let busy = calculate_apex_coincidence_features(&busy_xic, apex, &library, FLANK_MIN_DISTANCE);
+    let quiet = features(&quiet_xic, apex, &library, FLANK_MIN_DISTANCE);
+    let busy = features(&busy_xic, apex, &library, FLANK_MIN_DISTANCE);
 
     // Then: only the quiet traces give evidence
     assert!(quiet.apex_coincidence > 4.0);
@@ -60,7 +75,7 @@ fn test_apex_lib_excess_weights_the_fragments_by_library_intensity() {
     let library = [4.0f32, 3.0, 2.0, 1.0];
 
     // When: the features are calculated
-    let features = calculate_apex_coincidence_features(&xic, apex, &library, FLANK_MIN_DISTANCE);
+    let features = features(&xic, apex, &library, FLANK_MIN_DISTANCE);
 
     // Then: the excess is the library share of the two fragments minus the share that chance predicts
     let chance = CHANCE_PSEUDO_HITS / (16.0 + 2.0 * CHANCE_PSEUDO_HITS);
@@ -71,15 +86,14 @@ fn test_apex_lib_excess_weights_the_fragments_by_library_intensity() {
 #[test]
 fn test_an_apex_in_the_first_cycle_of_the_run_gives_finite_features() {
     // Given: XICs without signal that start at the apex
-    let (cycle_start, cycle_stop) = cycle_range(0, HALF_WIDTH, 100);
-    let xic = Array2::<f32>::zeros((3, cycle_stop - cycle_start));
+    let window = ContextWindow::around(0, None, 100);
+    let xic = Array2::<f32>::zeros((3, window.stop - window.start));
 
     // When: the features are calculated
-    let features =
-        calculate_apex_coincidence_features(&xic, 0, &[1.0, 1.0, 1.0], FLANK_MIN_DISTANCE);
+    let features = features(&xic, 0, &[1.0, 1.0, 1.0], FLANK_MIN_DISTANCE);
 
     // Then: no hits give no evidence, and every feature is finite
-    assert_eq!((cycle_start, cycle_stop), (0, HALF_WIDTH + 1));
+    assert_eq!((window.start, window.stop), (0, HALF_WIDTH + 1));
     assert!(features.apex_coincidence.abs() < 1e-6);
     assert!(features.values().iter().all(|value| value.is_finite()));
 }
@@ -90,13 +104,8 @@ fn test_inputs_that_do_not_match_give_the_default() {
     let (xic, apex) = empty_xic(2);
 
     // When: the library intensities have a different length, or the apex is outside the XICs
-    let wrong_length = calculate_apex_coincidence_features(&xic, apex, &[1.0], FLANK_MIN_DISTANCE);
-    let apex_outside = calculate_apex_coincidence_features(
-        &xic,
-        2 * HALF_WIDTH + 1,
-        &[1.0, 1.0],
-        FLANK_MIN_DISTANCE,
-    );
+    let wrong_length = features(&xic, apex, &[1.0], FLANK_MIN_DISTANCE);
+    let apex_outside = features(&xic, 2 * HALF_WIDTH + 1, &[1.0, 1.0], FLANK_MIN_DISTANCE);
 
     // Then: the features are the default
     assert_eq!(wrong_length, ApexCoincidenceFeatures::default());
@@ -154,15 +163,15 @@ fn test_a_peak_width_that_gives_infinite_cycles_panics() {
 }
 
 #[test]
-fn test_cycle_range_of_a_very_wide_peak_is_the_whole_run() {
-    // Given: a half width near the largest usize, as a very wide peak gives
-    let half_width = usize::MAX;
+fn test_context_window_of_a_very_wide_peak_is_the_whole_run() {
+    // Given: a peak width that gives a half width near the largest usize
+    let fwhm_cycles = Some(1e30);
 
-    // When: the cycle range is calculated around a cycle in the middle of the run
-    let range = cycle_range(50, half_width, 100);
+    // When: the context window is calculated around a cycle in the middle of the run
+    let window = ContextWindow::around(50, fwhm_cycles, 100);
 
-    // Then: the range is the whole run, without an overflow
-    assert_eq!(range, (0, 100));
+    // Then: the window is the whole run, without an overflow
+    assert_eq!((window.start, window.stop), (0, 100));
 }
 
 #[test]
@@ -179,8 +188,8 @@ fn test_wider_flank_distance_leaves_out_the_tail_of_a_wide_peak() {
     let library = [1.0f32; 4];
 
     // When: the chance rates are taken from 3 and from 4 cycles away
-    let near = calculate_apex_coincidence_features(&xic, apex, &library, 3);
-    let far = calculate_apex_coincidence_features(&xic, apex, &library, 4);
+    let near = features(&xic, apex, &library, 3);
+    let far = features(&xic, apex, &library, 4);
 
     // Then: with the flank beyond the peak, the peak's own tail does not count as chance
     assert!(far.flank_hit_rate < near.flank_hit_rate);

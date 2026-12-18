@@ -13,20 +13,20 @@
 //! PRIOR_WEIGHT) with b0 the run's mean flank hit rate, estimated over all candidates alike (no labels).
 //!
 //! The block reads the context XIC of the candidate (`PeakGroupObservation::context_xic`). The shadow XIC is
-//! extracted once per candidate, with its fragment XICs, into `PeakGroupObservation::detection`
-//! (`DetectionObservation`), only when the feature set has the detection block.
+//! extracted once per candidate, with its fragment XICs, into `PeakGroupObservation::shadow_xic`, only when the
+//! feature set has the detection block.
 //! `shadow_lib_share` is computed per candidate. The faint terms need a run-wide model (`DetectionModel`): each
 //! candidate keeps a small `DetectionEvidence`, and the cross-candidate step of the block
 //! (`set_cross_candidate_fields`) fits the model on the evidence of all candidates and then fills the faint terms. All
 //! values are finite.
 
-use numpy::ndarray::Array2;
 use rayon::prelude::*;
 
 use crate::peak_group_scoring::cross_candidate::CrossCandidateInput;
 use crate::peak_group_scoring::feature_block::feature_block;
 use crate::peak_group_scoring::features::CandidateFeature;
-use crate::peak_group_scoring::flank::{flank_hit_counts, flank_hit_intensities};
+use crate::peak_group_scoring::observation::PeakGroupObservation;
+use crate::precursor::Precursor;
 
 pub mod faint;
 pub mod shadow;
@@ -63,7 +63,7 @@ pub struct DetectionFragment {
     /// intensity at the apex scan, 0 if not hit
     pub apex_intensity: f32,
     /// flank scans with a hit
-    pub flank_hits: u16,
+    pub flank_hits: u32,
 }
 
 /// What one candidate hands to the detection step of `set_cross_candidate_features`: its fragments at the apex and
@@ -73,7 +73,7 @@ pub struct DetectionFragment {
 pub struct DetectionEvidence {
     pub fragments: Vec<DetectionFragment>,
     /// number of flank scans of every fragment
-    pub flank_scans: u16,
+    pub flank_scans: u32,
     /// selection score of the candidate: the curve is fitted on the FIT_CANDIDATES highest
     pub selection_score: f32,
     /// whether the candidate is sampled for the run-wide background (`is_background_sample`)
@@ -89,72 +89,62 @@ pub fn is_background_sample(position: usize, num_candidates: usize) -> bool {
 }
 
 /// The detection block of one candidate: the shadow share, with the faint terms at 0 until the detection step fills
-/// them, and the evidence for that step.
+/// them, and the evidence for that step. None without the shadow XIC or the context XIC of the observation.
 ///
-/// * `context_xic` - fragment XICs over the context window (`flank`), apex at column `apex_col`, flank cycles at
-///   least `flank_min_distance` from the apex
-/// * `shadow_xic` - XICs one isotope spacing below each fragment over the candidate's cycles
-/// * `dense_xic`, `median_profile`, `correlations` - the candidate's fragment XICs, profile and correlations
-/// * `profile_apex` - the column of the apex of `median_profile`
-/// * `fragment_intensity`, `fragment_mz` - the library intensities and the search m/z of the fragments
 /// * `selection_score` - the candidate's selection score, which picks the candidates the detection curve is fitted on
 /// * `background_sample` - keep the flank hit intensities for the run-wide background
-#[allow(clippy::too_many_arguments)]
 pub fn calculate_detection_features(
-    context_xic: &Array2<f32>,
-    apex_col: usize,
-    flank_min_distance: usize,
-    shadow_xic: &Array2<f32>,
-    dense_xic: &Array2<f32>,
-    median_profile: &[f32],
-    profile_apex: usize,
-    correlations: &[f32],
-    fragment_intensity: &[f32],
-    fragment_mz: &[f32],
+    observation: &PeakGroupObservation,
+    precursor: &Precursor,
     selection_score: f32,
     background_sample: bool,
-) -> (DetectionFeatures, DetectionEvidence) {
+) -> Option<(DetectionFeatures, DetectionEvidence)> {
+    let shadow_xic = observation.shadow_xic.as_ref()?;
+    let context = observation.context_xic.as_ref()?;
     let shadow_lib_share = shadow_lib_share(
-        dense_xic,
+        &observation.dense_xic,
         shadow_xic,
-        median_profile,
-        profile_apex,
-        correlations,
-        fragment_intensity,
-        fragment_mz,
+        &observation.median_profile_filtered,
+        observation.apex_col,
+        &observation.correlations,
+        &precursor.fragment_intensity,
+        &precursor.fragment_mz,
     );
 
-    let xic = context_xic;
-    let (flank_hits, flank_scans) = flank_hit_counts(xic, apex_col, flank_min_distance);
-    let fragments = fragment_intensity
+    let fragments = precursor
+        .fragment_intensity
         .iter()
-        .zip(&flank_hits)
+        .zip(&context.flank_hits)
         .enumerate()
-        .map(|(f, (&library_intensity, &hits))| DetectionFragment {
+        .map(|(f, (&library_intensity, &flank_hits))| DetectionFragment {
             library_intensity,
-            apex_intensity: xic.get((f, apex_col)).copied().unwrap_or(0.0),
-            flank_hits: saturating_u16(hits),
+            apex_intensity: context
+                .dense_xic
+                .get((f, context.apex))
+                .copied()
+                .unwrap_or(0.0),
+            flank_hits,
         })
         .collect();
     let evidence = DetectionEvidence {
         fragments,
-        flank_scans: saturating_u16(flank_scans),
+        flank_scans: context.flank_cycles(),
         selection_score,
         background_sample,
         flank_hit_intensities: if background_sample {
-            flank_hit_intensities(xic, apex_col, flank_min_distance)
+            context.flank_hit_intensities()
         } else {
             Vec::new()
         },
     };
-    (
+    Some((
         DetectionFeatures {
             shadow_lib_share,
             det_faint_hits: 0.0,
             det_faint_miss: 0.0,
         },
         evidence,
-    )
+    ))
 }
 
 /// The run-wide model of the detection block, fitted on the evidence of all candidates (targets and decoys alike):
@@ -221,13 +211,13 @@ impl DetectionModel {
 /// The apex fragments of a candidate's evidence, each channel's background rate shrunk towards the run rate `b0`.
 fn apex_fragments_of(evidence: &DetectionEvidence, b0: f32) -> Option<Vec<ApexFragment>> {
     let fragments = &evidence.fragments;
-    let flank_hits: Vec<u32> = fragments.iter().map(|f| f.flank_hits as u32).collect();
+    let flank_hits: Vec<u32> = fragments.iter().map(|f| f.flank_hits).collect();
     let apex: Vec<f32> = fragments.iter().map(|f| f.apex_intensity).collect();
     let library: Vec<f32> = fragments.iter().map(|f| f.library_intensity).collect();
     apex_fragments(
         &apex,
         &library,
-        &background_rates(&flank_hits, evidence.flank_scans as u32, b0),
+        &background_rates(&flank_hits, evidence.flank_scans, b0),
     )
 }
 
@@ -238,11 +228,6 @@ pub fn background_rates(flank_hits: &[u32], flank_scans: u32, b0: f32) -> Vec<f3
         .iter()
         .map(|&k| clamp((k as f32 + PRIOR_WEIGHT * b0) / (flank_scans as f32 + PRIOR_WEIGHT)))
         .collect()
-}
-
-/// A count of flank scans as u16. Only a peak width of thousands of cycles gives more.
-fn saturating_u16(count: u32) -> u16 {
-    count.min(u16::MAX as u32) as u16
 }
 
 fn clamp(p: f32) -> f32 {
