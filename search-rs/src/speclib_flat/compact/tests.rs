@@ -105,7 +105,7 @@ fn test_index_columns_are_u32_with_the_same_values() {
     assert_eq!(data.precursor_idx, vec![7u32]);
     assert_eq!(data.precursor_elution_group_idx, vec![3u32]);
     assert_eq!(data.fragment_range(0), 0..2);
-    assert_eq!(LibraryData::gather_usize(&[0], &data.precursor_idx), [7]);
+    assert_eq!(gather_usize(&[0], &data.precursor_idx), [7]);
 }
 
 #[test]

@@ -203,6 +203,5 @@ fn test_architecture_info() {
         );
     }
 
-    // This test always passes - it's just for information
-    assert!(true);
+    // The test only reports the backend it runs on; there is nothing to assert.
 }

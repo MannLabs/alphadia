@@ -1294,7 +1294,7 @@ fn test_fit_to_profile_without_profile_is_zero() {
     use super::library_agreement::fit_to_profile;
     let xic = arr2(&[[1.0, 3.0]]);
 
-    assert_eq!(fit_to_profile(&xic, &[0.0, 0.0]), vec![0.0]);
+    assert_eq!(fit_to_profile(&xic, &[0.0, 0.0]).as_slice(), [0.0]);
 }
 
 #[test]
@@ -2225,7 +2225,6 @@ pub(crate) mod feature_sets {
     #[test]
     fn test_the_context_cycles_leave_the_xics_of_the_candidate_unchanged() {
         use crate::isotope::isotope_eligible_fragments;
-        use crate::peak_group_scoring::apex_coincidence::FLANK_MIN_DISTANCE;
         use crate::peak_group_scoring::observation::PeakGroupObservation;
 
         // Given: a candidate in a run with isotope peaks, and a context range wider than the candidate on both sides
@@ -2233,7 +2232,11 @@ pub(crate) mod feature_sets {
         let lib = library();
         let params = ScoringParameters::new();
         let precursor = lib
-            .get_precursor_by_idx_filtered(0, true, true, false, params.top_k_fragments)
+            .get_precursor_by_idx_filtered(
+                0,
+                crate::speclib_flat::ShortIons::Keep,
+                params.top_k_fragments,
+            )
             .unwrap();
         let eligible = isotope_eligible_fragments(
             &precursor,
@@ -2585,7 +2588,11 @@ pub(crate) mod feature_sets {
 
         for candidate in candidates().iter() {
             let precursor = lib
-                .get_precursor_by_idx_filtered(candidate.precursor_idx, true, true, false, 100)
+                .get_precursor_by_idx_filtered(
+                    candidate.precursor_idx,
+                    crate::speclib_flat::ShortIons::Keep,
+                    100,
+                )
                 .unwrap();
 
             // when: the candidate's cycles only, and the full set
@@ -2638,7 +2645,7 @@ pub(crate) mod feature_sets {
         let mut params = ScoringParameters::new();
         params.feature_set = FeatureSet::Calibration;
         let precursor = lib
-            .get_precursor_by_idx_filtered(0, true, true, false, 100)
+            .get_precursor_by_idx_filtered(0, crate::speclib_flat::ShortIons::Keep, 100)
             .unwrap();
         let candidates = candidates();
 

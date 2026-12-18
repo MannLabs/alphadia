@@ -21,7 +21,8 @@ use crate::peak_group_scoring::utils::{
 };
 use crate::peak_group_scoring::ScoringParameters;
 use crate::precursor::{Precursor, PrecursorIsotopes};
-use crate::traits::{DIADataTrait, MobilityFilter, QuadrupoleObservationTrait};
+use crate::quadrupole_observation::add_peak_with_mz;
+use crate::traits::{DIADataTrait, MobilityFilter};
 
 /// The isotope XICs of a candidate's fragments: fragments x cycles each.
 pub struct IsotopeXics {
@@ -346,15 +347,18 @@ impl Ms1Observation {
         let mut dense_xic = Array2::zeros((traces.len(), n_scans));
         let mut dense_mz = Array2::zeros((traces.len(), n_scans));
         for (k, &mz) in traces.iter().enumerate() {
-            observation.fill_xic_and_mz_slice(
-                mz_index,
-                &(),
-                &mut dense_xic.row_mut(k),
-                &mut dense_mz.row_mut(k),
+            observation.for_each_peak(
+                mz_index.tolerance_range(mz, ms1_mass_tolerance),
                 scan_start_idx,
                 scan_stop_idx,
-                ms1_mass_tolerance,
-                mz,
+                |scan, intensity, mz_idx| {
+                    add_peak_with_mz(
+                        &mut dense_xic[[k, scan]],
+                        &mut dense_mz[[k, scan]],
+                        intensity,
+                        mz_index.mz[mz_idx],
+                    )
+                },
             );
         }
 
@@ -363,13 +367,11 @@ impl Ms1Observation {
         if accurate && accurate_mz.len() == 2 {
             dense_xic_accurate = Array2::zeros((2, n_scans));
             for (k, &mz) in accurate_mz.iter().enumerate() {
-                observation.fill_xic_slice(
-                    mz_index,
-                    &mut dense_xic_accurate.row_mut(k),
+                observation.for_each_peak(
+                    mz_index.tolerance_range(mz, ACCURATE_PPM),
                     scan_start_idx,
                     scan_stop_idx,
-                    ACCURATE_PPM,
-                    mz,
+                    |scan, intensity, _| dense_xic_accurate[[k, scan]] += intensity,
                 );
             }
         }

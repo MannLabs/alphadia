@@ -1,31 +1,10 @@
 //! The library columns in the compact form that a `SpecLibFlat` holds.
 
 use super::LibraryColumns;
-use std::collections::HashMap;
-use std::hash::{BuildHasherDefault, Hasher};
-
-/// Multiply-shift hash of a `u64` key. The keys are packed annotations, which `SipHash` hashes much slower.
-#[derive(Default)]
-struct PackedAnnotationHasher(u64);
-
-impl Hasher for PackedAnnotationHasher {
-    fn write(&mut self, bytes: &[u8]) {
-        for &byte in bytes {
-            self.write_u64(self.0 ^ byte as u64);
-        }
-    }
-
-    fn write_u64(&mut self, value: u64) {
-        self.0 = value.wrapping_mul(0x9E37_79B9_7F4A_7C15);
-    }
-
-    fn finish(&self) -> u64 {
-        self.0 ^ (self.0 >> 32)
-    }
-}
+use rustc_hash::FxHashMap;
 
 /// The annotation of a library fragment. A library has few distinct annotations.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) struct FragmentAnnotation {
     pub cardinality: u8,
     pub charge: u8,
@@ -35,25 +14,11 @@ pub(crate) struct FragmentAnnotation {
     pub fragment_type: u8,
 }
 
-impl FragmentAnnotation {
-    /// The six fields in one `u64`, a distinct value for each distinct annotation.
-    fn packed(&self) -> u64 {
-        u64::from_le_bytes([
-            self.cardinality,
-            self.charge,
-            self.loss_type,
-            self.number,
-            self.position,
-            self.fragment_type,
-            0,
-            0,
-        ])
-    }
-}
-
 /// For each fragment, the position of its annotation in the table of distinct annotations.
 ///
-/// The positions are `u16` if the table has at most 65536 annotations, else `u32`.
+/// The positions are `u16` if the table has at most 65536 annotations, else `u32`. A library has far
+/// fewer distinct annotations than that, and the `u16` codes halve the memory of this column, which
+/// holds one entry per fragment. `u32` keeps a library with more annotations working.
 #[derive(Debug, PartialEq)]
 enum AnnotationCodes {
     U16(Vec<u16>),
@@ -83,8 +48,7 @@ impl FragmentAnnotations {
     fn new(columns: &LibraryColumns) -> Self {
         let num_fragments = columns.fragment_mz_library.len();
         let mut table = Vec::new();
-        let mut code_of: HashMap<u64, u32, BuildHasherDefault<PackedAnnotationHasher>> =
-            HashMap::default();
+        let mut code_of: FxHashMap<FragmentAnnotation, u32> = FxHashMap::default();
         let codes: Vec<u32> = (0..num_fragments)
             .map(|i| {
                 let annotation = FragmentAnnotation {
@@ -95,7 +59,7 @@ impl FragmentAnnotations {
                     position: columns.fragment_position[i],
                     fragment_type: columns.fragment_type[i],
                 };
-                *code_of.entry(annotation.packed()).or_insert_with(|| {
+                *code_of.entry(annotation).or_insert_with(|| {
                     table.push(annotation);
                     (table.len() - 1) as u32
                 })
@@ -145,7 +109,7 @@ fn to_u32(name: &str, values: &[usize]) -> Result<Vec<u32>, String> {
         .iter()
         .map(|&value| {
             u32::try_from(value).map_err(|_| {
-                format!("The precursor column '{name}' has the value {value}, the largest supported value is {}", u32::MAX)
+                format!("The column '{name}' has the value {value}, the largest supported value is {}", u32::MAX)
             })
         })
         .collect()
@@ -181,6 +145,12 @@ impl LibraryData {
         })
     }
 
+    /// The annotation of fragment `i`.
+    #[inline]
+    pub fn annotation(&self, i: usize) -> &FragmentAnnotation {
+        self.fragment_annotations.get(i)
+    }
+
     /// The fragment positions of the precursor at position `row`.
     #[inline]
     pub fn fragment_range(&self, row: usize) -> std::ops::Range<usize> {
@@ -188,6 +158,10 @@ impl LibraryData {
     }
 
     /// The fragment annotation column `field` of the fragments `range`.
+    ///
+    /// The search reads the annotations one fragment at a time through `annotation`; this builds a
+    /// whole column, which the tests of the decoding compare against the library columns.
+    #[cfg(test)]
     pub fn annotation_column(
         &self,
         range: std::ops::Range<usize>,
@@ -198,15 +172,16 @@ impl LibraryData {
             .collect()
     }
 
-    /// `values[i]` as `usize` for each position `i` in `rows`.
-    pub fn gather_usize(rows: &[u32], values: &[u32]) -> Vec<usize> {
-        rows.iter().map(|&r| values[r as usize] as usize).collect()
-    }
 }
 
 /// Returns `values[i]` for each position `i` in `rows`.
 pub(crate) fn gather_rows<T: Copy>(rows: &[u32], values: &[T]) -> Vec<T> {
     rows.iter().map(|&r| values[r as usize]).collect()
+}
+
+/// Returns `values[i]` as `usize` for each position `i` in `rows`.
+pub(crate) fn gather_usize(rows: &[u32], values: &[u32]) -> Vec<usize> {
+    rows.iter().map(|&r| values[r as usize] as usize).collect()
 }
 
 #[cfg(test)]

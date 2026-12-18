@@ -212,21 +212,17 @@ fn test_ms1_scans_become_ms1_data_on_their_own_time_axis() {
     assert_eq!(ms1.scan_range(1.5, 10.0), (1, 2));
     let mut m0 = numpy::ndarray::Array1::<f32>::zeros(2);
     let mut m1 = numpy::ndarray::Array1::<f32>::zeros(2);
-    ms1.quadrupole_observation.fill_xic_slice(
-        crate::mz_index::MZIndex::global(),
-        &mut m0.view_mut(),
+    ms1.quadrupole_observation.for_each_peak(
+        crate::mz_index::MZIndex::global().tolerance_range(500.0, 5.0),
         0,
         2,
-        5.0,
-        500.0,
+        |cycle, intensity, _| m0[cycle] += intensity,
     );
-    ms1.quadrupole_observation.fill_xic_slice(
-        crate::mz_index::MZIndex::global(),
-        &mut m1.view_mut(),
+    ms1.quadrupole_observation.for_each_peak(
+        crate::mz_index::MZIndex::global().tolerance_range(500.5017, 5.0),
         0,
         2,
-        5.0,
-        500.5017,
+        |cycle, intensity, _| m1[cycle] += intensity,
     );
     assert_eq!(m0.to_vec(), vec![100.0, 200.0]);
     assert_eq!(m1.to_vec(), vec![60.0, 120.0]);
@@ -310,13 +306,11 @@ fn test_build_from_run_keeps_ms1_scans_off_the_ms2_cycle() {
         vec![1.0, 2.0, 4.0, 5.0, 7.0, 8.0]
     );
     let mut w1 = numpy::ndarray::Array1::<f32>::zeros(2);
-    dia_data.quadrupole_observations[1].fill_xic_slice(
-        MZIndex::global(),
-        &mut w1.view_mut(),
+    dia_data.quadrupole_observations[1].for_each_peak(
+        MZIndex::global().tolerance_range(500.0, 5.0),
         0,
         2,
-        5.0,
-        500.0,
+        |cycle, intensity, _| w1[cycle] += intensity,
     );
     assert_eq!(w1.to_vec(), vec![2.0, 7.0]);
     // every MS1 scan is in the MS1 data at its own RT
