@@ -394,8 +394,8 @@ mod scan_filter {
             Vec::new()
         }
 
-        fn cycle_intensity_sums(&self, num_cycles: usize) -> Vec<f32> {
-            vec![0.0; num_cycles]
+        fn peaks(&self) -> (&[u16], &[f32]) {
+            (&[], &[])
         }
 
         fn closest_peak_in_cycle(

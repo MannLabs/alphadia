@@ -77,10 +77,10 @@ Spectrum 122 (cycle 40):     Spectrum 125 (cycle 41):     Spectrum 128 (cycle 42
 ## Step 1: Group by scan into QuadrupoleObservation
 
 The spectra `scan, scan + cycle_len, scan + 2 * cycle_len, ...` become one observation, and
-`observation_slots` keeps the scan. The isolation window is taken from `cycle`, `num_cycles` counts
+`Ms1Data::observation_positions` keeps the scan as a fraction of the cycle. The isolation window is taken from `cycle`, `num_cycles` counts
 the spectra of the scan. The MS1 survey scans (isolation window `[-1, -1]`) are not an MS2 window
 and go to `Ms1Data` instead, see [MS1 survey scans](#ms1-survey-scans). The MS1 scan is therefore
-left out, and the `[425, 450[` window is observation 1, with `observation_slots[1] == 2`:
+left out, and the `[425, 450[` window, scan 2 of the cycle, is observation 1:
 
 ```text
 quadrupole_observations[1] = QuadrupoleObservation {

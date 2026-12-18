@@ -203,12 +203,12 @@ fn test_ms1_scans_become_ms1_data_on_their_own_time_axis() {
     // Then: the MS1 scans are not an MS2 window; the MS2 window keeps its scan of the cycle
     assert!(dia_data.has_ms1());
     assert_eq!(dia_data.quadrupole_observations.len(), 1);
-    assert_eq!(dia_data.observation_slots, vec![1]);
     assert_eq!(dia_data.get_valid_observations(500.0), vec![0]);
     // the cycle RT is that of the cycle's first spectrum, as without MS1 data
     assert_eq!(dia_data.rt_index.rt.to_vec(), vec![1.0, 2.0]);
     let ms1 = dia_data.ms1.as_ref().unwrap();
     assert_eq!(ms1.rt_values.to_vec(), vec![1.0, 2.0]);
+    assert_eq!(ms1.observation_positions, vec![0.5]);
     assert_eq!(ms1.scan_range(1.5, 10.0), (1, 2));
     let mut m0 = numpy::ndarray::Array1::<f32>::zeros(2);
     let mut m1 = numpy::ndarray::Array1::<f32>::zeros(2);

@@ -10,6 +10,9 @@ pub struct Ms1Data {
     pub quadrupole_observation: QuadrupoleObservation,
     /// retention time of each MS1 scan in seconds, ascending, [n_ms1_scans]
     pub rt_values: Array1<f32>,
+    /// position of each MS2 quadrupole observation of the run within the cycle (fraction of the cycle), where the
+    /// MS1 fine features place the fragment profile
+    pub observation_positions: Vec<f32>,
 }
 
 impl Ms1Data {
@@ -32,6 +35,7 @@ impl Ms1Data {
         Ok(Self {
             quadrupole_observation,
             rt_values,
+            observation_positions: Vec::new(),
         })
     }
 
