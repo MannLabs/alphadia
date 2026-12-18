@@ -2233,7 +2233,11 @@ pub(crate) mod feature_sets {
         let lib = library();
         let params = ScoringParameters::new();
         let precursor = lib
-            .get_precursor_by_idx_filtered(0, true, true, false, params.top_k_fragments)
+            .get_precursor_by_idx_filtered(
+                0,
+                crate::speclib_flat::ShortIons::Keep,
+                params.top_k_fragments,
+            )
             .unwrap();
         let eligible = isotope_eligible_fragments(
             &precursor,
@@ -2585,7 +2589,11 @@ pub(crate) mod feature_sets {
 
         for candidate in candidates().iter() {
             let precursor = lib
-                .get_precursor_by_idx_filtered(candidate.precursor_idx, true, true, false, 100)
+                .get_precursor_by_idx_filtered(
+                    candidate.precursor_idx,
+                    crate::speclib_flat::ShortIons::Keep,
+                    100,
+                )
                 .unwrap();
 
             // when: the candidate's cycles only, and the full set
@@ -2638,7 +2646,7 @@ pub(crate) mod feature_sets {
         let mut params = ScoringParameters::new();
         params.feature_set = FeatureSet::Calibration;
         let precursor = lib
-            .get_precursor_by_idx_filtered(0, true, true, false, 100)
+            .get_precursor_by_idx_filtered(0, crate::speclib_flat::ShortIons::Keep, 100)
             .unwrap();
         let candidates = candidates();
 

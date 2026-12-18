@@ -465,174 +465,68 @@ impl SpecLibFlat {
     }
 }
 
-/// Apply fragment filtering and return filtered fragment vectors
-type FragmentData = (
-    Vec<f32>,
-    Vec<f32>,
-    Vec<f32>,
-    Vec<u8>,
-    Vec<u8>,
-    Vec<u8>,
-    Vec<u8>,
-    Vec<u8>,
-    Vec<u8>,
-);
-
-/// Highest ion number of the b and y ions that `filter_short_ions` drops.
+/// Highest ion number of the b and y ions that `ShortIons::Drop` drops.
 const SHORT_ION_MAX_NUMBER: u8 = 2;
 
-/// b1, b2, y1 and y2 are shared by many precursors and decoys, so they add selection signal at many wrong retention times.
+/// Whether the fragment choice uses the b1, b2 and y2 ions.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ShortIons {
+    Keep,
+    /// they add signal at many wrong retention times, which harms the candidate selection
+    Drop,
+}
+
+/// Whether the fragment is a b or y ion of at most `SHORT_ION_MAX_NUMBER` residues.
 fn is_short_ion(fragment_type: u8, number: u8) -> bool {
     (fragment_type == crate::constants::FragmentType::B
         || fragment_type == crate::constants::FragmentType::Y)
         && number <= SHORT_ION_MAX_NUMBER
 }
 
-/// Filters and sorts fragments based on intensity and fragment m/z.
-///
-/// This function performs the following operations:
-/// 1. Optionally filters out fragments with zero intensity (if `non_zero` is true)
-/// 2. Optionally filters out y1 ions and the short b1, b2, y1 and y2 ions
-/// 3. Selects the top-k fragments by intensity using partial sorting
-/// 4. Sorts the selected fragments by fragment_mz in ascending order
-///
-/// # Arguments
-///
-/// * `fragment_mz` - Fragment m/z values
-/// * `fragment_mz_library` - Library fragment m/z values
-/// * `fragment_intensity` - Fragment intensities
-/// * `fragment_cardinality` - Fragment cardinality values
-/// * `fragment_charge` - Fragment charge states
-/// * `fragment_loss_type` - Fragment loss type annotations
-/// * `fragment_number` - Fragment number annotations
-/// * `fragment_position` - Fragment position annotations
-/// * `fragment_type` - Fragment type annotations
-/// * `non_zero` - If true, filters out fragments with zero intensity
-/// * `filter_y1_ions` - If true, filters out y1 ions
-/// * `filter_short_ions` - If true, filters out b1, b2, y1 and y2 before the top-k choice
-/// * `top_k_fragments` - Maximum number of fragments to return (top-k by intensity)
-///
-/// # Returns
-///
-/// Returns a tuple of filtered and sorted fragment data vectors, ordered by fragment_mz ascending
-#[allow(clippy::too_many_arguments)]
-#[allow(clippy::type_complexity)]
-pub fn filter_sort_fragments(
+/// The positions of the fragments that a search step uses, ordered by fragment m/z: the `top_k_fragments` of highest
+/// intensity, without fragments of zero intensity, y1 ions and, with `ShortIons::Drop`, the other short ions.
+pub(crate) fn selected_fragments(
     fragment_mz: &[f32],
-    fragment_mz_library: &[f32],
     fragment_intensity: &[f32],
-    fragment_cardinality: &[u8],
-    fragment_charge: &[u8],
-    fragment_loss_type: &[u8],
     fragment_number: &[u8],
-    fragment_position: &[u8],
     fragment_type: &[u8],
-    non_zero: bool,
-    filter_y1_ions: bool,
-    filter_short_ions: bool,
+    short_ions: ShortIons,
     top_k_fragments: usize,
-) -> FragmentData {
-    let mut fragment_data: Vec<(f32, f32, f32, u8, u8, u8, u8, u8, u8, usize)> = (0..fragment_mz
-        .len())
-        .map(|idx| {
-            (
-                fragment_mz[idx],
-                fragment_mz_library[idx],
-                fragment_intensity[idx],
-                fragment_cardinality[idx],
-                fragment_charge[idx],
-                fragment_loss_type[idx],
-                fragment_number[idx],
-                fragment_position[idx],
-                fragment_type[idx],
-                idx,
-            )
+) -> Vec<usize> {
+    let is_y1 =
+        |i: usize| fragment_type[i] == crate::constants::FragmentType::Y && fragment_number[i] == 1;
+    let mut selected: Vec<usize> = (0..fragment_mz.len())
+        .filter(|&i| fragment_intensity[i] > 0.0 && !is_y1(i))
+        .filter(|&i| {
+            short_ions == ShortIons::Keep || !is_short_ion(fragment_type[i], fragment_number[i])
         })
         .collect();
 
-    // Filter non-zero intensities if requested
-    if non_zero {
-        fragment_data.retain(|(_, _, intensity, _, _, _, _, _, _, _)| *intensity > 0.0);
-    }
-
-    // Filter out y1 ions if requested (fragment_type = Y (121) AND fragment_number = 1)
-    if filter_y1_ions {
-        fragment_data.retain(|(_, _, _, _, _, _, number, _, fragment_type, _)| {
-            !(*fragment_type == crate::constants::FragmentType::Y && *number == 1)
+    let k = top_k_fragments.min(selected.len());
+    if k < selected.len() {
+        selected.select_nth_unstable_by(k, |&a, &b| {
+            fragment_intensity[b]
+                .partial_cmp(&fragment_intensity[a])
+                .unwrap_or(std::cmp::Ordering::Equal)
         });
+        selected.truncate(k);
     }
+    selected.sort_by(|&a, &b| {
+        fragment_mz[a]
+            .partial_cmp(&fragment_mz[b])
+            .unwrap_or(std::cmp::Ordering::Equal)
+    });
+    selected
+}
 
-    if filter_short_ions {
-        fragment_data.retain(|(_, _, _, _, _, _, number, _, fragment_type, _)| {
-            !is_short_ion(*fragment_type, *number)
-        });
-    }
-
-    // Use partial sorting for top-k selection - much faster than full sort
-    let k = top_k_fragments.min(fragment_data.len());
-    if k < fragment_data.len() {
-        // Partial sort: only sort the k-th element and everything before it
-        fragment_data.select_nth_unstable_by(k, |a, b| {
-            b.2.partial_cmp(&a.2).unwrap_or(std::cmp::Ordering::Equal)
-        });
-        fragment_data.truncate(k);
-    }
-    // Sort by fragment_mz in ascending order
-    fragment_data.sort_by(
-        |(a, _, _, _, _, _, _, _, _, _), (b, _, _, _, _, _, _, _, _, _)| {
-            a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal)
-        },
-    );
-
-    let mut mz_vec = Vec::new();
-    let mut mz_library_vec = Vec::new();
-    let mut intensity_vec = Vec::new();
-    let mut cardinality_vec = Vec::new();
-    let mut charge_vec = Vec::new();
-    let mut loss_type_vec = Vec::new();
-    let mut number_vec = Vec::new();
-    let mut position_vec = Vec::new();
-    let mut type_vec = Vec::new();
-
-    for (
-        mz,
-        mz_library,
-        intensity,
-        cardinality,
-        charge,
-        loss_type,
-        number,
-        position,
-        frag_type,
-        _,
-    ) in fragment_data
-    {
-        mz_vec.push(mz);
-        mz_library_vec.push(mz_library);
-        intensity_vec.push(intensity);
-        cardinality_vec.push(cardinality);
-        charge_vec.push(charge);
-        loss_type_vec.push(loss_type);
-        number_vec.push(number);
-        position_vec.push(position);
-        type_vec.push(frag_type);
-    }
-
-    (
-        mz_vec,
-        mz_library_vec,
-        intensity_vec,
-        cardinality_vec,
-        charge_vec,
-        loss_type_vec,
-        number_vec,
-        position_vec,
-        type_vec,
-    )
+/// Like `gather`, but writes into `target` so that its memory is used again.
+fn gather_into<T: Copy>(indices: &[usize], values: &[T], target: &mut Vec<T>) {
+    target.clear();
+    target.extend(indices.iter().map(|&i| values[i]));
 }
 
 /// Returns `values[i]` for each `i` in `indices`.
-fn gather<T: Copy>(indices: &[usize], values: &[T]) -> Vec<T> {
+pub(crate) fn gather<T: Copy>(indices: &[usize], values: &[T]) -> Vec<T> {
     indices.iter().map(|&i| values[i]).collect()
 }
 
@@ -1041,53 +935,43 @@ impl SpecLibFlat {
         }
     }
 
-    pub fn get_precursor_filtered(
+    /// Like `get_precursor_by_idx_filtered`, but by position and writing into `precursor`, so that a search over
+    /// many precursors uses the same memory again.
+    pub fn fill_precursor_filtered(
         &self,
         index: usize,
-        non_zero: bool,
-        filter_y1_ions: bool,
-        filter_short_ions: bool,
+        short_ions: ShortIons,
         top_k_fragments: usize,
-    ) -> Precursor {
+        precursor: &mut Precursor,
+    ) {
         let data = &self.data;
         let row = self.rows[index];
         let range = self.fragment_range(index);
+        let fragment_mz = self.fragment_mz_of(index);
 
-        let (
+        let selected = selected_fragments(
             fragment_mz,
-            fragment_mz_library,
-            fragment_intensity,
-            fragment_cardinality,
-            fragment_charge,
-            fragment_loss_type,
-            fragment_number,
-            fragment_position,
-            fragment_type,
-        ) = filter_sort_fragments(
-            self.fragment_mz_of(index),
-            &data.fragment_mz_library[range.clone()],
             &data.fragment_intensity[range.clone()],
-            &data.fragment_cardinality[range.clone()],
-            &data.fragment_charge[range.clone()],
-            &data.fragment_loss_type[range.clone()],
             &data.fragment_number[range.clone()],
-            &data.fragment_position[range.clone()],
-            &data.fragment_type[range],
-            non_zero,
-            filter_y1_ions,
-            filter_short_ions,
+            &data.fragment_type[range.clone()],
+            short_ions,
             top_k_fragments,
         );
 
-        Precursor {
-            precursor_idx: data.precursor_idx[row],
-            mz: self.precursor_mz[index],
-            mz_library: data.precursor_mz_library[row],
-            rt: self.precursor_rt[index],
-            rt_library: self.precursor_rt_library[index],
-            mobility: self.mobility_at(row),
-            naa: data.precursor_naa[row],
-            fragment_mz,
+        precursor.precursor_idx = data.precursor_idx[row];
+        precursor.mz = self.precursor_mz[index];
+        precursor.mz_library = data.precursor_mz_library[row];
+        precursor.rt = self.precursor_rt[index];
+        precursor.rt_library = self.precursor_rt_library[index];
+        precursor.mobility = self.mobility_at(row);
+        precursor.naa = data.precursor_naa[row];
+        gather_into(&selected, fragment_mz, &mut precursor.fragment_mz);
+        macro_rules! gather_columns {
+            ($($column:ident),*) => {
+                $(gather_into(&selected, &data.$column[range.clone()], &mut precursor.$column);)*
+            };
+        }
+        gather_columns!(
             fragment_mz_library,
             fragment_intensity,
             fragment_cardinality,
@@ -1095,28 +979,26 @@ impl SpecLibFlat {
             fragment_loss_type,
             fragment_number,
             fragment_position,
-            fragment_isotope: vec![MONOISOTOPIC; fragment_type.len()],
-            fragment_type,
-            isotopes: self.isotopes_at(index),
-        }
+            fragment_type
+        );
+        precursor.fragment_isotope.clear();
+        precursor
+            .fragment_isotope
+            .resize(selected.len(), MONOISOTOPIC);
+        precursor.isotopes = self.isotopes_at(index);
     }
 
+    /// The precursor with `precursor_idx` and the fragments that `selected_fragments` chooses.
     pub fn get_precursor_by_idx_filtered(
         &self,
         precursor_idx: usize,
-        non_zero: bool,
-        filter_y1_ions: bool,
-        filter_short_ions: bool,
+        short_ions: ShortIons,
         top_k_fragments: usize,
     ) -> Option<Precursor> {
         self.position_of(precursor_idx).map(|index| {
-            self.get_precursor_filtered(
-                index,
-                non_zero,
-                filter_y1_ions,
-                filter_short_ions,
-                top_k_fragments,
-            )
+            let mut precursor = Precursor::default();
+            self.fill_precursor_filtered(index, short_ions, top_k_fragments, &mut precursor);
+            precursor
         })
     }
 }
