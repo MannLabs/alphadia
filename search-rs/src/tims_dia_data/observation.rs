@@ -1,5 +1,4 @@
 use crate::mz_index::MZIndex;
-use crate::quadrupole_observation::cycle_intensity_sums;
 use crate::traits::QuadrupoleObservationTrait;
 use std::ops::Range;
 
@@ -70,9 +69,9 @@ impl QuadrupoleObservationTrait for TimsQuadrupoleObservation {
         windows
     }
 
-    /// Sums the peaks of all scans of the group.
-    fn cycle_intensity_sums(&self, num_cycles: usize) -> Vec<f32> {
-        cycle_intensity_sums(&self.cycle_indices, &self.intensities, num_cycles)
+    /// The peaks of all scans of the group.
+    fn peaks(&self) -> (&[u16], &[f32]) {
+        (&self.cycle_indices, &self.intensities)
     }
 
     /// Like `QuadrupoleObservation`, but only peaks on a scan set in `scan_filter` count.

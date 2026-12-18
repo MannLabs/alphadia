@@ -81,12 +81,6 @@ pub trait DIADataTrait {
     fn ms1(&self) -> Option<&Ms1Data> {
         None
     }
-
-    /// Position of each quadrupole observation within the cycle, as a fraction of the cycle. Empty if the run has
-    /// no MS1 peaks, because only the MS1 features use the positions.
-    fn observation_positions(&self) -> Vec<f32> {
-        Vec::new()
-    }
 }
 
 /// Trait for quadrupole observation types that give the peaks of a range of m/z indices and cycles
@@ -97,8 +91,20 @@ pub trait QuadrupoleObservationTrait {
     /// The isolation windows `[lower, upper]` of the observation.
     fn isolation_windows(&self) -> Vec<[f32; 2]>;
 
+    /// The cycle and the intensity of each peak of the observation.
+    fn peaks(&self) -> (&[u16], &[f32]);
+
     /// The summed intensity of all peaks of the observation in each of the `num_cycles` cycles of the run.
-    fn cycle_intensity_sums(&self, num_cycles: usize) -> Vec<f32>;
+    fn cycle_intensity_sums(&self, num_cycles: usize) -> Vec<f32> {
+        let (cycle_indices, intensities) = self.peaks();
+        let mut sums = vec![0.0; num_cycles];
+        for (&cycle, &intensity) in cycle_indices.iter().zip(intensities) {
+            if let Some(sum) = sums.get_mut(cycle as usize) {
+                *sum += intensity;
+            }
+        }
+        sums
+    }
 
     /// The m/z index of the peak of `cycle_idx` closest to `mz` within the mass tolerance, or `None` without a peak
     fn closest_peak_in_cycle(

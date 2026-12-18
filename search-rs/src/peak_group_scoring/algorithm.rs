@@ -38,9 +38,6 @@ pub struct RunInputs<'a> {
     /// MS1 and MS1 apex block: the MS1 scans; None without these blocks, without MS1 scans or if the library has no
     /// isotopes, so that the blocks cost nothing then and every candidate gets 0
     pub ms1: Option<&'a Ms1Data>,
-    /// MS1 block: position of each quadrupole observation within the DIA cycle (fraction of the cycle), where the
-    /// fine features place the fragment profile; empty without the block
-    pub observation_positions: Vec<f32>,
 }
 
 impl<'a> RunInputs<'a> {
@@ -59,19 +56,10 @@ impl<'a> RunInputs<'a> {
                 dia_data.rt_index().rt.len(),
             )
         });
-        let has_ms1_block = feature_set.has_block(FeatureBlockId::Ms1);
-        let reads_ms1 = has_ms1_block || feature_set.has_block(FeatureBlockId::Ms1Apex);
+        let reads_ms1 = feature_set.has_block(FeatureBlockId::Ms1)
+            || feature_set.has_block(FeatureBlockId::Ms1Apex);
         let ms1 = dia_data.ms1().filter(|_| reads_ms1 && lib.has_isotopes());
-        let observation_positions = if has_ms1_block {
-            dia_data.observation_positions()
-        } else {
-            Vec::new()
-        };
-        Self {
-            window_share,
-            ms1,
-            observation_positions,
-        }
+        Self { window_share, ms1 }
     }
 }
 
@@ -286,7 +274,7 @@ fn score_candidate_generic<T: DIADataTrait + Sync>(
                 observation.apex_col,
                 fragment_position(
                     &observation.quadrupole_observation_indices,
-                    &run.observation_positions,
+                    run.ms1.map_or(&[], |ms1| &ms1.observation_positions),
                 ),
                 fwhm_rt,
             )
