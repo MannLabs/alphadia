@@ -3,7 +3,7 @@
 use super::LibraryColumns;
 use rustc_hash::FxHashMap;
 
-/// The annotation of a library fragment. A library has few distinct annotations.
+/// The annotation of a library fragment.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) struct FragmentAnnotation {
     pub cardinality: u8,
@@ -14,12 +14,11 @@ pub(crate) struct FragmentAnnotation {
     pub fragment_type: u8,
 }
 
-/// The largest number of distinct fragment annotations that a `u16` code can address.
+/// Number of distinct fragment annotations that `u16` codes can address.
 const MAX_ANNOTATIONS: usize = u16::MAX as usize + 1;
 
-/// The fragment annotations, as a table of the distinct annotations and a code per fragment.
-///
-/// A fragment needs 2 bytes instead of the 6 bytes of the annotation columns.
+/// The fragment annotations, as a table of the distinct annotations and a code per fragment. A library has few
+/// distinct annotations, so a fragment needs 2 bytes instead of 6.
 #[derive(Debug, PartialEq)]
 pub(crate) struct FragmentAnnotations {
     table: Vec<FragmentAnnotation>,
@@ -65,9 +64,7 @@ impl FragmentAnnotations {
     }
 }
 
-/// The library columns of `LibraryColumns`, sorted by `precursor_idx`, in a compact form.
-///
-/// The index columns are `u32` and the fragment annotations are coded, see `FragmentAnnotations`.
+/// The library columns, sorted by `precursor_idx`, with `u32` index columns and coded fragment annotations.
 #[derive(Debug, PartialEq)]
 pub(crate) struct LibraryData {
     pub precursor_idx: Vec<u32>,
@@ -88,7 +85,7 @@ pub(crate) struct LibraryData {
     pub precursor_mobility_library: Vec<f32>,
 }
 
-/// Returns `values` as `u32`, or `Err` if a value is larger than `u32::MAX`.
+/// Returns `values` as `u32`, or `Err` if a value is too large.
 fn to_u32(name: &str, values: &[usize]) -> Result<Vec<u32>, String> {
     values
         .iter()
@@ -104,10 +101,8 @@ fn to_u32(name: &str, values: &[usize]) -> Result<Vec<u32>, String> {
 }
 
 impl LibraryData {
-    /// The compact form of `columns`, whose precursors must be sorted by `precursor_idx`.
-    ///
-    /// Returns `Err` if an index column has a value larger than `u32::MAX`. Also returns `Err` if the library has
-    /// more than `MAX_ANNOTATIONS` distinct fragment annotations.
+    /// The compact form of `columns`, whose precursors must be sorted by `precursor_idx`. Returns `Err` if a value
+    /// does not fit its compact type.
     pub fn new(columns: LibraryColumns) -> Result<Self, String> {
         let fragment_annotations = FragmentAnnotations::new(&columns)?;
         Ok(Self {
@@ -158,12 +153,12 @@ impl LibraryData {
     }
 }
 
-/// Returns `values[i]` for each position `i` in `rows`.
+/// The values at the positions `rows`.
 pub(crate) fn gather_rows<T: Copy>(rows: &[u32], values: &[T]) -> Vec<T> {
     rows.iter().map(|&r| values[r as usize]).collect()
 }
 
-/// Returns `values[i]` as `usize` for each position `i` in `rows`.
+/// Like `gather_rows`, but as `usize`.
 pub(crate) fn gather_usize(rows: &[u32], values: &[u32]) -> Vec<usize> {
     rows.iter().map(|&r| values[r as usize] as usize).collect()
 }

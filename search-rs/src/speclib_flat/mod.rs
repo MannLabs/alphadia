@@ -864,9 +864,7 @@ pub(crate) fn selected_fragments(
     selected
 }
 
-/// Writes the annotations of the fragments `local` into the annotation columns of `precursor`.
-///
-/// `local` gives positions within the fragment range of the precursor, which starts at `start`.
+/// Writes the annotations of the fragments `start + i`, for each `i` in `local`, into `precursor`.
 fn fill_annotations(
     data: &LibraryData,
     start: usize,
@@ -902,7 +900,7 @@ pub(crate) fn gather<T: Copy>(indices: &[usize], values: &[T]) -> Vec<T> {
     indices.iter().map(|&i| values[i]).collect()
 }
 
-/// The fragment offset `offset` as `u32`. Returns `Err` if it is larger than `u32::MAX`.
+/// Returns `offset` as `u32`, or `Err` if it is too large.
 fn fragment_offset(offset: usize) -> Result<u32, String> {
     u32::try_from(offset).map_err(|_| format!("A view has more than {} fragments", u32::MAX))
 }
