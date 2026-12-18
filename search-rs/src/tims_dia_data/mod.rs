@@ -72,13 +72,6 @@ impl TimsDIAData {
             .sum()
     }
 
-    #[getter]
-    pub fn num_ms1_peaks(&self) -> usize {
-        self.ms1
-            .as_ref()
-            .map_or(0, |ms1| ms1.quadrupole_observation.num_peaks())
-    }
-
     pub fn memory_footprint_bytes(&self) -> usize {
         (self.rt_index.len() + self.scan_mobility.len() + self.rt_values.len() + self.cycle.len())
             * std::mem::size_of::<f32>()
@@ -128,27 +121,6 @@ impl TimsDIAData {
     #[getter]
     pub fn cycle_len(&self) -> usize {
         self.cycle.shape()[1]
-    }
-
-    /// First and last RT of the run in seconds, (0, 0) without frames.
-    #[getter]
-    pub fn rt_range(&self) -> (f32, f32) {
-        match (self.rt_values.first(), self.rt_values.last()) {
-            (Some(&first), Some(&last)) => (first, last),
-            _ => (0.0, 0.0),
-        }
-    }
-
-    /// Smallest and largest m/z isolated by any scan of the window groups, (0, 0) without isolation windows.
-    #[getter]
-    pub fn mz_range(&self) -> (f32, f32) {
-        self.quadrupole_observations
-            .iter()
-            .flat_map(|observation| observation.scan_windows.iter().flatten())
-            .fold(None, |range: Option<(f32, f32)>, &[lower, upper]| {
-                Some(range.map_or((lower, upper), |(lo, hi)| (lo.min(lower), hi.max(upper))))
-            })
-            .unwrap_or_default()
     }
 }
 

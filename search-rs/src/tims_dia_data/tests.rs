@@ -562,30 +562,6 @@ fn test_closest_peak_in_cycle_counts_only_scans_in_the_scan_filter() {
     assert_eq!(closest(vec![true; 4], 2), None);
 }
 
-#[test]
-fn test_mz_range_spans_the_isolation_windows_of_all_scans() {
-    // Given: window groups that isolate 400-500, 700-800 and 900-1000
-    let data = tims_data();
-
-    // When: the m/z range is read
-    let mz_range = data.mz_range();
-
-    // Then: it spans from the lowest to the highest isolated m/z
-    assert_eq!(mz_range, (400.0, 1000.0));
-}
-
-#[test]
-fn test_rt_range_without_frames_is_zero() {
-    // Given: data without frames
-    let data = tims_data();
-
-    // When: the RT range is read
-    let rt_range = data.rt_range();
-
-    // Then: the range is (0, 0)
-    assert_eq!(rt_range, (0.0, 0.0));
-}
-
 mod ms1 {
     use super::*;
     use crate::candidate::Candidate;
