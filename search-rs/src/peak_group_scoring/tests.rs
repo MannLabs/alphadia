@@ -1823,6 +1823,8 @@ fn test_apex_window_spans_the_half_width_around_the_apex() {
     assert_eq!(apex_window(0, 1, 2), (0, 2));
     assert_eq!(apex_window(3, 1, 4), (2, 4));
     assert_eq!(apex_window(0, 1, 0), (0, 0));
+    // a very wide peak gives a half width near usize::MAX
+    assert_eq!(apex_window(50, usize::MAX, 100), (0, 100));
 }
 
 #[test]
@@ -1840,9 +1842,10 @@ pub(crate) mod feature_sets {
     use crate::dia_data::DIAData;
     use crate::isotope::ISOTOPE_SPACING;
     use crate::peak_group_scoring::features::CandidateFeatureCollection;
-    use crate::peak_group_scoring::flank::ContextWindow;
+    use crate::peak_group_scoring::flank::{ContextWindow, HALF_WIDTH};
     use crate::peak_group_scoring::ms1::Ms1Features;
     use crate::peak_group_scoring::observation::PeakGroupObservation;
+    use crate::peak_group_scoring::utils::apex_window;
     use crate::peak_group_scoring::{FeatureSet, PeakGroupScoring, ScoringParameters};
     use crate::speclib_flat::{LibraryColumns, SpecLibFlat};
     use numpy::ndarray::{Array1, Array4};
@@ -2271,10 +2274,8 @@ pub(crate) mod feature_sets {
 
         // When: the candidate is observed with and without the context range
         let without_context = observe(None);
-        let (context_start, context_stop) = (candidate.cycle_start - 5, candidate.cycle_stop + 5);
         let with_context = observe(Some(ContextWindow {
-            start: context_start,
-            stop: context_stop,
+            half_width: 5,
             flank_min_distance: 3,
         }));
 
@@ -2289,7 +2290,8 @@ pub(crate) mod feature_sets {
         assert_eq!(with_isotopes.mplus1, without_isotopes.mplus1);
         assert_eq!(with_isotopes.mminus1, without_isotopes.mminus1);
         let context = with_context.context_xic.unwrap();
-        assert_eq!(context.dense_xic.ncols(), context_stop - context_start);
+        assert_eq!(context.dense_xic.ncols(), 11);
+        let context_start = candidate.cycle_start + with_context.apex_col - context.apex;
         let first = candidate.cycle_start - context_start;
         let last = candidate.cycle_stop - context_start;
         assert_eq!(
@@ -2627,9 +2629,10 @@ pub(crate) mod feature_sets {
                 plain.quadrupole_observation_indices
             );
             let context = full.context_xic.unwrap();
-            let window = ContextWindow::around(candidate.cycle_center, None, NUM_CYCLES);
-            assert_eq!(context.apex, candidate.cycle_center - window.start);
-            assert_eq!(context.dense_xic.ncols(), window.stop - window.start);
+            let apex = candidate.cycle_start + full.apex_col;
+            let (start, stop) = apex_window(apex, HALF_WIDTH, NUM_CYCLES);
+            assert_eq!(context.apex, apex - start);
+            assert_eq!(context.dense_xic.ncols(), stop - start);
             assert_eq!(full.ms1.unwrap().dense_xic_accurate.nrows(), 2);
         }
     }

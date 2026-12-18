@@ -3,6 +3,7 @@ use numpy::ndarray::Array2;
 use super::*;
 use crate::peak_group_scoring::feature_block::FeatureBlock;
 use crate::peak_group_scoring::flank::*;
+use crate::peak_group_scoring::utils::apex_window;
 
 /// The features of the XICs `xic` with the apex at column `apex`
 fn features(
@@ -86,14 +87,14 @@ fn test_apex_lib_excess_weights_the_fragments_by_library_intensity() {
 #[test]
 fn test_an_apex_in_the_first_cycle_of_the_run_gives_finite_features() {
     // Given: XICs without signal that start at the apex
-    let window = ContextWindow::around(0, None, 100);
-    let xic = Array2::<f32>::zeros((3, window.stop - window.start));
+    let (start, stop) = apex_window(0, HALF_WIDTH, 100);
+    let xic = Array2::<f32>::zeros((3, stop - start));
 
     // When: the features are calculated
     let features = features(&xic, 0, &[1.0, 1.0, 1.0], FLANK_MIN_DISTANCE);
 
     // Then: no hits give no evidence, and every feature is finite
-    assert_eq!((window.start, window.stop), (0, HALF_WIDTH + 1));
+    assert_eq!((start, stop), (0, HALF_WIDTH + 1));
     assert!(features.apex_coincidence.abs() < 1e-6);
     assert!(features.values().iter().all(|value| value.is_finite()));
 }
@@ -160,18 +161,6 @@ fn test_a_peak_width_that_gives_infinite_cycles_panics() {
 
     // When / Then: the width in cycles is infinite, which panics
     fwhm_cycles(fwhm_rt, cycle_time);
-}
-
-#[test]
-fn test_context_window_of_a_very_wide_peak_is_the_whole_run() {
-    // Given: a peak width that gives a half width near the largest usize
-    let fwhm_cycles = Some(1e30);
-
-    // When: the context window is calculated around a cycle in the middle of the run
-    let window = ContextWindow::around(50, fwhm_cycles, 100);
-
-    // Then: the window is the whole run, without an overflow
-    assert_eq!((window.start, window.stop), (0, 100));
 }
 
 #[test]
