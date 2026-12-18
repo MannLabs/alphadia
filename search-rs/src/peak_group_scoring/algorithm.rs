@@ -197,6 +197,7 @@ fn score_candidate_generic<T: DIADataTrait + Sync>(
     // read by the core and the MS1 block, so computed once before the blocks
     let fwhm_rt = calculate_fwhm_rt(
         &observation.median_profile_filtered,
+        observation.apex_col,
         candidate.cycle_start,
         &dia_data.rt_index().rt,
     );
@@ -233,6 +234,7 @@ fn score_candidate_generic<T: DIADataTrait + Sync>(
             calculate_library_agreement_features(
                 &observation.dense_xic,
                 &observation.median_profile_filtered,
+                observation.apex_col,
                 &precursor.fragment_intensity,
                 &observation.observation_intensities,
                 &observation.correlations,
@@ -247,9 +249,8 @@ fn score_candidate_generic<T: DIADataTrait + Sync>(
     if let Some(window_share_run) = &run.window_share {
         cross_candidate_input.window_share = window_share_entry(
             &observation.dense_xic,
-            &observation.median_profile_filtered,
+            observation.apex_col,
             candidate.cycle_start,
-            candidate.cycle_center,
             &observation.quadrupole_observation_indices,
             &window_share_run.cycle_intensities,
             window_share_run.window_groups.group_of(precursor.mz),
@@ -294,7 +295,7 @@ fn score_candidate_generic<T: DIADataTrait + Sync>(
                 cycle_rt(),
                 &isotopes.abundance,
                 &observation.median_profile_filtered,
-                candidate.cycle_center.saturating_sub(candidate.cycle_start),
+                observation.apex_col,
                 fragment_position(
                     &observation.quadrupole_observation_indices,
                     &run.observation_positions,
@@ -313,7 +314,7 @@ fn score_candidate_generic<T: DIADataTrait + Sync>(
                 cycle_rt(),
                 precursor.mz,
                 &isotopes.abundance,
-                &observation.median_profile_filtered,
+                observation.apex_col,
             )
         })
     });
@@ -330,6 +331,7 @@ fn score_candidate_generic<T: DIADataTrait + Sync>(
                 &detection.shadow_xic,
                 &observation.dense_xic,
                 &observation.median_profile_filtered,
+                observation.apex_col,
                 &observation.correlations,
                 &precursor.fragment_intensity,
                 &precursor.fragment_mz,

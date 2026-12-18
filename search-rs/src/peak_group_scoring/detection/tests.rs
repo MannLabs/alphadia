@@ -185,6 +185,7 @@ mod faint {
 mod shadow {
     use crate::isotope::ISOTOPE_SPACING;
     use crate::peak_group_scoring::detection::shadow::*;
+    use crate::peak_group_scoring::utils::profile_apex;
     use numpy::ndarray::Array2;
 
     const N: usize = 4;
@@ -210,7 +211,15 @@ mod shadow {
     }
 
     fn score(shadow: &Array2<f32>) -> f32 {
-        shadow_lib_share(&fragments(), shadow, &PEAK, &[0.99; N], &library(), &mz())
+        shadow_lib_share(
+            &fragments(),
+            shadow,
+            &PEAK,
+            profile_apex(&PEAK, 0),
+            &[0.99; N],
+            &library(),
+            &mz(),
+        )
     }
 
     #[test]
@@ -271,6 +280,7 @@ mod shadow {
             &fragments(),
             &shadow,
             &PEAK,
+            profile_apex(&PEAK, 0),
             &[0.1, 0.99, 0.99, 0.99],
             &library(),
             &mz(),
@@ -286,6 +296,7 @@ mod shadow {
                 &fragments(),
                 &Array2::zeros((2 * N, CYCLES)),
                 &PEAK[..3],
+                profile_apex(&PEAK[..3], 0),
                 &[0.99; N],
                 &library(),
                 &mz(),

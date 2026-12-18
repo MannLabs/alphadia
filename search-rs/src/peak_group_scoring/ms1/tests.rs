@@ -3,6 +3,7 @@ use crate::peak_group_scoring::feature_block::FeatureBlock;
 use crate::peak_group_scoring::ms1::accuracy::set_accuracy_features;
 use crate::peak_group_scoring::ms1::fine::set_fine_features;
 use crate::peak_group_scoring::ms1::*;
+use crate::peak_group_scoring::utils::{apex_window, profile_apex};
 use numpy::ndarray::{arr2, Array2};
 
 /// The apex block of `xic` / `mz` ([trace, cycle]) with one MS1 scan per cycle, so that the scans are the cycles.
@@ -22,7 +23,7 @@ fn apex_features(
         &rt,
         mono_mz,
         isotope_intensity,
-        fragment_profile,
+        profile_apex(fragment_profile, 0),
     )
 }
 
@@ -51,7 +52,7 @@ mod apex {
         let mz = xic.mapv(|x| if x > 0.0 { 500.001 } else { 0.0 });
 
         let f = apex_features(&xic, &mz, 500.0, &abundance, &profile);
-        let iso_m1_err = apex_isotope_ratio_error(&xic, &abundance, &profile);
+        let iso_m1_err = apex_isotope_ratio_error(&xic, &abundance, profile_apex(&profile, 0));
 
         assert!(f.ms1_iso_cosine > 0.99);
         assert_eq!(f.ms1_n_isotopes, 3.0);
@@ -65,7 +66,7 @@ mod apex {
         let profile = [1.0, 3.0, 1.0];
         let xic = arr2(&[[0.0; 3], [10.0, 30.0, 10.0], [20.0, 60.0, 20.0]]);
 
-        let iso_m1_err = apex_isotope_ratio_error(&xic, &[1.0, 0.5], &profile);
+        let iso_m1_err = apex_isotope_ratio_error(&xic, &[1.0, 0.5], profile_apex(&profile, 0));
 
         // observed M+1/M0 about 2, library 0.5: log2(2) - log2(0.5) = 2
         assert!((iso_m1_err - 2.0).abs() < 0.05);
@@ -82,7 +83,7 @@ mod apex {
         let mz = Array2::<f32>::zeros((3, 7));
 
         let f = apex_features(&xic, &mz, 500.0, &[1.0, 0.6], &profile);
-        let iso_m1_err = apex_isotope_ratio_error(&xic, &[1.0, 0.6], &profile);
+        let iso_m1_err = apex_isotope_ratio_error(&xic, &[1.0, 0.6], profile_apex(&profile, 0));
 
         assert_eq!(f.ms1_n_isotopes, 0.0);
         assert_eq!(f.ms1_log_m0_apex, 0.0);
@@ -97,9 +98,15 @@ mod apex {
         let zero = Ms1ApexFeatures::default();
         let profile = [1.0, 2.0, 1.0];
         assert_eq!(apex_features(&xic, &mz, 500.0, &[], &profile), zero);
-        assert_eq!(apex_isotope_ratio_error(&xic, &[], &profile), 0.0);
+        assert_eq!(
+            apex_isotope_ratio_error(&xic, &[], profile_apex(&profile, 0)),
+            0.0
+        );
         assert_eq!(apex_features(&xic, &mz, 500.0, &[1.0, 0.5], &profile), zero);
-        assert_eq!(apex_isotope_ratio_error(&xic, &[1.0, 0.5], &profile), 0.0);
+        assert_eq!(
+            apex_isotope_ratio_error(&xic, &[1.0, 0.5], profile_apex(&profile, 0)),
+            0.0
+        );
         let empty = Array2::<f32>::zeros((3, 5));
         let empty_mz = Array2::<f32>::zeros((3, 5));
         assert_eq!(
@@ -107,7 +114,7 @@ mod apex {
             zero
         );
         assert_eq!(
-            apex_isotope_ratio_error(&empty, &[1.0, 0.5], &[0.0; 5]),
+            apex_isotope_ratio_error(&empty, &[1.0, 0.5], profile_apex(&[0.0; 5], 0)),
             0.0
         );
     }
@@ -241,7 +248,12 @@ mod accuracy {
 
     fn accuracy_features(xic: &Array2<f32>, scan_cycle: &[usize], profile: &[f32]) -> Ms1Features {
         let mut features = Ms1Features::default();
-        set_accuracy_features(&mut features, xic, scan_cycle, profile);
+        set_accuracy_features(
+            &mut features,
+            xic,
+            scan_cycle,
+            apex_window(profile_apex(profile, 0), APEX_HALF_WIDTH, profile.len()),
+        );
         features
     }
 
@@ -285,7 +297,17 @@ mod fine {
         fwhm: f32,
     ) -> Ms1Features {
         let mut features = Ms1Features::default();
-        set_fine_features(&mut features, m0, m1, scan_rt, cycle_rt, 0.5, profile, fwhm);
+        set_fine_features(
+            &mut features,
+            m0,
+            m1,
+            scan_rt,
+            cycle_rt,
+            0.5,
+            profile,
+            profile_apex(profile, 0),
+            fwhm,
+        );
         features
     }
 
@@ -391,7 +413,7 @@ mod scans {
             &[0.0, 1.0],
             &[1.0, 0.5],
             &[1.0, 2.0],
-            0,
+            1,
             0.5,
             1.0,
         );
@@ -430,7 +452,7 @@ fn test_apex_mass_error_ignores_another_peak_in_the_tolerance() {
         &scan_rt,
         mono_mz,
         &isotope_intensity,
-        &profile,
+        profile_apex(&profile, 0),
     );
     let with_closest = calculate_ms1_apex_features(
         &dense_xic,
@@ -440,7 +462,7 @@ fn test_apex_mass_error_ignores_another_peak_in_the_tolerance() {
         &scan_rt,
         mono_mz,
         &isotope_intensity,
-        &profile,
+        profile_apex(&profile, 0),
     );
 
     // then

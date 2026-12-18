@@ -16,7 +16,7 @@ use crate::peak_group_scoring::fragment_isotope::counts_for_isotope_features;
 use crate::peak_group_scoring::ms1::accuracy::ACCURATE_PPM;
 use crate::peak_group_scoring::ms1::{isotope_trace_mz, ISOTOPES_BELOW};
 use crate::peak_group_scoring::utils::{
-    correlation_axis_0, filter_non_zero, median_axis_0, normalize_profiles,
+    correlation_axis_0, filter_non_zero, median_axis_0, normalize_profiles, profile_apex,
 };
 use crate::peak_group_scoring::ScoringParameters;
 use crate::precursor::{Precursor, PrecursorIsotopes};
@@ -56,6 +56,9 @@ pub struct PeakGroupObservation {
     pub median_profile: Vec<f32>,
     /// median of the normalized XICs with signal
     pub median_profile_filtered: Vec<f32>,
+    /// column of the candidate's apex in `dense_xic`: the apex of `median_profile_filtered`, or the candidate's cycle
+    /// center if the profile has no signal (`utils::profile_apex`)
+    pub apex_col: usize,
     /// number of fragment XICs with signal
     pub num_profiles_filtered: usize,
     /// correlation of each normalized XIC with `median_profile_filtered`
@@ -231,6 +234,10 @@ impl PeakGroupObservation {
 
         let median_profile = median_axis_0(&normalized_xic);
         let median_profile_filtered = median_axis_0(&filtered_xic);
+        let apex_col = profile_apex(
+            &median_profile_filtered,
+            candidate.cycle_center.saturating_sub(candidate.cycle_start),
+        );
         let correlations = correlation_axis_0(&median_profile_filtered, &normalized_xic);
 
         let observation_intensities = dense_xic.sum_axis(Axis(1)).to_vec();
@@ -264,6 +271,7 @@ impl PeakGroupObservation {
             dense_mz,
             median_profile,
             median_profile_filtered,
+            apex_col,
             num_profiles_filtered: filtered_xic.shape()[0],
             correlations,
             observation_intensities,

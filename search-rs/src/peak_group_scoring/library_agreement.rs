@@ -55,12 +55,14 @@ feature_block! {
 
 /// The library-agreement features of one candidate.
 ///
-/// `dense_xic` holds the fragment XICs (fragments x cycles) and `median_profile` their median profile. The slices
+/// `dense_xic` holds the fragment XICs (fragments x cycles), `median_profile` their median profile and `apex` the
+/// column of its apex (`utils::profile_apex`). The slices
 /// hold one value per scored fragment: library intensity, observed intensity (summed over the candidate's cycles),
 /// correlation with the median profile and ion type.
 pub fn calculate_library_agreement_features(
     dense_xic: &Array2<f32>,
     median_profile: &[f32],
+    apex: usize,
     library_intensities: &[f32],
     observation_intensities: &[f32],
     correlations: &[f32],
@@ -86,12 +88,7 @@ pub fn calculate_library_agreement_features(
             library_intensities,
             observation_intensities,
         ),
-        lib_cosine_over_50: lib_cosine_over_50(
-            dense_xic,
-            median_profile,
-            correlations,
-            library_intensities,
-        ),
+        lib_cosine_over_50: lib_cosine_over_50(dense_xic, apex, correlations, library_intensities),
         ent_sim: entropy_similarity(&library, &observed) as f32,
         ent_sim_corrweighted: entropy_similarity(&library, &observed_corrweighted) as f32,
         ..fitted_spread(
@@ -229,19 +226,18 @@ fn y_intensity_correlation(
 /// intensities (in 200 ng ARATH entrapment XICs a decoy-trained model gained 6 % real targets at 1 % decoy FDR with it).
 fn lib_cosine_over_50(
     dense_xic: &Array2<f32>,
-    median_profile: &[f32],
+    apex: usize,
     correlations: &[f32],
     library_intensities: &[f32],
 ) -> f32 {
     let (n_fragments, n_cycles) = dense_xic.dim();
-    if n_cycles == 0
-        || median_profile.len() != n_cycles
+    if apex >= n_cycles
         || correlations.len() != n_fragments
         || library_intensities.len() != n_fragments
     {
         return 0.0;
     }
-    let (start, stop) = apex_window(median_profile, LIB_COSINE_APEX_HALF_WIDTH);
+    let (start, stop) = apex_window(apex, LIB_COSINE_APEX_HALF_WIDTH, n_cycles);
 
     let coeluting: FragmentValues<usize> = (0..n_fragments)
         .filter(|&i| correlations[i] > COELUTION_MIN_CORRELATION)

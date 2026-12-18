@@ -95,6 +95,7 @@ pub fn is_background_sample(position: usize, num_candidates: usize) -> bool {
 ///   least `flank_min_distance` from the apex
 /// * `shadow_xic` - XICs one isotope spacing below each fragment over the candidate's cycles
 /// * `dense_xic`, `median_profile`, `correlations` - the candidate's fragment XICs, profile and correlations
+/// * `profile_apex` - the column of the apex of `median_profile`
 /// * `fragment_intensity`, `fragment_mz` - the library intensities and the search m/z of the fragments
 /// * `selection_score` - the candidate's selection score, which picks the candidates the detection curve is fitted on
 /// * `background_sample` - keep the flank hit intensities for the run-wide background
@@ -106,6 +107,7 @@ pub fn calculate_detection_features(
     shadow_xic: &Array2<f32>,
     dense_xic: &Array2<f32>,
     median_profile: &[f32],
+    profile_apex: usize,
     correlations: &[f32],
     fragment_intensity: &[f32],
     fragment_mz: &[f32],
@@ -116,6 +118,7 @@ pub fn calculate_detection_features(
         dense_xic,
         shadow_xic,
         median_profile,
+        profile_apex,
         correlations,
         fragment_intensity,
         fragment_mz,
