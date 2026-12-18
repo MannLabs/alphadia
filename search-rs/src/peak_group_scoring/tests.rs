@@ -1827,8 +1827,8 @@ pub(crate) mod feature_sets {
     use crate::constants::{FragmentType, Loss};
     use crate::dia_data::DIAData;
     use crate::isotope::ISOTOPE_SPACING;
-    use crate::peak_group_scoring::detection::window;
     use crate::peak_group_scoring::features::CandidateFeatureCollection;
+    use crate::peak_group_scoring::flank::{cycle_range, HALF_WIDTH};
     use crate::peak_group_scoring::ms1::Ms1Features;
     use crate::peak_group_scoring::observation::PeakGroupObservation;
     use crate::peak_group_scoring::{FeatureSet, PeakGroupScoring, ScoringParameters};
@@ -2226,7 +2226,6 @@ pub(crate) mod feature_sets {
     #[test]
     fn test_the_context_cycles_leave_the_xics_of_the_candidate_unchanged() {
         use crate::isotope::isotope_eligible_fragments;
-        use crate::peak_group_scoring::apex_coincidence::FLANK_MIN_DISTANCE;
         use crate::peak_group_scoring::observation::PeakGroupObservation;
 
         // Given: a candidate in a run with isotope peaks, and a context range wider than the candidate on both sides
@@ -2267,7 +2266,6 @@ pub(crate) mod feature_sets {
                 stop,
                 context_cycles,
             )
-            .0
         };
 
         // When: the candidate is observed with and without the context range
@@ -2581,7 +2579,7 @@ pub(crate) mod feature_sets {
 
     #[test]
     fn test_observation_for_the_full_set_holds_the_same_candidate_xics() {
-        // given: the detection block extracts the fragment XICs over the wider detection window
+        // given: the detection block extracts the fragment XICs over the wider context window
         let dia_data = dia_data_with_ms1();
         let lib = library_with_isotopes();
         let params = ScoringParameters::new();
@@ -2623,18 +2621,10 @@ pub(crate) mod feature_sets {
                 full.quadrupole_observation_indices,
                 plain.quadrupole_observation_indices
             );
-            let detection = full.detection.unwrap();
-            let (start, stop) = window(candidate.cycle_center, NUM_CYCLES);
-            assert_eq!(detection.dense_xic.ncols(), stop - start);
-            assert_eq!(detection.apex_col, candidate.cycle_center - start);
-            let offset = candidate.cycle_start - start;
-            let n = candidate.cycle_stop - candidate.cycle_start;
-            assert_eq!(
-                detection
-                    .dense_xic
-                    .slice(numpy::ndarray::s![.., offset..offset + n]),
-                plain.dense_xic
-            );
+            let context = full.context_xic.unwrap();
+            let (start, stop) = cycle_range(candidate.cycle_center, HALF_WIDTH, NUM_CYCLES);
+            assert_eq!(context.cycle_start, start);
+            assert_eq!(context.dense_xic.ncols(), stop - start);
             assert_eq!(full.ms1.unwrap().dense_xic_accurate.nrows(), 2);
         }
     }

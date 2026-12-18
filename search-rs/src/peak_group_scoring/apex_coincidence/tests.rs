@@ -1,5 +1,6 @@
 use super::*;
 use crate::peak_group_scoring::feature_block::FeatureBlock;
+use crate::peak_group_scoring::flank::*;
 
 /// XICs without signal over the full cycle range, and the column of the apex
 fn empty_xic(n_fragments: usize) -> (Array2<f32>, usize) {

@@ -4,9 +4,7 @@ use std::time::Instant;
 use crate::candidate::{Candidate, CandidateCollection};
 use crate::isotope::isotope_eligible_fragments;
 use crate::ms1_data::Ms1Data;
-use crate::peak_group_scoring::apex_coincidence::{
-    calculate_apex_coincidence_features, flank_min_distance, fwhm_cycles,
-};
+use crate::peak_group_scoring::apex_coincidence::calculate_apex_coincidence_features;
 use crate::peak_group_scoring::core::calculate_core_features;
 use crate::peak_group_scoring::cross_candidate::{
     has_cross_candidate_blocks, set_cross_candidate_features, CrossCandidateInput,
@@ -14,6 +12,7 @@ use crate::peak_group_scoring::cross_candidate::{
 use crate::peak_group_scoring::detection::{calculate_detection_features, is_background_sample};
 use crate::peak_group_scoring::feature_set::FeatureBlockId;
 use crate::peak_group_scoring::features::{CandidateFeature, CandidateFeatureCollection};
+use crate::peak_group_scoring::flank::{flank_min_distance, fwhm_cycles};
 use crate::peak_group_scoring::fragment_isotope::calculate_fragment_isotope_features;
 use crate::peak_group_scoring::ion_coverage::calculate_ion_coverage_features;
 use crate::peak_group_scoring::library_agreement::calculate_library_agreement_features;
@@ -21,7 +20,7 @@ use crate::peak_group_scoring::ms1::{
     calculate_ms1_apex_features, calculate_ms1_features, fragment_position, Ms1ApexFeatures,
     Ms1Features,
 };
-use crate::peak_group_scoring::observation::PeakGroupObservation;
+use crate::peak_group_scoring::observation::{ContextXic, PeakGroupObservation};
 use crate::peak_group_scoring::scan_context::{distinct_peaks, Peak};
 use crate::peak_group_scoring::utils::calculate_fwhm_rt;
 use crate::peak_group_scoring::window_share::{window_share_entry, WindowShareRunInputs};
@@ -265,14 +264,21 @@ fn score_candidate_generic<T: DIADataTrait + Sync>(
         );
     }
 
-    let apex_coincidence = observation.context_xic.as_ref().map(|context| {
-        calculate_apex_coincidence_features(
-            &context.dense_xic,
-            candidate.cycle_center - context.cycle_start,
-            &precursor.fragment_intensity,
-            flank_min_distance(fwhm_cycles(params.fwhm_rt, dia_data.rt_index().delta_t())),
-        )
-    });
+    let flank_min_distance =
+        flank_min_distance(fwhm_cycles(params.fwhm_rt, dia_data.rt_index().delta_t()));
+    let context_apex = |context: &ContextXic| candidate.cycle_center - context.cycle_start;
+    let apex_coincidence = observation
+        .context_xic
+        .as_ref()
+        .filter(|_| feature_set.has_block(FeatureBlockId::ApexCoincidence))
+        .map(|context| {
+            calculate_apex_coincidence_features(
+                &context.dense_xic,
+                context_apex(context),
+                &precursor.fragment_intensity,
+                flank_min_distance,
+            )
+        });
 
     // the MS1 slice with the precursor's isotopes, read by the MS1 and the MS1 apex block; None without MS1 data
     let ms1_slice = observation.ms1.as_ref().zip(precursor.isotopes.as_ref());
@@ -312,22 +318,27 @@ fn score_candidate_generic<T: DIADataTrait + Sync>(
         })
     });
 
-    let detection = observation.detection.as_ref().map(|detection| {
-        let (features, evidence) = calculate_detection_features(
-            &detection.dense_xic,
-            detection.apex_col,
-            &detection.shadow_xic,
-            &observation.dense_xic,
-            &observation.median_profile_filtered,
-            &observation.correlations,
-            &precursor.fragment_intensity,
-            &precursor.fragment_mz,
-            candidate.score,
-            background_sample,
-        );
-        cross_candidate_input.detection = evidence;
-        features
-    });
+    let detection = observation
+        .detection
+        .as_ref()
+        .zip(observation.context_xic.as_ref())
+        .map(|(detection, context)| {
+            let (features, evidence) = calculate_detection_features(
+                &context.dense_xic,
+                context_apex(context),
+                flank_min_distance,
+                &detection.shadow_xic,
+                &observation.dense_xic,
+                &observation.median_profile_filtered,
+                &observation.correlations,
+                &precursor.fragment_intensity,
+                &precursor.fragment_mz,
+                candidate.score,
+                background_sample,
+            );
+            cross_candidate_input.detection = evidence;
+            features
+        });
 
     let feature = CandidateFeature {
         precursor_idx: candidate.precursor_idx,

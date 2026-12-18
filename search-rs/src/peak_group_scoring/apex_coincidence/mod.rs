@@ -5,28 +5,18 @@
 //! cycle. That number favours fragments at crowded m/z. Each fragment thus gets its own chance rate: the share of the
 //! cycles away from the peak in which its m/z has signal.
 //!
-//! The features are made for narrow peaks. A peak wider than the flank distance (`flank_min_distance`) has signal in its own
-//! flank cycles, which raises its chance rates, so the features give it less evidence than it has. The other blocks
-//! score such peaks. With the calibrated peak width of the run, the flank distance follows the peaks of the run, so
-//! short and long gradients get the same share of their peaks as flank.
+//! The features are made for narrow peaks. A peak wider than the flank distance (`flank::flank_min_distance`) has
+//! signal in its own flank cycles, which raises its chance rates, so the features give it less evidence than it has.
+//! The other blocks score such peaks.
 //!
 //! The features depend on the candidate alone. They use no labels.
 
 use numpy::ndarray::Array2;
 
 use crate::peak_group_scoring::feature_block::feature_block;
+use crate::peak_group_scoring::flank::flank_hit_counts;
 use crate::peak_group_scoring::utils::{shares, FragmentValues};
 
-/// Cycles on each side of the apex in the XICs of this block, without a calibrated peak width
-pub const HALF_WIDTH: usize = 10;
-/// Cycles at least this far from the apex are flank cycles, without a calibrated peak width. They are outside the peak
-/// and give the chance rates.
-pub const FLANK_MIN_DISTANCE: usize = 3;
-/// With a calibrated peak width: the half width in FWHM. With an FWHM of 2.5 cycles, this gives HALF_WIDTH.
-const HALF_WIDTH_FWHM: f32 = 4.0;
-/// With a calibrated peak width: the flank distance in FWHM. 1.2 FWHM (about 2.8 sigma) is below 2 % of the apex of
-/// a Gaussian peak. With an FWHM of 2.5 cycles, this gives FLANK_MIN_DISTANCE.
-const FLANK_MIN_DISTANCE_FWHM: f32 = 1.2;
 /// Added to the flank hits of a fragment, so that its chance rate is neither 0 nor 1
 const CHANCE_PSEUDO_HITS: f64 = 0.5;
 /// Lower limit of the tail probability of the apex hits before the log10
@@ -46,48 +36,10 @@ feature_block! {
     }
 }
 
-/// The peak width in cycles (`fwhm_rt` and `cycle_time` in seconds). None keeps the fixed widths.
-/// Panics on an infinite width, which only a cycle time of 0 gives.
-pub fn fwhm_cycles(fwhm_rt: Option<f32>, cycle_time: f32) -> Option<f32> {
-    let fwhm_cycles = fwhm_rt? / cycle_time;
-    assert!(
-        fwhm_cycles.is_finite(),
-        "the peak width of {fwhm_rt:?} s gives {fwhm_cycles} cycles at a cycle time of {cycle_time} s"
-    );
-    (fwhm_cycles > 0.0).then_some(fwhm_cycles)
-}
-
-/// The flank distance; at least 1, so that each side of the apex has a flank.
-pub fn flank_min_distance(fwhm_cycles: Option<f32>) -> usize {
-    fwhm_cycles.map_or(FLANK_MIN_DISTANCE, |fwhm_cycles| {
-        ((FLANK_MIN_DISTANCE_FWHM * fwhm_cycles).round() as usize).max(1)
-    })
-}
-
-/// The half width; at least the flank distance, so that the XICs hold flank cycles.
-pub fn half_width(fwhm_cycles: Option<f32>) -> usize {
-    fwhm_cycles.map_or(HALF_WIDTH, |fwhm_cycles| {
-        ((HALF_WIDTH_FWHM * fwhm_cycles).round() as usize)
-            .max(flank_min_distance(Some(fwhm_cycles)))
-    })
-}
-
-/// The cycle range [start, stop) of the XICs of this block around `cycle_center`.
-pub fn cycle_range(cycle_center: usize, half_width: usize, num_cycles: usize) -> (usize, usize) {
-    debug_assert!(cycle_center < num_cycles, "the apex is outside the run");
-    // a very wide peak gives a half width near usize::MAX
-    let stop = cycle_center
-        .saturating_add(half_width)
-        .saturating_add(1)
-        .min(num_cycles);
-    (cycle_center.saturating_sub(half_width).min(stop), stop)
-}
-
 /// The apex-coincidence features of one candidate.
 ///
-/// `dense_xic` holds the fragment XICs (fragments x cycles) over `cycle_range`. `apex` is the column of the
-/// apex cycle. `library_intensities` holds one value per fragment. Cycles at least `flank_min_distance` from the apex
-/// give the chance rates.
+/// `dense_xic` holds the fragment XICs (fragments x cycles) over the context window. `apex` is the column of the
+/// apex cycle. `library_intensities` holds one value per fragment. The flank cycles give the chance rates.
 pub fn calculate_apex_coincidence_features(
     dense_xic: &Array2<f32>,
     apex: usize,
@@ -98,16 +50,11 @@ pub fn calculate_apex_coincidence_features(
     if n == 0 || apex >= n_cycles || library_intensities.len() != n {
         return ApexCoincidenceFeatures::default();
     }
-    let flank: Vec<usize> = (0..n_cycles)
-        .filter(|&cycle| cycle.abs_diff(apex) >= flank_min_distance)
-        .collect();
-    let chance: FragmentValues<f64> = (0..n)
-        .map(|i| {
-            let hits = flank
-                .iter()
-                .filter(|&&cycle| dense_xic[[i, cycle]] > 0.0)
-                .count();
-            (hits as f64 + CHANCE_PSEUDO_HITS) / (flank.len() as f64 + 2.0 * CHANCE_PSEUDO_HITS)
+    let (flank_hits, flank_cycles) = flank_hit_counts(dense_xic, apex, flank_min_distance);
+    let chance: FragmentValues<f64> = flank_hits
+        .iter()
+        .map(|&hits| {
+            (hits as f64 + CHANCE_PSEUDO_HITS) / (flank_cycles as f64 + 2.0 * CHANCE_PSEUDO_HITS)
         })
         .collect();
     let at_apex: FragmentValues<bool> = (0..n).map(|i| dense_xic[[i, apex]] > 0.0).collect();

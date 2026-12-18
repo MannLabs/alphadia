@@ -1,30 +1,11 @@
 mod flanks {
     use crate::peak_group_scoring::detection::*;
+    use crate::peak_group_scoring::flank::flank_hit_counts;
     use numpy::ndarray::Array2;
 
     /// 12 fragments over 19 cycles with the apex in column 9.
     fn empty() -> Array2<f32> {
-        Array2::zeros((12, 2 * FLANK_MAX + 1))
-    }
-
-    #[test]
-    fn window_is_clamped_to_the_run() {
-        assert_eq!(window(3, 100), (0, 13));
-        assert_eq!(window(50, 100), (41, 60));
-        assert_eq!(window(95, 100), (86, 100));
-    }
-
-    #[test]
-    fn flank_counts_skip_the_peak_region() {
-        let mut xic = empty();
-        xic[[0, 9]] = 5.0; // apex
-        xic[[0, 11]] = 5.0; // too close
-        xic[[0, 13]] = 5.0; // flank (distance 4)
-        xic[[0, 0]] = 5.0; // flank (distance 9)
-        let (hits, scans) = flank_counts(&xic, 9);
-        assert_eq!(scans, 12);
-        assert_eq!(hits[0], 2);
-        assert_eq!(hits[1], 0);
+        Array2::zeros((12, 19))
     }
 
     #[test]
@@ -33,7 +14,7 @@ mod flanks {
         for c in [0, 1, 2, 3, 4, 5, 13, 14, 15, 16, 17, 18] {
             xic[[0, c]] = 5.0;
         }
-        let (hits, scans) = flank_counts(&xic, 9);
+        let (hits, scans) = flank_hit_counts(&xic, 9, 4);
         let rates = background_rates(&hits, scans, 0.1);
         // 12 of 12 flank scans hit: (12 + 2 x 0.1) / 14; no flank hit: 2 x 0.1 / 14
         assert!((rates[0] - 12.2 / 14.0).abs() < 1e-5);
