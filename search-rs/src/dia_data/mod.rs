@@ -24,8 +24,6 @@ pub struct DIAData {
     pub rt_index: RTIndex,
     /// one observation per MS2 isolation window (scan of the DIA cycle); peaks indexed by cycle
     pub quadrupole_observations: Vec<QuadrupoleObservation>,
-    /// scan of each quadrupole observation within the DIA cycle
-    pub observation_slots: Vec<usize>,
     /// retention time of each spectrum in seconds, [n_spectra]
     pub rt_values: Array1<f32>,
     /// isolation windows of the scans of the DIA cycle, (1, cycle_len, n, 2), as alphaDIA passes it
@@ -47,7 +45,6 @@ impl DIAData {
         Self {
             rt_index: RTIndex::new(),
             quadrupole_observations: Vec::new(),
-            observation_slots: Vec::new(),
             rt_values: Array1::zeros((0,)),
             cycle: Array4::zeros((0, 0, 0, 0)),
             ms1: None,
@@ -229,12 +226,17 @@ impl DIAData {
             .unwrap_or_else(|e| {
                 eprintln!("Warning: the MS1 scans are not used: {e}");
                 None
+            })
+            .map(|ms1| Ms1Data {
+                observation_positions: (observation_slots.iter())
+                    .map(|&slot| slot as f32 / cycle_len as f32)
+                    .collect(),
+                ..ms1
             });
 
         Ok(Self {
             rt_index: RTIndex::from_rt(rt_values.view(), cycle_len),
             quadrupole_observations,
-            observation_slots,
             rt_values,
             cycle,
             ms1,
@@ -461,15 +463,6 @@ impl crate::traits::DIADataTrait for DIAData {
 
     fn ms1(&self) -> Option<&Ms1Data> {
         self.ms1.as_ref()
-    }
-
-    /// The slot of each quadrupole observation over the number of slots of the cycle.
-    fn observation_positions(&self) -> Vec<f32> {
-        let num_slots = self.cycle.shape()[1].max(1) as f32;
-        self.observation_slots
-            .iter()
-            .map(|&slot| slot as f32 / num_slots)
-            .collect()
     }
 }
 
