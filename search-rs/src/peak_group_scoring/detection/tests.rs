@@ -1,6 +1,6 @@
 mod flanks {
     use crate::peak_group_scoring::detection::*;
-    use crate::peak_group_scoring::flank::flank_hit_counts;
+    use crate::peak_group_scoring::flank::ContextXic;
     use numpy::ndarray::Array2;
 
     /// 12 fragments over 19 cycles with the apex in column 9.
@@ -14,8 +14,8 @@ mod flanks {
         for c in [0, 1, 2, 3, 4, 5, 13, 14, 15, 16, 17, 18] {
             xic[[0, c]] = 5.0;
         }
-        let (hits, scans) = flank_hit_counts(&xic, 9, 4);
-        let rates = background_rates(&hits, scans, 0.1);
+        let context = ContextXic::new(xic, 9, 4);
+        let rates = background_rates(&context.flank_hits, context.flank_cycles(), 0.1);
         // 12 of 12 flank scans hit: (12 + 2 x 0.1) / 14; no flank hit: 2 x 0.1 / 14
         assert!((rates[0] - 12.2 / 14.0).abs() < 1e-5);
         assert!((rates[1] - 0.2 / 14.0).abs() < 1e-5);

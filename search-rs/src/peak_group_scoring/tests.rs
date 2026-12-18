@@ -1828,7 +1828,7 @@ pub(crate) mod feature_sets {
     use crate::dia_data::DIAData;
     use crate::isotope::ISOTOPE_SPACING;
     use crate::peak_group_scoring::features::CandidateFeatureCollection;
-    use crate::peak_group_scoring::flank::{cycle_range, HALF_WIDTH};
+    use crate::peak_group_scoring::flank::ContextWindow;
     use crate::peak_group_scoring::ms1::Ms1Features;
     use crate::peak_group_scoring::observation::PeakGroupObservation;
     use crate::peak_group_scoring::{FeatureSet, PeakGroupScoring, ScoringParameters};
@@ -2245,16 +2245,7 @@ pub(crate) mod feature_sets {
             params.mass_tolerance,
         );
         let candidate = Candidate::new(0, 0, 1.0, APEX_CYCLE - 3, APEX_CYCLE, APEX_CYCLE + 3);
-        let observe = |context_cycles: Option<(usize, usize)>| {
-            let (start, stop) = context_cycles.map_or(
-                (candidate.cycle_start, candidate.cycle_stop),
-                |(start, stop)| {
-                    (
-                        start.min(candidate.cycle_start),
-                        stop.max(candidate.cycle_stop),
-                    )
-                },
-            );
+        let observe = |context_window| {
             PeakGroupObservation::extract(
                 &run,
                 &precursor,
@@ -2262,16 +2253,18 @@ pub(crate) mod feature_sets {
                 params.mass_tolerance,
                 crate::traits::MobilityFilter::Any,
                 Some(&eligible),
-                start,
-                stop,
-                context_cycles,
+                context_window,
             )
         };
 
         // When: the candidate is observed with and without the context range
         let without_context = observe(None);
         let (context_start, context_stop) = (candidate.cycle_start - 5, candidate.cycle_stop + 5);
-        let with_context = observe(Some((context_start, context_stop)));
+        let with_context = observe(Some(ContextWindow {
+            start: context_start,
+            stop: context_stop,
+            flank_min_distance: 3,
+        }));
 
         // Then: the candidate's XICs are the same, and the context XICs hold them at the candidate's cycles
         assert_eq!(with_context.dense_xic, without_context.dense_xic);
@@ -2622,9 +2615,9 @@ pub(crate) mod feature_sets {
                 plain.quadrupole_observation_indices
             );
             let context = full.context_xic.unwrap();
-            let (start, stop) = cycle_range(candidate.cycle_center, HALF_WIDTH, NUM_CYCLES);
-            assert_eq!(context.cycle_start, start);
-            assert_eq!(context.dense_xic.ncols(), stop - start);
+            let window = ContextWindow::around(candidate.cycle_center, None, NUM_CYCLES);
+            assert_eq!(context.apex, candidate.cycle_center - window.start);
+            assert_eq!(context.dense_xic.ncols(), window.stop - window.start);
             assert_eq!(full.ms1.unwrap().dense_xic_accurate.nrows(), 2);
         }
     }
@@ -2653,7 +2646,7 @@ pub(crate) mod feature_sets {
 
         // then
         assert!(observation.ms1.is_none());
-        assert!(observation.detection.is_none());
+        assert!(observation.shadow_xic.is_none());
     }
 
     #[test]

@@ -46,50 +46,80 @@ pub fn half_width(fwhm_cycles: Option<f32>) -> usize {
     })
 }
 
-/// The cycle range [start, stop) of the context window around `cycle_center`.
-pub fn cycle_range(cycle_center: usize, half_width: usize, num_cycles: usize) -> (usize, usize) {
-    debug_assert!(cycle_center < num_cycles, "the apex is outside the run");
-    // a very wide peak gives a half width near usize::MAX
-    let stop = cycle_center
-        .saturating_add(half_width)
-        .saturating_add(1)
-        .min(num_cycles);
-    (cycle_center.saturating_sub(half_width).min(stop), stop)
+/// The context window of a candidate: the cycles [start, stop) around its apex, for `fwhm_cycles`.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ContextWindow {
+    pub start: usize,
+    pub stop: usize,
+    pub flank_min_distance: usize,
 }
 
-/// The flank columns of a context XIC of `num_cols` cycles whose apex is column `apex`.
-fn flank_cols(
-    num_cols: usize,
-    apex: usize,
-    flank_min_distance: usize,
-) -> impl Iterator<Item = usize> {
-    (0..num_cols).filter(move |&col| col.abs_diff(apex) >= flank_min_distance)
+impl ContextWindow {
+    /// The context window around `cycle_center` in a run of `num_cycles` cycles.
+    pub fn around(cycle_center: usize, fwhm_cycles: Option<f32>, num_cycles: usize) -> Self {
+        debug_assert!(cycle_center < num_cycles, "the apex is outside the run");
+        let half_width = half_width(fwhm_cycles);
+        // a very wide peak gives a half width near usize::MAX
+        let stop = cycle_center
+            .saturating_add(half_width)
+            .saturating_add(1)
+            .min(num_cycles);
+        Self {
+            start: cycle_center.saturating_sub(half_width).min(stop),
+            stop,
+            flank_min_distance: flank_min_distance(fwhm_cycles),
+        }
+    }
 }
 
-/// The flank hits of each fragment of a context XIC whose apex is column `apex`, and the number of flank cycles.
-pub fn flank_hit_counts(
-    xic: &Array2<f32>,
-    apex: usize,
+/// The fragment XICs of a candidate over its context window, and the flank hits of each fragment.
+pub struct ContextXic {
+    /// fragment XICs: fragments x cycles
+    pub dense_xic: Array2<f32>,
+    /// the column of the apex cycle
+    pub apex: usize,
     flank_min_distance: usize,
-) -> (Vec<u32>, u32) {
-    let flank: Vec<usize> = flank_cols(xic.ncols(), apex, flank_min_distance).collect();
-    let hits = xic
-        .rows()
-        .into_iter()
-        .map(|row| flank.iter().filter(|&&col| row[col] > 0.0).count() as u32)
-        .collect();
-    (hits, flank.len() as u32)
+    /// flank cycles with signal, per fragment
+    pub flank_hits: Vec<u32>,
 }
 
-/// The intensities of all flank hits of a context XIC whose apex is column `apex`.
-pub fn flank_hit_intensities(
-    xic: &Array2<f32>,
-    apex: usize,
-    flank_min_distance: usize,
-) -> Vec<f32> {
-    flank_cols(xic.ncols(), apex, flank_min_distance)
-        .flat_map(|col| xic.column(col).into_iter().copied().filter(|&v| v > 0.0))
-        .collect()
+impl ContextXic {
+    /// The context XIC `dense_xic` with the apex at column `apex`.
+    pub fn new(dense_xic: Array2<f32>, apex: usize, flank_min_distance: usize) -> Self {
+        let mut context = Self {
+            dense_xic,
+            apex,
+            flank_min_distance,
+            flank_hits: Vec::new(),
+        };
+        context.flank_hits = (context.dense_xic.rows().into_iter())
+            .map(|row| context.flank_cols().filter(|&col| row[col] > 0.0).count() as u32)
+            .collect();
+        context
+    }
+
+    /// The columns at least the flank distance from the apex.
+    fn flank_cols(&self) -> impl Iterator<Item = usize> + '_ {
+        (0..self.dense_xic.ncols()).filter(|col| col.abs_diff(self.apex) >= self.flank_min_distance)
+    }
+
+    /// The number of flank cycles.
+    pub fn flank_cycles(&self) -> u32 {
+        self.flank_cols().count() as u32
+    }
+
+    /// The intensities of all flank hits.
+    pub fn flank_hit_intensities(&self) -> Vec<f32> {
+        self.flank_cols()
+            .flat_map(|col| {
+                self.dense_xic
+                    .column(col)
+                    .into_iter()
+                    .copied()
+                    .filter(|&v| v > 0.0)
+            })
+            .collect()
+    }
 }
 
 #[cfg(test)]
@@ -105,11 +135,11 @@ mod tests {
         }
 
         // When: the flank hits are counted with a flank distance of 3
-        let (hits, flank_cycles) = flank_hit_counts(&xic, 10, 3);
+        let context = ContextXic::new(xic, 10, 3);
 
         // Then: only the hits at distance 3 or more count, out of 8 + 8 flank cycles
-        assert_eq!(flank_cycles, 16);
-        assert_eq!(hits, vec![2, 0]);
+        assert_eq!(context.flank_cycles(), 16);
+        assert_eq!(context.flank_hits, vec![2, 0]);
     }
 
     #[test]
@@ -120,7 +150,7 @@ mod tests {
         xic[[0, 2]] = 3.0;
 
         // When: the flank hit intensities are read
-        let intensities = flank_hit_intensities(&xic, 10, 3);
+        let intensities = ContextXic::new(xic, 10, 3).flank_hit_intensities();
 
         // Then: the apex hit is not a flank hit
         assert_eq!(intensities, vec![3.0]);

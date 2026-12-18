@@ -11,10 +11,8 @@
 //!
 //! The features depend on the candidate alone. They use no labels.
 
-use numpy::ndarray::Array2;
-
 use crate::peak_group_scoring::feature_block::feature_block;
-use crate::peak_group_scoring::flank::flank_hit_counts;
+use crate::peak_group_scoring::flank::ContextXic;
 use crate::peak_group_scoring::utils::{shares, FragmentValues};
 
 /// Added to the flank hits of a fragment, so that its chance rate is neither 0 nor 1
@@ -38,20 +36,19 @@ feature_block! {
 
 /// The apex-coincidence features of one candidate.
 ///
-/// `dense_xic` holds the fragment XICs (fragments x cycles) over the context window. `apex` is the column of the
-/// apex cycle. `library_intensities` holds one value per fragment. The flank cycles give the chance rates.
+/// `library_intensities` holds one value per fragment. The flank cycles of `context` give the chance rates.
 pub fn calculate_apex_coincidence_features(
-    dense_xic: &Array2<f32>,
-    apex: usize,
+    context: &ContextXic,
     library_intensities: &[f32],
-    flank_min_distance: usize,
 ) -> ApexCoincidenceFeatures {
+    let (dense_xic, apex) = (&context.dense_xic, context.apex);
     let (n, n_cycles) = dense_xic.dim();
     if n == 0 || apex >= n_cycles || library_intensities.len() != n {
         return ApexCoincidenceFeatures::default();
     }
-    let (flank_hits, flank_cycles) = flank_hit_counts(dense_xic, apex, flank_min_distance);
-    let chance: FragmentValues<f64> = flank_hits
+    let flank_cycles = context.flank_cycles();
+    let chance: FragmentValues<f64> = context
+        .flank_hits
         .iter()
         .map(|&hits| {
             (hits as f64 + CHANCE_PSEUDO_HITS) / (flank_cycles as f64 + 2.0 * CHANCE_PSEUDO_HITS)
