@@ -246,10 +246,10 @@ mod fill_observation {
         ];
         let mut obs = TimsQuadrupoleObservation::new(vec![Some([400.0, 500.0]); 4]);
 
-        // When
+        // When: the frames fill one observation
         fill_observation(&mut obs, &[0, 1], NUM_BINS, reader(frames)).unwrap();
 
-        // Then
+        // Then: the peaks of each bin are in order of cycle and scan
         assert_eq!(obs.slice_starts, vec![0, 3, 3, 4]);
         assert_eq!(obs.cycle_indices, vec![0, 1, 1, 0]);
         assert_eq!(obs.scan_indices, vec![0, 0, 1, 3]);
@@ -353,10 +353,10 @@ mod fill_observation {
         // Given: two raw events on (bin 0, scan 0) and one on (bin 0, scan 1)
         let mut peaks = vec![(0, 1, 2.0), (0, 0, 1.0), (0, 0, 3.0)];
 
-        // When
+        // When: the peaks of the frame are summed
         sum_same_bin_and_scan(&mut peaks);
 
-        // Then
+        // Then: each bin and scan has one peak with the sum of its events
         assert_eq!(peaks, vec![(0, 0, 4.0), (0, 1, 2.0)]);
     }
 }

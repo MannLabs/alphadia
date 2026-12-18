@@ -54,13 +54,13 @@ impl<'a> TofBinner<'a> {
     }
 }
 
-/// The peaks of one frame: (m/z bin, scan, intensity), sorted by (m/z bin, scan), with the raw events on the same
-/// (m/z bin, scan) summed.
+/// The peaks of one frame as (m/z bin, scan, intensity), sorted by m/z bin and scan. Each m/z bin and scan has at
+/// most one peak.
 pub(super) type FramePeaks = Vec<(u32, u16, f32)>;
 
-/// Frames read at once; a larger chunk uses more memory.
+/// Number of frames that are read at once. A larger chunk uses more memory.
 const CHUNK_FRAMES: usize = 128;
-/// Number of m/z bin ranges that threads count and place in parallel.
+/// Number of m/z bin ranges, which threads fill in parallel.
 const BIN_RANGES: usize = 256;
 
 /// Builds one observation per window group and one observation of the MS1 frames. The observations are built one
@@ -98,8 +98,7 @@ pub fn build_observations(
     Ok((ms2, ms1))
 }
 
-/// The peaks of frame `frame_index` on the m/z index. A frame with more scans than `num_scans`, the scan count
-/// of the run's first frame with data, is an error rather than peaks silently left out.
+/// The peaks of frame `frame_index` on the m/z index. A frame with more scans than `num_scans` is an error.
 fn frame_peaks(
     reader: &TdfFrameReader,
     frame_index: usize,
@@ -120,7 +119,6 @@ fn frame_peaks(
         for (tof, intensity) in ions.read_scan(scan) {
             let bin = binner.bin(u32::from(tof));
             if bin != OUT_OF_RANGE {
-                // TimsDIAData::read checks that every scan index fits in u16
                 peaks.push((bin, scan as u16, u32::from(intensity) as f32));
             }
         }
@@ -131,7 +129,7 @@ fn frame_peaks(
 
 /// Sorts the peaks of one frame by (m/z bin, scan) and sums the peaks on the same (m/z bin, scan).
 pub(super) fn sum_same_bin_and_scan(peaks: &mut FramePeaks) {
-    // the intensity in the key keeps the order, and so the f32 sums, reproducible
+    // Sort by intensity too, so that the f32 sums are reproducible.
     peaks.sort_unstable_by_key(|p| (p.0, p.1, p.2.to_bits()));
     peaks.dedup_by(|peak, kept| {
         let same = (peak.0, peak.1) == (kept.0, kept.1);
@@ -266,7 +264,7 @@ impl BinRange<'_> {
     }
 }
 
-/// The peaks of a frame, sorted by bin, whose m/z bin is in `bins`.
+/// The peaks of a frame in the m/z bins `bins`. The peaks must be sorted by m/z bin.
 fn peaks_in_bins<'p>(peaks: &'p [(u32, u16, f32)], bins: &Range<usize>) -> &'p [(u32, u16, f32)] {
     let start = peaks.partition_point(|p| (p.0 as usize) < bins.start);
     let stop = peaks.partition_point(|p| (p.0 as usize) < bins.end);
@@ -282,7 +280,7 @@ fn bin_ranges(num_bins: usize) -> Vec<Range<usize>> {
         .collect()
 }
 
-/// Disjoint mutable parts of `values`, one per range of `ranges`, which must be ascending and adjacent.
+/// Disjoint mutable parts of `values`, one per range. The ranges must be ascending and adjacent.
 fn split_by_ranges<'v, V>(values: &'v mut [V], ranges: &[Range<usize>]) -> Vec<&'v mut [V]> {
     let mut parts = Vec::with_capacity(ranges.len());
     let mut rest = values;
