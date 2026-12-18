@@ -75,12 +75,26 @@ Omit the `--release` extension for a developer build.
 
 5. **Run tests:**
    ```bash
-   cargo test                    # Rust tests
+   cargo test --workspace        # Rust tests
    ```
+
+## Repository Layout
+
+The repository is a Cargo workspace with two crates:
+
+| Crate | Path | Content |
+|---|---|---|
+| `alphadia-search-rs` | `.` (root) | The search and its Python bindings. It builds the `alphadia_search_rs` wheel. |
+| `alphabase-core` | `crates/alphabase-core` | Rust versions of the alphabase functions that the search uses, for example reading alphabase HDF files. No pyo3 and no numpy. |
+
+`alphabase-core` follows the module paths of alphabase: `alphabase/io/hdf.py` is in `io::hdf`.
+Each function names the alphabase function that it copies. alphabase stays the reference: chemistry
+data such as amino acid masses comes from the caller and is not stored in Rust. The wheel contains
+both crates, so the Python package does not change.
 
 ## Testing
 
-`cargo test` runs the unit tests. The numerical tests use the smallest data that still
+`cargo test --workspace` runs the unit tests of both crates. The numerical tests use the smallest data that still
 checks the result: a few thousand rows, low noise and a few random draws. They must stay fast in
 a debug build.
 
@@ -157,7 +171,7 @@ cargo fmt
 cargo fmt --all -- --check
 
 # Run linting
-cargo clippy -- -D warnings
+cargo clippy --workspace -- -D warnings
 
 # Run all pre-commit hooks manually
 pre-commit run --all-files
