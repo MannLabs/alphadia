@@ -1,7 +1,7 @@
 use crate::dia_data::Ms1Data;
 use crate::mz_index::MZIndex;
 use crate::rt_index::RTIndex;
-use numpy::ndarray::ArrayViewMut1;
+use numpy::ndarray::{Array2, Array3, ArrayViewMut1};
 use std::ops::Range;
 
 /// Default for the `mobility_tolerance` parameter of selection, scoring and quantification.
@@ -63,6 +63,26 @@ impl MobilityFilter {
 pub type ScanFilterOf<T> =
     <<T as DIADataTrait>::QuadrupoleObservation as QuadrupoleObservationTrait>::ScanFilter;
 
+/// The intensity of a precursor's fragments and MS1 peak on every scan of a mobility window.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Mobilograms {
+    /// 1/K0 of every scan of the window
+    pub mobility: Vec<f32>,
+    /// fragments x scans
+    pub fragments: Array2<f32>,
+    /// the MS1 peak of the precursor on every scan; empty without MS1 peaks
+    pub ms1: Vec<f32>,
+}
+
+/// XICs in consecutive ion mobility bins.
+#[derive(Debug, Clone, PartialEq)]
+pub struct MobilityBinnedXics {
+    /// bins x fragments x cycles
+    pub xics: Array3<f32>,
+    /// the scans of every bin
+    pub scans: Vec<Range<usize>>,
+}
+
 /// Trait for DIA data structures that support peak group scoring
 pub trait DIADataTrait {
     type QuadrupoleObservation: QuadrupoleObservationTrait;
@@ -96,6 +116,59 @@ pub trait DIADataTrait {
     fn memory_footprint_mb(&self) -> f64 {
         self.memory_footprint_bytes() as f64 / (1024.0 * 1024.0)
     }
+    /// The intensity-weighted mean ion mobility (1/K0) of the peaks of `fragment_mz` in the cycles
+    /// `cycle_start..cycle_stop`, from the observations that isolated the precursor within `mobility`.
+    /// Without peaks, the centre of the `mobility` window. None for data without ion mobility.
+    #[allow(clippy::too_many_arguments)]
+    fn observed_mobility(
+        &self,
+        _precursor_mz: f32,
+        _mobility: MobilityFilter,
+        _fragment_mz: &[f32],
+        _cycle_start: usize,
+        _cycle_stop: usize,
+        _mass_tolerance: f32,
+    ) -> Option<f32> {
+        None
+    }
+
+    /// The mobilograms of `fragment_mz` and of the MS1 peak at `precursor_mz`: their intensity on every scan
+    /// within `mobility`, summed over the cycles `cycle_start..cycle_stop`. None for data without ion mobility.
+    #[allow(clippy::too_many_arguments)]
+    fn mobilograms(
+        &self,
+        _precursor_mz: f32,
+        _mobility: MobilityFilter,
+        _fragment_mz: &[f32],
+        _cycle_start: usize,
+        _cycle_stop: usize,
+        _mass_tolerance: f32,
+        _ms1_mass_tolerance: f32,
+    ) -> Option<Mobilograms> {
+        None
+    }
+
+    /// The XICs of `fragment_mz` in consecutive ion mobility bins of `bin_width` 1/K0 over the scans within
+    /// `mobility`, in the cycles `cycle_start..cycle_stop`. None for data without ion mobility.
+    #[allow(clippy::too_many_arguments)]
+    fn mobility_binned_xics(
+        &self,
+        _precursor_mz: f32,
+        _mobility: MobilityFilter,
+        _bin_width: f32,
+        _fragment_mz: &[f32],
+        _cycle_start: usize,
+        _cycle_stop: usize,
+        _mass_tolerance: f32,
+    ) -> Option<MobilityBinnedXics> {
+        None
+    }
+
+    /// The mobility filter of exactly the scans `scans`. None for data without ion mobility or without scans.
+    fn scans_mobility_filter(&self, _scans: Range<usize>) -> Option<MobilityFilter> {
+        None
+    }
+
 }
 
 /// Trait for quadrupole observation types that give the peaks of a range of m/z indices and cycles
