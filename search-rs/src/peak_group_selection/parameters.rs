@@ -24,6 +24,14 @@ pub struct SelectionParameters {
     pub top_k_fragments: usize,
     #[pyo3(get)]
     pub rt_prior: Option<(f32, f32)>,
+    /// Student-t prior (scale, df) on the deviation of a peak from the library mobility, as `rt_prior`.
+    #[pyo3(get)]
+    pub mobility_prior: Option<(f32, f32)>,
+    /// Half width in 1/K0 of the mobility windows that selection scores separately within the mobility
+    /// tolerance. A candidate keeps the window of its best score. Infinite: one window of the mobility
+    /// tolerance. Ignored for data without mobility.
+    #[pyo3(get)]
+    pub mobility_peak_tolerance: f32,
     #[pyo3(get)]
     pub score_cutoff: Option<f32>,
     #[pyo3(get)]
@@ -55,6 +63,8 @@ impl SelectionParameters {
             // width in seconds, df the degrees of freedom. Its log density, zero at the predicted RT, is added to the
             // selection score.
             rt_prior: None,
+            mobility_prior: None,
+            mobility_peak_tolerance: f32::INFINITY,
             // If set, selection keeps only the peak groups with a score above this value.
             score_cutoff: None,
             // The score must fall by this value between a candidate and each better candidate. 0 keeps all local maxima.
@@ -82,6 +92,13 @@ impl SelectionParameters {
         }
         if let Some(value) = config.get_item("mobility_tolerance")? {
             self.mobility_tolerance =
+                check_mobility_tolerance(value.extract::<f32>()?).map_err(PyValueError::new_err)?;
+        }
+        if let Some(value) = config.get_item("mobility_prior")? {
+            self.mobility_prior = value.extract::<Option<(f32, f32)>>()?;
+        }
+        if let Some(value) = config.get_item("mobility_peak_tolerance")? {
+            self.mobility_peak_tolerance =
                 check_mobility_tolerance(value.extract::<f32>()?).map_err(PyValueError::new_err)?;
         }
         if let Some(value) = config.get_item("candidate_count")? {

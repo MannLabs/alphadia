@@ -13,6 +13,10 @@ pub struct QuantificationParameters {
     /// Maximum ion mobility (1/K0) deviation, ignored for data without mobility
     #[pyo3(get)]
     pub mobility_tolerance: f32,
+    /// Mobility window around the observed mobility of a candidate, see `mobility_refinement`. Infinite: the
+    /// search window around the library mobility.
+    #[pyo3(get)]
+    pub mobility_refine_tolerance: f32,
 
     /// Maximum number of fragments to use for quantification per precursor
     #[pyo3(get, set)]
@@ -31,6 +35,7 @@ impl QuantificationParameters {
             // maximum mass error expected for fragment matching in part per million (ppm). depends on mass detector will usually be between 3 and 20ppm.
             tolerance_ppm: 7.0,
             mobility_tolerance: DEFAULT_MOBILITY_TOLERANCE,
+            mobility_refine_tolerance: f32::INFINITY,
             // maximum number of fragments to use for quantification per precursor. depends on the number of fragments in the precursor.
             // very large number to capture them all by default
             top_k_fragments: 10000,
@@ -50,6 +55,10 @@ impl QuantificationParameters {
         }
         if let Some(value) = config.get_item("mobility_tolerance")? {
             self.mobility_tolerance =
+                check_mobility_tolerance(value.extract::<f32>()?).map_err(PyValueError::new_err)?;
+        }
+        if let Some(value) = config.get_item("mobility_refine_tolerance")? {
+            self.mobility_refine_tolerance =
                 check_mobility_tolerance(value.extract::<f32>()?).map_err(PyValueError::new_err)?;
         }
         if let Some(value) = config.get_item("top_k_fragments")? {

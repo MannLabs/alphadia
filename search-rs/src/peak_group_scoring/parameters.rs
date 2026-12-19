@@ -12,6 +12,10 @@ pub struct ScoringParameters {
     pub mass_tolerance: f32,
     #[pyo3(get)]
     pub mobility_tolerance: f32,
+    /// Mobility window around the observed mobility of a candidate, see `mobility_refinement`. Infinite: the
+    /// search window around the library mobility.
+    #[pyo3(get)]
+    pub mobility_refine_tolerance: f32,
     #[pyo3(get)]
     pub top_k_fragments: usize,
     #[pyo3(get)]
@@ -31,6 +35,7 @@ impl ScoringParameters {
             mass_tolerance: 7.0,
             // maximum ion mobility (1/K0) deviation from the precursor's library value, ignored for data without mobility.
             mobility_tolerance: DEFAULT_MOBILITY_TOLERANCE,
+            mobility_refine_tolerance: f32::INFINITY,
             // maximum number of fragments to use for scoring per precursor. depends on the number of fragments in the precursor.
             top_k_fragments: 100,
             feature_set: FeatureSet::Full,
@@ -47,6 +52,10 @@ impl ScoringParameters {
         }
         if let Some(value) = config.get_item("mobility_tolerance")? {
             self.mobility_tolerance =
+                check_mobility_tolerance(value.extract::<f32>()?).map_err(PyValueError::new_err)?;
+        }
+        if let Some(value) = config.get_item("mobility_refine_tolerance")? {
+            self.mobility_refine_tolerance =
                 check_mobility_tolerance(value.extract::<f32>()?).map_err(PyValueError::new_err)?;
         }
         if let Some(value) = config.get_item("top_k_fragments")? {
