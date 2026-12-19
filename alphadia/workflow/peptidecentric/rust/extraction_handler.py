@@ -1,6 +1,5 @@
 """Extraction handler of the Rust (alphadia-search-rs) backend."""
 
-import numpy as np
 import pandas as pd
 from alphadia_search_rs import (
     CandidateCollection,
@@ -10,6 +9,7 @@ from alphadia_search_rs import (
     PeakGroupScoring,
     PeakGroupSelection,
     QuantificationParameters,
+    QValueSelection,
     ScoringParameters,
     SelectionParameters,
 )
@@ -68,21 +68,16 @@ class RustExtractionHandler(ExtractionHandler):
         self._spectral_library: RustSpectralLibrary = spectral_library
 
     def select_candidates(
-        self,
-        *,
-        score_cutoff: float | None,
-        high_confidence_precursor_idx: np.ndarray | None = None,
+        self, *, q_value_selection: QValueSelection | None
     ) -> CandidateCollection:
         """Select the candidates of the library.
 
         Parameters
         ----------
-        score_cutoff : float | None
-            If given, only the candidates with a score above it are selected. None selects all candidates.
-        high_confidence_precursor_idx : np.ndarray | None
-            Precursors that the calibration identified. If given with `score_cutoff`, the selection fits a score model
-            that tells their best candidates from decoy candidates, scores the candidates by it and keeps about as many
-            as have a score above the cutoff. With too few of them, the candidates above the cutoff are selected.
+        q_value_selection : QValueSelection | None
+            If given, the selection fits the selection score of this run on its high-confidence precursors and keeps the
+            candidates down to its maximum q-value, see `alphadia_search_rs.QValueSelection`. None selects all
+            candidates.
         """
         self._reporter.log_string(
             f"Extracting batch of {self._spectral_library.num_precursors} precursors",
@@ -100,23 +95,20 @@ class RustExtractionHandler(ExtractionHandler):
                 "rt_tolerance": self._optimization_context.rt_error,
                 "candidate_count": self._optimization_context.num_candidates,
                 "rt_prior": self._optimization_context.rt_prior,
-                "score_cutoff": score_cutoff,
             }
         )
 
         candidates = PeakGroupSelection(selection_params).search(
             self._dia_data,
             self._spectral_library.speclib,
-            high_confidence_precursor_idx,
+            q_value_selection,
         )
-        if score_cutoff is None:
+        if q_value_selection is None:
             selected_by = ""
-        elif high_confidence_precursor_idx is None:
-            selected_by = f" with a score above {score_cutoff}"
         else:
             selected_by = (
-                f" for the score cutoff {score_cutoff} and {len(high_confidence_precursor_idx):,} "
-                f"high-confidence precursors"
+                f" within a q-value of {q_value_selection.max_q_value} for "
+                f"{len(q_value_selection.high_confidence_precursor_idx):,} high-confidence precursors"
             )
         self._reporter.log_string(
             f"Selected {len(candidates):,} candidates{selected_by}"

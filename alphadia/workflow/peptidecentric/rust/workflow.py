@@ -2,11 +2,13 @@
 
 import time
 
+import numpy as np
 import pandas as pd
 from alphabase.spectral_library.flat import SpecLibFlat
-from alphadia_search_rs import CandidateCollection, FeatureSet
+from alphadia_search_rs import CandidateCollection, FeatureSet, QValueSelection
 from alphadia_search_rs import DIAData as DiaDataRust
 
+from alphadia.constants.settings import CandidateSelection
 from alphadia.exceptions import GenericUserError
 from alphadia.fdr.rust_classifier import RustMLPClassifier
 from alphadia.raw_data import DiaData
@@ -30,6 +32,25 @@ from alphadia.workflow.peptidecentric.utils import (
     log_precursor_df,
     use_timing_manager,
 )
+
+
+def main_search_selection(
+    high_confidence_precursor_idx: np.ndarray, memory_saving: bool
+) -> QValueSelection:
+    """Keep the candidates of the main search down to a q-value of the selection score, see `CandidateSelection`.
+
+    `high_confidence_precursor_idx` are the precursors that the calibration identified. `memory_saving` takes the
+    stricter q-value and the cap of `search.optimized_peak_group_score`.
+    """
+    if memory_saving:
+        return QValueSelection(
+            high_confidence_precursor_idx,
+            CandidateSelection.MEMORY_SAVING_MAX_Q_VALUE,
+            CandidateSelection.MEMORY_SAVING_MAX_SHARE_OF_CANDIDATES,
+        )
+    return QValueSelection(
+        high_confidence_precursor_idx, CandidateSelection.MAX_Q_VALUE
+    )
 
 
 class RustPeptideCentricWorkflow(PeptideCentricWorkflow):
@@ -169,8 +190,10 @@ class RustPeptideCentricWorkflow(PeptideCentricWorkflow):
         extraction_handler = self._create_extraction_handler(self.spectral_library)
 
         candidates = extraction_handler.select_candidates(
-            score_cutoff=self.optimization_manager.score_cutoff,
-            high_confidence_precursor_idx=self.optimization_manager.high_confidence_precursor_idx,
+            q_value_selection=main_search_selection(
+                self.optimization_manager.high_confidence_precursor_idx,
+                self.config["search"]["optimized_peak_group_score"],
+            )
         )
 
         precursor_w_features_df = extraction_handler.score_candidates(

@@ -14,7 +14,11 @@ from alphadia.workflow.managers.calibration_manager import (
 
 @dataclass(frozen=True)
 class PeakParameters:
-    """Peak widths and the minimum peak group score that candidate selection takes from the identifications."""
+    """Peak widths and the minimum peak group score that candidate selection takes from the identifications.
+
+    Only the python backend selects with `score_cutoff`. The rust backend keeps the candidates down to a q-value, see
+    `CandidateSelection`.
+    """
 
     fwhm_rt: float
     fwhm_mobility: float

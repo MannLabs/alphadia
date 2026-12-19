@@ -43,11 +43,22 @@ class CalibrationLoop:
 
 
 class PeakGroupScoreCutoff:
-    """The minimum peak group score of the main search is a factor times a low percentile of the scores of the
-    calibration identifications, see `peak_parameters`."""
+    """The minimum peak group score of the main search of the python backend is a factor times a low percentile of the
+    scores of the calibration identifications, see `peak_parameters`. The rust backend uses `CandidateSelection`."""
 
     FACTOR = 0.99
     PERCENTILE = 1
     # With `search.optimized_peak_group_score`, a higher cutoff saves memory and runtime at a small loss of precursors.
     MEMORY_SAVING_FACTOR = 0.95
     MEMORY_SAVING_PERCENTILE = 3
+
+
+class CandidateSelection:
+    """The main search of the rust backend keeps the candidates down to a q-value of the selection score, see
+    `alphadia_search_rs.QValueSelection`."""
+
+    MAX_Q_VALUE = 0.95
+    # With `search.optimized_peak_group_score`, a stricter q-value and a cap on the share of kept candidates save memory
+    # and runtime at a small loss of precursors.
+    MEMORY_SAVING_MAX_Q_VALUE = 0.90
+    MEMORY_SAVING_MAX_SHARE_OF_CANDIDATES = 0.25
