@@ -2,12 +2,9 @@ import logging
 
 import numpy as np
 import pandas as pd
-from sklearn.linear_model import LogisticRegression
-from sklearn.preprocessing import StandardScaler
 
 from alphadia.exceptions import TooFewProteinsError
 from alphadia.fdr import fdr
-from alphadia.fdr.plotting import plot_fdr
 
 logger = logging.getLogger()
 
@@ -18,36 +15,94 @@ logger = logging.getLogger()
 MAX_PRECURSOR_QVAL_FOR_PROTEIN_SCORING = 0.01
 NO_EVIDENCE_QVAL = 1.0
 
-# count features (precursors, peptides, runs per group) reward the false targets that pile up in large groups.
-FEATURE_COLUMNS = ["mean_score", "best_score", "worst_score"]
-MAX_ITER = 1000
-# The features are taken on the logit of the precursor probability.
+# The score takes the logarithm of the precursor probability.
 MIN_PROBA = 1e-300
-MAX_PROBA = 1 - 1e-16
+# Weight of the coverage term of the protein group score. With 1, the identified peptides and the coverage count the
+# same.
+COVERAGE_WEIGHT = 1.0
+# A group with a lower coverage, or with no protein in the library, is scored with this coverage.
+MIN_COVERAGE = 1e-4
 
 
-def perform_protein_fdr(psm_df: pd.DataFrame, figure_path: str) -> pd.DataFrame:
-    """Perform protein FDR on PSM dataframe"""
+def _score_protein_groups(
+    confident: pd.DataFrame, group_size_df: pd.DataFrame
+) -> pd.DataFrame:
+    """Score each protein group, target or decoy, from its confident precursors. Lower is better.
 
-    confident = psm_df.loc[
-        psm_df["qval"] <= MAX_PRECURSOR_QVAL_FOR_PROTEIN_SCORING,
-        ["pg", "decoy", "proba"],
-    ]
-    proba = confident["proba"].clip(MIN_PROBA, MAX_PROBA)
-    confident = confident.assign(logit=np.log(proba) - np.log1p(-proba))
-    protein_features = (
-        confident.groupby(["pg", "decoy"])["logit"]
-        .agg(mean_score="mean", best_score="min", worst_score="max")
+    score = log(best precursor) - log(peptides) - COVERAGE_WEIGHT * log(coverage)
+
+    - best precursor: the lowest decoy probability (`proba`) of the precursors of the group. It is the strongest
+      evidence for the group.
+    - peptides: the number of identified peptides (unique sequences) of the group, over all runs. The best precursor
+      alone ranks a protein with one good precursor like one with twenty.
+    - coverage: peptides over the number of library peptides that can belong to the group, clipped to MIN_COVERAGE
+      and 1. A large group collects more false peptides by chance, so the same number of peptides counts less for it.
+
+    The score has no fitted parameter and no random state.
+
+    Parameters
+    ----------
+    confident : pd.DataFrame
+        Confident precursors with the columns `pg`, `decoy`, `proba` and `sequence`.
+    group_size_df : pd.DataFrame
+        The library peptides of each group, with the columns `pg`, `decoy` and `library_peptides`, see
+        `grouping.count_library_peptides_per_group`. A group that is missing is scored with MIN_COVERAGE.
+
+    Returns
+    -------
+    pd.DataFrame
+        One row per group with the columns `pg`, `decoy` and `proba` (the score).
+    """
+    groups = (
+        confident.assign(log_proba=np.log(confident["proba"].clip(lower=MIN_PROBA)))
+        .groupby(["pg", "decoy"])
+        .agg(best=("log_proba", "min"), n_peptides=("sequence", "nunique"))
         .reset_index()
     )
-
-    y = protein_features["decoy"].values
-    if len(set(y)) < 2:
+    if (groups["decoy"] == 0).sum() == 0 or (groups["decoy"] == 1).sum() == 0:
         raise TooFewProteinsError("protein FDR needs target and decoy groups")
 
-    X_scaled = StandardScaler().fit_transform(protein_features[FEATURE_COLUMNS].values)
-    classifier = LogisticRegression(max_iter=MAX_ITER).fit(X_scaled, y)
-    protein_features["proba"] = classifier.predict_proba(X_scaled)[:, 1]
+    group_library_peptides = groups.merge(
+        group_size_df, on=["pg", "decoy"], how="left"
+    )["library_peptides"]
+    coverage = (
+        (groups["n_peptides"] / group_library_peptides).fillna(0).clip(MIN_COVERAGE, 1)
+    )
+
+    score = (
+        groups["best"]
+        - np.log(groups["n_peptides"])
+        - COVERAGE_WEIGHT * np.log(coverage)
+    )
+    return groups.assign(proba=score)[["pg", "decoy", "proba"]]
+
+
+def perform_protein_fdr(
+    psm_df: pd.DataFrame, group_size_df: pd.DataFrame
+) -> pd.DataFrame:
+    """Perform protein FDR on PSM dataframe.
+
+    The protein groups are scored with `_score_protein_groups` and get their q-value from the target-decoy ratio.
+    Groups without a confident precursor get NO_EVIDENCE_QVAL.
+
+    Parameters
+    ----------
+    psm_df : pd.DataFrame
+        Precursors of all runs with the columns `pg`, `decoy`, `proba`, `qval` and `sequence`.
+    group_size_df : pd.DataFrame
+        The library peptides of each group, with the columns `pg`, `decoy` and `library_peptides`, for the coverage
+        of the groups.
+
+    Returns
+    -------
+    pd.DataFrame
+        `psm_df` with the column `pg_qval`.
+    """
+    confident = psm_df.loc[
+        psm_df["qval"] <= MAX_PRECURSOR_QVAL_FOR_PROTEIN_SCORING,
+        ["pg", "decoy", "proba", "sequence"],
+    ]
+    protein_features = _score_protein_groups(confident, group_size_df)
 
     protein_features = fdr.get_q_values(
         protein_features,
@@ -61,18 +116,6 @@ def perform_protein_fdr(psm_df: pd.DataFrame, figure_path: str) -> pd.DataFrame:
     n_decoys = (protein_features["decoy"] == 1).sum()
 
     logger.info(f"Protein FDR over {n_targets:,} target and {n_decoys:,} decoy groups")
-
-    if figure_path is not None:
-        # get_q_values sorts the groups, so the labels are taken from the sorted frame, not from `y`
-        sorted_y = protein_features["decoy"].to_numpy()
-        plot_fdr(
-            sorted_y,
-            sorted_y,
-            protein_features["proba"].values,
-            protein_features["proba"].values,
-            protein_features["pg_qval"],
-            figure_path,
-        )
 
     scored = psm_df.merge(
         protein_features[["pg", "decoy", "pg_qval"]], on=["pg", "decoy"], how="left"

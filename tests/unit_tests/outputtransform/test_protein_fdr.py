@@ -1,9 +1,14 @@
 import numpy as np
 import pandas as pd
+import pytest
 
+from alphadia.exceptions import TooFewProteinsError
 from alphadia.outputtransform.protein_fdr import (
+    COVERAGE_WEIGHT,
     MAX_PRECURSOR_QVAL_FOR_PROTEIN_SCORING,
+    MIN_COVERAGE,
     NO_EVIDENCE_QVAL,
+    _score_protein_groups,
     apply_library_pg_qval,
     perform_protein_fdr,
 )
@@ -20,6 +25,7 @@ N_SMALL_TRUE_TARGET_GROUPS = 400
 N_SMALL_DECOY_GROUPS = 25
 CONFIDENT_QVAL = 0.0
 WEAK_QVAL = 0.05
+N_LIBRARY_PEPTIDES = 10
 
 
 def _groups(
@@ -55,6 +61,22 @@ def _groups(
     return rows
 
 
+def _group_sizes(library_peptides_per_group: dict[str, int]) -> pd.DataFrame:
+    """The given number of library peptides per group, for the target and for the decoy group of that name."""
+    return pd.DataFrame(
+        [
+            {"pg": pg, "decoy": decoy, "library_peptides": n}
+            for pg, n in library_peptides_per_group.items()
+            for decoy in (0, 1)
+        ]
+    )
+
+
+def _group_sizes_of(psm_df: pd.DataFrame) -> pd.DataFrame:
+    """The same number of library peptides for every protein group of `psm_df`."""
+    return _group_sizes(dict.fromkeys(psm_df["pg"].unique(), N_LIBRARY_PEPTIDES))
+
+
 def test_protein_q_values_are_the_plain_target_decoy_ratio():
     # given
     rng = np.random.default_rng(RANDOM_STATE)
@@ -65,7 +87,7 @@ def test_protein_q_values_are_the_plain_target_decoy_ratio():
     )
 
     # when
-    scored = perform_protein_fdr(psm_df, figure_path=None)
+    scored = perform_protein_fdr(psm_df, _group_sizes_of(psm_df))
 
     # then
     groups = scored.drop_duplicates(["pg", "decoy"])
@@ -94,7 +116,7 @@ def test_groups_without_a_confident_precursor_are_not_accepted():
     assert WEAK_QVAL > MAX_PRECURSOR_QVAL_FOR_PROTEIN_SCORING
 
     # when
-    scored = perform_protein_fdr(psm_df, figure_path=None)
+    scored = perform_protein_fdr(psm_df, _group_sizes_of(psm_df))
 
     # then
     weak = scored[scored["pg"].str.startswith("W")]
@@ -111,12 +133,105 @@ def test_few_decoy_groups_still_give_accepted_groups():
     )
 
     # when
-    scored = perform_protein_fdr(psm_df, figure_path=None)
+    scored = perform_protein_fdr(psm_df, _group_sizes_of(psm_df))
 
     # then
     groups = scored.drop_duplicates(["pg", "decoy"])
     accepted = groups[(groups["pg_qval"] <= 0.01) & (groups["decoy"] == 0)]
     assert len(accepted) == N_SMALL_TRUE_TARGET_GROUPS
+
+
+def test_protein_score_ranks_by_best_precursor_peptide_count_and_coverage():
+    """Test equal best precursors are told apart by the peptide count and the coverage of the group."""
+    # given: BEST has the best precursor. The other groups share one best precursor: TWO has two peptides, ONE_SMALL
+    # and ONE_LARGE have one each, of 2 and of 20 library peptides. The decoy group carries the name of ONE_LARGE,
+    # ties with it and sorts before it.
+    psm_df = pd.DataFrame(
+        {
+            "pg": ["BEST", "TWO", "TWO", "ONE_SMALL", "ONE_LARGE", "ONE_LARGE"],
+            "decoy": [0, 0, 0, 0, 0, 1],
+            "sequence": ["a", "b", "c", "d", "e", "f"],
+            "proba": [1e-6, 0.01, 0.5, 0.01, 0.01, 0.01],
+            "qval": CONFIDENT_QVAL,
+        }
+    )
+    group_size_df = _group_sizes({"BEST": 2, "TWO": 4, "ONE_SMALL": 2, "ONE_LARGE": 20})
+
+    # when
+    scored = perform_protein_fdr(psm_df, group_size_df)
+
+    # then: TWO and ONE_SMALL both cover half of their protein and TWO has more peptides, ONE_LARGE comes last
+    pg_qval = scored[scored["decoy"] == 0].groupby("pg")["pg_qval"].first()
+    assert pg_qval["BEST"] == 0.0
+    assert pg_qval["TWO"] == 0.0
+    assert pg_qval["ONE_SMALL"] == 0.0
+    assert pg_qval["ONE_LARGE"] == 1 / 4
+
+
+def test_protein_score_is_the_documented_formula():
+    """Test score = log(best precursor) - log(peptides) - COVERAGE_WEIGHT * log(coverage), lower is better."""
+    # given: A has 2 of 8 library peptides, three precursors of two peptides. The group A;B has 1 of its 2 library
+    # peptides. The decoy group has no library peptides.
+    confident = pd.DataFrame(
+        {
+            "pg": ["A", "A", "A", "A;B", "X"],
+            "decoy": [0, 0, 0, 0, 1],
+            "sequence": ["a", "a", "b", "c", "d"],
+            "proba": [0.02, 0.001, 0.3, 0.05, 0.04],
+        }
+    )
+    group_size_df = _group_sizes({"A": 8, "A;B": 2})
+
+    # when
+    scores = _score_protein_groups(confident, group_size_df).set_index("pg")["proba"]
+
+    # then
+    expected = {
+        "A": np.log(0.001) - np.log(2) - COVERAGE_WEIGHT * np.log(2 / 8),
+        "A;B": np.log(0.05) - np.log(1) - COVERAGE_WEIGHT * np.log(1 / 2),
+        "X": np.log(0.04) - np.log(1) - COVERAGE_WEIGHT * np.log(MIN_COVERAGE),
+    }
+    for pg, score in expected.items():
+        np.testing.assert_allclose(scores[pg], score)
+
+
+def test_protein_score_holds_a_target_and_a_decoy_group_against_their_own_size():
+    # given: the target group B has 3 library peptides and the decoy group of the same name 6; the coverage of A is
+    # clipped to 1
+    confident = pd.DataFrame(
+        {
+            "pg": ["A", "A", "A", "B", "B"],
+            "decoy": [0, 0, 0, 0, 1],
+            "sequence": ["a1", "a2", "a3", "b", "d"],
+            "proba": [0.01, 0.01, 0.01, 0.01, 0.01],
+        }
+    )
+    group_size_df = pd.DataFrame(
+        {"pg": ["A", "B", "B"], "decoy": [0, 0, 1], "library_peptides": [2, 3, 6]}
+    )
+
+    # when
+    scores = _score_protein_groups(confident, group_size_df)
+
+    # then
+    np.testing.assert_allclose(
+        scores["proba"],
+        [
+            np.log(0.01) - np.log(3),
+            np.log(0.01) - COVERAGE_WEIGHT * np.log(1 / 3),
+            np.log(0.01) - COVERAGE_WEIGHT * np.log(1 / 6),
+        ],
+    )
+
+
+def test_protein_fdr_raises_without_decoy_groups():
+    # given
+    rng = np.random.default_rng(RANDOM_STATE)
+    psm_df = pd.DataFrame(_groups("T", 5, 0, rng, True))
+
+    # when / then
+    with pytest.raises(TooFewProteinsError):
+        perform_protein_fdr(psm_df, _group_sizes_of(psm_df))
 
 
 def test_apply_library_pg_qval():
