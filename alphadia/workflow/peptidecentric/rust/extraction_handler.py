@@ -21,6 +21,7 @@ from alphadia.search.python.scoring.scoring import (
     DEFAULT_PRECURSOR_COLUMNS,
     CandidateScoring,
 )
+from alphadia.utils import release_memory, trim_heap
 from alphadia.workflow.config import Config
 from alphadia.workflow.managers.fdr_manager import FDRManager
 from alphadia.workflow.peptidecentric.column_name_handler import ColumnNameHandler
@@ -138,8 +139,14 @@ class RustExtractionHandler(ExtractionHandler):
         candidate_features = PeakGroupScoring(scoring_params).score(
             self._dia_data, self._spectral_library.speclib, candidates
         )
-
-        return to_features_df(candidate_features, self._spectral_library)
+        if feature_set == FeatureSet.Full:
+            # the scoring threads leave free memory in the heap, which the next steps would otherwise add to
+            trim_heap()
+        features_df = to_features_df(candidate_features, self._spectral_library)
+        del candidate_features
+        if feature_set == FeatureSet.Full:
+            release_memory()
+        return features_df
 
     def _log_missing_ms1(self) -> None:
         """Log why the MS1 features are 0, if the raw file has no MS1 scans or the library no isotope abundances."""
