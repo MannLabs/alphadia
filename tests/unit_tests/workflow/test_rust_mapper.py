@@ -44,6 +44,7 @@ def test_to_features_df_sets_the_library_mz_as_observed_mz():
         "channel",
         "proteins",
         "mz_library",
+        "charge",
     ]
 
 

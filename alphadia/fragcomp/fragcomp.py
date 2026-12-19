@@ -19,6 +19,8 @@ from alphadia.fragcomp.utils import add_frag_start_stop_idx, candidate_hash
 logger = logging.getLogger(__name__)
 
 DEFAULT_RT_TOLERANCE_SECONDS = 3.0
+# One elution peak spans a few DIA cycles. With a cycle of 4 s, 3 s never reach the neighbouring cycle.
+DEFAULT_RT_TOLERANCE_CYCLES = 2.5
 DEFAULT_MASS_TOLERANCE_PPM = 15.0
 
 
@@ -27,27 +29,32 @@ def compete_for_fragments(
     frag_df: pd.DataFrame,
     dia_data: DiaDataRust,
     rt_tol_seconds: float = DEFAULT_RT_TOLERANCE_SECONDS,
+    rt_tol_cycles: float = DEFAULT_RT_TOLERANCE_CYCLES,
     mass_tol_ppm: float = DEFAULT_MASS_TOLERANCE_PPM,
 ) -> pd.DataFrame:
     """Remove PSMs that share fragments with other PSMs.
 
-    PSMs only compete against others in the same DIA window and within
-    `rt_tol_seconds`, and the lower `proba` wins. Row order does not matter and is
+    Two PSMs compete if one DIA window holds both, from the monoisotopic peak to the second
+    isotope, and if their retention times are closer than `rt_tol_seconds` or `rt_tol_cycles`
+    DIA cycles, whichever is longer. The lower `proba` wins. Row order does not matter and is
     preserved.
 
     Parameters
     ----------
     psm_df: pd.DataFrame
-        The PSM dataframe.
+        The PSM dataframe. It needs the precursor charge.
 
     frag_df: pd.DataFrame
         The fragment dataframe.
 
     dia_data: DiaDataRust
-        The DIA data of the run. It gives the isolation windows.
+        The DIA data of the run. It gives the isolation windows and the cycle time.
 
     rt_tol_seconds: float
         The retention time tolerance in seconds.
+
+    rt_tol_cycles: float
+        The retention time tolerance in DIA cycles.
 
     mass_tol_ppm: float
         The mass tolerance in ppm.
@@ -71,8 +78,9 @@ def compete_for_fragments(
 
     psm_df = add_frag_start_stop_idx(psm_df, frag_df)
 
-    valid = FragmentCompetition(rt_tol_seconds, mass_tol_ppm).compete(
+    valid = FragmentCompetition(rt_tol_seconds, rt_tol_cycles, mass_tol_ppm).compete(
         psm_df[CalibCols.MZ_OBSERVED].to_numpy(dtype=np.float32),
+        psm_df["charge"].to_numpy(dtype=np.uint8),
         psm_df["precursor_idx"].to_numpy(dtype=np.int64),
         psm_df["proba"].to_numpy(dtype=np.float64),
         psm_df[CalibCols.RT_OBSERVED].to_numpy(dtype=np.float32),
