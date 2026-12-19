@@ -66,10 +66,37 @@ _TOLERANCES = {
 
 @dataclass
 class CalibrationCheckpoint:
-    """The tolerances that a calibrated round searched with, and the identification rate of the round."""
+    """The tolerances that a calibrated round searched with, and the identifications of the round."""
 
-    identification_rate: float
+    n_identifications: int
+    n_elution_groups: int
     tolerances: dict[str, float]
+
+    @property
+    def identification_rate(self) -> float:
+        """Identifications per extracted elution group, which compares across lock sizes."""
+        return self.n_identifications / self.n_elution_groups
+
+    def has_lost_identifications(self, best: "CalibrationCheckpoint") -> bool:
+        """Return True when the identification rate is below the rate of `best` by more than the allowed loss.
+
+        The allowed loss is `MAX_IDENTIFICATION_LOSS` plus `IDENTIFICATION_LOSS_SIGMAS` standard deviations of the
+        counting noise of the two rates, with each count taken as Poisson. Without the noise, two rounds with a
+        few hundred identifications each differ by more than the allowed loss by chance.
+        """
+        allowed_rate = (
+            1 - CalibrationLoop.MAX_IDENTIFICATION_LOSS
+        ) * best.identification_rate
+        noise = np.sqrt(
+            self.n_identifications / self.n_elution_groups**2
+            + (1 - CalibrationLoop.MAX_IDENTIFICATION_LOSS) ** 2
+            * best.n_identifications
+            / best.n_elution_groups**2
+        )
+        return (
+            self.identification_rate
+            < allowed_rate - CalibrationLoop.IDENTIFICATION_LOSS_SIGMAS * noise
+        )
 
 
 @dataclass
@@ -299,15 +326,16 @@ class OptimizationHandler(ABC, Generic[ExtractionHandlerT]):
         give its identification rate, which compares across lock sizes. The loop stops in these cases:
 
         - In converge, no tolerance changes by more than `CONVERGENCE_THRESHOLD`.
-        - The identification rate falls more than `MAX_IDENTIFICATION_LOSS` below the best checkpoint.
+        - The identification rate falls more than `MAX_IDENTIFICATION_LOSS` below the best checkpoint, beyond the
+          counting noise of the two rates, see `CalibrationCheckpoint.has_lost_identifications`.
         - The loop did `max_steps` calibrations.
         - The plan has no batches left before the target.
 
         When the tolerances converged, the loop refits the classifier on the last search while the classifier
-        identifies more precursors and calibrates on the best refit, see `_converge_classifier`. The best refit is a
-        checkpoint with the tolerances of the converged round.
+        identifies more precursors and calibrates on the best refit, see `_converge_classifier`. The tolerances of the
+        converged round go forward to the main search.
 
-        In every case, the main search uses the tolerances of the best checkpoint and the latest calibration. An automatic RT tolerance holds `TOLERANCE_QUANTILE` of the true matches of the last search,
+        In every case, the main search uses the tolerances of the best checkpoint and the latest calibration. An automatic RT tolerance is `RT_TOLERANCE_SCALES` times the scale of the true matches of the last search,
         weighted by the classifier, see `_main_search_tolerances`.
 
         With `CALIBRATES_MS1_AFTER_LOOP`, the rounds leave the precursor m/z and the MS1 tolerance out, and an MS1
@@ -346,13 +374,12 @@ class OptimizationHandler(ABC, Generic[ExtractionHandlerT]):
             searched_calibrated = n_calibrations > 0
             if searched_calibrated:
                 checkpoint = CalibrationCheckpoint(
-                    identification_rate=n_identified
-                    / self._optlock.total_elution_groups,
+                    n_identifications=n_identified,
+                    n_elution_groups=self._optlock.total_elution_groups,
                     tolerances=current_tolerances,
                 )
-                if best_checkpoint is not None and checkpoint.identification_rate < (
-                    (1 - CalibrationLoop.MAX_IDENTIFICATION_LOSS)
-                    * best_checkpoint.identification_rate
+                if best_checkpoint is not None and checkpoint.has_lost_identifications(
+                    best_checkpoint
                 ):
                     log_string(
                         f"Identification rate dropped from {best_checkpoint.identification_rate:.4f} to {checkpoint.identification_rate:.4f}.",
@@ -434,6 +461,9 @@ class OptimizationHandler(ABC, Generic[ExtractionHandlerT]):
                 )
             ):
                 log_string("Tolerances converged.", verbosity="progress")
+                # The converged round did not lose identifications, so its tolerances go forward even when an
+                # earlier round with wider tolerances had a rate that is higher within the noise.
+                best_checkpoint = checkpoint
                 refit = self._converge_classifier(search, n_identified)
                 if refit is not None:
                     search = refit.search
@@ -443,16 +473,11 @@ class OptimizationHandler(ABC, Generic[ExtractionHandlerT]):
                         refit.identifications,
                         refit.fragments,
                     )
-                    refit_checkpoint = CalibrationCheckpoint(
-                        identification_rate=len(refit.identifications)
-                        / self._optlock.total_elution_groups,
+                    best_checkpoint = CalibrationCheckpoint(
+                        n_identifications=len(refit.identifications),
+                        n_elution_groups=self._optlock.total_elution_groups,
                         tolerances=current_tolerances,
                     )
-                    if (
-                        refit_checkpoint.identification_rate
-                        >= best_checkpoint.identification_rate
-                    ):
-                        best_checkpoint = refit_checkpoint
                 break
 
             self._optimization_manager.update(**next_tolerances)
@@ -633,11 +658,11 @@ class OptimizationHandler(ABC, Generic[ExtractionHandlerT]):
             interval = (
                 None
                 if rt_distribution is None
-                else rt_distribution.interval(CalibrationLoop.TOLERANCE_QUANTILE)
+                else rt_distribution.core_interval(CalibrationLoop.RT_TOLERANCE_SCALES)
             )
             if interval is not None:
                 self._reporter.log_string(
-                    f"RT interval of the true matches: {interval:.2f} (searched {rt_distribution.window:.2f}).",
+                    f"RT interval of the true matches, {CalibrationLoop.RT_TOLERANCE_SCALES:g} times their scale: {interval:.2f} (searched {rt_distribution.window:.2f}).",
                     verbosity="progress",
                 )
             tolerances[SearchTolerance.RT_ERROR] = main_search_rt_tolerance(
