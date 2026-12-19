@@ -4,15 +4,13 @@ use numpy::ndarray::Array1;
 
 use crate::quadrupole_observation::QuadrupoleObservation;
 
-/// The MS1 survey scans of a run, on their own time axis, so they do not need to follow the MS2 cycle.
-pub struct Ms1Data {
+/// The MS1 survey scans of a run, on their own time axis, so they do not need to follow the MS2 cycle. On timsTOF
+/// data, there is one MS1 frame per cycle.
+pub struct Ms1Data<O = QuadrupoleObservation> {
     /// all MS1 scans in one observation; peaks indexed by MS1 scan, not by MS2 cycle
-    pub quadrupole_observation: QuadrupoleObservation,
+    pub quadrupole_observation: O,
     /// retention time of each MS1 scan in seconds, ascending, [n_ms1_scans]
     pub rt_values: Array1<f32>,
-    /// position of each MS2 quadrupole observation of the run within the cycle (fraction of the cycle), where the
-    /// MS1 fine features place the fragment profile
-    pub observation_positions: Vec<f32>,
 }
 
 impl Ms1Data {
@@ -35,10 +33,11 @@ impl Ms1Data {
         Ok(Self {
             quadrupole_observation,
             rt_values,
-            observation_positions: Vec::new(),
         })
     }
+}
 
+impl<O> Ms1Data<O> {
     /// The MS1 scans `[start, stop)` acquired at `rt_start <= rt < rt_stop`.
     pub fn scan_range(&self, rt_start: f32, rt_stop: f32) -> (usize, usize) {
         let rt = self

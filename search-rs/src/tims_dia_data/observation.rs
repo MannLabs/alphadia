@@ -61,19 +61,6 @@ impl QuadrupoleObservationTrait for TimsQuadrupoleObservation {
     /// Mask over scans: whether a peak on that scan belongs to the precursor.
     type ScanFilter = Vec<bool>;
 
-    /// The distinct isolation windows of the scans of the group.
-    fn isolation_windows(&self) -> Vec<[f32; 2]> {
-        let mut windows: Vec<[f32; 2]> = self.scan_windows.iter().flatten().copied().collect();
-        windows.sort_by(|a, b| a[0].total_cmp(&b[0]).then(a[1].total_cmp(&b[1])));
-        windows.dedup();
-        windows
-    }
-
-    /// The peaks of all scans of the group.
-    fn peaks(&self) -> (&[u16], &[f32]) {
-        (&self.cycle_indices, &self.intensities)
-    }
-
     /// Like `QuadrupoleObservation`, but only peaks on a scan set in `scan_filter` count.
     fn closest_peak_in_cycle(
         &self,

@@ -22,7 +22,7 @@ use crate::peak_group_scoring::utils::{
 use crate::peak_group_scoring::ScoringParameters;
 use crate::precursor::{Precursor, PrecursorIsotopes};
 use crate::quadrupole_observation::add_peak_with_mz;
-use crate::traits::{DIADataTrait, MobilityFilter};
+use crate::traits::{DIADataTrait, MobilityFilter, QuadrupoleObservationTrait};
 
 /// The isotope XICs of a candidate's fragments: fragments x cycles each.
 pub struct IsotopeXics {
@@ -87,15 +87,13 @@ impl PeakGroupObservation {
     /// (`ContextWindow`) for `params.fwhm_rt` around `apex_col`, and the observation holds the summed fragment XICs
     /// over it. The
     /// other blocks see the same XICs as without it. With the detection block, the observation also holds the shadow
-    /// XICs. With the MS1 or the MS1 apex block, the MS1 slice is extracted from the MS1 scans `ms1` (None: the run
-    /// has none, or the library no isotopes) if the precursor has isotopes; the accurate-mass traces only with the
-    /// MS1 block.
+    /// XICs. With the MS1 or the MS1 apex block, the observation holds the MS1 slice if the run has MS1 scans and the
+    /// precursor has isotopes. Only the MS1 block extracts the accurate-mass traces.
     pub fn for_feature_set<T: DIADataTrait>(
         dia_data: &T,
         precursor: &Precursor,
         candidate: &Candidate,
         params: &ScoringParameters,
-        ms1: Option<&Ms1Data>,
         isotope_eligible: Option<&[bool]>,
     ) -> Self {
         let feature_set = params.feature_set;
@@ -129,9 +127,11 @@ impl PeakGroupObservation {
         let has_ms1_block = feature_set.has_block(FeatureBlockId::Ms1);
         let has_ms1_apex_block = feature_set.has_block(FeatureBlockId::Ms1Apex);
         if has_ms1_block || has_ms1_apex_block {
-            observation.ms1 = ms1.zip(precursor.isotopes.as_ref()).map(|(ms1, isotopes)| {
-                Ms1Observation::new(
+            observation.ms1 = precursor.isotopes.as_ref().and_then(|isotopes| {
+                let (ms1, scan_filter) = dia_data.ms1(mobility)?;
+                Some(Ms1Observation::new(
                     ms1,
+                    &scan_filter,
                     precursor.mz,
                     isotopes,
                     candidate,
@@ -139,7 +139,7 @@ impl PeakGroupObservation {
                     params.ms1_mass_tolerance,
                     has_ms1_block,
                     has_ms1_apex_block,
-                )
+                ))
             });
         }
         observation
@@ -297,12 +297,14 @@ pub struct Ms1Observation {
 }
 
 impl Ms1Observation {
-    /// The isotope XICs of a precursor at `mono_mz` with `isotopes` over the MS1 scans of `candidate`'s cycles
-    /// (`cycle_rt`: the RT of every cycle of the run), at `ms1_mass_tolerance`; with `accurate`, also M0 and M+1 at
-    /// ACCURATE_PPM; with `closest`, also the m/z of the peak closest to M0 in each scan.
+    /// The isotope XICs of a precursor at `mono_mz` over the MS1 scans of the cycles of `candidate`, at
+    /// `ms1_mass_tolerance`. Only the peaks in `scan_filter` count. `cycle_rt` is the RT of every cycle of the run.
+    /// With `accurate`, the slice also holds M0 and M+1 at ACCURATE_PPM. With `closest`, it also holds the m/z of the
+    /// peak closest to M0 in each scan.
     #[allow(clippy::too_many_arguments)]
-    fn new(
-        ms1: &Ms1Data,
+    pub(crate) fn new<O: QuadrupoleObservationTrait>(
+        ms1: &Ms1Data<O>,
+        scan_filter: &O::ScanFilter,
         mono_mz: f32,
         isotopes: &PrecursorIsotopes,
         candidate: &Candidate,
@@ -326,6 +328,7 @@ impl Ms1Observation {
         let mut dense_mz = Array2::zeros((traces.len(), n_scans));
         for (k, &mz) in traces.iter().enumerate() {
             observation.for_each_peak(
+                scan_filter,
                 mz_index.tolerance_range(mz, ms1_mass_tolerance),
                 scan_start_idx,
                 scan_stop_idx,
@@ -346,6 +349,7 @@ impl Ms1Observation {
             dense_xic_accurate = Array2::zeros((2, n_scans));
             for (k, &mz) in accurate_mz.iter().enumerate() {
                 observation.for_each_peak(
+                    scan_filter,
                     mz_index.tolerance_range(mz, ACCURATE_PPM),
                     scan_start_idx,
                     scan_stop_idx,
@@ -359,6 +363,7 @@ impl Ms1Observation {
             let mut closest_mz = Array1::zeros(n_scans);
             observation.fill_closest_mz_slice(
                 mz_index,
+                scan_filter,
                 &mut closest_mz.view_mut(),
                 scan_start_idx,
                 scan_stop_idx,
