@@ -43,7 +43,7 @@ from alphadia.libtransform.loader import DynamicLoader
 from alphadia.libtransform.multiplex import MultiplexLibrary
 from alphadia.outputtransform.search_plan_output import SearchPlanOutput
 from alphadia.reporting.reporting import init_logging, move_existing_file
-from alphadia.utils import expand_path
+from alphadia.utils import expand_path, release_memory
 from alphadia.workflow.base import WorkflowBase, get_quant_path
 from alphadia.workflow.config import (
     MODIFICATIONS_DELIM,
@@ -390,7 +390,7 @@ class SearchStep:
 
         # 4. prepare library for search
         # This part is always performed, even if a fully compliant library is provided
-        prepare_pipeline = ProcessingPipeline(
+        flatten_pipeline = ProcessingPipeline(
             [
                 DecoyGenerator(
                     decoy_type=self.config["fdr"]["decoy_type"],
@@ -403,12 +403,18 @@ class SearchStep:
                     ),
                     self.config["search"]["min_fragment_intensity"],
                 ),
-                InitFlatColumns(),
-                LogFlatLibraryStats(),
             ]
         )
+        flat_library = flatten_pipeline(spectral_library)
+        # the flat library holds all values that the search needs, so the dense fragment tables are released
+        spectral_library = None
+        release_memory()
 
-        self.spectral_library = prepare_pipeline(spectral_library)
+        prepare_pipeline = ProcessingPipeline(
+            [InitFlatColumns(), LogFlatLibraryStats()]
+        )
+        self.spectral_library = prepare_pipeline(flat_library)
+        flat_library = None
 
         if self.config["multiplexing"]["enabled"]:
             self._validate_multiplexing()
@@ -423,6 +429,7 @@ class SearchStep:
             self.spectral_library = RustSpectralLibrary.from_speclib(
                 self.spectral_library
             )
+            release_memory()
 
     def _validate_multiplexing(self):
         """Validate that the spectral library contains the required channels for multiplexing."""
