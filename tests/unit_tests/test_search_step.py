@@ -1,3 +1,4 @@
+import os
 import tempfile
 from copy import deepcopy
 from pathlib import Path
@@ -10,7 +11,7 @@ from alphadia import __version__ as alphadia_version
 from alphadia import search_step
 from alphadia.constants.keys import ExtractionBackend
 from alphadia.exceptions import ConfigError, GenericUserError
-from alphadia.search_step import SearchStep
+from alphadia.search_step import LIBRARY_ANNOTATIONS_FILE_NAME, SearchStep
 from alphadia.workflow.config import Config
 from alphadia.workflow.peptidecentric.python.workflow import (
     PythonPeptideCentricWorkflow,
@@ -702,3 +703,79 @@ def test_raises_if_search_output_is_disabled_with_multistep(multistep_key, tmp_p
     # Then: the config validation raises a config error
     with pytest.raises(ConfigError, match="CONFIG_ERROR"):
         SearchStep(str(tmp_path / "output"), config=multistep_config)
+
+
+@pytest.mark.parametrize(
+    ("backend", "reason", "builds_rust_library"),
+    [
+        ("rust", None, True),
+        ("rust", "the library has decoys", False),
+        ("python", None, False),
+    ],
+)
+@patch("alphadia.search_step.set_thread_count")
+@patch("alphadia.search_step.build_rust_library")
+@patch("alphadia.search_step.unsupported_reason")
+@patch("alphadia.search_step.ProcessingPipeline")
+@patch("alphadia.search_step.FlattenLibrary")
+@patch("alphadia.search_step.DecoyGenerator")
+@patch("alphadia.search_step.DynamicLoader")
+@patch("alphadia.search_step.RustSpectralLibrary")
+def test_load_library_builds_the_rust_library_from_a_supported_base_library(  # noqa: PLR0913 # the patched classes
+    mock_rust_library_cls,
+    _,
+    mock_decoy_generator_cls,
+    mock_flatten_cls,
+    mock_pipeline_cls,
+    mock_unsupported_reason,
+    mock_build_rust_library,
+    mock_set_thread_count,
+    backend,
+    reason,
+    builds_rust_library,
+    tmp_path,
+):
+    # Given: a step with a base library that `unsupported_reason` rates
+    step = SearchStep(
+        str(tmp_path / "output"),
+        config={
+            "library_path": "/libraries/speclib.hdf",
+            "search": {"extraction_backend": backend},
+            "general": {"input_library_type": "base", "save_mbr_library": False},
+        },
+    )
+    mock_unsupported_reason.return_value = reason
+
+    # When: the step loads the library
+    step.load_library()
+
+    # Then: alphadia-search-rs builds the library with decoys directly, else the alphabase steps build it
+    if builds_rust_library:
+        mock_set_thread_count.assert_called_once_with(
+            step.config["general"]["thread_count"]
+        )
+        mock_build_rust_library.assert_called_once()
+        kwargs = mock_build_rust_library.call_args.kwargs
+        assert kwargs["decoy_type"] == step.config["fdr"]["decoy_type"]
+        assert kwargs["annotation_path"] == os.path.join(
+            str(tmp_path / "output"), LIBRARY_ANNOTATIONS_FILE_NAME
+        )
+        assert step.spectral_library is mock_build_rust_library.return_value
+        mock_decoy_generator_cls.assert_not_called()
+    else:
+        mock_build_rust_library.assert_not_called()
+        mock_decoy_generator_cls.assert_called_once()
+        mock_flatten_cls.assert_called_once()
+
+
+def test_clean_removes_the_library_annotations(tmp_path):
+    # Given: a step whose library wrote its annotations
+    step = SearchStep(str(tmp_path / "output"), config={})
+    annotations_path = tmp_path / "output" / LIBRARY_ANNOTATIONS_FILE_NAME
+    annotations_path.write_text("annotations")
+
+    # When: the step cleans its output folder
+    step._clean()
+
+    # Then: the annotations file is removed
+    assert not annotations_path.exists()

@@ -77,7 +77,7 @@ class RustSpectralLibrary:
     def __init__(
         self,
         speclib: SpecLibFlatRust,
-        annotations: pd.DataFrame,
+        annotations: "_Annotations",
     ) -> None:
         """Initialize the library.
 
@@ -85,8 +85,8 @@ class RustSpectralLibrary:
         ----------
         speclib : SpecLibFlatRust
             View of the Rust library
-        annotations : pd.DataFrame
-            Precursor columns that the Rust library does not hold, with the index `precursor_idx`.
+        annotations : _Annotations
+            Precursor columns that the Rust library does not hold.
             It holds at least the precursors of `speclib`.
         """
         self._speclib = speclib
@@ -99,7 +99,7 @@ class RustSpectralLibrary:
         The annotations have the precursor values that alphabase `SpecLibFlat.load_hdf` reads.
         """
         precursor_df = HDF_File(path).library.precursor_df.values
-        return cls(SpecLibFlatRust.from_hdf(path), _annotations(precursor_df))
+        return cls(SpecLibFlatRust.from_hdf(path), _Annotations(precursor_df))
 
     @classmethod
     def from_speclib(cls, speclib: SpecLibFlat) -> "RustSpectralLibrary":
@@ -113,7 +113,7 @@ class RustSpectralLibrary:
                 for column, dtype in RUST_FRAGMENT_COLUMNS.items()
             },
         )
-        return cls(speclib_rust, _annotations(precursor_df))
+        return cls(speclib_rust, _Annotations(precursor_df))
 
     @property
     def speclib(self) -> SpecLibFlatRust:
@@ -309,11 +309,11 @@ class RustSpectralLibrary:
             if c not in precursor_df.columns and is_requested(c)
         ]
         if annotation_columns:
-            annotations = self._annotations[annotation_columns].reindex(
-                precursor_df["precursor_idx"].to_numpy()
+            values = self._annotations.values(
+                precursor_df["precursor_idx"].to_numpy(), annotation_columns
             )
             for column in annotation_columns:
-                precursor_df[column] = annotations[column].to_numpy()
+                precursor_df[column] = values[column]
         return precursor_df
 
     def log_stats(self) -> None:
@@ -330,19 +330,35 @@ class RustSpectralLibrary:
         logger.info("=======================================")
 
 
-def _annotations(precursor_df: pd.DataFrame) -> pd.DataFrame:
-    """Return the precursor columns that the Rust library does not hold, with the index `precursor_idx`.
+class _Annotations:
+    """The precursor columns that the Rust library does not hold, by `precursor_idx`.
 
     The calibrated columns of an earlier search are left out, because the Rust library computes them for each view.
     """
-    columns = [
-        c
-        for c in precursor_df.columns
-        if c not in RUST_PRECURSOR_COLUMNS
-        and c not in (CalibCols.RT_CALIBRATED, CalibCols.MZ_CALIBRATED)
-    ]
-    annotations = precursor_df[columns].copy()
-    annotations.index = pd.Index(
-        precursor_df["precursor_idx"].to_numpy(dtype=np.int64), name="precursor_idx"
-    )
-    return annotations
+
+    def __init__(self, precursor_df: pd.DataFrame) -> None:
+        columns = [
+            c
+            for c in precursor_df.columns
+            if c not in RUST_PRECURSOR_COLUMNS
+            and c not in (CalibCols.RT_CALIBRATED, CalibCols.MZ_CALIBRATED)
+        ]
+        self._df = precursor_df[columns].copy()
+        self._df.index = pd.Index(
+            precursor_df["precursor_idx"].to_numpy(dtype=np.int64), name="precursor_idx"
+        )
+
+    @property
+    def columns(self) -> list[str]:
+        """Names of the columns."""
+        return list(self._df.columns)
+
+    def values(
+        self, precursor_idx: np.ndarray, columns: list[str]
+    ) -> dict[str, np.ndarray]:
+        """Return the values of `columns` for the precursors `precursor_idx` as numpy arrays.
+
+        A precursor that the annotations do not hold has a missing value, as in `DataFrame.reindex`.
+        """
+        values = self._df[columns].reindex(precursor_idx)
+        return {column: values[column].to_numpy() for column in columns}
