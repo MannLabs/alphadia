@@ -1,5 +1,6 @@
 """Extraction handler of the Rust (alphadia-search-rs) backend."""
 
+import numpy as np
 import pandas as pd
 from alphadia_search_rs import (
     CandidateCollection,
@@ -66,13 +67,22 @@ class RustExtractionHandler(ExtractionHandler):
         )
         self._spectral_library: RustSpectralLibrary = spectral_library
 
-    def select_candidates(self, *, score_cutoff: float | None) -> CandidateCollection:
+    def select_candidates(
+        self,
+        *,
+        score_cutoff: float | None,
+        high_confidence_precursor_idx: np.ndarray | None = None,
+    ) -> CandidateCollection:
         """Select the candidates of the library.
 
         Parameters
         ----------
         score_cutoff : float | None
             If given, only the candidates with a score above it are selected. None selects all candidates.
+        high_confidence_precursor_idx : np.ndarray | None
+            Precursors that the calibration identified. If given with `score_cutoff`, the selection fits a score model
+            that tells their best candidates from decoy candidates, scores the candidates by it and keeps about as many
+            as have a score above the cutoff. With too few of them, the candidates above the cutoff are selected.
         """
         self._reporter.log_string(
             f"Extracting batch of {self._spectral_library.num_precursors} precursors",
@@ -95,11 +105,21 @@ class RustExtractionHandler(ExtractionHandler):
         )
 
         candidates = PeakGroupSelection(selection_params).search(
-            self._dia_data, self._spectral_library.speclib
+            self._dia_data,
+            self._spectral_library.speclib,
+            high_confidence_precursor_idx,
         )
+        if score_cutoff is None:
+            selected_by = ""
+        elif high_confidence_precursor_idx is None:
+            selected_by = f" with a score above {score_cutoff}"
+        else:
+            selected_by = (
+                f" for the score cutoff {score_cutoff} and {len(high_confidence_precursor_idx):,} "
+                f"high-confidence precursors"
+            )
         self._reporter.log_string(
-            f"Selected {len(candidates):,} candidates"
-            + ("" if score_cutoff is None else f" with a score above {score_cutoff}")
+            f"Selected {len(candidates):,} candidates{selected_by}"
         )
         return candidates
 
