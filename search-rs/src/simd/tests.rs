@@ -202,7 +202,4 @@ fn test_architecture_info() {
             expected_natural_backend()
         );
     }
-
-    // This test always passes - it's just for information
-    assert!(true);
 }

@@ -9,6 +9,7 @@ mod ms1_data;
 use crate::mz_index::MZIndex;
 use crate::quadrupole_observation::QuadrupoleObservation;
 use crate::rt_index::RTIndex;
+use crate::traits::MobilityFilter;
 use crate::utils::dict_array;
 pub use ms1_data::Ms1Data;
 
@@ -552,6 +553,10 @@ impl crate::traits::DIADataTrait for DIAData {
 
     fn memory_footprint_bytes(&self) -> usize {
         self.memory_footprint_bytes()
+    }
+
+    fn ms1(&self, _mobility: MobilityFilter) -> Option<(&Ms1Data, ())> {
+        self.ms1.as_ref().map(|ms1| (ms1, ()))
     }
 }
 

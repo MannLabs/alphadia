@@ -215,7 +215,7 @@ fn test_search_keeps_only_candidates_above_the_score_cutoff() {
         .iter()
         .map(|c| c.score)
         .fold(f32::NEG_INFINITY, f32::max);
-    assert!(all.len() >= 1);
+    assert!(!all.is_empty());
 
     // When: the cutoff is the best score, or a value just below the best score
     let search_with_cutoff = |score_cutoff: f32| {

@@ -15,7 +15,7 @@
 use numpy::ndarray::Array2;
 
 use crate::peak_group_scoring::feature_block::feature_block;
-use crate::peak_group_scoring::utils::shares;
+use crate::peak_group_scoring::utils::{shares, FragmentValues};
 
 /// Cycles on each side of the apex in the XICs of this block, without a calibrated peak width
 pub const HALF_WIDTH: usize = 10;
@@ -101,7 +101,7 @@ pub fn calculate_apex_coincidence_features(
     let flank: Vec<usize> = (0..n_cycles)
         .filter(|&cycle| cycle.abs_diff(apex) >= flank_min_distance)
         .collect();
-    let chance: Vec<f64> = (0..n)
+    let chance: FragmentValues<f64> = (0..n)
         .map(|i| {
             let hits = flank
                 .iter()
@@ -110,10 +110,10 @@ pub fn calculate_apex_coincidence_features(
             (hits as f64 + CHANCE_PSEUDO_HITS) / (flank.len() as f64 + 2.0 * CHANCE_PSEUDO_HITS)
         })
         .collect();
-    let at_apex: Vec<bool> = (0..n).map(|i| dense_xic[[i, apex]] > 0.0).collect();
+    let at_apex: FragmentValues<bool> = (0..n).map(|i| dense_xic[[i, apex]] > 0.0).collect();
     let num_at_apex = at_apex.iter().filter(|&&hit| hit).count();
 
-    let library: Vec<f64> = library_intensities.iter().map(|&x| x as f64).collect();
+    let library: FragmentValues<f64> = library_intensities.iter().map(|&x| x as f64).collect();
     let library_share = shares(&library);
     let share_at_apex: f64 = (0..n)
         .filter(|&i| at_apex[i])

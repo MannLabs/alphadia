@@ -106,7 +106,11 @@ mod fragment_isotopes {
         params.fragment_isotopes = fragment_isotopes;
         let lib = library();
         let precursor = lib
-            .get_precursor_by_idx_filtered(0, true, true, false, params.top_k_fragments)
+            .get_precursor_by_idx_filtered(
+                0,
+                crate::speclib_flat::ShortIons::Keep,
+                params.top_k_fragments,
+            )
             .unwrap();
         let precursor = if fragment_isotopes {
             let eligible = isotope_eligible_fragments(

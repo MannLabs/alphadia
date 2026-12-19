@@ -1,0 +1,167 @@
+//! The library columns in the compact form that a `SpecLibFlat` holds.
+
+use super::LibraryColumns;
+use rustc_hash::FxHashMap;
+
+/// The annotation of a library fragment.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(crate) struct FragmentAnnotation {
+    pub cardinality: u8,
+    pub charge: u8,
+    pub loss_type: u8,
+    pub number: u8,
+    pub position: u8,
+    pub fragment_type: u8,
+}
+
+/// Number of distinct fragment annotations that `u16` codes can address.
+const MAX_ANNOTATIONS: usize = u16::MAX as usize + 1;
+
+/// The fragment annotations, as a table of the distinct annotations and a code per fragment. A library has few
+/// distinct annotations, so a fragment needs 2 bytes instead of 6.
+#[derive(Debug, PartialEq)]
+pub(crate) struct FragmentAnnotations {
+    table: Vec<FragmentAnnotation>,
+    /// For each fragment, the position of its annotation in `table`.
+    codes: Vec<u16>,
+}
+
+impl FragmentAnnotations {
+    /// Returns `Err` if the library has more than `MAX_ANNOTATIONS` distinct annotations.
+    fn new(columns: &LibraryColumns) -> Result<Self, String> {
+        let mut table = Vec::new();
+        let mut code_of: FxHashMap<FragmentAnnotation, u16> = FxHashMap::default();
+        let codes = (0..columns.fragment_mz_library.len())
+            .map(|i| {
+                let annotation = FragmentAnnotation {
+                    cardinality: columns.fragment_cardinality[i],
+                    charge: columns.fragment_charge[i],
+                    loss_type: columns.fragment_loss_type[i],
+                    number: columns.fragment_number[i],
+                    position: columns.fragment_position[i],
+                    fragment_type: columns.fragment_type[i],
+                };
+                if let Some(&code) = code_of.get(&annotation) {
+                    return Ok(code);
+                }
+                let code = u16::try_from(table.len()).map_err(|_| {
+                    format!(
+                        "The library has more than {MAX_ANNOTATIONS} distinct fragment annotations"
+                    )
+                })?;
+                table.push(annotation);
+                code_of.insert(annotation, code);
+                Ok(code)
+            })
+            .collect::<Result<Vec<u16>, String>>()?;
+        Ok(Self { table, codes })
+    }
+
+    /// The annotation of fragment `i`.
+    #[inline]
+    pub fn get(&self, i: usize) -> &FragmentAnnotation {
+        &self.table[usize::from(self.codes[i])]
+    }
+}
+
+/// The library columns, sorted by `precursor_idx`, with `u32` index columns and coded fragment annotations.
+#[derive(Debug, PartialEq)]
+pub(crate) struct LibraryData {
+    pub precursor_idx: Vec<u32>,
+    pub precursor_mz_library: Vec<f32>,
+    pub precursor_rt_library: Vec<f32>,
+    pub precursor_naa: Vec<u8>,
+    pub precursor_charge: Vec<u8>,
+    pub precursor_decoy: Vec<u8>,
+    pub precursor_elution_group_idx: Vec<u32>,
+    pub precursor_channel: Vec<i64>,
+    pub flat_frag_start_idx: Vec<u32>,
+    pub flat_frag_stop_idx: Vec<u32>,
+    pub fragment_mz_library: Vec<f32>,
+    pub fragment_intensity: Vec<f32>,
+    pub fragment_annotations: FragmentAnnotations,
+    pub precursor_isotope_intensity: Vec<f32>,
+    pub num_isotopes: usize,
+    pub precursor_mobility_library: Vec<f32>,
+}
+
+/// Returns `values` as `u32`, or `Err` if a value is too large.
+fn to_u32(name: &str, values: &[usize]) -> Result<Vec<u32>, String> {
+    values
+        .iter()
+        .map(|&value| {
+            u32::try_from(value).map_err(|_| {
+                format!(
+                    "The column '{name}' has the value {value}, the largest supported value is {}",
+                    u32::MAX
+                )
+            })
+        })
+        .collect()
+}
+
+impl LibraryData {
+    /// The compact form of `columns`, whose precursors must be sorted by `precursor_idx`. Returns `Err` if a value
+    /// does not fit its compact type.
+    pub fn new(columns: LibraryColumns) -> Result<Self, String> {
+        let fragment_annotations = FragmentAnnotations::new(&columns)?;
+        Ok(Self {
+            precursor_idx: to_u32("precursor_idx", &columns.precursor_idx)?,
+            precursor_elution_group_idx: to_u32(
+                "elution_group_idx",
+                &columns.precursor_elution_group_idx,
+            )?,
+            flat_frag_start_idx: to_u32("flat_frag_start_idx", &columns.flat_frag_start_idx)?,
+            flat_frag_stop_idx: to_u32("flat_frag_stop_idx", &columns.flat_frag_stop_idx)?,
+            precursor_mz_library: columns.precursor_mz_library,
+            precursor_rt_library: columns.precursor_rt_library,
+            precursor_naa: columns.precursor_naa,
+            precursor_charge: columns.precursor_charge,
+            precursor_decoy: columns.precursor_decoy,
+            precursor_channel: columns.precursor_channel,
+            fragment_mz_library: columns.fragment_mz_library,
+            fragment_intensity: columns.fragment_intensity,
+            fragment_annotations,
+            precursor_isotope_intensity: columns.precursor_isotope_intensity,
+            num_isotopes: columns.num_isotopes,
+            precursor_mobility_library: columns.precursor_mobility_library,
+        })
+    }
+
+    /// The annotation of fragment `i`.
+    #[inline]
+    pub fn annotation(&self, i: usize) -> &FragmentAnnotation {
+        self.fragment_annotations.get(i)
+    }
+
+    /// The fragment positions of the precursor at position `row`.
+    #[inline]
+    pub fn fragment_range(&self, row: usize) -> std::ops::Range<usize> {
+        self.flat_frag_start_idx[row] as usize..self.flat_frag_stop_idx[row] as usize
+    }
+
+    /// The fragment annotation column `field` of the fragments `range`.
+    #[cfg(test)]
+    pub fn annotation_column(
+        &self,
+        range: std::ops::Range<usize>,
+        field: impl Fn(&FragmentAnnotation) -> u8,
+    ) -> Vec<u8> {
+        range
+            .map(|i| field(self.fragment_annotations.get(i)))
+            .collect()
+    }
+}
+
+/// The values at the positions `rows`.
+pub(crate) fn gather_rows<T: Copy>(rows: &[u32], values: &[T]) -> Vec<T> {
+    rows.iter().map(|&r| values[r as usize]).collect()
+}
+
+/// Like `gather_rows`, but as `usize`.
+pub(crate) fn gather_usize(rows: &[u32], values: &[u32]) -> Vec<usize> {
+    rows.iter().map(|&r| values[r as usize] as usize).collect()
+}
+
+#[cfg(test)]
+mod tests;
