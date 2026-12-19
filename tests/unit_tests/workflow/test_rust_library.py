@@ -188,6 +188,17 @@ def test_get_precursor_df_returns_only_the_given_precursors_and_columns():
     assert precursor_df["sequence"].tolist() == ["PEPTIDE3", "PEPTIDE7"]
 
 
+def test_annotation_also_returns_precursors_outside_the_view():
+    # Given: a view of a Rust library with the precursors 3 and 7 only
+    view = RustSpectralLibrary.from_speclib(_flat_library()).subset(np.array([3, 7]))
+
+    # When: an annotation is requested for precursors inside and outside the view, with a repeat
+    sequences = view.annotation("sequence", np.array([7, 20, 3, 7]))
+
+    # Then: each requested precursor gets its value of the whole library, in the requested order
+    assert sequences.tolist() == ["PEPTIDE7", "PEPTIDE20", "PEPTIDE3", "PEPTIDE7"]
+
+
 def test_get_precursor_df_with_a_column_that_the_library_does_not_have_raises():
     # Given: a Rust library without the column pg_qval
     library = RustSpectralLibrary.from_speclib(_flat_library())
