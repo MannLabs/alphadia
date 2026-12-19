@@ -197,9 +197,7 @@ class RustExtractionHandler(ExtractionHandler):
         quant_params = QuantificationParameters()
         if top_k_fragments is not None:
             quant_params.update({"top_k_fragments": top_k_fragments})
-        quant_params.update(
-            {"fragment_isotopes": fragment_isotopes, "isotope_windows": True}
-        )
+        quant_params.update({"fragment_isotopes": fragment_isotopes})
 
         quantified_lib = PeakGroupQuantification(quant_params).quantify(
             self._dia_data, self._spectral_library.speclib, candidates
