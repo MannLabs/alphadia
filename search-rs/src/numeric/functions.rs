@@ -1,4 +1,4 @@
-//! Numerical building blocks of the dropout-curve fit.
+//! Special functions, quantiles and Nelder-Mead minimisation.
 
 use std::cell::Cell;
 

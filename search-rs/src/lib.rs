@@ -17,6 +17,7 @@ pub mod isotope;
 mod kernel;
 mod mlp;
 mod mz_index;
+mod numeric;
 pub mod optimization_context;
 pub mod peak_group_quantification;
 pub mod peak_group_scoring;
