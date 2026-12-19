@@ -658,8 +658,9 @@ def test_load_library_reads_a_flat_library_for_the_backend(
 
     # Then: the Rust backend reads the flat library file only into the Rust library
     if backend == "rust":
+        # the config path goes through Path(), which uses backslashes on Windows
         mock_rust_library_cls.from_hdf.assert_called_once_with(
-            "/libraries/speclib_flat.hdf"
+            str(Path("/libraries/speclib_flat.hdf"))
         )
         assert step.spectral_library is mock_rust_library_cls.from_hdf.return_value
         mock_speclib_cls.assert_not_called()
