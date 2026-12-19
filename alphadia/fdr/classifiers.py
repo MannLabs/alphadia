@@ -99,6 +99,50 @@ class Classifier(ABC):
 
         """
 
+    def cross_fit_predict_proba(
+        self,
+        x: np.ndarray,
+        y: np.ndarray,
+        folds: np.ndarray,
+        fit_rows: list[np.ndarray] | None = None,
+    ) -> np.ndarray:
+        """Predict the class probabilities of every row with a classifier that was fit without the fold of the row.
+
+        One copy of this classifier is fit per fold and predicts the rows of the fold, one fold after the other. This
+        classifier itself is not fit.
+
+        Parameters
+        ----------
+        x : np.ndarray, dtype=float
+            Data of shape (n_samples, n_features).
+
+        y : np.ndarray, dtype=int
+            Target values of shape (n_samples,).
+
+        folds : np.ndarray, dtype=int
+            The fold of every row, counted from 0.
+
+        fit_rows : list[np.ndarray], optional
+            For each fold the rows its classifier is fit on, which must be rows of other folds. By default, all rows
+            of the other folds.
+
+        Returns
+        -------
+        y : np.ndarray, dtype=float
+            Predicted class probabilities of shape (n_samples, n_classes).
+
+        """
+        proba = np.empty((len(x), 2), dtype=np.float64)
+        for fold in range(int(folds.max()) + 1):
+            idxs_score = np.flatnonzero(folds == fold)
+            idxs_fit = (
+                np.flatnonzero(folds != fold) if fit_rows is None else fit_rows[fold]
+            )
+            classifier = deepcopy(self)
+            classifier.fit(x[idxs_fit], y[idxs_fit])
+            proba[idxs_score] = classifier.predict_proba(x[idxs_score])
+        return proba
+
     @abstractmethod
     def to_state_dict(self) -> dict:
         """Return a state dict of the classifier.
