@@ -47,7 +47,7 @@ use crate::optimization_context::OptimizationContext;
 use crate::peak_group_quantification::{PeakGroupQuantification, QuantificationParameters};
 use crate::peak_group_scoring::features::CandidateFeatureCollection;
 use crate::peak_group_scoring::{FeatureSet, PeakGroupScoring, ScoringParameters};
-use crate::peak_group_selection::{PeakGroupSelection, SelectionParameters};
+use crate::peak_group_selection::{PeakGroupSelection, QValueSelection, SelectionParameters};
 use crate::speclib_flat::SpecLibFlat;
 use crate::speclib_flat_quantified::SpecLibFlatQuantified;
 use crate::tims_dia_data::TimsDIAData;
@@ -97,6 +97,7 @@ fn alphadia_search_rs(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<ScoringParameters>()?;
     m.add_class::<FeatureSet>()?;
     m.add_class::<PeakGroupSelection>()?;
+    m.add_class::<QValueSelection>()?;
     m.add_class::<SelectionParameters>()?;
     m.add_class::<OptimizationContext>()?;
     m.add_class::<PeakGroupQuantification>()?;

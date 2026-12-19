@@ -17,13 +17,27 @@ use crate::speclib_flat::ShortIons;
 use crate::traits::DIADataTrait;
 use crate::SpecLibFlat;
 
-use super::score_model::{equivalent_cutoff, fold_of, Example, PeakMeasures, ScoreModel};
+use super::q_value_cutoff::{q_value_cutoff, CutoffLimits, SampledScore};
+use super::score_model::{fold_of, Example, PeakMeasures, ScoreModel};
 use super::SelectionParameters;
 
-/// With high-confidence precursors, about this many precursors are sampled at a fixed stride. Their peaks give the
-/// decoy examples of the score model and its cutoff. More precursors make both more precise, and more peaks are held
-/// until the model is fitted.
+/// With a q-value cutoff, about this many precursors are sampled at a fixed stride. Their peaks give the decoy
+/// examples of the score model and the cutoff. More precursors make both more precise, and more peaks are held until
+/// the cutoff is chosen.
 const NUM_SAMPLED_PRECURSORS: usize = 1_000_000;
+
+/// Which candidates selection keeps.
+#[derive(Clone, Copy, Debug)]
+pub(super) enum Selection<'a> {
+    /// every candidate, ranked by the dot-product score
+    All,
+    /// the candidates down to a q-value of the selection score, see `fit_selection_score`
+    ByQValue {
+        /// precursors that an earlier search identified with high confidence, as indices in the library
+        high_confidence_precursor_idx: &'a [usize],
+        limits: CutoffLimits,
+    },
+}
 
 /// The cycle range [start, stop) of a candidate: peak_length cycles on each side of its apex, clipped to the run.
 ///
@@ -201,10 +215,12 @@ impl SampledPeaks {
     }
 }
 
-/// A score model with its cutoff.
-struct FittedScoreModel {
-    model: ScoreModel,
-    cutoff: f32,
+/// The selection score of a run and its cutoff.
+struct FittedSelectionScore {
+    /// the fitted score model, or None for the dot-product score
+    model: Option<ScoreModel>,
+    /// None keeps all candidates
+    cutoff: Option<f32>,
 }
 
 /// The first `count` maxima that are separate peaks, in the order of `maxima_indices`.
@@ -239,41 +255,41 @@ pub(super) fn separate_peaks(
     peaks
 }
 
-/// Selects the candidates of the precursors of `lib`.
+/// Selects the candidates of the precursors of `lib`, see `Selection`.
 ///
-/// Without high-confidence precursors, the score of a candidate is its dot-product score, and with a score cutoff
-/// in `params` only the candidates above it are kept. With high-confidence precursors and a score cutoff, selection
-/// first fits a score model on a sample of the library, see `fit_score_model`. The score of a candidate is then the
-/// score of the model, and the cutoff the one on that score that keeps about as many candidates. If the sample has
-/// too few examples for a model, the dot-product score is kept.
+/// With `Selection::ByQValue`, selection first fits the selection score and its cutoff on a sample of the library,
+/// see `fit_selection_score`.
 pub(super) fn search_generic<T: DIADataTrait + Sync>(
     params: &SelectionParameters,
     dia_data: &T,
     lib: &SpecLibFlat,
-    high_confidence_precursor_idx: Option<&[usize]>,
+    selection: Selection,
 ) -> CandidateCollection {
     let start_time = Instant::now();
     let kernel = selection_kernel(params, dia_data);
-    let (fitted, sample) = match (params.score_cutoff, high_confidence_precursor_idx) {
-        (Some(score_cutoff), Some(high_confidence_precursor_idx)) => fit_score_model(
+    let (fitted, sample) = match selection {
+        Selection::All => (
+            FittedSelectionScore {
+                model: None,
+                cutoff: None,
+            },
+            SampledPeaks::default(),
+        ),
+        Selection::ByQValue {
+            high_confidence_precursor_idx,
+            limits,
+        } => fit_selection_score(
             params,
             dia_data,
             &kernel,
             lib,
-            score_cutoff,
             high_confidence_precursor_idx,
+            limits,
         ),
-        _ => (None, SampledPeaks::default()),
     };
-    let score = match &fitted {
-        Some(fitted) => SelectionScore {
-            model: Some(&fitted.model),
-            cutoff: Some(fitted.cutoff),
-        },
-        None => SelectionScore {
-            model: None,
-            cutoff: params.score_cutoff,
-        },
+    let score = SelectionScore {
+        model: fitted.model.as_ref(),
+        cutoff: fitted.cutoff,
     };
 
     let num_cycles = dia_data.rt_index().len();
@@ -316,20 +332,22 @@ pub(super) fn search_generic<T: DIADataTrait + Sync>(
     CandidateCollection::from_vec(candidates)
 }
 
-/// Fits the score model on the peaks of a sample of the library, and returns it with the peaks of the sample.
+/// Fits the selection score and its cutoff on the peaks of a sample of the library, and returns them with the peaks
+/// of the sample.
 ///
 /// The sample is about `NUM_SAMPLED_PRECURSORS` precursors at a fixed stride and the precursors in
 /// `high_confidence_precursor_idx`. The best peaks of the high-confidence precursors and the peaks of the decoys at
-/// the stride are the examples of the model. Its cutoff keeps as many peaks of the precursors at the stride as have a
-/// dot-product score above `dot_product_cutoff`. The model is None if the examples are too few.
-fn fit_score_model<T: DIADataTrait + Sync>(
+/// the stride are the examples of the score model. If they are too few for a model, the selection score is the
+/// dot-product score. Either way, the cutoff is the q-value cutoff of the score on the peaks at the stride, see
+/// `q_value_cutoff`.
+fn fit_selection_score<T: DIADataTrait + Sync>(
     params: &SelectionParameters,
     dia_data: &T,
     kernel: &GaussianKernel,
     lib: &SpecLibFlat,
-    dot_product_cutoff: f32,
     high_confidence_precursor_idx: &[usize],
-) -> (Option<FittedScoreModel>, SampledPeaks) {
+    limits: CutoffLimits,
+) -> (FittedSelectionScore, SampledPeaks) {
     let stride = lib.num_precursors().div_ceil(NUM_SAMPLED_PRECURSORS).max(1);
     let is_at_stride = |index: usize| index.is_multiple_of(stride);
     let high_confidence: HashSet<usize> = high_confidence_precursor_idx
@@ -368,30 +386,40 @@ fn fit_score_model<T: DIADataTrait + Sync>(
     let measures: Vec<PeakMeasures> = peaks.iter().map(|peak| peak.measures).collect();
     let sample = SampledPeaks { precursor, peaks };
 
-    let Some(model) = ScoreModel::fit(&measures, &examples, &folds) else {
+    let model = ScoreModel::fit(&measures, &examples, &folds);
+    if model.is_none() {
         println!(
-            "Too few examples for a selection score model: selection keeps the dot-product score and its cutoff"
+            "Too few examples for a selection score model: selection keeps the dot-product score"
         );
-        return (None, sample);
+    }
+    let score_of = |i: usize| match &model {
+        Some(model) => model.score(&measures[i], folds[i]),
+        None => measures[i].dot_product_score(),
     };
-    let at_stride: Vec<usize> = (0..measures.len())
+    let sampled: Vec<SampledScore> = (0..measures.len())
         .filter(|&i| is_at_stride(sample.precursor[i]))
+        .map(|i| SampledScore {
+            score: score_of(i),
+            precursor: sample.precursor[i],
+            is_decoy: lib.is_decoy_at(sample.precursor[i]),
+        })
         .collect();
-    let scores: Vec<f32> = at_stride
-        .iter()
-        .map(|&i| model.score(&measures[i], folds[i]))
+    let high_confidence_scores: Vec<f32> = (0..measures.len())
+        .filter(|&i| examples[i] == Example::HighConfidence)
+        .map(score_of)
         .collect();
-    let dot_product_scores: Vec<f32> = at_stride
-        .iter()
-        .map(|&i| measures[i].dot_product_score())
-        .collect();
-    let cutoff = equivalent_cutoff(&scores, &dot_product_scores, dot_product_cutoff);
+    let cutoff = q_value_cutoff(&sampled, &high_confidence_scores, limits);
     println!(
-        "Selection score model: the cutoff {cutoff:.3} keeps as many of {} sampled candidates as the dot-product \
-         score cutoff {dot_product_cutoff}",
-        at_stride.len()
+        "Selection cutoff at a q-value of {} (at most {:?} of the candidates): {cutoff}",
+        limits.max_q_value, limits.max_share_of_peaks
     );
-    (Some(FittedScoreModel { model, cutoff }), sample)
+    (
+        FittedSelectionScore {
+            model,
+            cutoff: cutoff.cutoff,
+        },
+        sample,
+    )
 }
 
 /// The kernel that the fragment traces are convolved with.

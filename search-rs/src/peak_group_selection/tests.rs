@@ -1,7 +1,9 @@
 use super::algorithm::{
     add_rt_log_prior, apex_hits, candidate_cycle_limits, find_local_maxima, separate_peaks,
+    Selection,
 };
 use super::parameters::SelectionParameters;
+use super::q_value_cutoff::CutoffLimits;
 use super::score_model::PeakMeasures;
 use numpy::ndarray::{arr1, Array2};
 use pyo3::types::{PyDict, PyDictMethods};
@@ -131,25 +133,6 @@ fn test_candidate_cycle_limits_interior() {
 }
 
 #[test]
-fn test_score_cutoff_defaults_to_off_and_can_be_unset() {
-    // Given: the default parameters without a score cutoff, then with the score cutoff 1.5
-    let mut params = SelectionParameters::new();
-    assert_eq!(params.score_cutoff, None);
-    params.score_cutoff = Some(1.5);
-
-    Python::initialize();
-    Python::attach(|py| {
-        // When: the parameters are updated from a config with the score cutoff None
-        let config = PyDict::new(py);
-        config.set_item("score_cutoff", py.None()).unwrap();
-        params.update(&config).unwrap();
-
-        // Then: the parameters have no score cutoff
-        assert_eq!(params.score_cutoff, None);
-    });
-}
-
-#[test]
 fn test_rt_prior_defaults_to_off() {
     let params = SelectionParameters::new();
     assert_eq!(params.rt_prior, None);
@@ -206,35 +189,6 @@ fn test_rt_log_prior_moves_the_best_peak_towards_the_predicted_rt() {
 }
 
 #[test]
-fn test_search_keeps_only_candidates_above_the_score_cutoff() {
-    use crate::peak_group_scoring::tests::feature_sets::{dia_data, library};
-
-    // Given: the candidates that selection finds without a cutoff
-    let (dia_data, library) = (dia_data(), library());
-    let all =
-        super::algorithm::search_generic(&SelectionParameters::new(), &dia_data, &library, None);
-    let best_score = all
-        .iter()
-        .map(|c| c.score)
-        .fold(f32::NEG_INFINITY, f32::max);
-    assert!(!all.is_empty());
-
-    // When: the cutoff is the best score, or a value just below the best score
-    let search_with_cutoff = |score_cutoff: f32| {
-        let mut params = SelectionParameters::new();
-        params.score_cutoff = Some(score_cutoff);
-        super::algorithm::search_generic(&params, &dia_data, &library, None)
-    };
-    let at_best = search_with_cutoff(best_score);
-    let below_best = search_with_cutoff(best_score - 1e-3 * best_score.abs().max(1.0));
-
-    // Then: a candidate with a score equal to the cutoff is removed. The best candidate above the cutoff keeps rank 0.
-    assert!(at_best.is_empty());
-    let ranks: Vec<usize> = below_best.iter().map(|c| c.rank).collect();
-    assert_eq!(ranks, vec![0]);
-}
-
-#[test]
 fn test_apex_hits_read_the_traces_around_the_apex() {
     // Given: 4 fragments over 40 cycles; three have signal in the apex cycle 30, one of them also next to it, and
     // the fourth has signal far from the apex only
@@ -276,30 +230,47 @@ fn test_peak_measures_at_the_first_cycle_are_finite() {
 }
 
 #[test]
-fn test_search_with_too_few_high_confidence_precursors_keeps_the_dot_product_cutoff() {
+fn test_search_with_too_few_high_confidence_precursors_keeps_the_dot_product_score() {
     use crate::peak_group_scoring::tests::feature_sets::{dia_data, library};
 
-    // Given: a library that is too small for a score model, and a cutoff just below the best score
+    // Given: the candidates of every peak, and a library that is too small for a score model
     let (dia_data, library) = (dia_data(), library());
-    let all =
-        super::algorithm::search_generic(&SelectionParameters::new(), &dia_data, &library, None);
+    let all = super::algorithm::search_generic(
+        &SelectionParameters::new(),
+        &dia_data,
+        &library,
+        Selection::All,
+    );
     let best = all
         .iter()
         .max_by(|a, b| a.score.total_cmp(&b.score))
         .unwrap();
-    let mut params = SelectionParameters::new();
-    params.score_cutoff = Some(best.score - 1e-3 * best.score.abs().max(1.0));
+    let keys = |candidates: &crate::candidate::CandidateCollection| -> Vec<(usize, usize, f32)> {
+        candidates
+            .iter()
+            .map(|c| (c.precursor_idx, c.rank, c.score))
+            .collect()
+    };
 
-    // When: the search gets a high-confidence precursor
-    let selected =
-        super::algorithm::search_generic(&params, &dia_data, &library, Some(&[best.precursor_idx]));
+    // When: the search keeps the candidates within a q-value with a high-confidence precursor
+    let selected = super::algorithm::search_generic(
+        &SelectionParameters::new(),
+        &dia_data,
+        &library,
+        Selection::ByQValue {
+            high_confidence_precursor_idx: &[best.precursor_idx],
+            limits: CutoffLimits {
+                max_q_value: 0.95,
+                max_share_of_peaks: None,
+            },
+        },
+    );
 
-    // Then: the candidates above the cutoff are kept, as without high-confidence precursors
-    let keys: Vec<(usize, usize, f32)> = selected
-        .iter()
-        .map(|c| (c.precursor_idx, c.rank, c.score))
-        .collect();
-    assert_eq!(keys, vec![(best.precursor_idx, best.rank, best.score)]);
+    // Then: the kept candidates have their dot-product score and rank, and the best one is kept
+    let all_keys = keys(&all);
+    let selected_keys = keys(&selected);
+    assert!(selected_keys.iter().all(|key| all_keys.contains(key)));
+    assert!(selected_keys.contains(&(best.precursor_idx, best.rank, best.score)));
 }
 
 /// The maxima of `score` that are separate peaks, as indices into `score`.
