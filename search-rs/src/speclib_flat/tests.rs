@@ -13,7 +13,13 @@ fn chosen_mz(
     top_k: usize,
 ) -> Vec<f32> {
     gather(
-        &selected_fragments(mz, intensity, number, fragment_type, short_ions, top_k),
+        &selected_fragments(
+            mz,
+            intensity,
+            |i| (fragment_type[i], number[i]),
+            short_ions,
+            top_k,
+        ),
         mz,
     )
 }
@@ -280,7 +286,7 @@ fn three_precursor_library() -> SpecLibFlat {
 }
 
 fn precursor_idx(library: &SpecLibFlat) -> Vec<usize> {
-    gather(&library.rows, &library.data.precursor_idx)
+    gather_usize(&library.rows, &library.data.precursor_idx)
 }
 
 #[test]
@@ -737,7 +743,7 @@ fn test_read_flat_hdf_reads_a_library_written_by_alphabase() {
     assert_eq!(library.num_precursors(), 50);
     assert_eq!(library.num_fragments(), 600);
     let data = &library.data;
-    assert_eq!(data.precursor_idx, (0..50).collect::<Vec<usize>>());
+    assert_eq!(data.precursor_idx, (0..50).collect::<Vec<u32>>());
 
     let precursor = library.get_precursor(0);
     assert_relative_eq!(precursor.mz_library, 365.870_83, epsilon = 1e-3);
@@ -762,8 +768,11 @@ fn test_read_flat_hdf_reads_a_library_written_by_alphabase() {
         epsilon = 1e-3
     );
     assert_eq!(data.fragment_mz_library[0], 58.028_74);
-    assert_eq!(data.fragment_charge[..2], [1, 2]);
-    assert_eq!(data.fragment_type[..3], [98, 98, 121]);
+    assert_eq!(data.annotation_column(0..2, |a| a.charge), [1, 2]);
+    assert_eq!(
+        data.annotation_column(0..3, |a| a.fragment_type),
+        [98, 98, 121]
+    );
 }
 
 #[test]
@@ -805,9 +814,12 @@ fn test_precursor_view_is_found_by_precursor_idx_after_sorting() {
     assert_eq!(view.precursor_idx, 20);
     assert_eq!(view.fragment_mz_library, &[350.0, 450.0]);
     assert_eq!(view.fragment_intensity, &[3.0, 4.0]);
-    assert_eq!(view.fragment_charge, &[1, 2]);
-    assert_eq!(view.fragment_number, &[4, 5]);
-    assert_eq!(view.fragment_type, &[FragmentType::Y, FragmentType::B]);
+    assert_eq!([view.fragment_charge(0), view.fragment_charge(1)], [1, 2]);
+    assert_eq!([view.fragment_number(0), view.fragment_number(1)], [4, 5]);
+    assert_eq!(
+        [view.fragment_type(0), view.fragment_type(1)],
+        [FragmentType::Y, FragmentType::B]
+    );
     assert_eq!(lib.elution_group_members(15).count(), 0);
 }
 

@@ -1,5 +1,7 @@
+use crate::dia_data::Ms1Data;
 use crate::mz_index::MZIndex;
 use crate::rt_index::RTIndex;
+use numpy::ndarray::ArrayViewMut1;
 use std::ops::Range;
 
 /// Default for the `mobility_tolerance` parameter of selection, scoring and quantification.
@@ -75,6 +77,14 @@ pub trait DIADataTrait {
     fn mz_index(&self) -> &MZIndex;
     fn rt_index(&self) -> &RTIndex;
     fn quadrupole_observations(&self) -> &[Self::QuadrupoleObservation];
+
+    /// The MS1 scans of the run and the scan filter of a precursor in `mobility`. None if the run has no MS1 scans.
+    fn ms1(
+        &self,
+        _mobility: MobilityFilter,
+    ) -> Option<(&Ms1Data<Self::QuadrupoleObservation>, ScanFilterOf<Self>)> {
+        None
+    }
 }
 
 /// Trait for quadrupole observation types that give the peaks of a range of m/z indices and cycles
@@ -102,6 +112,37 @@ pub trait QuadrupoleObservationTrait {
         cycle_stop_idx: usize,
         add_peak: impl FnMut(usize, f32, usize),
     );
+
+    /// For each cycle in `cycle_start_idx..cycle_stop_idx`, the m/z of the peak closest to `mz` within
+    /// `mass_tolerance` (ppm), into `closest_mz`. A cycle without a peak gets 0. The m/z is the m/z of the bin of the
+    /// peak. Unlike the intensity-weighted m/z of `add_peak_with_mz`, another peak in the tolerance does not shift it.
+    #[allow(clippy::too_many_arguments)]
+    fn fill_closest_mz_slice(
+        &self,
+        mz_index: &MZIndex,
+        scan_filter: &Self::ScanFilter,
+        closest_mz: &mut ArrayViewMut1<f32>,
+        cycle_start_idx: usize,
+        cycle_stop_idx: usize,
+        mass_tolerance: f32,
+        mz: f32,
+    ) {
+        self.for_each_peak(
+            scan_filter,
+            mz_index.tolerance_range(mz, mass_tolerance),
+            cycle_start_idx,
+            cycle_stop_idx,
+            |cycle, intensity, mz_idx| {
+                let actual_mz = mz_index.mz[mz_idx];
+                let current = &mut closest_mz[cycle];
+                if intensity > 0.0
+                    && (*current == 0.0 || (actual_mz - mz).abs() < (*current - mz).abs())
+                {
+                    *current = actual_mz;
+                }
+            },
+        );
+    }
 }
 
 #[cfg(test)]
