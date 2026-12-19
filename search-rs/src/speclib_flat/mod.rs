@@ -104,6 +104,10 @@ pub struct SpecLibFlat {
     /// Search m/z of the precursors in `rows`: the library m/z or the calibrated m/z.
     precursor_mz: Vec<f32>,
 
+    /// Search ion mobility of the precursors in `rows`: the library mobility or the calibrated mobility.
+    /// NaN for a precursor without a library mobility.
+    precursor_mobility: Vec<f32>,
+
     /// Search m/z of the fragments of the precursors in `rows`. None if they are the library m/z.
     fragment_mz: Option<FragmentMz>,
 
@@ -112,6 +116,9 @@ pub struct SpecLibFlat {
 
     /// Whether `precursor_mz` is the calibrated m/z, see `calibrated`.
     precursor_mz_calibrated: bool,
+
+    /// Whether `precursor_mobility` is the calibrated mobility, see `calibrated`.
+    mobility_calibrated: bool,
 
     /// The precursors of each elution group, as positions in `data`. All views of a library share it.
     elution_groups: Arc<ElutionGroupIndex>,
@@ -598,9 +605,14 @@ impl SpecLibFlat {
             precursor_rt: precursor_rt_library.clone(),
             precursor_rt_library,
             precursor_mz: gather_rows(&rows, &data.precursor_mz_library),
+            precursor_mobility: rows
+                .iter()
+                .map(|&row| mobility_of(data, row as usize))
+                .collect(),
             fragment_mz: None,
             rt_calibrated: false,
             precursor_mz_calibrated: false,
+            mobility_calibrated: false,
             elution_groups: Arc::clone(&self.elution_groups),
             rows,
         }
@@ -623,17 +635,19 @@ impl SpecLibFlat {
     /// the RT estimator is the library RT of this view. Thus this view must come from `for_run`.
     ///
     /// Raises `ValueError` if an estimator is not fitted.
-    #[pyo3(signature = (rt, precursor_mz, fragment_mz))]
+    #[pyo3(signature = (rt, precursor_mz, fragment_mz, mobility = None))]
     fn calibrated(
         &self,
         rt: Option<PyRef<'_, CalibrationEstimator>>,
         precursor_mz: Option<PyRef<'_, CalibrationEstimator>>,
         fragment_mz: Option<PyRef<'_, CalibrationEstimator>>,
+        mobility: Option<PyRef<'_, CalibrationEstimator>>,
     ) -> PyResult<Self> {
         self.with_calibration(
             rt.as_deref(),
             precursor_mz.as_deref(),
             fragment_mz.as_deref(),
+            mobility.as_deref(),
         )
         .map_err(PyValueError::new_err)
     }
@@ -785,6 +799,12 @@ impl SpecLibFlat {
     #[getter]
     fn is_precursor_mz_calibrated(&self) -> bool {
         self.precursor_mz_calibrated
+    }
+
+    /// Whether the search ion mobility is the calibrated mobility.
+    #[getter]
+    fn is_mobility_calibrated(&self) -> bool {
+        self.mobility_calibrated
     }
 
     /// Whether the library has isotope abundances, i.e. whether the MS1 features are extracted.
@@ -1095,9 +1115,13 @@ impl SpecLibFlat {
             precursor_rt_library: data.precursor_rt_library.clone(),
             precursor_rt: data.precursor_rt_library.clone(),
             precursor_mz: data.precursor_mz_library.clone(),
+            precursor_mobility: (0..num_precursors as usize)
+                .map(|row| mobility_of(&data, row))
+                .collect(),
             fragment_mz: None,
             rt_calibrated: false,
             precursor_mz_calibrated: false,
+            mobility_calibrated: false,
             elution_groups: Arc::new(ElutionGroupIndex::new(&data.precursor_elution_group_idx)),
             data: Arc::new(data),
         })
@@ -1182,11 +1206,28 @@ impl SpecLibFlat {
         rt: Option<&CalibrationEstimator>,
         precursor_mz: Option<&CalibrationEstimator>,
         fragment_mz: Option<&CalibrationEstimator>,
+        mobility: Option<&CalibrationEstimator>,
     ) -> Result<Self, String> {
         let precursor_mz_library = gather_rows(&self.rows, &self.data.precursor_mz_library);
         let precursor_rt = match rt {
             Some(estimator) => estimator.predict_values(&self.precursor_rt_library)?,
             None => self.precursor_rt_library.clone(),
+        };
+        let mobility_library: Vec<f32> = (0..self.rows.len())
+            .map(|index| self.mobility_at(self.rows[index] as usize))
+            .collect();
+        let mobility_estimator_given = mobility.is_some();
+        let precursor_mobility = match mobility {
+            // A precursor without a library mobility stays NaN; the estimator cannot place it.
+            Some(estimator) => {
+                let predicted = estimator.predict_values(&mobility_library)?;
+                predicted
+                    .iter()
+                    .zip(&mobility_library)
+                    .map(|(&p, &l)| if l.is_nan() { f32::NAN } else { p })
+                    .collect()
+            }
+            None => mobility_library,
         };
         let precursor_mz_estimator_given = precursor_mz.is_some();
         let precursor_mz = match precursor_mz {
@@ -1215,8 +1256,10 @@ impl SpecLibFlat {
             precursor_rt,
             precursor_mz,
             fragment_mz,
+            precursor_mobility,
             rt_calibrated: rt.is_some(),
             precursor_mz_calibrated: precursor_mz_estimator_given,
+            mobility_calibrated: mobility_estimator_given,
             data: Arc::clone(&self.data),
             rows: self.rows.clone(),
             precursor_rt_library: self.precursor_rt_library.clone(),
@@ -1226,10 +1269,7 @@ impl SpecLibFlat {
 
     /// The library ion mobility of the precursor in row `row`, NaN if it has none.
     fn mobility_at(&self, row: usize) -> f32 {
-        match self.data.precursor_mobility_library.get(row) {
-            Some(&mobility) if mobility != 0.0 => mobility,
-            _ => f32::NAN,
-        }
+        mobility_of(&self.data, row)
     }
 
     /// The MS1 isotopes of precursor `index` of this view. None if the library has no isotope abundances or the
@@ -1281,9 +1321,11 @@ impl SpecLibFlat {
             precursor_rt_library: gather(indices, &self.precursor_rt_library),
             precursor_rt: gather(indices, &self.precursor_rt),
             precursor_mz: gather(indices, &self.precursor_mz),
+            precursor_mobility: gather(indices, &self.precursor_mobility),
             fragment_mz,
             rt_calibrated: self.rt_calibrated,
             precursor_mz_calibrated: self.precursor_mz_calibrated,
+            mobility_calibrated: self.mobility_calibrated,
             elution_groups: Arc::clone(&self.elution_groups),
         }
     }
@@ -1394,6 +1436,16 @@ fn interp(x: f64, x_start: f64, x_stop: f64, y_start: f64, y_stop: f64) -> f64 {
         y_start
     } else {
         (y_stop - y_start) / (x_stop - x_start) * (x - x_start) + y_start
+    }
+}
+
+/// The library ion mobility of the precursor in row `row` of `data`, NaN if it has none.
+///
+/// A library without ion mobility has no column at all, and a precursor without one has 0 in it.
+fn mobility_of(data: &LibraryData, row: usize) -> f32 {
+    match data.precursor_mobility_library.get(row) {
+        Some(&mobility) if mobility != 0.0 => mobility,
+        _ => f32::NAN,
     }
 }
 

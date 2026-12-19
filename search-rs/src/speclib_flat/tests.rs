@@ -506,7 +506,7 @@ fn test_with_calibration_without_estimators_gives_the_library_values() {
     };
 
     // When: the view is calibrated without estimators
-    let calibrated = view.with_calibration(None, None, None).unwrap();
+    let calibrated = view.with_calibration(None, None, None, None).unwrap();
 
     // Then: the search values are the library values
     assert_eq!(calibrated.precursor_rt, vec![0.0, 0.5, 1.0]);
@@ -525,7 +525,7 @@ fn test_with_calibration_applies_the_estimators_to_the_library_values() {
 
     // When: the view is calibrated with the estimator for all search values
     let calibrated = view
-        .with_calibration(Some(&estimator), Some(&estimator), Some(&estimator))
+        .with_calibration(Some(&estimator), Some(&estimator), Some(&estimator), None)
         .unwrap();
 
     // Then: each search value is the prediction for its library value
@@ -596,7 +596,7 @@ fn test_isotopes_are_extracted_at_the_calibrated_precursor_mz() {
     let view = three_precursor_library_with_isotopes();
 
     // When: the precursor m/z is calibrated
-    let calibrated = view.with_calibration(None, Some(&estimator), None).unwrap();
+    let calibrated = view.with_calibration(None, Some(&estimator), None, None).unwrap();
 
     // Then: the precursor m/z, at which the MS1 isotopes are extracted, is the search m/z
     let ms1_mz = |library: &SpecLibFlat, index: usize| {
