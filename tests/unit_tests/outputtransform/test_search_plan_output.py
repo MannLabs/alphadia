@@ -1,4 +1,5 @@
 import os
+from unittest.mock import MagicMock, patch
 
 import numpy as np
 import pandas as pd
@@ -272,4 +273,42 @@ def test_build_precursor_table_takes_the_protein_q_values_of_an_mbr_library(tmp_
     assert set(psm_df["pg"]) == set(library_pg_qval)
     np.testing.assert_array_equal(
         psm_df["pg_qval"].to_numpy(), psm_df["pg"].map(library_pg_qval).to_numpy()
+    )
+
+
+def test_build_loads_the_base_library_only_for_the_mbr_library(tmp_path):
+    # Given: an output that builds an MBR library and no quantification, and a function that loads the base library
+    config = {
+        "general": {"save_mbr_library": True, "save_figures": False},
+        "transfer_library": {"enabled": False},
+        "transfer_learning": {"enabled": False},
+        "search_output": {
+            "normalization_method": "none",
+            "precursor_level_lfq": False,
+            "peptide_level_lfq": False,
+            "protein_level_lfq": False,
+        },
+    }
+    output = SearchPlanOutput(config, str(tmp_path))
+    psm_df = pd.DataFrame({"precursor_idx": [0]})
+    base_spec_lib = MagicMock()
+    load_base_spec_lib = MagicMock(return_value=base_spec_lib)
+
+    # When: the output is built
+    with (
+        patch.object(output, "_build_precursor_table", return_value=psm_df),
+        patch.object(output, "_build_stat_df"),
+        patch.object(output, "_build_internal_df"),
+        patch.object(output, "_write_table"),
+        patch.object(output, "_write_precursor_table"),
+        patch.object(output, "_build_mbr_library") as mock_build_mbr_library,
+        patch.object(output, "_write_library") as mock_write_library,
+    ):
+        output.build(["/quant/raw1"], load_base_spec_lib)
+
+    # Then: the library is loaded once and the MBR library is built from it
+    load_base_spec_lib.assert_called_once_with()
+    mock_build_mbr_library.assert_called_once_with(base_spec_lib, psm_df)
+    mock_write_library.assert_called_once_with(
+        mock_build_mbr_library.return_value, SearchPlanFiles.MBR_LIBRARY_FILE_NAME
     )
