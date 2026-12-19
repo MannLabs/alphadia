@@ -1289,7 +1289,7 @@ impl SpecLibFlat {
     }
 
     /// Position in this view of the precursor `precursor_idx`, or None if it is not in this view.
-    fn position_of(&self, precursor_idx: usize) -> Option<usize> {
+    pub(crate) fn position_of(&self, precursor_idx: usize) -> Option<usize> {
         self.rows
             .binary_search_by_key(&precursor_idx, |&row| {
                 self.data.precursor_idx[row as usize] as usize
@@ -1409,6 +1409,21 @@ impl SpecLibFlat {
             .fragment_isotope
             .resize(selected.len(), MONOISOTOPIC);
         precursor.isotopes = self.isotopes_at(index);
+    }
+
+    /// The `precursor_idx` of precursor `index` of this view.
+    pub(crate) fn precursor_idx_at(&self, index: usize) -> usize {
+        self.data.precursor_idx[self.rows[index] as usize] as usize
+    }
+
+    /// Whether precursor `index` of this view is a decoy.
+    pub(crate) fn is_decoy_at(&self, index: usize) -> bool {
+        self.data.precursor_decoy[self.rows[index] as usize] == 1
+    }
+
+    /// The elution group of precursor `index` of this view.
+    pub(crate) fn elution_group_idx_at(&self, index: usize) -> usize {
+        self.data.precursor_elution_group_idx[self.rows[index] as usize] as usize
     }
 
     /// The precursor with `precursor_idx` and the fragments that `selected_fragments` chooses.

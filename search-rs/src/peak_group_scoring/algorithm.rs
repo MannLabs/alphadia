@@ -79,13 +79,11 @@ impl RunInputs {
     }
 }
 
-/// Position of each quadrupole observation within the DIA cycle: its slot over the number of slots.
+/// Position of each quadrupole observation within the DIA cycle: its scan over the number of scans.
 fn observation_positions(dia_data: &DIAData) -> Vec<f32> {
-    let num_slots = dia_data.cycle.shape()[1].max(1) as f32;
-    dia_data
-        .observation_slots
-        .iter()
-        .map(|&slot| slot as f32 / num_slots)
+    let num_scans = dia_data.quadrupole_observations.len();
+    (0..num_scans)
+        .map(|scan| scan as f32 / num_scans as f32)
         .collect()
 }
 
