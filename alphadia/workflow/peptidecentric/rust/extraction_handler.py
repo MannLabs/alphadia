@@ -66,6 +66,11 @@ class RustExtractionHandler(ExtractionHandler):
         )
         self._spectral_library: RustSpectralLibrary = spectral_library
 
+    @property
+    def spectral_library(self) -> RustSpectralLibrary:
+        """The library view this handler searches, with the search values of its calibration."""
+        return self._spectral_library
+
     def select_candidates(self, *, score_cutoff: float | None) -> CandidateCollection:
         """Select the candidates of the library.
 
