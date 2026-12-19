@@ -7,11 +7,17 @@ import pandas as pd
 import pytest
 from alphabase.spectral_library.flat import SpecLibFlat
 from alphadia_search_rs import DIAData
+from alphadia_search_rs import SpecLibFlat as SpecLibFlatRust
 
 from alphadia.calibration.estimator import CalibrationEstimator
 from alphadia.constants.keys import CalibCols
 from alphadia.workflow.peptidecentric.library_init import init_spectral_library
 from alphadia.workflow.peptidecentric.rust.library import RustSpectralLibrary
+
+needs_ms1_library = pytest.mark.skipif(
+    not hasattr(SpecLibFlatRust, "has_isotopes"),
+    reason="needs an alphadia-search-rs release with the MS1 isotopes of the library",
+)
 
 
 def _flat_library(n_precursors: int = 40, n_fragments: int = 5) -> SpecLibFlat:
@@ -57,25 +63,25 @@ def _flat_library(n_precursors: int = 40, n_fragments: int = 5) -> SpecLibFlat:
 
 
 def _dia_data(rt_start: float, rt_stop: float, windows: list[tuple[float, float]]):
-    """DIA data in the alphadia-search-rs format with one spectrum per window and cycle."""
+    """DIA data in the alphadia-search-rs format with one spectrum per window and cycle, RT in seconds."""
     n_windows = len(windows)
     n_cycles = 10
     n_spectra = n_windows * n_cycles
     cycle = np.zeros((1, n_windows, 1, 2), dtype=np.float32)
     cycle[0, :, 0, :] = windows
-    lower = np.tile(cycle[0, :, 0, 0], n_cycles)
-    return DIAData.from_arrays(
-        np.tile(np.arange(n_windows), n_cycles).astype(np.int64),
-        lower,
-        np.tile(cycle[0, :, 0, 1], n_cycles),
-        np.arange(n_spectra, dtype=np.int64),
-        np.arange(1, n_spectra + 1, dtype=np.int64),
-        np.repeat(np.arange(n_cycles), n_windows).astype(np.int64),
-        np.repeat(np.linspace(rt_start, rt_stop, n_cycles), n_windows).astype(
-            np.float32
-        ),
-        lower + 1.0,
-        np.ones(n_spectra, dtype=np.float32),
+    rt_minutes = np.repeat(np.linspace(rt_start, rt_stop, n_cycles) / 60, n_windows)
+    return DIAData.from_alpharaw(
+        {
+            "rt": rt_minutes.astype(np.float32),
+            "isolation_lower_mz": np.tile(cycle[0, :, 0, 0], n_cycles),
+            "isolation_upper_mz": np.tile(cycle[0, :, 0, 1], n_cycles),
+            "peak_start_idx": np.arange(n_spectra, dtype=np.int64),
+            "peak_stop_idx": np.arange(1, n_spectra + 1, dtype=np.int64),
+        },
+        {
+            "mz": np.tile(cycle[0, :, 0, 0], n_cycles) + 1.0,
+            "intensity": np.ones(n_spectra, dtype=np.float32),
+        },
         cycle,
     )
 
@@ -288,3 +294,24 @@ def test_rust_optimization_lock_batches_whole_elution_groups():
     assert len(lock._elution_group_order) == 20
     assert set(batch_df["elution_group_idx"]) == set(lock._elution_group_order[:3])
     assert len(batch_df) == 6
+
+
+def _with_isotopes(speclib: SpecLibFlat) -> SpecLibFlat:
+    """`speclib` with three isotope abundances per precursor."""
+    for k, abundance in enumerate([1.0, 0.5, 0.2]):
+        speclib._precursor_df[f"i_{k}"] = abundance
+    return speclib
+
+
+@needs_ms1_library
+def test_from_speclib_and_from_hdf_take_the_isotope_abundances(tmp_path):
+    # Given: alphabase flat libraries with and without isotope abundances
+    with_isotopes = _with_isotopes(_flat_library())
+    path = str(tmp_path / "speclib_flat.hdf")
+    with_isotopes.save_hdf(path)
+
+    # When: the libraries are converted
+    # Then: only the library with isotopes has them, from memory and from the file
+    assert RustSpectralLibrary.from_speclib(with_isotopes).has_isotopes
+    assert RustSpectralLibrary.from_hdf(path).has_isotopes
+    assert not RustSpectralLibrary.from_speclib(_flat_library()).has_isotopes

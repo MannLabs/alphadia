@@ -386,3 +386,22 @@ def test_rust_workflow_prepares_the_library_for_the_run(
         workflow.dia_data, expected_channels
     )
     assert workflow.spectral_library is spectral_library.for_run.return_value
+
+
+@pytest.mark.parametrize(
+    "workflow_class", [PythonPeptideCentricWorkflow, RustPeptideCentricWorkflow]
+)
+def test_requantification_candidates_are_the_candidates_of_the_extraction(
+    workflow_class, tmp_path
+):
+    # Given: a workflow after the extraction; only the Rust workflow keeps the candidates
+    workflow = _create_workflow(workflow_class, tmp_path)
+    candidates = MagicMock(name="candidates")
+    workflow._identified_candidates = candidates
+
+    # When: the workflow gives the candidates for the transfer library requantification
+    requantification_candidates = workflow._requantification_candidates()
+
+    # Then: the Rust workflow gives its candidates, the Python workflow None to quantify the PSMs themselves
+    expected = candidates if workflow_class is RustPeptideCentricWorkflow else None
+    assert requantification_candidates is expected

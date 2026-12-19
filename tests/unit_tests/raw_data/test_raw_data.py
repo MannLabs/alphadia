@@ -1,13 +1,19 @@
+from unittest.mock import MagicMock, patch
+
 import h5py
 import numpy as np
 import pandas as pd
 import pytest
 
+from alphadia.constants.keys import ExtractionBackend
 from alphadia.exceptions import NotValidDiaDataError
 from alphadia.raw_data import alpharaw_wrapper, bruker
 from alphadia.raw_data.alpharaw_wrapper import ALPHARAW_HDF_GROUP
 from alphadia.raw_data.bruker_hdf import ALPHATIMS_HDF_GROUP
-from alphadia.workflow.managers.raw_file_manager import _is_alphatims_hdf
+from alphadia.workflow.managers.raw_file_manager import (
+    RawFileManager,
+    _is_alphatims_hdf,
+)
 
 
 def test_transpose():
@@ -306,3 +312,27 @@ def test_is_alphatims_hdf_unknown_group_raises(tmp_path):
     # when / then
     with pytest.raises(NotValidDiaDataError, match="holds neither"):
         _is_alphatims_hdf(hdf_path)
+
+
+@pytest.mark.parametrize(
+    ("extraction_backend", "keep_ms1"),
+    [(ExtractionBackend.RUST, True), (ExtractionBackend.PYTHON, False)],
+)
+@patch.object(RawFileManager, "_log_stats")
+@patch.object(RawFileManager, "_calc_stats")
+@patch("alphadia.workflow.managers.raw_file_manager.Thermo")
+def test_raw_file_manager_keeps_ms1_for_the_rust_backend_only(
+    mock_thermo, _calc_stats, _log_stats, extraction_backend, keep_ms1
+):
+    # given
+    config = {
+        "search": {"extraction_backend": extraction_backend},
+        "general": {"thread_count": 1},
+    }
+    manager = RawFileManager(config, reporter=MagicMock())
+
+    # when
+    manager.get_dia_data_object("run.raw")
+
+    # then
+    assert mock_thermo.call_args.kwargs["keep_ms1"] is keep_ms1

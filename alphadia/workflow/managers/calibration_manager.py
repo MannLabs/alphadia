@@ -178,8 +178,9 @@ class CalibrationManager(BaseManager):
         group_name: str,
         plot: bool = True,
         figure_path: None | str = None,
+        estimator_names: list[str] | None = None,
     ):
-        """Fit all estimators in a calibration group.
+        """Fit the estimators in a calibration group.
 
         Parameters
         ----------
@@ -195,9 +196,14 @@ class CalibrationManager(BaseManager):
         figure_path: str, default=None
             If set, the generated plot is saved to the given path.
 
+        estimator_names: list[str], default=None
+            Names of the estimators to fit. All estimators of the group if None.
+
         """
 
-        for estimator in self.estimator_groups[group_name].values():
+        for name, estimator in self.estimator_groups[group_name].items():
+            if estimator_names is not None and name not in estimator_names:
+                continue
             self.reporter.log_string(
                 f"Fitting estimator '{estimator.name}' in calibration group '{group_name}' .."
             )

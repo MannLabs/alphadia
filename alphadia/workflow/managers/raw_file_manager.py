@@ -6,6 +6,7 @@ import os
 import h5py
 import numpy as np
 
+from alphadia.constants.keys import ExtractionBackend
 from alphadia.exceptions import NotValidDiaDataError
 from alphadia.raw_data import DiaData
 from alphadia.raw_data.alpharaw_wrapper import (
@@ -79,6 +80,10 @@ class RawFileManager(BaseManager):
 
         """
         file_extension = os.path.splitext(dia_data_path)[1]
+        # only the Rust backend reads MS1 scans, on their own time axis; the Python backend reads the MS2 cycle only
+        keep_ms1 = (
+            self._config["search"]["extraction_backend"] == ExtractionBackend.RUST
+        )
 
         if file_extension.lower() == ".d":
             raw_data_type = "bruker"
@@ -92,7 +97,7 @@ class RawFileManager(BaseManager):
                 dia_data = TimsTOFTranspose(dia_data_path)
             else:
                 raw_data_type = "alpharaw"
-                dia_data = AlphaRawBase(dia_data_path)
+                dia_data = AlphaRawBase(dia_data_path, keep_ms1=keep_ms1)
 
         elif file_extension.lower() == ".raw":
             raw_data_type = "thermo"
@@ -100,17 +105,18 @@ class RawFileManager(BaseManager):
             dia_data = Thermo(
                 dia_data_path,
                 process_count=self._config["general"]["thread_count"],
+                keep_ms1=keep_ms1,
             )
 
         elif file_extension.lower() == ".mzml":
             raw_data_type = "mzml"
 
-            dia_data = MzML(dia_data_path)
+            dia_data = MzML(dia_data_path, keep_ms1=keep_ms1)
 
         elif file_extension.lower() == ".wiff":
             raw_data_type = "sciex"
 
-            dia_data = Sciex(dia_data_path)
+            dia_data = Sciex(dia_data_path, keep_ms1=keep_ms1)
 
         else:
             raise ValueError(
