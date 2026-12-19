@@ -24,8 +24,9 @@ from alphadia.workflow.peptidecentric.rust.optimization_lock import (
 class RustOptimizationHandler(OptimizationHandler[RustExtractionHandler]):
     """Optimization on the Rust backend: each batch is scored and quantified separately, then FDR-filtered.
 
-    The calibration rounds score `FeatureSet.Calibration`, which has no MS1 features. The precursor m/z and the MS1
-    tolerance are calibrated after the rounds, on the MS1 apex statistics of `FeatureSet.Ms1Calibration`.
+    The calibration rounds score `FeatureSet.CalibrationFragmentIsotope`: the core features and the fragment isotope
+    features of the main search, without MS1 features. The precursor m/z and the MS1 tolerance are calibrated after
+    the rounds, on the MS1 apex statistics of `FeatureSet.Ms1Calibration`.
     """
 
     CALIBRATES_MS1_AFTER_LOOP = True
@@ -40,7 +41,7 @@ class RustOptimizationHandler(OptimizationHandler[RustExtractionHandler]):
         candidates = extraction_handler.select_candidates(score_cutoff=None)
 
         precursor_w_features_df = extraction_handler.score_candidates(
-            candidates, FeatureSet.Calibration
+            candidates, FeatureSet.CalibrationFragmentIsotope
         )
 
         precursor_quantified_df, fragments_df = extraction_handler.quantify_candidates(
