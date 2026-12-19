@@ -4,8 +4,7 @@ use std::cmp::min;
 use std::collections::HashSet;
 use std::time::Instant;
 
-use crate::candidate::{Candidate, CandidateCollection, SelectionEvidence};
-use crate::candidate_admission::{fold_of, AdmissionRule, Example, NUM_REPRESENTATIVE_PRECURSORS};
+use crate::candidate::{Candidate, CandidateCollection};
 use crate::convolution::convolution;
 use crate::dense_xic_observation::DenseXICObservation;
 use crate::kernel::GaussianKernel;
@@ -18,7 +17,13 @@ use crate::speclib_flat::ShortIons;
 use crate::traits::DIADataTrait;
 use crate::SpecLibFlat;
 
+use super::score_model::{equivalent_cutoff, fold_of, Example, PeakMeasures, ScoreModel};
 use super::SelectionParameters;
+
+/// With high-confidence precursors, about this many precursors are sampled at a fixed stride. Their peaks give the
+/// decoy examples of the score model and its cutoff. More precursors make both more precise, and more peaks are held
+/// until the model is fitted.
+const NUM_SAMPLED_PRECURSORS: usize = 1_000_000;
 
 /// The cycle range [start, stop) of a candidate: peak_length cycles on each side of its apex, clipped to the run.
 ///
@@ -96,73 +101,110 @@ pub(super) fn find_local_maxima(array: &Array1<f32>, offset: usize) -> (Vec<usiz
     (indices, values)
 }
 
-/// The selection evidence of a candidate with its apex in column `apex` of `fragment_xics`.
+/// The apex hits of a peak with its apex in column `apex` of `fragment_xics`, see `apex_coincidence`.
 ///
 /// `fragment_xics` holds the traces (fragments x cycles) that selection extracted over the retention time
-/// tolerance. `library_intensities` holds one value per fragment, and `abs_delta_rt` is the distance in seconds of
-/// the apex to the retention time of the precursor. `fwhm_cycles` is the peak width in cycles, see
+/// tolerance, and `library_intensities` holds one value per fragment. The hits are read in the cycles of the
+/// apex-coincidence block around the apex. `fwhm_cycles` is the peak width in cycles, see
 /// `apex_coincidence::fwhm_cycles`.
-pub(super) fn selection_evidence(
+pub(super) fn apex_hits(
     fragment_xics: &Array2<f32>,
     apex: usize,
     library_intensities: &[f32],
-    abs_delta_rt: f32,
     fwhm_cycles: Option<f32>,
-) -> SelectionEvidence {
+) -> Option<ApexHits> {
     let (start, stop) = cycle_range(apex, half_width(fwhm_cycles), fragment_xics.ncols());
-    let xics_around_apex = fragment_xics.slice(s![.., start..stop]).to_owned();
-    let hits = ApexHits::new(
-        &xics_around_apex,
+    ApexHits::new(
+        &fragment_xics.slice(s![.., start..stop]).to_owned(),
         apex - start,
         library_intensities,
         flank_min_distance(fwhm_cycles),
-    );
-    SelectionEvidence {
-        abs_delta_rt,
-        apex_coincidence: hits.as_ref().map(ApexHits::features).unwrap_or_default(),
-        apex_hits: hits.as_ref().map(ApexHits::measures).unwrap_or_default(),
+    )
+}
+
+/// A separate peak of a precursor, before selection scores it.
+struct Peak {
+    /// the cycle of the apex
+    cycle_center: usize,
+    measures: PeakMeasures,
+}
+
+/// The score of the candidates and the cutoff that a kept candidate is above.
+struct SelectionScore<'a> {
+    /// the fitted score model, or None for the dot-product score
+    model: Option<&'a ScoreModel>,
+    /// in the units of the score. None keeps all candidates.
+    cutoff: Option<f32>,
+}
+
+impl SelectionScore<'_> {
+    /// The candidates of the separate peaks of a precursor of `fold`: the peaks with a score above the cutoff,
+    /// ranked by their score from 0.
+    fn candidates(
+        &self,
+        peaks: &[Peak],
+        precursor_idx: usize,
+        fold: usize,
+        peak_length: usize,
+        num_cycles: usize,
+    ) -> Vec<Candidate> {
+        let mut scored: Vec<(f32, &Peak)> = peaks
+            .iter()
+            .map(|peak| {
+                let score = match self.model {
+                    Some(model) => model.score(&peak.measures, fold),
+                    None => peak.measures.dot_product_score(),
+                };
+                (score, peak)
+            })
+            .collect();
+        // descending, NaN last; the sort is stable, so peaks of equal score keep their dot-product order
+        scored.sort_by(|(a, _), (b, _)| a.is_nan().cmp(&b.is_nan()).then(b.total_cmp(a)));
+        scored
+            .into_iter()
+            .take_while(|&(score, _)| self.cutoff.is_none_or(|cutoff| score > cutoff))
+            .enumerate()
+            .map(|(rank, (score, peak))| {
+                let (cycle_start, cycle_stop) =
+                    candidate_cycle_limits(peak.cycle_center, peak_length, num_cycles);
+                Candidate::new(
+                    precursor_idx,
+                    rank,
+                    score,
+                    cycle_start,
+                    peak.cycle_center,
+                    cycle_stop,
+                )
+            })
+            .collect()
     }
 }
 
-/// Which of the candidates of a precursor selection keeps.
-enum Admission<'a> {
-    All,
-    /// the candidates with a selection score above the value
-    ScoreAbove(f32),
-    /// the candidates that the rule admits
-    ByEvidence(&'a AdmissionRule),
-}
-
-impl Admission<'_> {
-    /// Whether a candidate of `fold` is kept.
-    fn keeps(&self, candidate: &Candidate, fold: usize) -> bool {
-        match self {
-            Admission::All => true,
-            Admission::ScoreAbove(score_cutoff) => candidate.score > *score_cutoff,
-            Admission::ByEvidence(rule) => rule.admits(candidate, fold),
-        }
-    }
-}
-
-/// The candidates of the precursors that were selected before the others, without admission.
+/// The peaks of the precursors of a sample of the library.
 #[derive(Default)]
-struct Preselected {
-    /// index in the library of the precursor of each candidate, ascending
+struct SampledPeaks {
+    /// index in the library of the precursor of each peak, ascending
     precursor: Vec<usize>,
-    candidates: Vec<Candidate>,
+    peaks: Vec<Peak>,
 }
 
-impl Preselected {
-    /// The candidates of precursor `index`. Empty if the precursor was not selected before, or has no candidate.
-    fn candidates_of(&self, index: usize) -> &[Candidate] {
+impl SampledPeaks {
+    /// The peaks of precursor `index`. Empty if the precursor was not sampled, or has no peak.
+    fn peaks_of(&self, index: usize) -> &[Peak] {
         let start = self
             .precursor
             .partition_point(|&precursor| precursor < index);
         let stop = self
             .precursor
             .partition_point(|&precursor| precursor <= index);
-        &self.candidates[start..stop]
+        &self.peaks[start..stop]
     }
+}
+
+/// A score model with its cutoff.
+struct FittedScoreModel {
+    model: ScoreModel,
+    cutoff: f32,
 }
 
 /// The first `count` maxima that are separate peaks, in the order of `maxima_indices`.
@@ -197,107 +239,159 @@ pub(super) fn separate_peaks(
     peaks
 }
 
-/// Generic search function that works with any type implementing DIADataTrait
+/// Selects the candidates of the precursors of `lib`.
+///
+/// Without high-confidence precursors, the score of a candidate is its dot-product score, and with a score cutoff
+/// in `params` only the candidates above it are kept. With high-confidence precursors and a score cutoff, selection
+/// first fits a score model on a sample of the library, see `fit_score_model`. The score of a candidate is then the
+/// score of the model, and the cutoff the one on that score that keeps about as many candidates. If the sample has
+/// too few examples for a model, the dot-product score is kept.
 pub(super) fn search_generic<T: DIADataTrait + Sync>(
     params: &SelectionParameters,
     dia_data: &T,
     lib: &SpecLibFlat,
+    high_confidence_precursor_idx: Option<&[usize]>,
 ) -> CandidateCollection {
-    let admission = match params.score_cutoff {
-        Some(score_cutoff) => Admission::ScoreAbove(score_cutoff),
-        None => Admission::All,
+    let start_time = Instant::now();
+    let kernel = selection_kernel(params, dia_data);
+    let (fitted, sample) = match (params.score_cutoff, high_confidence_precursor_idx) {
+        (Some(score_cutoff), Some(high_confidence_precursor_idx)) => fit_score_model(
+            params,
+            dia_data,
+            &kernel,
+            lib,
+            score_cutoff,
+            high_confidence_precursor_idx,
+        ),
+        _ => (None, SampledPeaks::default()),
     };
-    search_all_precursors(params, dia_data, lib, &admission, &Preselected::default())
+    let score = match &fitted {
+        Some(fitted) => SelectionScore {
+            model: Some(&fitted.model),
+            cutoff: Some(fitted.cutoff),
+        },
+        None => SelectionScore {
+            model: None,
+            cutoff: params.score_cutoff,
+        },
+    };
+
+    let num_cycles = dia_data.rt_index().len();
+    let candidates: Vec<Candidate> = (0..lib.num_precursors())
+        .into_par_iter()
+        .map_init(Precursor::default, |precursor, index| {
+            let sampled = sample.peaks_of(index);
+            let found;
+            let peaks = if sampled.is_empty() {
+                let measure_apex = score.model.is_some();
+                found = find_peaks(
+                    params,
+                    dia_data,
+                    &kernel,
+                    lib,
+                    index,
+                    precursor,
+                    measure_apex,
+                );
+                &found
+            } else {
+                sampled
+            };
+            score.candidates(
+                peaks,
+                lib.precursor_idx_at(index),
+                fold_of(lib.elution_group_idx_at(index)),
+                params.peak_length,
+                num_cycles,
+            )
+        })
+        .flatten_iter()
+        .collect();
+    let duration = start_time.elapsed();
+
+    let precursors_per_second = lib.num_precursors() as f32 / duration.as_secs_f32();
+    println!("Precursors per second: {precursors_per_second:?}");
+    println!("Found {} candidates", candidates.len());
+
+    CandidateCollection::from_vec(candidates)
 }
 
-/// Selects the candidates of all precursors and keeps about as many as have a score above `score_cutoff`: those
-/// that an admission rule admits, see `candidate_admission`.
+/// Fits the score model on the peaks of a sample of the library, and returns it with the peaks of the sample.
 ///
-/// The rule is fitted on the candidates of a sample of the library, which are selected first: about
-/// `NUM_REPRESENTATIVE_PRECURSORS` precursors at a fixed stride, and the precursors in `identified_precursor_idx`.
-/// The best candidates of the identified precursors and the candidates of the decoys at the stride are the
-/// examples. If they are too few for a rule, the candidates with a score above `score_cutoff` are kept.
-///
-/// Only the candidates of the sample are held before the admission. The rule is applied to the candidates of the
-/// other precursors as soon as they are found.
-pub(super) fn search_with_admission_generic<T: DIADataTrait + Sync>(
+/// The sample is about `NUM_SAMPLED_PRECURSORS` precursors at a fixed stride and the precursors in
+/// `high_confidence_precursor_idx`. The best peaks of the high-confidence precursors and the peaks of the decoys at
+/// the stride are the examples of the model. Its cutoff keeps as many peaks of the precursors at the stride as have a
+/// dot-product score above `dot_product_cutoff`. The model is None if the examples are too few.
+fn fit_score_model<T: DIADataTrait + Sync>(
     params: &SelectionParameters,
     dia_data: &T,
+    kernel: &GaussianKernel,
     lib: &SpecLibFlat,
-    score_cutoff: f32,
-    identified_precursor_idx: &[usize],
-) -> CandidateCollection {
-    let kernel = selection_kernel(params, dia_data);
-    let stride = lib
-        .num_precursors()
-        .div_ceil(NUM_REPRESENTATIVE_PRECURSORS)
-        .max(1);
+    dot_product_cutoff: f32,
+    high_confidence_precursor_idx: &[usize],
+) -> (Option<FittedScoreModel>, SampledPeaks) {
+    let stride = lib.num_precursors().div_ceil(NUM_SAMPLED_PRECURSORS).max(1);
     let is_at_stride = |index: usize| index.is_multiple_of(stride);
-    let identified: HashSet<usize> = identified_precursor_idx
+    let high_confidence: HashSet<usize> = high_confidence_precursor_idx
         .iter()
         .filter_map(|&precursor_idx| lib.position_of(precursor_idx))
         .collect();
-    let (precursor, candidates): (Vec<usize>, Vec<Candidate>) = (0..lib.num_precursors())
+    let (precursor, peaks): (Vec<usize>, Vec<Peak>) = (0..lib.num_precursors())
         .into_par_iter()
-        .filter(|&index| is_at_stride(index) || identified.contains(&index))
+        .filter(|&index| is_at_stride(index) || high_confidence.contains(&index))
         .map_init(Precursor::default, |precursor, index| {
-            search_precursor(
-                params,
-                dia_data,
-                &kernel,
-                lib,
-                index,
-                precursor,
-                &Admission::All,
-            )
-            .into_iter()
-            .map(move |candidate| (index, candidate))
+            find_peaks(params, dia_data, kernel, lib, index, precursor, true)
+                .into_iter()
+                .map(move |peak| (index, peak))
         })
         .flatten_iter()
         .unzip();
-    let sample = Preselected {
-        precursor,
-        candidates,
-    };
 
-    let examples: Vec<Example> = sample
-        .precursor
-        .iter()
-        .zip(&sample.candidates)
-        .map(|(&index, candidate)| {
-            // Rank 0 is the candidate with the best selection score of its precursor.
-            if candidate.rank == 0 && identified.contains(&index) {
-                Example::Identified
-            } else if lib.is_decoy(index) && is_at_stride(index) {
+    let examples: Vec<Example> = (0..peaks.len())
+        .map(|i| {
+            let index = precursor[i];
+            // The peaks of a precursor are in descending dot-product score.
+            let is_best = i == 0 || precursor[i - 1] != index;
+            if is_best && high_confidence.contains(&index) {
+                Example::HighConfidence
+            } else if lib.is_decoy_at(index) && is_at_stride(index) {
                 Example::Decoy
             } else {
                 Example::Unlabelled
             }
         })
         .collect();
-    let folds: Vec<usize> = sample
-        .precursor
+    let folds: Vec<usize> = precursor
         .iter()
-        .map(|&index| fold_of(lib.elution_group_idx(index)))
+        .map(|&index| fold_of(lib.elution_group_idx_at(index)))
         .collect();
-    let is_representative: Vec<bool> = sample
-        .precursor
-        .iter()
-        .map(|&index| is_at_stride(index))
-        .collect();
+    let measures: Vec<PeakMeasures> = peaks.iter().map(|peak| peak.measures).collect();
+    let sample = SampledPeaks { precursor, peaks };
 
-    let rule = AdmissionRule::fit(
-        &sample.candidates,
-        &examples,
-        &folds,
-        &is_representative,
-        score_cutoff,
-    );
-    let admission = match &rule {
-        Some(rule) => Admission::ByEvidence(rule),
-        None => Admission::ScoreAbove(score_cutoff),
+    let Some(model) = ScoreModel::fit(&measures, &examples, &folds) else {
+        println!(
+            "Too few examples for a selection score model: selection keeps the dot-product score and its cutoff"
+        );
+        return (None, sample);
     };
-    search_all_precursors(params, dia_data, lib, &admission, &sample)
+    let at_stride: Vec<usize> = (0..measures.len())
+        .filter(|&i| is_at_stride(sample.precursor[i]))
+        .collect();
+    let scores: Vec<f32> = at_stride
+        .iter()
+        .map(|&i| model.score(&measures[i], folds[i]))
+        .collect();
+    let dot_product_scores: Vec<f32> = at_stride
+        .iter()
+        .map(|&i| measures[i].dot_product_score())
+        .collect();
+    let cutoff = equivalent_cutoff(&scores, &dot_product_scores, dot_product_cutoff);
+    println!(
+        "Selection score model: the cutoff {cutoff:.3} keeps as many of {} sampled candidates as the dot-product \
+         score cutoff {dot_product_cutoff}",
+        at_stride.len()
+    );
+    (Some(FittedScoreModel { model, cutoff }), sample)
 }
 
 /// The kernel that the fragment traces are convolved with.
@@ -311,54 +405,17 @@ fn selection_kernel<T: DIADataTrait>(params: &SelectionParameters, dia_data: &T)
     )
 }
 
-/// The candidates of all precursors of `lib` that `admission` keeps. A precursor with candidates in `preselected`
-/// is not searched again.
-fn search_all_precursors<T: DIADataTrait + Sync>(
-    params: &SelectionParameters,
-    dia_data: &T,
-    lib: &SpecLibFlat,
-    admission: &Admission,
-    preselected: &Preselected,
-) -> CandidateCollection {
-    let start_time = Instant::now();
-    let kernel = selection_kernel(params, dia_data);
-    let candidates: Vec<Candidate> = (0..lib.num_precursors())
-        .into_par_iter()
-        .map_init(Precursor::default, |precursor, index| {
-            let found_before = preselected.candidates_of(index);
-            if found_before.is_empty() {
-                return search_precursor(
-                    params, dia_data, &kernel, lib, index, precursor, admission,
-                );
-            }
-            let fold = fold_of(lib.elution_group_idx(index));
-            found_before
-                .iter()
-                .filter(|candidate| admission.keeps(candidate, fold))
-                .cloned()
-                .collect()
-        })
-        .flatten_iter()
-        .collect();
-    let duration = start_time.elapsed();
-
-    let precursors_per_second = lib.num_precursors() as f32 / duration.as_secs_f32();
-    println!("Precursors per second: {precursors_per_second:?}");
-    println!("Found {} candidates", candidates.len());
-
-    CandidateCollection::from_vec(candidates)
-}
-
-/// The candidates of precursor `index` of `lib` that `admission` keeps.
-fn search_precursor<T: DIADataTrait>(
+/// The separate peaks of precursor `index` of `lib`, at most `params.candidate_count`, in descending dot-product
+/// score. Their apex measures are computed only with `measure_apex`, and are 0 without.
+fn find_peaks<T: DIADataTrait>(
     params: &SelectionParameters,
     dia_data: &T,
     kernel: &GaussianKernel,
     lib: &SpecLibFlat,
     index: usize,
     precursor: &mut Precursor,
-    admission: &Admission,
-) -> Vec<Candidate> {
+    measure_apex: bool,
+) -> Vec<Peak> {
     lib.fill_precursor_filtered(index, ShortIons::Drop, params.top_k_fragments, precursor);
     let (cycle_start_idx, cycle_stop_idx) = dia_data.rt_index().get_cycle_idx_limits(
         precursor.rt,
@@ -381,6 +438,7 @@ fn search_precursor<T: DIADataTrait>(
         params.mass_tolerance,
         &precursor.fragment_mz,
     );
+
     let convolved_xic = convolution(kernel, &dense_xic_obs.dense_xic);
 
     let mut score = axis_log_dot_product(&convolved_xic, &precursor.fragment_intensity);
@@ -404,48 +462,28 @@ fn search_precursor<T: DIADataTrait>(
         params.min_prominence,
         params.candidate_count,
     );
-    let fold = fold_of(lib.elution_group_idx(index));
-
-    let mut candidates = Vec::new();
-
-    for (i, &cycle_center_idx) in peak_indices.iter().enumerate() {
-        let score = score[cycle_center_idx - cycle_start_idx];
-        // The maxima are in descending score order. Thus the candidates above the cutoff come first, and
-        // their ranks start at 0 without gaps.
-        if let Admission::ScoreAbove(score_cutoff) = admission {
-            if score.is_nan() || score <= *score_cutoff {
-                break;
+    let fwhm_cycles = fwhm_cycles(Some(params.fwhm_rt), dia_data.rt_index().delta_t());
+    peak_indices
+        .into_iter()
+        .map(|cycle_center| {
+            let hits = measure_apex
+                .then(|| {
+                    apex_hits(
+                        &dense_xic_obs.dense_xic,
+                        cycle_center - dense_xic_obs.cycle_start_idx,
+                        &precursor.fragment_intensity,
+                        fwhm_cycles,
+                    )
+                })
+                .flatten();
+            Peak {
+                cycle_center,
+                measures: PeakMeasures::new(
+                    score[cycle_center - cycle_start_idx],
+                    (dia_data.rt_index().rt[cycle_center] - precursor.rt).abs(),
+                    hits.as_ref(),
+                ),
             }
-        }
-
-        let (cycle_start_idx, cycle_stop_idx) = candidate_cycle_limits(
-            cycle_center_idx,
-            params.peak_length,
-            dia_data.rt_index().len(),
-        );
-
-        let candidate = Candidate::new(
-            precursor.precursor_idx,
-            i,
-            score,
-            cycle_start_idx,
-            cycle_center_idx,
-            cycle_stop_idx,
-        )
-        .with_selection_evidence(selection_evidence(
-            &dense_xic_obs.dense_xic,
-            cycle_center_idx - dense_xic_obs.cycle_start_idx,
-            &precursor.fragment_intensity,
-            (dia_data.rt_index().rt[cycle_center_idx] - precursor.rt).abs(),
-            fwhm_cycles(Some(params.fwhm_rt), dia_data.rt_index().delta_t()),
-        ));
-
-        // The evidence weight does not follow the score order: a later candidate can be admitted when an
-        // earlier one is not, and the admitted candidates keep their ranks.
-        if admission.keeps(&candidate, fold) {
-            candidates.push(candidate);
-        }
-    }
-
-    candidates
+        })
+        .collect()
 }

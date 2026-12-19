@@ -1249,7 +1249,7 @@ impl SpecLibFlat {
     }
 
     /// Position in this view of the precursor `precursor_idx`, or None if it is not in this view.
-    pub fn position_of(&self, precursor_idx: usize) -> Option<usize> {
+    pub(crate) fn position_of(&self, precursor_idx: usize) -> Option<usize> {
         self.rows
             .binary_search_by_key(&precursor_idx, |&row| {
                 self.data.precursor_idx[row as usize] as usize
@@ -1369,13 +1369,18 @@ impl SpecLibFlat {
         precursor.isotopes = self.isotopes_at(index);
     }
 
+    /// The `precursor_idx` of precursor `index` of this view.
+    pub(crate) fn precursor_idx_at(&self, index: usize) -> usize {
+        self.data.precursor_idx[self.rows[index] as usize] as usize
+    }
+
     /// Whether precursor `index` of this view is a decoy.
-    pub fn is_decoy(&self, index: usize) -> bool {
+    pub(crate) fn is_decoy_at(&self, index: usize) -> bool {
         self.data.precursor_decoy[self.rows[index] as usize] == 1
     }
 
     /// The elution group of precursor `index` of this view.
-    pub fn elution_group_idx(&self, index: usize) -> usize {
+    pub(crate) fn elution_group_idx_at(&self, index: usize) -> usize {
         self.data.precursor_elution_group_idx[self.rows[index] as usize] as usize
     }
 

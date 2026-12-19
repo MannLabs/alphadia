@@ -185,3 +185,30 @@ fn test_wider_flank_distance_leaves_out_the_tail_of_a_wide_peak() {
     assert!(far.flank_hit_rate < near.flank_hit_rate);
     assert!(far.apex_coincidence > near.apex_coincidence);
 }
+
+#[test]
+fn test_apex_hit_measures_count_the_hits_at_and_next_to_the_apex() {
+    // Given: fragment 0 with signal at the apex only, fragment 1 at the apex and next to it, fragment 2 next to it only
+    let (mut xic, apex) = empty_xic(4);
+    xic[[0, apex]] = 1.0;
+    xic[[1, apex]] = 1.0;
+    xic[[1, apex + 1]] = 1.0;
+    xic[[2, apex - 1]] = 1.0;
+    let library = [4.0f32, 3.0, 2.0, 1.0];
+
+    // When: the apex hits are measured
+    let hits = ApexHits::new(&xic, apex, &library, FLANK_MIN_DISTANCE).unwrap();
+    let measures = hits.measures();
+
+    // Then: two of four fragments with 70 % of the library intensity are at the apex, one persists, three are near
+    assert_eq!(measures.apex_fraction, 0.5);
+    assert!((measures.apex_lib_share - 0.7).abs() < 1e-6);
+    assert_eq!(measures.apex_num_persistent, 1.0);
+    assert_eq!(measures.apex_num_near, 3.0);
+    let chance = CHANCE_PSEUDO_HITS / (16.0 + 2.0 * CHANCE_PSEUDO_HITS);
+    assert!((measures.apex_surprise as f64 - 2.0 * -chance.ln()).abs() < 1e-4);
+    assert_eq!(
+        hits.features(),
+        calculate_apex_coincidence_features(&xic, apex, &library, FLANK_MIN_DISTANCE)
+    );
+}
