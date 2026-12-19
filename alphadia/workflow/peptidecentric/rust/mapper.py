@@ -91,6 +91,8 @@ def to_features_df(
                 "channel",
                 "proteins",
                 CalibCols.MZ_LIBRARY,
+                # fragment competition places the isotopes in the isolation windows
+                "charge",
             ],
         ),
         on="precursor_idx",
