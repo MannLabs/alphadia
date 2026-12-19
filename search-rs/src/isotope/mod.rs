@@ -104,10 +104,10 @@ pub fn isotope_eligible_fragments<'a>(
         elution_group.iter().any(|other| {
             (0..other.fragment_mz_library.len()).any(|j| {
                 other.fragment_intensity[j] > 0.0
-                    && other.fragment_number[j] == precursor.fragment_number[i]
-                    && other.fragment_type[j] == precursor.fragment_type[i]
-                    && other.fragment_charge[j] == precursor.fragment_charge[i]
-                    && other.fragment_loss_type[j] == precursor.fragment_loss_type[i]
+                    && other.fragment_number(j) == precursor.fragment_number[i]
+                    && other.fragment_type(j) == precursor.fragment_type[i]
+                    && other.fragment_charge(j) == precursor.fragment_charge[i]
+                    && other.fragment_loss_type(j) == precursor.fragment_loss_type[i]
                     && is_isotope_shift(
                         precursor.fragment_mz_library[i],
                         other.fragment_mz_library[j],

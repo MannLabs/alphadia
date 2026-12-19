@@ -1,6 +1,6 @@
 use crate::mz_index::MZIndex;
 use crate::traits::QuadrupoleObservationTrait;
-use numpy::ndarray::ArrayViewMut1;
+use std::ops::Range;
 
 /// One diaPASEF window group: peaks bucketed on the global m/z index like
 /// `QuadrupoleObservation`, each slice sorted by cycle, plus the scan of every peak.
@@ -65,44 +65,6 @@ impl TimsQuadrupoleObservation {
             + self.num_peaks() * (std::mem::size_of::<u16>() * 2 + std::mem::size_of::<f32>())
             + self.scan_windows.len() * std::mem::size_of::<Option<[f32; 2]>>()
     }
-
-    /// Calls `add(cycle - cycle_start, intensity, mz, scan)` for every peak within `mz ± mass_tolerance` ppm,
-    /// in `cycle_start..cycle_stop` and on a scan set in `scan_mask`.
-    #[inline]
-    pub fn for_each_peak(
-        &self,
-        mz_index: &MZIndex,
-        scan_mask: &[bool],
-        cycle_start_idx: usize,
-        cycle_stop_idx: usize,
-        mass_tolerance: f32,
-        mz: f32,
-        mut add: impl FnMut(usize, f32, f32, usize),
-    ) {
-        let delta_mz = mz * mass_tolerance * 1e-6;
-        for mz_idx in mz_index.mz_range_indices(mz - delta_mz, mz + delta_mz) {
-            let start = self.slice_starts[mz_idx] as usize;
-            let stop = self.slice_starts[mz_idx + 1] as usize;
-            let cycle_indices = &self.cycle_indices[start..stop];
-            let first = cycle_indices.partition_point(|c| (*c as usize) < cycle_start_idx);
-            for i in first..cycle_indices.len() {
-                let cycle_idx = cycle_indices[i] as usize;
-                if cycle_idx >= cycle_stop_idx {
-                    break;
-                }
-                let peak = start + i;
-                let scan = self.scan_indices[peak] as usize;
-                if scan_mask[scan] {
-                    add(
-                        cycle_idx - cycle_start_idx,
-                        self.intensities[peak],
-                        mz_index.mz[mz_idx],
-                        scan,
-                    );
-                }
-            }
-        }
-    }
 }
 
 impl QuadrupoleObservationTrait for TimsQuadrupoleObservation {
@@ -137,57 +99,30 @@ impl QuadrupoleObservationTrait for TimsQuadrupoleObservation {
             })
     }
 
-    fn fill_xic_slice(
+    #[inline]
+    fn for_each_peak(
         &self,
-        mz_index: &MZIndex,
         scan_filter: &Vec<bool>,
-        dense_xic: &mut ArrayViewMut1<f32>,
+        mz_indices: Range<usize>,
         cycle_start_idx: usize,
         cycle_stop_idx: usize,
-        mass_tolerance: f32,
-        mz: f32,
+        mut add_peak: impl FnMut(usize, f32, usize),
     ) {
-        self.for_each_peak(
-            mz_index,
-            scan_filter,
-            cycle_start_idx,
-            cycle_stop_idx,
-            mass_tolerance,
-            mz,
-            |idx, intensity, _, _| dense_xic[idx] += intensity,
-        );
-    }
-
-    fn fill_xic_and_mz_slice(
-        &self,
-        mz_index: &MZIndex,
-        scan_filter: &Vec<bool>,
-        dense_xic: &mut ArrayViewMut1<f32>,
-        dense_mz: &mut ArrayViewMut1<f32>,
-        cycle_start_idx: usize,
-        cycle_stop_idx: usize,
-        mass_tolerance: f32,
-        mz: f32,
-    ) {
-        // Same running intensity-weighted mean as QuadrupoleObservation.
-        self.for_each_peak(
-            mz_index,
-            scan_filter,
-            cycle_start_idx,
-            cycle_stop_idx,
-            mass_tolerance,
-            mz,
-            |idx, intensity, actual_mz, _| {
-                dense_xic[idx] += intensity;
-                if intensity > 0.0 {
-                    let previous = dense_xic[idx] - intensity;
-                    dense_mz[idx] = if previous == 0.0 {
-                        actual_mz
-                    } else {
-                        (dense_mz[idx] * previous + actual_mz * intensity) / dense_xic[idx]
-                    };
+        for mz_idx in mz_indices {
+            let start = self.slice_starts[mz_idx] as usize;
+            let stop = self.slice_starts[mz_idx + 1] as usize;
+            let cycle_indices = &self.cycle_indices[start..stop];
+            let first = cycle_indices.partition_point(|c| (*c as usize) < cycle_start_idx);
+            for i in first..cycle_indices.len() {
+                let cycle_idx = cycle_indices[i] as usize;
+                if cycle_idx >= cycle_stop_idx {
+                    break;
                 }
-            },
-        );
+                let peak = start + i;
+                if scan_filter[self.scan_indices[peak] as usize] {
+                    add_peak(cycle_idx - cycle_start_idx, self.intensities[peak], mz_idx);
+                }
+            }
+        }
     }
 }

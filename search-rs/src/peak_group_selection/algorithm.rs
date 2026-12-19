@@ -1,18 +1,29 @@
-use numpy::ndarray::Array1;
+use numpy::ndarray::{s, Array1, Array2};
 use rayon::prelude::*;
 use std::cmp::min;
+use std::collections::HashSet;
 use std::time::Instant;
 
 use crate::candidate::{Candidate, CandidateCollection};
 use crate::convolution::convolution;
 use crate::dense_xic_observation::DenseXICObservation;
 use crate::kernel::GaussianKernel;
+use crate::peak_group_scoring::apex_coincidence::{
+    cycle_range, flank_min_distance, fwhm_cycles, half_width, ApexHits,
+};
 use crate::precursor::Precursor;
 use crate::score::axis_log_dot_product;
+use crate::speclib_flat::ShortIons;
 use crate::traits::DIADataTrait;
 use crate::SpecLibFlat;
 
+use super::score_model::{equivalent_cutoff, fold_of, Example, PeakMeasures, ScoreModel};
 use super::SelectionParameters;
+
+/// With high-confidence precursors, about this many precursors are sampled at a fixed stride. Their peaks give the
+/// decoy examples of the score model and its cutoff. More precursors make both more precise, and more peaks are held
+/// until the model is fitted.
+const NUM_SAMPLED_PRECURSORS: usize = 1_000_000;
 
 /// The cycle range [start, stop) of a candidate: peak_length cycles on each side of its apex, clipped to the run.
 ///
@@ -90,6 +101,112 @@ pub(super) fn find_local_maxima(array: &Array1<f32>, offset: usize) -> (Vec<usiz
     (indices, values)
 }
 
+/// The apex hits of a peak with its apex in column `apex` of `fragment_xics`, see `apex_coincidence`.
+///
+/// `fragment_xics` holds the traces (fragments x cycles) that selection extracted over the retention time
+/// tolerance, and `library_intensities` holds one value per fragment. The hits are read in the cycles of the
+/// apex-coincidence block around the apex. `fwhm_cycles` is the peak width in cycles, see
+/// `apex_coincidence::fwhm_cycles`.
+pub(super) fn apex_hits(
+    fragment_xics: &Array2<f32>,
+    apex: usize,
+    library_intensities: &[f32],
+    fwhm_cycles: Option<f32>,
+) -> Option<ApexHits> {
+    let (start, stop) = cycle_range(apex, half_width(fwhm_cycles), fragment_xics.ncols());
+    ApexHits::new(
+        &fragment_xics.slice(s![.., start..stop]).to_owned(),
+        apex - start,
+        library_intensities,
+        flank_min_distance(fwhm_cycles),
+    )
+}
+
+/// A separate peak of a precursor, before selection scores it.
+struct Peak {
+    /// the cycle of the apex
+    cycle_center: usize,
+    measures: PeakMeasures,
+}
+
+/// The score of the candidates and the cutoff that a kept candidate is above.
+struct SelectionScore<'a> {
+    /// the fitted score model, or None for the dot-product score
+    model: Option<&'a ScoreModel>,
+    /// in the units of the score. None keeps all candidates.
+    cutoff: Option<f32>,
+}
+
+impl SelectionScore<'_> {
+    /// The candidates of the separate peaks of a precursor of `fold`: the peaks with a score above the cutoff,
+    /// ranked by their score from 0.
+    fn candidates(
+        &self,
+        peaks: &[Peak],
+        precursor_idx: usize,
+        fold: usize,
+        peak_length: usize,
+        num_cycles: usize,
+    ) -> Vec<Candidate> {
+        let mut scored: Vec<(f32, &Peak)> = peaks
+            .iter()
+            .map(|peak| {
+                let score = match self.model {
+                    Some(model) => model.score(&peak.measures, fold),
+                    None => peak.measures.dot_product_score(),
+                };
+                (score, peak)
+            })
+            .collect();
+        // descending, NaN last; the sort is stable, so peaks of equal score keep their dot-product order
+        scored.sort_by(|(a, _), (b, _)| a.is_nan().cmp(&b.is_nan()).then(b.total_cmp(a)));
+        scored
+            .into_iter()
+            .take_while(|&(score, _)| self.cutoff.is_none_or(|cutoff| score > cutoff))
+            .enumerate()
+            .map(|(rank, (score, peak))| {
+                let (cycle_start, cycle_stop) =
+                    candidate_cycle_limits(peak.cycle_center, peak_length, num_cycles);
+                Candidate::new(
+                    precursor_idx,
+                    rank,
+                    score,
+                    cycle_start,
+                    peak.cycle_center,
+                    cycle_stop,
+                )
+            })
+            .collect()
+    }
+}
+
+/// The peaks of the precursors of a sample of the library.
+#[derive(Default)]
+struct SampledPeaks {
+    /// index in the library of the precursor of each peak, ascending
+    precursor: Vec<usize>,
+    peaks: Vec<Peak>,
+}
+
+impl SampledPeaks {
+    /// The peaks of precursor `index`. Empty if the precursor was not sampled, or has no peak.
+    fn peaks_of(&self, index: usize) -> &[Peak] {
+        let start = self
+            .precursor
+            .partition_point(|&precursor| precursor < index);
+        let stop = self
+            .precursor
+            .partition_point(|&precursor| precursor <= index);
+        &self.peaks[start..stop]
+    }
+}
+
+/// A score model with its cutoff.
+struct FittedScoreModel {
+    model: ScoreModel,
+    cutoff: f32,
+}
+
 /// The first `count` maxima that are separate peaks, in the order of `maxima_indices`.
 ///
 /// `maxima_indices` holds the local maxima of `score` in descending score order (see `find_local_maxima`).
@@ -122,45 +239,75 @@ pub(super) fn separate_peaks(
     peaks
 }
 
-/// Generic search function that works with any type implementing DIADataTrait
+/// Selects the candidates of the precursors of `lib`.
+///
+/// Without high-confidence precursors, the score of a candidate is its dot-product score, and with a score cutoff
+/// in `params` only the candidates above it are kept. With high-confidence precursors and a score cutoff, selection
+/// first fits a score model on a sample of the library, see `fit_score_model`. The score of a candidate is then the
+/// score of the model, and the cutoff the one on that score that keeps about as many candidates. If the sample has
+/// too few examples for a model, the dot-product score is kept.
 pub(super) fn search_generic<T: DIADataTrait + Sync>(
     params: &SelectionParameters,
     dia_data: &T,
     lib: &SpecLibFlat,
+    high_confidence_precursor_idx: Option<&[usize]>,
 ) -> CandidateCollection {
     let start_time = Instant::now();
-    // fwhm_rt is in seconds, the convolution runs on the cycle grid.
-    let kernel = GaussianKernel::new(
-        params.fwhm_rt,
-        1.0, // sigma_scale_rt
-        params.kernel_size,
-        dia_data.rt_index().delta_t(),
-    );
-    // Parallel iteration over precursor indices with filter_map to collect candidates
+    let kernel = selection_kernel(params, dia_data);
+    let (fitted, sample) = match (params.score_cutoff, high_confidence_precursor_idx) {
+        (Some(score_cutoff), Some(high_confidence_precursor_idx)) => fit_score_model(
+            params,
+            dia_data,
+            &kernel,
+            lib,
+            score_cutoff,
+            high_confidence_precursor_idx,
+        ),
+        _ => (None, SampledPeaks::default()),
+    };
+    let score = match &fitted {
+        Some(fitted) => SelectionScore {
+            model: Some(&fitted.model),
+            cutoff: Some(fitted.cutoff),
+        },
+        None => SelectionScore {
+            model: None,
+            cutoff: params.score_cutoff,
+        },
+    };
+
+    let num_cycles = dia_data.rt_index().len();
     let candidates: Vec<Candidate> = (0..lib.num_precursors())
         .into_par_iter()
-        .filter_map(|i| {
-            let precursor = lib.get_precursor_filtered(
-                i,
-                true, // Always filter non-zero intensities for scoring
-                true, // Filter Y1 ions by default
-                true, // b1, b2, y1 and y2 add signal at many wrong retention times
-                params.top_k_fragments,
-            );
-            search_precursor_generic(
-                params,
-                dia_data,
-                &kernel,
-                &precursor,
-                params.mass_tolerance,
-                params.rt_tolerance,
-                params.candidate_count,
+        .map_init(Precursor::default, |precursor, index| {
+            let sampled = sample.peaks_of(index);
+            let found;
+            let peaks = if sampled.is_empty() {
+                let measure_apex = score.model.is_some();
+                found = find_peaks(
+                    params,
+                    dia_data,
+                    &kernel,
+                    lib,
+                    index,
+                    precursor,
+                    measure_apex,
+                );
+                &found
+            } else {
+                sampled
+            };
+            score.candidates(
+                peaks,
+                lib.precursor_idx_at(index),
+                fold_of(lib.elution_group_idx_at(index)),
+                params.peak_length,
+                num_cycles,
             )
         })
-        .flatten()
+        .flatten_iter()
         .collect();
-    let end_time = Instant::now();
-    let duration = end_time.duration_since(start_time);
+    let duration = start_time.elapsed();
 
     let precursors_per_second = lib.num_precursors() as f32 / duration.as_secs_f32();
     println!("Precursors per second: {precursors_per_second:?}");
@@ -169,24 +316,116 @@ pub(super) fn search_generic<T: DIADataTrait + Sync>(
     CandidateCollection::from_vec(candidates)
 }
 
-/// Generic precursor search function that works with any type implementing DIADataTrait
-fn search_precursor_generic<T: DIADataTrait>(
+/// Fits the score model on the peaks of a sample of the library, and returns it with the peaks of the sample.
+///
+/// The sample is about `NUM_SAMPLED_PRECURSORS` precursors at a fixed stride and the precursors in
+/// `high_confidence_precursor_idx`. The best peaks of the high-confidence precursors and the peaks of the decoys at
+/// the stride are the examples of the model. Its cutoff keeps as many peaks of the precursors at the stride as have a
+/// dot-product score above `dot_product_cutoff`. The model is None if the examples are too few.
+fn fit_score_model<T: DIADataTrait + Sync>(
     params: &SelectionParameters,
     dia_data: &T,
     kernel: &GaussianKernel,
-    precursor: &Precursor,
-    mass_tolerance: f32,
-    rt_tolerance: f32,
-    candidate_count: usize,
-) -> Option<Vec<Candidate>> {
-    let (cycle_start_idx, cycle_stop_idx) =
-        dia_data
-            .rt_index()
-            .get_cycle_idx_limits(precursor.rt, rt_tolerance, params.kernel_size);
+    lib: &SpecLibFlat,
+    dot_product_cutoff: f32,
+    high_confidence_precursor_idx: &[usize],
+) -> (Option<FittedScoreModel>, SampledPeaks) {
+    let stride = lib.num_precursors().div_ceil(NUM_SAMPLED_PRECURSORS).max(1);
+    let is_at_stride = |index: usize| index.is_multiple_of(stride);
+    let high_confidence: HashSet<usize> = high_confidence_precursor_idx
+        .iter()
+        .filter_map(|&precursor_idx| lib.position_of(precursor_idx))
+        .collect();
+    let (precursor, peaks): (Vec<usize>, Vec<Peak>) = (0..lib.num_precursors())
+        .into_par_iter()
+        .filter(|&index| is_at_stride(index) || high_confidence.contains(&index))
+        .map_init(Precursor::default, |precursor, index| {
+            find_peaks(params, dia_data, kernel, lib, index, precursor, true)
+                .into_iter()
+                .map(move |peak| (index, peak))
+        })
+        .flatten_iter()
+        .unzip();
+
+    let examples: Vec<Example> = (0..peaks.len())
+        .map(|i| {
+            let index = precursor[i];
+            // The peaks of a precursor are in descending dot-product score.
+            let is_best = i == 0 || precursor[i - 1] != index;
+            if is_best && high_confidence.contains(&index) {
+                Example::HighConfidence
+            } else if lib.is_decoy_at(index) && is_at_stride(index) {
+                Example::Decoy
+            } else {
+                Example::Unlabelled
+            }
+        })
+        .collect();
+    let folds: Vec<usize> = precursor
+        .iter()
+        .map(|&index| fold_of(lib.elution_group_idx_at(index)))
+        .collect();
+    let measures: Vec<PeakMeasures> = peaks.iter().map(|peak| peak.measures).collect();
+    let sample = SampledPeaks { precursor, peaks };
+
+    let Some(model) = ScoreModel::fit(&measures, &examples, &folds) else {
+        println!(
+            "Too few examples for a selection score model: selection keeps the dot-product score and its cutoff"
+        );
+        return (None, sample);
+    };
+    let at_stride: Vec<usize> = (0..measures.len())
+        .filter(|&i| is_at_stride(sample.precursor[i]))
+        .collect();
+    let scores: Vec<f32> = at_stride
+        .iter()
+        .map(|&i| model.score(&measures[i], folds[i]))
+        .collect();
+    let dot_product_scores: Vec<f32> = at_stride
+        .iter()
+        .map(|&i| measures[i].dot_product_score())
+        .collect();
+    let cutoff = equivalent_cutoff(&scores, &dot_product_scores, dot_product_cutoff);
+    println!(
+        "Selection score model: the cutoff {cutoff:.3} keeps as many of {} sampled candidates as the dot-product \
+         score cutoff {dot_product_cutoff}",
+        at_stride.len()
+    );
+    (Some(FittedScoreModel { model, cutoff }), sample)
+}
+
+/// The kernel that the fragment traces are convolved with.
+fn selection_kernel<T: DIADataTrait>(params: &SelectionParameters, dia_data: &T) -> GaussianKernel {
+    // fwhm_rt is in seconds, the convolution runs on the cycle grid.
+    GaussianKernel::new(
+        params.fwhm_rt,
+        1.0, // sigma_scale_rt
+        params.kernel_size,
+        dia_data.rt_index().delta_t(),
+    )
+}
+
+/// The separate peaks of precursor `index` of `lib`, at most `params.candidate_count`, in descending dot-product
+/// score. Their apex measures are computed only with `measure_apex`, and are 0 without.
+fn find_peaks<T: DIADataTrait>(
+    params: &SelectionParameters,
+    dia_data: &T,
+    kernel: &GaussianKernel,
+    lib: &SpecLibFlat,
+    index: usize,
+    precursor: &mut Precursor,
+    measure_apex: bool,
+) -> Vec<Peak> {
+    lib.fill_precursor_filtered(index, ShortIons::Drop, params.top_k_fragments, precursor);
+    let (cycle_start_idx, cycle_stop_idx) = dia_data.rt_index().get_cycle_idx_limits(
+        precursor.rt,
+        params.rt_tolerance,
+        params.kernel_size,
+    );
 
     // Validate cycle range
     if cycle_stop_idx <= cycle_start_idx {
-        return None;
+        return Vec::new();
     }
 
     // Create dense XIC observation using the filtered precursor fragments
@@ -196,7 +435,7 @@ fn search_precursor_generic<T: DIADataTrait>(
         precursor.mobility_filter(params.mobility_tolerance),
         cycle_start_idx,
         cycle_stop_idx,
-        mass_tolerance,
+        params.mass_tolerance,
         &precursor.fragment_mz,
     );
 
@@ -221,38 +460,30 @@ fn search_precursor_generic<T: DIADataTrait>(
         &local_maxima_indices,
         cycle_start_idx,
         params.min_prominence,
-        candidate_count,
+        params.candidate_count,
     );
-
-    let mut candidates = Vec::new();
-
-    for (i, &cycle_center_idx) in peak_indices.iter().enumerate() {
-        let score = score[cycle_center_idx - cycle_start_idx];
-        // The maxima are in descending score order. Thus the candidates above the cutoff come first, and
-        // their ranks start at 0 without gaps.
-        if let Some(score_cutoff) = params.score_cutoff {
-            if score.is_nan() || score <= score_cutoff {
-                break;
+    let fwhm_cycles = fwhm_cycles(Some(params.fwhm_rt), dia_data.rt_index().delta_t());
+    peak_indices
+        .into_iter()
+        .map(|cycle_center| {
+            let hits = measure_apex
+                .then(|| {
+                    apex_hits(
+                        &dense_xic_obs.dense_xic,
+                        cycle_center - dense_xic_obs.cycle_start_idx,
+                        &precursor.fragment_intensity,
+                        fwhm_cycles,
+                    )
+                })
+                .flatten();
+            Peak {
+                cycle_center,
+                measures: PeakMeasures::new(
+                    score[cycle_center - cycle_start_idx],
+                    (dia_data.rt_index().rt[cycle_center] - precursor.rt).abs(),
+                    hits.as_ref(),
+                ),
             }
-        }
-
-        let (cycle_start_idx, cycle_stop_idx) = candidate_cycle_limits(
-            cycle_center_idx,
-            params.peak_length,
-            dia_data.rt_index().len(),
-        );
-
-        let candidate = Candidate::new(
-            precursor.precursor_idx,
-            i,
-            score,
-            cycle_start_idx,
-            cycle_center_idx,
-            cycle_stop_idx,
-        );
-
-        candidates.push(candidate);
-    }
-
-    Some(candidates)
+        })
+        .collect()
 }

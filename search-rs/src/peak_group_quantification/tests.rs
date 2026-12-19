@@ -106,7 +106,11 @@ mod fragment_isotopes {
         params.fragment_isotopes = fragment_isotopes;
         let lib = library();
         let precursor = lib
-            .get_precursor_by_idx_filtered(0, true, true, false, params.top_k_fragments)
+            .get_precursor_by_idx_filtered(
+                0,
+                crate::speclib_flat::ShortIons::Keep,
+                params.top_k_fragments,
+            )
             .unwrap();
         let precursor = if fragment_isotopes {
             let eligible = isotope_eligible_fragments(
@@ -207,7 +211,7 @@ mod isotope_windows {
     fn precursor() -> (Precursor, Vec<bool>) {
         let lib = library();
         let mut precursor = lib
-            .get_precursor_by_idx_filtered(0, true, true, false, 100)
+            .get_precursor_by_idx_filtered(0, crate::speclib_flat::ShortIons::Keep, 100)
             .unwrap();
         precursor.charge = 2;
         let eligible = isotope_eligible_fragments(&precursor, lib.elution_group_members(0), 7.0);

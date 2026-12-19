@@ -1,6 +1,7 @@
 use crate::isotope::{expected_mplus1_ratio, isotope_mz, IsotopeOffset, MPLUS1};
 use crate::traits::MobilityFilter;
 
+#[derive(Default)]
 pub struct Precursor {
     pub precursor_idx: usize,
     pub mz: f32,
