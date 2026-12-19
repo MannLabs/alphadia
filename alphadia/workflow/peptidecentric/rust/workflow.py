@@ -1,5 +1,6 @@
 """Peptide-centric workflow on the Rust (alphadia-search-rs) extraction backend."""
 
+import os
 import time
 
 import pandas as pd
@@ -26,6 +27,7 @@ from alphadia.workflow.peptidecentric.rust.mapper import (
 from alphadia.workflow.peptidecentric.rust.optimization_handler import (
     RustOptimizationHandler,
 )
+from alphadia.workflow.peptidecentric.rust.trace_dump import dump_folder, dump_traces
 from alphadia.workflow.peptidecentric.utils import (
     log_precursor_df,
     use_timing_manager,
@@ -185,6 +187,31 @@ class RustPeptideCentricWorkflow(PeptideCentricWorkflow):
             final_round=True,
             train_on_best_candidate=True,
         )
+
+        trace_dump_folder = dump_folder(self.path)
+        if trace_dump_folder is not None:
+            context = self.optimization_manager.get_optimization_context()
+            dump_traces(
+                trace_dump_folder,
+                precursor_w_features_df,
+                candidates,
+                self.dia_data,
+                extraction_handler._spectral_library.speclib,
+                {
+                    "top_k_fragments": self.config["search"]["top_k_fragments_scoring"],
+                    "mass_tolerance": context.ms2_error,
+                },
+                {
+                    "ms2_error": context.ms2_error,
+                    "ms1_error": context.ms1_error,
+                    "rt_error": context.rt_error,
+                    "fwhm_rt": context.fwhm_rt,
+                    "score_cutoff": self.optimization_manager.score_cutoff,
+                },
+            )
+            precursor_fdr_df.to_parquet(
+                os.path.join(trace_dump_folder, "precursor_fdr.parquet")
+            )
 
         self._identified_candidates = candidates_of(candidates, precursor_fdr_df)
         precursor_df, fragments_df = extraction_handler.quantify_candidates(

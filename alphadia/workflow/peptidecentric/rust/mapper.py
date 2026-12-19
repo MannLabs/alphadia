@@ -1,5 +1,7 @@
 """Conversion between alphaDIA and alphadia-search-rs data structures."""
 
+import os
+
 import numpy as np
 import pandas as pd
 from alphadia_search_rs import (
@@ -59,7 +61,15 @@ def get_feature_names(feature_set: FeatureSet) -> list[str]:
 
 # The final-round classifier leaves fwhm_rt out: permuting it in offline replays of the final round moved the real
 # identifications by less than 1 %. It is still scored, because the precursor output reports it as the peak width.
-FINAL_ROUND_EXCLUDED_FEATURES = ("fwhm_rt",)
+# Research switch: the comma-separated columns of this environment variable are left out as well, so that feature
+# sets can be compared within one build.
+EXCLUDED_FEATURES_ENVIRONMENT_VARIABLE = "ALPHADIA_EXCLUDED_FEATURES"
+FINAL_ROUND_EXCLUDED_FEATURES = (
+    "fwhm_rt",
+    *filter(
+        None, os.environ.get(EXCLUDED_FEATURES_ENVIRONMENT_VARIABLE, "").split(",")
+    ),
+)
 
 
 def candidates_of(
