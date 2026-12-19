@@ -327,7 +327,7 @@ def test_calibration_refits_the_classifier_until_identifications_stop_increasing
     assert handler._refit_classifier.call_count == 3
     last_call = recalibration_handler.return_value.recalibrate.call_args_list[-1]
     assert len(last_call.args[0]) == 50
-    assert list(optimization_manager.identified_precursor_idx) == list(range(50))
+    assert list(optimization_manager.high_confidence_precursor_idx) == list(range(50))
     assert result.tolerances[SearchTolerance.RT_ERROR] == pytest.approx(
         RT_TOLERANCE_FACTOR * 70.0
     )

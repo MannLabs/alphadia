@@ -160,7 +160,7 @@ class RustPeptideCentricWorkflow(PeptideCentricWorkflow):
 
         candidates = extraction_handler.select_candidates(
             score_cutoff=self.optimization_manager.score_cutoff,
-            identified_precursor_idx=self.optimization_manager.identified_precursor_idx,
+            high_confidence_precursor_idx=self.optimization_manager.high_confidence_precursor_idx,
         )
 
         precursor_w_features_df = extraction_handler.score_candidates(
