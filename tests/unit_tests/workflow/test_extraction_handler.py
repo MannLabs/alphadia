@@ -289,9 +289,9 @@ def test_quantify_candidates_sets_the_fragment_isotopes_of_the_quantification(
             MagicMock(), None, fragment_isotopes=fragment_isotopes
         )
 
-    # Then: the quantification parameters get the value
+    # Then: the quantification parameters get the value, and the isotope windows are always on
     mock_params_cls.return_value.update.assert_any_call(
-        {"fragment_isotopes": fragment_isotopes}
+        {"fragment_isotopes": fragment_isotopes, "isotope_windows": True}
     )
 
 
