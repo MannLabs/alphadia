@@ -390,14 +390,6 @@ mod scan_filter {
     impl QuadrupoleObservationTrait for FilterEcho {
         type ScanFilter = f32;
 
-        fn isolation_windows(&self) -> Vec<[f32; 2]> {
-            Vec::new()
-        }
-
-        fn peaks(&self) -> (&[u16], &[f32]) {
-            (&[], &[])
-        }
-
         fn closest_peak_in_cycle(
             &self,
             _mz_index: &MZIndex,

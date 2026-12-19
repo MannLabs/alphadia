@@ -41,36 +41,116 @@ pub fn calculate_apex_coincidence_features(
     context: &ContextXic,
     library_intensities: &[f32],
 ) -> ApexCoincidenceFeatures {
-    let (dense_xic, apex) = (&context.dense_xic, context.apex);
-    let (n, n_cycles) = dense_xic.dim();
-    if n == 0 || apex >= n_cycles || library_intensities.len() != n {
-        return ApexCoincidenceFeatures::default();
+    ApexHits::new(context, library_intensities)
+        .map_or_else(ApexCoincidenceFeatures::default, |hits| hits.features())
+}
+
+/// Measures of the apex hits of one candidate that are in no feature block. Candidate selection scores with them.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct ApexHitMeasures {
+    /// summed -ln(chance rate) of the fragments with signal in the apex cycle
+    pub apex_surprise: f32,
+    /// share of the fragments with signal in the apex cycle
+    pub apex_fraction: f32,
+    /// share of the library intensity in fragments with signal in the apex cycle
+    pub apex_lib_share: f32,
+    /// fragments with signal in the apex cycle and in a cycle next to it
+    pub apex_num_persistent: f32,
+    /// fragments with signal in the apex cycle or in a cycle next to it
+    pub apex_num_near: f32,
+}
+
+impl ApexHitMeasures {
+    pub const NUM_VALUES: usize = 5;
+
+    /// The measures in the order of the fields.
+    pub fn values(&self) -> [f32; Self::NUM_VALUES] {
+        [
+            self.apex_surprise,
+            self.apex_fraction,
+            self.apex_lib_share,
+            self.apex_num_persistent,
+            self.apex_num_near,
+        ]
     }
-    let flank_cycles = context.flank_cycles();
-    let chance: FragmentValues<f64> = context
-        .flank_hits
-        .iter()
-        .map(|&hits| {
-            (hits as f64 + CHANCE_PSEUDO_HITS) / (flank_cycles as f64 + 2.0 * CHANCE_PSEUDO_HITS)
+}
+
+/// Which fragments of a candidate have signal at and next to its apex, and how often their m/z has signal by chance.
+pub struct ApexHits {
+    /// chance rate of each fragment: the share of the flank cycles in which its m/z has signal
+    chance: FragmentValues<f64>,
+    at_apex: FragmentValues<bool>,
+    /// signal in a cycle next to the apex
+    next_to_apex: FragmentValues<bool>,
+    library_share: FragmentValues<f64>,
+}
+
+impl ApexHits {
+    /// The apex hits of a candidate, with the arguments of `calculate_apex_coincidence_features`. None without
+    /// fragments, with the apex outside the XICs or with a library intensity missing.
+    pub fn new(context: &ContextXic, library_intensities: &[f32]) -> Option<Self> {
+        let (dense_xic, apex) = (&context.dense_xic, context.apex);
+        let (n, n_cycles) = dense_xic.dim();
+        if n == 0 || apex >= n_cycles || library_intensities.len() != n {
+            return None;
+        }
+        let hit = |fragment: usize, cycle: usize| dense_xic[[fragment, cycle]] > 0.0;
+        let flank_cycles = context.flank_cycles() as f64;
+        let chance = (context.flank_hits.iter())
+            .map(|&hits| {
+                (hits as f64 + CHANCE_PSEUDO_HITS) / (flank_cycles + 2.0 * CHANCE_PSEUDO_HITS)
+            })
+            .collect();
+        let at_apex = (0..n).map(|i| hit(i, apex)).collect();
+        let next_to_apex = (0..n)
+            .map(|i| (apex > 0 && hit(i, apex - 1)) || (apex + 1 < n_cycles && hit(i, apex + 1)))
+            .collect();
+        let library: FragmentValues<f64> = library_intensities.iter().map(|&x| x as f64).collect();
+        Some(Self {
+            chance,
+            at_apex,
+            next_to_apex,
+            library_share: shares(&library),
         })
-        .collect();
-    let at_apex: FragmentValues<bool> = (0..n).map(|i| dense_xic[[i, apex]] > 0.0).collect();
-    let num_at_apex = at_apex.iter().filter(|&&hit| hit).count();
+    }
 
-    let library: FragmentValues<f64> = library_intensities.iter().map(|&x| x as f64).collect();
-    let library_share = shares(&library);
-    let share_at_apex: f64 = (0..n)
-        .filter(|&i| at_apex[i])
-        .map(|i| library_share[i])
-        .sum();
-    let share_by_chance: f64 = (0..n).map(|i| library_share[i] * chance[i]).sum();
+    pub fn features(&self) -> ApexCoincidenceFeatures {
+        let n = self.chance.len();
+        let share_by_chance: f64 = (0..n).map(|i| self.library_share[i] * self.chance[i]).sum();
+        ApexCoincidenceFeatures {
+            apex_coincidence: -tail_probability(&self.chance, self.num_at_apex())
+                .clamp(MIN_TAIL_PROBABILITY, 1.0)
+                .log10() as f32,
+            apex_lib_excess: (self.share_at_apex() - share_by_chance) as f32,
+            flank_hit_rate: (self.chance.iter().sum::<f64>() / n as f64) as f32,
+        }
+    }
 
-    ApexCoincidenceFeatures {
-        apex_coincidence: -tail_probability(&chance, num_at_apex)
-            .clamp(MIN_TAIL_PROBABILITY, 1.0)
-            .log10() as f32,
-        apex_lib_excess: (share_at_apex - share_by_chance) as f32,
-        flank_hit_rate: (chance.iter().sum::<f64>() / n as f64) as f32,
+    pub fn measures(&self) -> ApexHitMeasures {
+        let n = self.chance.len();
+        let at_apex = &self.at_apex;
+        let next_to_apex = &self.next_to_apex;
+        ApexHitMeasures {
+            apex_surprise: (0..n)
+                .filter(|&i| at_apex[i])
+                .map(|i| -self.chance[i].ln())
+                .sum::<f64>() as f32,
+            apex_fraction: self.num_at_apex() as f32 / n as f32,
+            apex_lib_share: self.share_at_apex() as f32,
+            apex_num_persistent: (0..n).filter(|&i| at_apex[i] && next_to_apex[i]).count() as f32,
+            apex_num_near: (0..n).filter(|&i| at_apex[i] || next_to_apex[i]).count() as f32,
+        }
+    }
+
+    fn num_at_apex(&self) -> usize {
+        self.at_apex.iter().filter(|&&hit| hit).count()
+    }
+
+    fn share_at_apex(&self) -> f64 {
+        (0..self.chance.len())
+            .filter(|&i| self.at_apex[i])
+            .map(|i| self.library_share[i])
+            .sum()
     }
 }
 

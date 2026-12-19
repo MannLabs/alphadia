@@ -21,7 +21,7 @@ use crate::peak_group_scoring::cross_candidate::CrossCandidateInput;
 use crate::peak_group_scoring::feature_block::feature_block;
 use crate::peak_group_scoring::features::CandidateFeature;
 use crate::peak_group_scoring::utils::finite_or_zero;
-use crate::traits::QuadrupoleObservationTrait;
+use crate::quadrupole_observation::QuadrupoleObservation;
 
 /// Candidates of the same isolation window whose apex lies within this many cycles are compared for the rank and
 /// z-score of the window share.
@@ -56,7 +56,7 @@ pub struct WindowShareEntry {
 /// * `median_profile` - the candidate's median elution profile over the XICs with signal
 /// * `cycle_center` - the candidate's cycle center, the apex if the median profile has no signal
 /// * `quadrupole_observation_indices` - the quadrupole observations the XICs were extracted from
-/// * `cycle_intensities` - summed MS2 intensity per quadrupole observation and cycle
+/// * `cycle_intensities` - summed MS2 intensity per quadrupole observation and cycle (`cycle_intensity_sums`)
 /// * `window_group` - the window group of the precursor, which the candidate is compared in
 pub fn window_share_entry(
     dense_xic: &Array2<f32>,
@@ -80,24 +80,36 @@ pub fn window_share_entry(
     }
 }
 
+/// Summed intensity of all peaks of one quadrupole observation per cycle (length = number of cycles).
+pub fn cycle_intensity_sums(quadrupole_observation: &QuadrupoleObservation) -> Vec<f32> {
+    let mut sums = vec![0.0; quadrupole_observation.num_cycles];
+    for (&cycle, &intensity) in quadrupole_observation
+        .cycle_indices
+        .iter()
+        .zip(&quadrupole_observation.intensities)
+    {
+        if let Some(sum) = sums.get_mut(cycle as usize) {
+            *sum += intensity;
+        }
+    }
+    sums
+}
+
 /// The whole-run inputs of the window-share block, computed once before the candidates are scored and only if the
 /// feature set has the block.
 pub struct WindowShareRunInputs {
-    /// summed MS2 intensity per quadrupole observation and cycle
+    /// summed MS2 intensity per quadrupole observation and cycle (`cycle_intensity_sums`)
     pub cycle_intensities: Vec<Vec<f32>>,
     /// window group of every precursor m/z
     pub window_groups: WindowGroups,
 }
 
 impl WindowShareRunInputs {
-    pub fn new<O: QuadrupoleObservationTrait + Sync>(
-        quadrupole_observations: &[O],
-        num_cycles: usize,
-    ) -> Self {
+    pub fn new(quadrupole_observations: &[QuadrupoleObservation]) -> Self {
         Self {
             cycle_intensities: quadrupole_observations
                 .par_iter()
-                .map(|observation| observation.cycle_intensity_sums(num_cycles))
+                .map(cycle_intensity_sums)
                 .collect(),
             window_groups: WindowGroups::of_observations(quadrupole_observations),
         }

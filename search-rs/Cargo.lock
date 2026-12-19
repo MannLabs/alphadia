@@ -69,6 +69,7 @@ dependencies = [
  "pyo3-build-config",
  "rand 0.9.1",
  "rayon",
+ "rustc-hash",
  "serial_test",
  "smallvec",
  "statrs",

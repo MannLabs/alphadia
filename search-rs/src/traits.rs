@@ -1,6 +1,7 @@
-use crate::ms1_data::Ms1Data;
+use crate::dia_data::Ms1Data;
 use crate::mz_index::MZIndex;
 use crate::rt_index::RTIndex;
+use numpy::ndarray::ArrayViewMut1;
 use std::ops::Range;
 
 /// Default for the `mobility_tolerance` parameter of selection, scoring and quantification.
@@ -64,7 +65,7 @@ pub type ScanFilterOf<T> =
 
 /// Trait for DIA data structures that support peak group scoring
 pub trait DIADataTrait {
-    type QuadrupoleObservation: QuadrupoleObservationTrait + Sync;
+    type QuadrupoleObservation: QuadrupoleObservationTrait;
 
     /// Observations that isolated the precursor, each with the scan restriction to apply while filling XICs.
     fn select_observations(
@@ -77,8 +78,11 @@ pub trait DIADataTrait {
     fn rt_index(&self) -> &RTIndex;
     fn quadrupole_observations(&self) -> &[Self::QuadrupoleObservation];
 
-    /// The MS1 survey scans of the run, `None` if the run has no MS1 peaks.
-    fn ms1(&self) -> Option<&Ms1Data> {
+    /// The MS1 scans of the run and the scan filter of a precursor in `mobility`. None if the run has no MS1 scans.
+    fn ms1(
+        &self,
+        _mobility: MobilityFilter,
+    ) -> Option<(&Ms1Data<Self::QuadrupoleObservation>, ScanFilterOf<Self>)> {
         None
     }
 }
@@ -87,24 +91,6 @@ pub trait DIADataTrait {
 pub trait QuadrupoleObservationTrait {
     /// Which peaks of the observation belong to the precursor, `()` when all of them do.
     type ScanFilter;
-
-    /// The isolation windows `[lower, upper]` of the observation.
-    fn isolation_windows(&self) -> Vec<[f32; 2]>;
-
-    /// The cycle and the intensity of each peak of the observation.
-    fn peaks(&self) -> (&[u16], &[f32]);
-
-    /// The summed intensity of all peaks of the observation in each of the `num_cycles` cycles of the run.
-    fn cycle_intensity_sums(&self, num_cycles: usize) -> Vec<f32> {
-        let (cycle_indices, intensities) = self.peaks();
-        let mut sums = vec![0.0; num_cycles];
-        for (&cycle, &intensity) in cycle_indices.iter().zip(intensities) {
-            if let Some(sum) = sums.get_mut(cycle as usize) {
-                *sum += intensity;
-            }
-        }
-        sums
-    }
 
     /// The m/z index of the peak of `cycle_idx` closest to `mz` within the mass tolerance, or `None` without a peak
     fn closest_peak_in_cycle(
@@ -126,6 +112,37 @@ pub trait QuadrupoleObservationTrait {
         cycle_stop_idx: usize,
         add_peak: impl FnMut(usize, f32, usize),
     );
+
+    /// For each cycle in `cycle_start_idx..cycle_stop_idx`, the m/z of the peak closest to `mz` within
+    /// `mass_tolerance` (ppm), into `closest_mz`. A cycle without a peak gets 0. The m/z is the m/z of the bin of the
+    /// peak. Unlike the intensity-weighted m/z of `add_peak_with_mz`, another peak in the tolerance does not shift it.
+    #[allow(clippy::too_many_arguments)]
+    fn fill_closest_mz_slice(
+        &self,
+        mz_index: &MZIndex,
+        scan_filter: &Self::ScanFilter,
+        closest_mz: &mut ArrayViewMut1<f32>,
+        cycle_start_idx: usize,
+        cycle_stop_idx: usize,
+        mass_tolerance: f32,
+        mz: f32,
+    ) {
+        self.for_each_peak(
+            scan_filter,
+            mz_index.tolerance_range(mz, mass_tolerance),
+            cycle_start_idx,
+            cycle_stop_idx,
+            |cycle, intensity, mz_idx| {
+                let actual_mz = mz_index.mz[mz_idx];
+                let current = &mut closest_mz[cycle];
+                if intensity > 0.0
+                    && (*current == 0.0 || (actual_mz - mz).abs() < (*current - mz).abs())
+                {
+                    *current = actual_mz;
+                }
+            },
+        );
+    }
 }
 
 #[cfg(test)]

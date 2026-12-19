@@ -50,8 +50,8 @@ fn test_minimum_tolerance_enforced() {
     // Small tolerance should trigger minimum enforcement
     let (lower, upper) = rt_index.get_cycle_idx_limits(25.0, 2.0, 5);
 
-    assert!(lower >= 33 && lower <= 37);
-    assert!(upper >= 63 && upper <= 67);
+    assert!((33..=37).contains(&lower));
+    assert!((63..=67).contains(&upper));
 }
 
 #[test]
@@ -60,8 +60,8 @@ fn test_large_tolerance_not_enforced() {
     // Large tolerance should be used as-is
     let (lower, upper) = rt_index.get_cycle_idx_limits(25.0, 10.0, 5);
 
-    assert!(lower >= 28 && lower <= 32);
-    assert!(upper >= 68 && upper <= 72);
+    assert!((28..=32).contains(&lower));
+    assert!((68..=72).contains(&upper));
 }
 
 #[test]
@@ -79,8 +79,8 @@ fn test_padding_increases_range() {
     let range1 = u1 - l1;
     let range2 = u2 - l2;
 
-    assert!(range1 >= 22 && range1 <= 26);
-    assert!(range2 >= 38 && range2 <= 42);
+    assert!((22..=26).contains(&range1));
+    assert!((38..=42).contains(&range2));
 }
 
 #[test]

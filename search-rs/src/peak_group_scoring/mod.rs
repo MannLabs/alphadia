@@ -1,6 +1,6 @@
 use pyo3::prelude::*;
 
-use crate::any_dia_data::{with_dia_data, AnyDIAData};
+use crate::any_dia_data::AnyDIAData;
 use crate::candidate::CandidateCollection;
 use crate::peak_group_scoring::features::CandidateFeatureCollection;
 use crate::SpecLibFlat;
@@ -46,11 +46,15 @@ impl PeakGroupScoring {
         lib: &SpecLibFlat,
         candidates: &CandidateCollection,
     ) -> CandidateFeatureCollection {
-        with_dia_data!(dia_data, |data| algorithm::score(
-            &self.params,
-            data,
-            lib,
-            candidates
-        ))
+        match dia_data {
+            AnyDIAData::Dia(ref data) => algorithm::score(&self.params, data, lib, candidates),
+            AnyDIAData::Tims(ref data) => algorithm::score_generic(
+                &self.params,
+                &**data,
+                lib,
+                candidates,
+                &algorithm::RunInputs::for_tims(data, &self.params),
+            ),
+        }
     }
 }
