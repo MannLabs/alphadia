@@ -122,12 +122,10 @@ fn test_precursor_outside_all_windows_has_no_observation() {
 }
 
 #[test]
-fn test_no_library_mobility_or_an_infinite_tolerance_does_not_restrict_scans() {
+fn test_no_library_mobility_does_not_restrict_scans() {
     let data = tims_data();
-    for (mobility, tolerance) in [(f32::NAN, 0.05), (1.25, f32::INFINITY)] {
-        let filter = MobilityFilter::from_library(mobility, tolerance).unwrap();
-        assert_eq!(xic(&data, 450.0, filter), vec![0.0, 111.0, 0.0]);
-    }
+    let filter = MobilityFilter::from_library(f32::NAN, 0.05).unwrap();
+    assert_eq!(xic(&data, 450.0, filter), vec![0.0, 111.0, 0.0]);
 }
 
 #[test]

@@ -95,20 +95,6 @@ fn test_refined_window_is_centered_on_the_main_peak() {
 }
 
 #[test]
-fn test_an_infinite_refine_tolerance_keeps_the_search_window() {
-    // Given: peaks in the search window
-    let data = PeaksAtMobility {
-        peaks: vec![(1.02, 100.0)],
-    };
-
-    // When: the refine tolerance is infinite
-    let refined = refine(&data, search_window(), f32::INFINITY);
-
-    // Then: the search window is kept
-    assert_eq!(refined, search_window());
-}
-
-#[test]
 fn test_without_peaks_or_without_mobility_restriction_the_search_window_is_kept() {
     // Given: data without peaks in the search window, and data with peaks
     let empty = PeaksAtMobility { peaks: vec![] };

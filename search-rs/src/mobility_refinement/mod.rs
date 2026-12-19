@@ -19,9 +19,8 @@ const MEAN_SHIFT_STEPS: usize = 2;
 ///
 /// The observed mobility is the intensity-weighted mean mobility of the peaks in the search window `search`, followed
 /// by `MEAN_SHIFT_STEPS` means in the window of `refine_tolerance` around the last mean. This keeps the window on the
-/// main peak when other ions fall into the search window. The result is `search` for data without ion mobility, for
-/// a search window without mobility restriction, for an infinite `refine_tolerance`, or when the search window has no
-/// peaks.
+/// main peak when other ions fall into the search window. The result is `search` for data without ion mobility, for a
+/// precursor without a library mobility, or when the search window has no peaks.
 #[allow(clippy::too_many_arguments)]
 pub fn refined_mobility_filter<T: DIADataTrait>(
     dia_data: &T,
@@ -33,7 +32,8 @@ pub fn refined_mobility_filter<T: DIADataTrait>(
     mass_tolerance: f32,
     refine_tolerance: f32,
 ) -> MobilityFilter {
-    if refine_tolerance == f32::INFINITY || search == MobilityFilter::Any {
+    if search == MobilityFilter::Any {
+        // The library has no mobility for this precursor, so there is nothing to refine around.
         return search;
     }
     let observed = |filter| {

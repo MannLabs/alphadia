@@ -5,14 +5,32 @@ use numpy::ndarray::{Array2, Array3, ArrayViewMut1};
 use std::ops::Range;
 
 /// Default for the `mobility_tolerance` parameter of selection, scoring and quantification.
+/// Default maximum ion mobility (1/K0) deviation from the precursor's library value.
+///
+/// As `rt_tolerance`, the search replaces it with the calibrated value once the calibration has one.
 pub const DEFAULT_MOBILITY_TOLERANCE: f32 = 0.04;
 
-/// Checks a `mobility_tolerance` parameter: not NaN and not negative (infinite means no
-/// mobility restriction).
+/// Refined window half width in units of the ion mobility peak width (FWHM).
+///
+/// The search window has to hold the peak even when the calibrated library mobility is off by about
+/// the width of the peak. Once a candidate has a peak group its observed mobility is known, so the
+/// window can close to the peak itself and leave out the signal of co-isolated ions.
+pub const MOBILITY_PEAK_TOLERANCE_PER_FWHM: f32 = 0.5;
+
+/// The refined window half width in 1/K0 for an ion mobility peak width of `fwhm_mobility`.
+pub fn mobility_peak_tolerance(fwhm_mobility: f32) -> f32 {
+    MOBILITY_PEAK_TOLERANCE_PER_FWHM * fwhm_mobility
+}
+
+
+/// Checks a mobility window half width: finite and positive.
+///
+/// Zero matches no scan and infinity is no restriction at all; neither is a window, and a run either
+/// has ion mobility, and then a width, or it has none and no window is built.
 pub fn check_mobility_tolerance(tolerance: f32) -> Result<f32, String> {
-    if tolerance.is_nan() || tolerance < 0.0 {
+    if !(tolerance.is_finite() && tolerance > 0.0) {
         Err(format!(
-            "mobility_tolerance must not be NaN or negative, got {tolerance}"
+            "a mobility window half width must be finite and positive, got {tolerance}"
         ))
     } else {
         Ok(tolerance)
@@ -42,14 +60,14 @@ pub enum MobilityFilter {
 }
 
 impl MobilityFilter {
-    /// The filter for a library mobility: `Any` when the library has none (NaN) or the tolerance
-    /// is infinite, otherwise a window of `tolerance` around it.
+    /// The filter for a library mobility: a window of `tolerance` around it, `Any` only when the
+    /// library has no mobility for the precursor (NaN).
     ///
-    /// A NaN or negative tolerance, or a mobility that is infinite or not positive, is an error
+    /// A tolerance that is not a window, or a mobility that is infinite or not positive, is an error
     /// rather than a silently dropped restriction.
     pub fn from_library(mobility: f32, tolerance: f32) -> Result<Self, String> {
         check_mobility_tolerance(tolerance)?;
-        if check_mobility(mobility)?.is_nan() || tolerance == f32::INFINITY {
+        if check_mobility(mobility)?.is_nan() {
             return Ok(Self::Any);
         }
         Ok(Self::Window {
@@ -234,11 +252,12 @@ mod tests {
     use super::*;
 
     #[test]
-    fn test_mobility_tolerance_must_not_be_nan_or_negative() {
-        assert_eq!(check_mobility_tolerance(0.0), Ok(0.0));
-        assert_eq!(check_mobility_tolerance(f32::INFINITY), Ok(f32::INFINITY));
-        assert!(check_mobility_tolerance(-0.01).is_err());
-        assert!(check_mobility_tolerance(f32::NAN).is_err());
+    fn test_a_mobility_window_half_width_must_be_finite_and_positive() {
+        assert_eq!(check_mobility_tolerance(0.05), Ok(0.05));
+        // Zero matches no scan and infinity is no window at all.
+        for tolerance in [0.0, f32::INFINITY, -0.01, f32::NAN] {
+            assert!(check_mobility_tolerance(tolerance).is_err());
+        }
     }
 
     #[test]
@@ -267,15 +286,13 @@ mod tests {
                 tolerance: 0.05
             })
         );
-        assert!(MobilityFilter::from_library(1.0, 0.0).is_ok());
     }
 
     #[test]
-    fn test_from_library_with_an_infinite_tolerance_is_any() {
-        assert_eq!(
-            MobilityFilter::from_library(1.0, f32::INFINITY),
-            Ok(MobilityFilter::Any)
-        );
+    fn test_from_library_rejects_an_infinite_tolerance() {
+        // A run either has ion mobility, and then a window, or it has none and the library mobility
+        // is NaN. An infinite window is neither.
+        assert!(MobilityFilter::from_library(1.0, f32::INFINITY).is_err());
     }
 
     #[test]
