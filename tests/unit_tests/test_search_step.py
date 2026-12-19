@@ -502,7 +502,7 @@ def test_run_creates_no_workflow_for_reused_folder(mock_output_cls, tmp_path):
             },
         },
     )
-    step.spectral_library = MagicMock()
+    step.spectral_library = library = MagicMock()
 
     with (
         patch.object(step, "_process_raw_file"),
@@ -519,7 +519,7 @@ def test_run_creates_no_workflow_for_reused_folder(mock_output_cls, tmp_path):
     mock_output_cls.return_value.build.assert_called_once_with(
         [str(reused_folder), mock_workflow_cls.return_value.path],
         None,
-        step.spectral_library.precursor_df,
+        library.precursor_df,
     )
 
 
@@ -609,8 +609,8 @@ def test_run_passes_the_rust_library_to_the_rust_workflow(mock_output_cls, tmp_p
             "general": {"save_mbr_library": False},
         },
     )
-    step.spectral_library = MagicMock(spec=RustSpectralLibrary)
-    step.spectral_library.columns = ["proteins", "decoy", "pg_qval"]
+    step.spectral_library = library = MagicMock(spec=RustSpectralLibrary)
+    library.columns = ["proteins", "decoy", "pg_qval"]
     mock_workflow = MagicMock(spec=RustPeptideCentricWorkflow)
     mock_workflow.path = str(tmp_path / "output" / "quant" / "raw")
     mock_workflow.instance_name = "raw"
@@ -627,13 +627,61 @@ def test_run_passes_the_rust_library_to_the_rust_workflow(mock_output_cls, tmp_p
     # Then: each workflow loads the Rust library, and the output gets only the library columns that it uses
     assert mock_workflow.load.call_count == 2
     for load_call in mock_workflow.load.call_args_list:
-        assert load_call.args[1] is step.spectral_library
-    step.spectral_library.get_precursor_df.assert_called_once_with(
+        assert load_call.args[1] is library
+    library.get_precursor_df.assert_called_once_with(
         columns=["proteins", "decoy", "pg_qval"]
     )
     assert (
         mock_output_cls.return_value.build.call_args.args[2]
-        is step.spectral_library.get_precursor_df.return_value
+        is library.get_precursor_df.return_value
+    )
+
+
+@patch("alphadia.search_step.SearchPlanOutput")
+def test_build_search_output_releases_the_library(mock_output_cls, tmp_path):
+    # Given: a step with a Rust library without protein q-values
+    step = SearchStep(
+        str(tmp_path / "output"),
+        config={
+            "search": {"extraction_backend": "rust"},
+            "general": {"save_mbr_library": False},
+        },
+    )
+    step.spectral_library = library = MagicMock(spec=RustSpectralLibrary)
+    library.columns = ["proteins", "decoy"]
+
+    # When: the step builds the search output
+    step._build_search_output(["/quant/raw1"])
+
+    # Then: the output gets no library table, and the step does not keep the library
+    library.get_precursor_df.assert_not_called()
+    mock_output_cls.return_value.build.assert_called_once_with(
+        ["/quant/raw1"], None, None
+    )
+    assert step.spectral_library is None
+
+
+@patch("alphadia.search_step.SearchPlanOutput")
+def test_build_search_output_lets_the_output_load_the_base_library(
+    mock_output_cls, tmp_path
+):
+    # Given: a step that saves an MBR library
+    step = SearchStep(
+        str(tmp_path / "output"),
+        config={
+            "search": {"extraction_backend": "rust"},
+            "general": {"save_mbr_library": True},
+        },
+    )
+    step.spectral_library = library = MagicMock(spec=RustSpectralLibrary)
+    library.columns = ["proteins", "decoy"]
+
+    # When: the step builds the search output
+    step._build_search_output(["/quant/raw1"])
+
+    # Then: the output gets the function that loads the base library, not the loaded library
+    mock_output_cls.return_value.build.assert_called_once_with(
+        ["/quant/raw1"], step._load_base_spec_lib, None
     )
 
 
