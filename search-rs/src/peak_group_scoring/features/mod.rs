@@ -6,6 +6,7 @@ use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 use pyo3::types::{PyDict, PyDictMethods};
 
+use crate::peak_group_scoring::apex_coincidence::ApexCoincidenceFeatures;
 use crate::peak_group_scoring::core::CoreFeatures;
 use crate::peak_group_scoring::detection::DetectionFeatures;
 use crate::peak_group_scoring::feature_block::FeatureBlock;
@@ -14,6 +15,7 @@ use crate::peak_group_scoring::fragment_isotope::FragmentIsotopeFeatures;
 use crate::peak_group_scoring::ion_coverage::IonCoverageFeatures;
 use crate::peak_group_scoring::library_agreement::LibraryAgreementFeatures;
 use crate::peak_group_scoring::ms1::{Ms1ApexFeatures, Ms1Features};
+use crate::peak_group_scoring::scan_context::ScanContextFeatures;
 use crate::peak_group_scoring::window_share::WindowShareFeatures;
 
 #[cfg(test)]
@@ -32,6 +34,8 @@ pub struct CandidateFeature {
     pub ms1: Option<Ms1Features>,
     pub detection: Option<DetectionFeatures>,
     pub ms1_apex: Option<Ms1ApexFeatures>,
+    pub apex_coincidence: Option<ApexCoincidenceFeatures>,
+    pub scan_context: Option<ScanContextFeatures>,
 }
 
 impl CandidateFeature {
@@ -59,6 +63,10 @@ impl CandidateFeature {
             FeatureBlockId::Ms1 => self.ms1.map(|features| features.values()),
             FeatureBlockId::Detection => self.detection.map(|features| features.values()),
             FeatureBlockId::Ms1Apex => self.ms1_apex.map(|features| features.values()),
+            FeatureBlockId::ApexCoincidence => {
+                self.apex_coincidence.map(|features| features.values())
+            }
+            FeatureBlockId::ScanContext => self.scan_context.map(|features| features.values()),
         }
     }
 }

@@ -1294,7 +1294,7 @@ fn test_fit_to_profile_without_profile_is_zero() {
     use super::library_agreement::fit_to_profile;
     let xic = arr2(&[[1.0, 3.0]]);
 
-    assert_eq!(fit_to_profile(&xic, &[0.0, 0.0]), vec![0.0]);
+    assert_eq!(fit_to_profile(&xic, &[0.0, 0.0]).as_slice(), [0.0]);
 }
 
 #[test]
@@ -1663,6 +1663,8 @@ fn test_set_cross_candidate_features_sets_the_whole_window_share_block() {
         ms1_apex: None,
         ms1: None,
         detection: Some(Default::default()),
+        apex_coincidence: None,
+        scan_context: None,
     };
     let mut features = vec![candidate(), candidate()];
     let inputs = vec![
@@ -1685,6 +1687,49 @@ fn test_set_cross_candidate_features_sets_the_whole_window_share_block() {
     assert_close(low.apex_window_signal_frac, 0.1);
     assert_close(low.apex_window_signal_frac_rank, 0.0);
     assert_close(high.apex_window_signal_frac_rank, 1.0);
+}
+
+#[test]
+fn test_set_cross_candidate_features_sets_the_whole_scan_context_block() {
+    use super::cross_candidate::{set_cross_candidate_features, CrossCandidateInput};
+    use super::feature_set::FeatureSet;
+    use super::features::CandidateFeature;
+    use super::ion_coverage::IonCoverageFeatures;
+    // Given: two candidates in the same apex scan and one in another window group of the same cycle
+    let candidate = || CandidateFeature {
+        precursor_idx: 0,
+        rank: 0,
+        core: Default::default(),
+        ion_coverage: Some(IonCoverageFeatures::default()),
+        library_agreement: None,
+        window_share: None,
+        fragment_isotope: None,
+        ms1: None,
+        detection: None,
+        ms1_apex: None,
+        apex_coincidence: None,
+        scan_context: None,
+    };
+    let mut features = vec![candidate(), candidate(), candidate()];
+    let inputs = [(1, 5), (1, 5), (2, 5)]
+        .into_iter()
+        .map(|(window_group, apex_cycle)| CrossCandidateInput {
+            window_share: window_share_entry(window_group, apex_cycle, 0.1),
+            ..Default::default()
+        })
+        .collect();
+
+    // When: the cross-candidate features are set
+    set_cross_candidate_features(FeatureSet::Full, 12, &mut features, inputs);
+
+    // Then: every candidate has the block, with the count of its own scan
+    let scan_log_candidates: Vec<f32> = features
+        .iter()
+        .map(|feature| feature.scan_context.unwrap().scan_log_candidates)
+        .collect();
+    assert_close(scan_log_candidates[0], 2.0f32.log10());
+    assert_close(scan_log_candidates[1], 2.0f32.log10());
+    assert_close(scan_log_candidates[2], 0.0);
 }
 
 #[cfg(test)]
@@ -1724,10 +1769,12 @@ fn test_set_cross_candidate_features_fills_the_faint_terms_from_the_evidence() {
         fragment_isotope: None,
         ms1_apex: None,
         ms1: None,
+        apex_coincidence: None,
         detection: Some(DetectionFeatures {
             shadow_lib_share: 0.25,
             ..Default::default()
         }),
+        scan_context: None,
     };
     let evidence = [detection_evidence(1000.0), detection_evidence(0.0)];
     let mut features = vec![candidate(), candidate()];
@@ -1777,8 +1824,7 @@ fn test_finite_or_zero_replaces_nan_and_infinity() {
 pub(crate) mod feature_sets {
     use crate::candidate::{Candidate, CandidateCollection};
     use crate::constants::{FragmentType, Loss};
-    use crate::dia_data::{AlphaRawView, DIAData};
-    use crate::dia_data_builder::DIADataBuilder;
+    use crate::dia_data::DIAData;
     use crate::isotope::ISOTOPE_SPACING;
     use crate::peak_group_scoring::detection::window;
     use crate::peak_group_scoring::features::CandidateFeatureCollection;
@@ -1786,7 +1832,6 @@ pub(crate) mod feature_sets {
     use crate::peak_group_scoring::observation::PeakGroupObservation;
     use crate::peak_group_scoring::{FeatureSet, PeakGroupScoring, ScoringParameters};
     use crate::speclib_flat::{LibraryColumns, SpecLibFlat};
-    use numpy::ndarray::{Array1, Array4};
     use pyo3::prelude::*;
     use pyo3::types::PyDict;
 
@@ -1829,61 +1874,30 @@ pub(crate) mod feature_sets {
 
     /// One spectrum per scan of each cycle, 0.1 s apart, in the isolation window (lower, upper) of the scan ([-1, -1]
     /// for MS1), in which the scan's peaks (m/z, intensity, in m/z order) elute as a triangle around APEX_CYCLE,
-    /// scaled by the scan's factor.
+    /// scaled by the scan's factor. The DIA cycle holds the MS2 scans, and the MS1 scans become the MS1 data.
     fn dia_data_from_scans(scans: &[(f32, f32, &[(f32, f32)], f32)]) -> DIAData {
-        let mut delta_scan_idx = Vec::new();
-        let mut lower = Vec::new();
-        let mut upper = Vec::new();
-        let mut cycle_idx = Vec::new();
-        let mut rt = Vec::new();
-        let mut peak_mz = Vec::new();
-        let mut peak_intensity = Vec::new();
-        let mut peak_start = Vec::new();
-        let mut peak_stop = Vec::new();
+        let mut spectra = Vec::new();
         for cycle in 0..NUM_CYCLES {
             let elution = 5.0 - (cycle as f32 - APEX_CYCLE as f32).abs();
-            for (scan, &(scan_lower, scan_upper, peaks, factor)) in scans.iter().enumerate() {
-                delta_scan_idx.push(scan as i64);
-                lower.push(scan_lower);
-                upper.push(scan_upper);
-                cycle_idx.push(cycle as i64);
-                rt.push(cycle as f32 * 2.0 + scan as f32 * 0.1);
-                peak_start.push(peak_mz.len() as i64);
-                if elution > 0.0 {
-                    for &(mz, intensity) in peaks {
-                        peak_mz.push(mz);
-                        peak_intensity.push(intensity * elution * factor);
-                    }
-                }
-                peak_stop.push(peak_mz.len() as i64);
+            for (scan, &(lower, upper, peaks, factor)) in scans.iter().enumerate() {
+                let rt = cycle as f32 * 2.0 + scan as f32 * 0.1;
+                let eluting: Vec<(f32, f32)> = if elution > 0.0 {
+                    peaks
+                        .iter()
+                        .map(|&(mz, intensity)| (mz, intensity * elution * factor))
+                        .collect()
+                } else {
+                    Vec::new()
+                };
+                spectra.push(([lower, upper], rt, eluting));
             }
         }
-        let (delta_scan_idx, lower, upper) = (
-            Array1::from(delta_scan_idx),
-            Array1::from(lower),
-            Array1::from(upper),
-        );
-        let (peak_start, peak_stop) = (Array1::from(peak_start), Array1::from(peak_stop));
-        let (cycle_idx, rt) = (Array1::from(cycle_idx), Array1::from(rt));
-        let (peak_mz, peak_intensity) = (Array1::from(peak_mz), Array1::from(peak_intensity));
-        let mut cycle = Array4::<f32>::zeros((1, scans.len(), 1, 2));
-        for (scan, &(scan_lower, scan_upper, _, _)) in scans.iter().enumerate() {
-            cycle[[0, scan, 0, 0]] = scan_lower;
-            cycle[[0, scan, 0, 1]] = scan_upper;
-        }
-        let view = AlphaRawView::new(
-            delta_scan_idx.view(),
-            lower.view(),
-            upper.view(),
-            peak_start.view(),
-            peak_stop.view(),
-            cycle_idx.view(),
-            rt.view(),
-            peak_mz.view(),
-            peak_intensity.view(),
-            cycle.view(),
-        );
-        DIADataBuilder::from_alpha_raw(&view)
+        let ms2_windows: Vec<[f32; 2]> = scans
+            .iter()
+            .filter(|&&(_, upper, _, _)| !crate::dia_data::is_ms1_window(upper))
+            .map(|&(lower, upper, _, _)| [lower, upper])
+            .collect();
+        DIAData::from_run_spectra(&ms2_windows, &spectra)
     }
 
     pub(crate) fn library() -> SpecLibFlat {
@@ -1928,7 +1942,7 @@ pub(crate) mod feature_sets {
     fn score_run(dia_data: &DIAData, feature_set: FeatureSet) -> CandidateFeatureCollection {
         let mut params = ScoringParameters::new();
         params.feature_set = feature_set;
-        PeakGroupScoring::new(params).score(dia_data, &library(), &candidates())
+        crate::peak_group_scoring::algorithm::score(&params, dia_data, &library(), &candidates())
     }
 
     #[test]
@@ -2022,6 +2036,8 @@ pub(crate) mod feature_sets {
         assert_eq!(apex.library_agreement, None);
         assert_eq!(apex.window_share, None);
         assert_eq!(apex.fragment_isotope, None);
+        assert_eq!(apex.apex_coincidence, None);
+        assert_eq!(apex.scan_context, None);
         assert_eq!(apex.core.num_over_80, FRAGMENTS.len() as f32);
     }
 
@@ -2038,6 +2054,10 @@ pub(crate) mod feature_sets {
         assert!(ion_coverage.lib_share_over_50 > 0.99);
         assert!(ion_coverage.ion_fisher_lib > 0.0);
         assert!(library_agreement.ent_sim > 0.99);
+        assert!(apex.apex_coincidence.unwrap().apex_lib_excess > 0.0);
+        // the two candidates have different apex cycles, so each is alone in its apex scan
+        assert_eq!(apex.scan_context.unwrap().scan_log_candidates, 0.0);
+        assert!(apex.scan_context.unwrap().claim_rarity > 0.0);
     }
 
     #[test]
@@ -2168,7 +2188,8 @@ pub(crate) mod feature_sets {
             APEX_CYCLE,
             APEX_CYCLE + 3,
         )]);
-        let scored = PeakGroupScoring::new(params).score(
+        let scored = crate::peak_group_scoring::algorithm::score(
+            &params,
             &target_run_with_isotopes(),
             lib,
             &decoy_at_target_apex,
@@ -2187,6 +2208,95 @@ pub(crate) mod feature_sets {
 
         // Then: the summed traces add nothing to the decoy
         assert_eq!(full.core, calibration.core);
+    }
+
+    #[test]
+    fn test_the_context_cycles_leave_the_xics_of_the_candidate_unchanged() {
+        use crate::isotope::isotope_eligible_fragments;
+        use crate::peak_group_scoring::observation::PeakGroupObservation;
+
+        // Given: a candidate in a run with isotope peaks, and a context range wider than the candidate on both sides
+        let run = dia_data_with_isotopes();
+        let lib = library();
+        let params = ScoringParameters::new();
+        let precursor = lib
+            .get_precursor_by_idx_filtered(
+                0,
+                crate::speclib_flat::ShortIons::Keep,
+                params.top_k_fragments,
+            )
+            .unwrap();
+        let eligible = isotope_eligible_fragments(
+            &precursor,
+            lib.elution_group_members(0),
+            params.mass_tolerance,
+        );
+        let candidate = Candidate::new(0, 0, 1.0, APEX_CYCLE - 3, APEX_CYCLE, APEX_CYCLE + 3);
+        let observe = |context_cycles: Option<(usize, usize)>| {
+            let (start, stop) = context_cycles.map_or(
+                (candidate.cycle_start, candidate.cycle_stop),
+                |(start, stop)| {
+                    (
+                        start.min(candidate.cycle_start),
+                        stop.max(candidate.cycle_stop),
+                    )
+                },
+            );
+            PeakGroupObservation::extract(
+                &run,
+                &precursor,
+                &candidate,
+                params.mass_tolerance,
+                crate::traits::MobilityFilter::Any,
+                Some(&eligible),
+                start,
+                stop,
+                context_cycles,
+            )
+            .0
+        };
+
+        // When: the candidate is observed with and without the context range
+        let without_context = observe(None);
+        let (context_start, context_stop) = (candidate.cycle_start - 5, candidate.cycle_stop + 5);
+        let with_context = observe(Some((context_start, context_stop)));
+
+        // Then: the candidate's XICs are the same, and the context XICs hold them at the candidate's cycles
+        assert_eq!(with_context.dense_xic, without_context.dense_xic);
+        assert_eq!(with_context.dense_mz, without_context.dense_mz);
+        assert_eq!(with_context.correlations, without_context.correlations);
+        let (with_isotopes, without_isotopes) = (
+            with_context.isotope_xics.unwrap(),
+            without_context.isotope_xics.unwrap(),
+        );
+        assert_eq!(with_isotopes.mplus1, without_isotopes.mplus1);
+        assert_eq!(with_isotopes.mminus1, without_isotopes.mminus1);
+        let context = with_context.context_xic.unwrap();
+        assert_eq!(context.dense_xic.ncols(), context_stop - context_start);
+        let first = candidate.cycle_start - context_start;
+        let last = candidate.cycle_stop - context_start;
+        assert_eq!(
+            context.dense_xic.slice(numpy::ndarray::s![.., first..last]),
+            without_context.dense_xic
+        );
+    }
+
+    #[test]
+    fn test_apex_coincidence_counts_the_mplus1_signal_of_the_fragments() {
+        // Given: a run in which the fragments have signal in their M+1 peaks only
+        let mplus1_only: Vec<(f32, f32)> = FRAGMENTS
+            .iter()
+            .map(|&(mz, intensity)| (mz + ISOTOPE_SPACING, intensity))
+            .collect();
+        let run = dia_data_from_spectrum(&mplus1_only);
+
+        // When: the candidates are scored with the full feature set
+        let full = score_run(&run, FeatureSet::Full);
+
+        // Then: the fragments have signal in the apex cycle, as in the fragment XICs of the other blocks
+        let apex = full.iter().find(|f| f.rank == 0).unwrap();
+        assert!(apex.core.num_over_80 > 0.0);
+        assert!(apex.apex_coincidence.unwrap().apex_lib_excess > 0.5);
     }
 
     #[test]
@@ -2250,12 +2360,12 @@ pub(crate) mod feature_sets {
             .collect()
     }
 
-    /// Like `dia_data`, with an MS1 survey scan before the MS2 window of every cycle, in which the precursor's
-    /// isotopes M0..M2 elute with the fragments.
+    /// Like `dia_data`, with an MS1 survey scan after the MS2 window of every cycle, in which the precursor's
+    /// isotopes M0..M2 elute with the fragments. The MS1 scan follows the start of its cycle, so it belongs to it.
     fn dia_data_with_ms1() -> DIAData {
         dia_data_from_scans(&[
-            (-1.0, -1.0, &isotope_peaks(), 1000.0),
             (400.0, 600.0, &FRAGMENTS, 100.0),
+            (-1.0, -1.0, &isotope_peaks(), 1000.0),
         ])
     }
 
@@ -2281,7 +2391,7 @@ pub(crate) mod feature_sets {
     ) -> CandidateFeatureCollection {
         let mut params = ScoringParameters::new();
         params.feature_set = feature_set;
-        PeakGroupScoring::new(params).score(dia_data, lib, &candidates())
+        crate::peak_group_scoring::algorithm::score(&params, dia_data, lib, &candidates())
     }
 
     #[test]
@@ -2332,71 +2442,6 @@ pub(crate) mod feature_sets {
         for feature in full.iter() {
             assert_eq!(feature.ms1, Some(Ms1Features::default()));
         }
-    }
-
-    /// The MS1 scans of `dia_data_with_ms1` on their own: one per cycle at the cycle's RT, with the precursor's
-    /// isotopes M0..M2.
-    fn ms1_scans() -> Option<crate::dia_data::Ms1Data> {
-        let mut rt = Vec::new();
-        let mut peak_mz = Vec::new();
-        let mut peak_intensity = Vec::new();
-        let mut peak_start = Vec::new();
-        let mut peak_stop = Vec::new();
-        for cycle in 0..NUM_CYCLES {
-            let elution = 5.0 - (cycle as f32 - APEX_CYCLE as f32).abs();
-            rt.push(cycle as f32 * 2.0);
-            peak_start.push(peak_mz.len());
-            if elution > 0.0 {
-                for (mz, abundance) in isotope_peaks() {
-                    peak_mz.push(mz);
-                    peak_intensity.push(abundance * elution * 1000.0);
-                }
-            }
-            peak_stop.push(peak_mz.len());
-        }
-        DIADataBuilder::build_ms1(
-            &rt,
-            &peak_start,
-            &peak_stop,
-            Array1::from(peak_mz).view(),
-            Array1::from(peak_intensity).view(),
-        )
-        .unwrap()
-    }
-
-    #[test]
-    fn test_ms1_scans_apart_from_the_cycle_score_like_ms1_scans_in_the_cycle() {
-        // given: the MS2-only run with the same MS1 scans set apart from the DIA cycle
-        let lib = library_with_isotopes();
-        let mut apart = dia_data();
-        apart.ms1 = ms1_scans();
-
-        // when
-        let in_cycle = score_lib(&dia_data_with_ms1(), &lib, FeatureSet::Full);
-        let apart = score_lib(&apart, &lib, FeatureSet::Full);
-
-        // then: the same MS1 features, except the fine shape: the MS2 window sits at 0.5 of the cycle with the MS1
-        // scan in the cycle, at 0 without it
-        let apex = |collection: &CandidateFeatureCollection| {
-            collection
-                .iter()
-                .find(|f| f.rank == 0)
-                .unwrap()
-                .ms1
-                .unwrap()
-        };
-        let (in_cycle, apart) = (apex(&in_cycle), apex(&apart));
-        assert!(apart.ms1_isotope_cosine > 0.99);
-        assert_eq!(
-            Ms1Features {
-                ms1_fine_shape: 0.0,
-                ..in_cycle
-            },
-            Ms1Features {
-                ms1_fine_shape: 0.0,
-                ..apart
-            }
-        );
     }
 
     #[test]
@@ -2473,7 +2518,11 @@ pub(crate) mod feature_sets {
 
         for candidate in candidates().iter() {
             let precursor = lib
-                .get_precursor_by_idx_filtered(candidate.precursor_idx, true, true, false, 100)
+                .get_precursor_by_idx_filtered(
+                    candidate.precursor_idx,
+                    crate::speclib_flat::ShortIons::Keep,
+                    100,
+                )
                 .unwrap();
 
             // when: the candidate's cycles only, and the full set
@@ -2482,16 +2531,10 @@ pub(crate) mod feature_sets {
                 &precursor,
                 candidate,
                 &calibration_params,
-                dia_data.ms1.as_ref(),
                 None,
             );
             let full = PeakGroupObservation::for_feature_set(
-                &dia_data,
-                &precursor,
-                candidate,
-                &params,
-                dia_data.ms1.as_ref(),
-                None,
+                &dia_data, &precursor, candidate, &params, None,
             );
 
             // then: the blocks see the same XICs over the candidate's cycles as without it
@@ -2526,7 +2569,7 @@ pub(crate) mod feature_sets {
         let mut params = ScoringParameters::new();
         params.feature_set = FeatureSet::Calibration;
         let precursor = lib
-            .get_precursor_by_idx_filtered(0, true, true, false, 100)
+            .get_precursor_by_idx_filtered(0, crate::speclib_flat::ShortIons::Keep, 100)
             .unwrap();
         let candidates = candidates();
 
@@ -2536,7 +2579,6 @@ pub(crate) mod feature_sets {
             &precursor,
             candidates.iter().next().unwrap(),
             &params,
-            dia_data.ms1.as_ref(),
             None,
         );
 
@@ -2554,12 +2596,16 @@ pub(crate) mod feature_sets {
         let scoring = PeakGroupScoring::new(params);
 
         // when
-        let with = scoring.score(
-            &dia_data_with_ms1(),
-            &library_with_isotopes(),
-            &candidates(),
-        );
-        let without = scoring.score(&dia_data_with_ms1(), &library(), &candidates());
+        let score = |lib: &SpecLibFlat| {
+            crate::peak_group_scoring::algorithm::score(
+                &scoring.params,
+                &dia_data_with_ms1(),
+                lib,
+                &candidates(),
+            )
+        };
+        let with = score(&library_with_isotopes());
+        let without = score(&library());
 
         // then
         let apex = with.iter().find(|f| f.rank == 0).unwrap();
@@ -2601,6 +2647,8 @@ fn test_set_cross_candidate_features_fits_noise_model_on_non_best_candidates() {
         ms1_apex: None,
         ms1: None,
         detection: Some(Default::default()),
+        apex_coincidence: None,
+        scan_context: None,
     };
     let evidence = vec![
         vec![fragment(90, true, true), fragment(0, false, false)],
@@ -2614,6 +2662,7 @@ fn test_set_cross_candidate_features_fits_noise_model_on_non_best_candidates() {
             ion_evidence: ion_evidence.clone(),
             window_share: window_share_entry(1, 0, 0.0),
             detection: detection_evidence(0.0),
+            ..Default::default()
         })
         .collect();
 
@@ -2629,4 +2678,55 @@ fn test_set_cross_candidate_features_fits_noise_model_on_non_best_candidates() {
         assert_eq!(ion_fisher_lib, model.fisher(ion_evidence));
     }
     assert!(features[0].ion_coverage.unwrap().ion_fisher_lib > 0.0);
+}
+
+#[test]
+fn test_scoring_parameters_reject_a_peak_width_that_is_not_finite() {
+    use super::ScoringParameters;
+    use pyo3::types::PyDictMethods;
+
+    pyo3::Python::initialize();
+    pyo3::Python::attach(|py| {
+        for fwhm_rt in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+            // Given: parameters with a peak width
+            let mut params = ScoringParameters::new();
+            let dict = pyo3::types::PyDict::new(py);
+            dict.set_item("fwhm_rt", 4.5).unwrap();
+            params.update(&dict).unwrap();
+
+            // When: the peak width is updated to a value that is not finite
+            dict.set_item("fwhm_rt", fwhm_rt).unwrap();
+            let result = params.update(&dict);
+
+            // Then: the update raises a ValueError and keeps the previous value
+            let error = result.unwrap_err();
+            assert!(error.is_instance_of::<pyo3::exceptions::PyValueError>(py));
+            assert_eq!(params.fwhm_rt, Some(4.5));
+        }
+    });
+}
+
+#[test]
+fn test_scoring_parameters_read_the_calibrated_peak_width() {
+    use super::ScoringParameters;
+    use pyo3::types::PyDictMethods;
+
+    pyo3::Python::initialize();
+    pyo3::Python::attach(|py| {
+        // Given: the default parameters
+        let mut params = ScoringParameters::new();
+        assert_eq!(params.fwhm_rt, None);
+
+        // When: the peak width is set, and then reset with None
+        let dict = pyo3::types::PyDict::new(py);
+        dict.set_item("fwhm_rt", 4.5).unwrap();
+        params.update(&dict).unwrap();
+        let set = params.fwhm_rt;
+        dict.set_item("fwhm_rt", py.None()).unwrap();
+        params.update(&dict).unwrap();
+
+        // Then
+        assert_eq!(set, Some(4.5));
+        assert_eq!(params.fwhm_rt, None);
+    });
 }

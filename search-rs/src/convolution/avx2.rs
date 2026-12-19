@@ -24,7 +24,6 @@ pub unsafe fn convolution_avx2(kernel: &GaussianKernel, xic: &Array2<f32>) -> Ar
     let mut convolved: Array2<f32> = Array2::zeros((n_fragments, n_points));
 
     if n_fragments == 0 || n_points == 0 || n_points < kernel_size {
-        super::scalar::fill_edges(kernel, xic, &mut convolved);
         return convolved;
     }
 
@@ -76,6 +75,5 @@ pub unsafe fn convolution_avx2(kernel: &GaussianKernel, xic: &Array2<f32>) -> Ar
         }
     }
 
-    super::scalar::fill_edges(kernel, xic, &mut convolved);
     convolved
 }

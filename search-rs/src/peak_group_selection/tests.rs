@@ -207,22 +207,21 @@ fn test_rt_log_prior_moves_the_best_peak_towards_the_predicted_rt() {
 #[test]
 fn test_search_keeps_only_candidates_above_the_score_cutoff() {
     use crate::peak_group_scoring::tests::feature_sets::{dia_data, library};
-    use crate::peak_group_selection::PeakGroupSelection;
 
     // Given: the candidates that selection finds without a cutoff
     let (dia_data, library) = (dia_data(), library());
-    let all = PeakGroupSelection::new(SelectionParameters::new()).search(&dia_data, &library, None);
+    let all = super::algorithm::search_generic(&SelectionParameters::new(), &dia_data, &library);
     let best_score = all
         .iter()
         .map(|c| c.score)
         .fold(f32::NEG_INFINITY, f32::max);
-    assert!(all.len() >= 1);
+    assert!(!all.is_empty());
 
     // When: the cutoff is the best score, or a value just below the best score
     let search_with_cutoff = |score_cutoff: f32| {
         let mut params = SelectionParameters::new();
         params.score_cutoff = Some(score_cutoff);
-        PeakGroupSelection::new(params).search(&dia_data, &library, None)
+        super::algorithm::search_generic(&params, &dia_data, &library)
     };
     let at_best = search_with_cutoff(best_score);
     let below_best = search_with_cutoff(best_score - 1e-3 * best_score.abs().max(1.0));
@@ -246,15 +245,15 @@ fn test_selection_evidence_reads_the_traces_around_the_apex() {
     let library_intensities = [4.0f32, 3.0, 2.0, 1.0];
 
     // when
-    let evidence = selection_evidence(&fragment_xics, 30, &library_intensities, 2.5);
+    let evidence = selection_evidence(&fragment_xics, 30, &library_intensities, 2.5, None);
 
     // then
-    let apex_coincidence = evidence.apex_coincidence;
+    let (apex_coincidence, apex_hits) = (evidence.apex_coincidence, evidence.apex_hits);
     assert_eq!(evidence.abs_delta_rt, 2.5);
-    assert_eq!(apex_coincidence.apex_fraction, 0.75);
-    assert!((apex_coincidence.apex_lib_share - 0.9).abs() < 1e-6);
-    assert_eq!(apex_coincidence.apex_num_persistent, 1.0);
-    assert_eq!(apex_coincidence.apex_num_near, 3.0);
+    assert_eq!(apex_hits.apex_fraction, 0.75);
+    assert!((apex_hits.apex_lib_share - 0.9).abs() < 1e-6);
+    assert_eq!(apex_hits.apex_num_persistent, 1.0);
+    assert_eq!(apex_hits.apex_num_near, 3.0);
     assert!(apex_coincidence.apex_coincidence > 2.0);
     // cycle 5 is outside the 10 cycles on each side of the apex, so no trace has signal away from the peak
     assert!(apex_coincidence.flank_hit_rate < 0.05);
@@ -267,21 +266,20 @@ fn test_selection_evidence_at_the_first_cycle_is_finite() {
     fragment_xics[[0, 0]] = 1.0;
 
     // when
-    let evidence = selection_evidence(&fragment_xics, 0, &[1.0, 1.0], 0.0);
+    let evidence = selection_evidence(&fragment_xics, 0, &[1.0, 1.0], 0.0, None);
 
     // then
     assert!(evidence.values().iter().all(|value| value.is_finite()));
-    assert_eq!(evidence.apex_coincidence.apex_fraction, 0.5);
+    assert_eq!(evidence.apex_hits.apex_fraction, 0.5);
 }
 
 #[test]
 fn test_search_with_too_few_identified_precursors_keeps_the_candidates_above_the_score_cutoff() {
     use crate::peak_group_scoring::tests::feature_sets::{dia_data, library};
-    use crate::peak_group_selection::PeakGroupSelection;
 
     // Given: a library that is too small for an admission rule, and a cutoff just below the best score
     let (dia_data, library) = (dia_data(), library());
-    let all = PeakGroupSelection::new(SelectionParameters::new()).search(&dia_data, &library, None);
+    let all = super::algorithm::search_generic(&SelectionParameters::new(), &dia_data, &library);
     let best = all
         .iter()
         .max_by(|a, b| a.score.total_cmp(&b.score))
@@ -290,8 +288,13 @@ fn test_search_with_too_few_identified_precursors_keeps_the_candidates_above_the
     params.score_cutoff = Some(best.score - 1e-3 * best.score.abs().max(1.0));
 
     // When: the search gets identified precursors
-    let admitted =
-        PeakGroupSelection::new(params).search(&dia_data, &library, Some(vec![best.precursor_idx]));
+    let admitted = super::algorithm::search_with_admission_generic(
+        &params,
+        &dia_data,
+        &library,
+        params.score_cutoff.unwrap(),
+        &[best.precursor_idx],
+    );
 
     // Then: the candidates above the cutoff are kept, as without identified precursors
     let keys: Vec<(usize, usize)> = admitted.iter().map(|c| (c.precursor_idx, c.rank)).collect();

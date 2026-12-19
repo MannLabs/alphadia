@@ -10,9 +10,11 @@ use crate::convolution::convolution;
 use crate::dense_xic_observation::DenseXICObservation;
 use crate::kernel::GaussianKernel;
 use crate::peak_group_scoring::apex_coincidence::{
-    calculate_apex_coincidence_features, cycle_range,
+    cycle_range, flank_min_distance, fwhm_cycles, half_width, ApexHits,
 };
+use crate::precursor::Precursor;
 use crate::score::axis_log_dot_product;
+use crate::speclib_flat::ShortIons;
 use crate::traits::DIADataTrait;
 use crate::SpecLibFlat;
 
@@ -98,22 +100,27 @@ pub(super) fn find_local_maxima(array: &Array1<f32>, offset: usize) -> (Vec<usiz
 ///
 /// `fragment_xics` holds the traces (fragments x cycles) that selection extracted over the retention time
 /// tolerance. `library_intensities` holds one value per fragment, and `abs_delta_rt` is the distance in seconds of
-/// the apex to the retention time of the precursor.
+/// the apex to the retention time of the precursor. `fwhm_cycles` is the peak width in cycles, see
+/// `apex_coincidence::fwhm_cycles`.
 pub(super) fn selection_evidence(
     fragment_xics: &Array2<f32>,
     apex: usize,
     library_intensities: &[f32],
     abs_delta_rt: f32,
+    fwhm_cycles: Option<f32>,
 ) -> SelectionEvidence {
-    let (start, stop) = cycle_range(apex, fragment_xics.ncols());
+    let (start, stop) = cycle_range(apex, half_width(fwhm_cycles), fragment_xics.ncols());
     let xics_around_apex = fragment_xics.slice(s![.., start..stop]).to_owned();
+    let hits = ApexHits::new(
+        &xics_around_apex,
+        apex - start,
+        library_intensities,
+        flank_min_distance(fwhm_cycles),
+    );
     SelectionEvidence {
         abs_delta_rt,
-        apex_coincidence: calculate_apex_coincidence_features(
-            &xics_around_apex,
-            apex - start,
-            library_intensities,
-        ),
+        apex_coincidence: hits.as_ref().map(ApexHits::features).unwrap_or_default(),
+        apex_hits: hits.as_ref().map(ApexHits::measures).unwrap_or_default(),
     }
 }
 
@@ -233,11 +240,20 @@ pub(super) fn search_with_admission_generic<T: DIADataTrait + Sync>(
     let (precursor, candidates): (Vec<usize>, Vec<Candidate>) = (0..lib.num_precursors())
         .into_par_iter()
         .filter(|&index| is_at_stride(index) || identified.contains(&index))
-        .flat_map_iter(|index| {
-            search_precursor(params, dia_data, &kernel, lib, index, &Admission::All)
-                .into_iter()
-                .map(move |candidate| (index, candidate))
+        .map_init(Precursor::default, |precursor, index| {
+            search_precursor(
+                params,
+                dia_data,
+                &kernel,
+                lib,
+                index,
+                precursor,
+                &Admission::All,
+            )
+            .into_iter()
+            .map(move |candidate| (index, candidate))
         })
+        .flatten_iter()
         .unzip();
     let sample = Preselected {
         precursor,
@@ -308,10 +324,12 @@ fn search_all_precursors<T: DIADataTrait + Sync>(
     let kernel = selection_kernel(params, dia_data);
     let candidates: Vec<Candidate> = (0..lib.num_precursors())
         .into_par_iter()
-        .flat_map_iter(|index| {
+        .map_init(Precursor::default, |precursor, index| {
             let found_before = preselected.candidates_of(index);
             if found_before.is_empty() {
-                return search_precursor(params, dia_data, &kernel, lib, index, admission);
+                return search_precursor(
+                    params, dia_data, &kernel, lib, index, precursor, admission,
+                );
             }
             let fold = fold_of(lib.elution_group_idx(index));
             found_before
@@ -320,6 +338,7 @@ fn search_all_precursors<T: DIADataTrait + Sync>(
                 .cloned()
                 .collect()
         })
+        .flatten_iter()
         .collect();
     let duration = start_time.elapsed();
 
@@ -337,15 +356,10 @@ fn search_precursor<T: DIADataTrait>(
     kernel: &GaussianKernel,
     lib: &SpecLibFlat,
     index: usize,
+    precursor: &mut Precursor,
     admission: &Admission,
 ) -> Vec<Candidate> {
-    let precursor = lib.get_precursor_filtered(
-        index,
-        true, // Always filter non-zero intensities for scoring
-        true, // Filter Y1 ions by default
-        true, // b1, b2, y1 and y2 add signal at many wrong retention times
-        params.top_k_fragments,
-    );
+    lib.fill_precursor_filtered(index, ShortIons::Drop, params.top_k_fragments, precursor);
     let (cycle_start_idx, cycle_stop_idx) = dia_data.rt_index().get_cycle_idx_limits(
         precursor.rt,
         params.rt_tolerance,
@@ -361,6 +375,7 @@ fn search_precursor<T: DIADataTrait>(
     let dense_xic_obs = DenseXICObservation::new(
         dia_data,
         precursor.mz,
+        precursor.mobility_filter(params.mobility_tolerance),
         cycle_start_idx,
         cycle_stop_idx,
         params.mass_tolerance,
@@ -422,6 +437,7 @@ fn search_precursor<T: DIADataTrait>(
             cycle_center_idx - dense_xic_obs.cycle_start_idx,
             &precursor.fragment_intensity,
             (dia_data.rt_index().rt[cycle_center_idx] - precursor.rt).abs(),
+            fwhm_cycles(Some(params.fwhm_rt), dia_data.rt_index().delta_t()),
         ));
 
         // The evidence weight does not follow the score order: a later candidate can be admitted when an

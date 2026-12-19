@@ -22,6 +22,7 @@ use crate::peak_group_scoring::detection::{self, DetectionEvidence};
 use crate::peak_group_scoring::feature_set::{FeatureBlockId, FeatureSet};
 use crate::peak_group_scoring::features::CandidateFeature;
 use crate::peak_group_scoring::ion_coverage::{self, IonEvidence};
+use crate::peak_group_scoring::scan_context::{self, Peak};
 use crate::peak_group_scoring::window_share::{self, WindowShareEntry};
 
 /// What one candidate hands to the cross-candidate steps, one field per block. Held for all candidates at once, so
@@ -31,8 +32,12 @@ pub struct CrossCandidateInput {
     /// ion-coverage block: the fragment evidence for the noise model of `ion_fisher_lib` (about 12 bytes per
     /// fragment), freed after its step
     pub ion_evidence: Vec<IonEvidence>,
-    /// window-share block: where the candidate's share is compared (12 bytes); unused (all 0) without the block
+    /// window-share and scan-context blocks: where the candidate's share is compared, which is also its apex scan
+    /// (12 bytes); unused (all 0) without both blocks
     pub window_share: WindowShareEntry,
+    /// scan-context block: the distinct peaks that the fragments match in the apex scan (8 bytes per peak); empty
+    /// without the block
+    pub matched_peaks: Vec<Peak>,
     /// detection block: the fragments at the apex and in the flanks for the detection model (about 12 bytes per
     /// fragment); no fragments without the block
     pub detection: DetectionEvidence,
@@ -44,6 +49,7 @@ pub fn has_cross_candidate_blocks(feature_set: FeatureSet) -> bool {
     feature_set.has_block(FeatureBlockId::IonCoverage)
         || feature_set.has_block(FeatureBlockId::WindowShare)
         || feature_set.has_block(FeatureBlockId::Detection)
+        || feature_set.has_block(FeatureBlockId::ScanContext)
 }
 
 /// Computes the cross-candidate fields of every block of `feature_set`, one block after the other. `features` and
@@ -69,5 +75,9 @@ pub fn set_cross_candidate_features(
 
     if feature_set.has_block(FeatureBlockId::Detection) {
         detection::set_cross_candidate_fields(features, &inputs);
+    }
+
+    if feature_set.has_block(FeatureBlockId::ScanContext) {
+        scan_context::set_cross_candidate_fields(features, &inputs);
     }
 }

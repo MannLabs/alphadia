@@ -1,6 +1,4 @@
-use numpy::ndarray::Array1;
-
-use crate::dia_data::AlphaRawView;
+use numpy::ndarray::{s, Array1, ArrayView1};
 
 const MIN_CYCLES: f32 = 10.0;
 
@@ -48,35 +46,13 @@ impl RTIndex {
         self.delta_t
     }
 
-    /// Creates an RTIndex from an AlphaRawView.
+    /// Creates an RTIndex with one RT per cycle: the RT of the first spectrum of each cycle.
     ///
-    /// Extracts retention times for MS1 scans (where delta_scan_idx is 0).
-    ///
-    /// # Arguments
-    ///
-    /// * `alpha_raw_view` - Source view containing spectrum data
-    pub fn from_alpha_raw(alpha_raw_view: &AlphaRawView) -> Self {
-        // Estimate capacity using the last element of spectrum_cycle_idx
-        // This represents the total number of cycles, which is the number of MS1 scans
-
-        let estimated_capacity = alpha_raw_view.spectrum_cycle_idx
-            [alpha_raw_view.spectrum_cycle_idx.len() - 1] as usize
-            + 1;
-        let mut rt = Vec::with_capacity(estimated_capacity);
-
-        for i in 0..alpha_raw_view.spectrum_delta_scan_idx.len() {
-            if alpha_raw_view.spectrum_delta_scan_idx[i] == 0 {
-                rt.push(alpha_raw_view.spectrum_rt[i]);
-            }
-        }
-
-        let rt_array = Array1::from_vec(rt);
-        let delta_t = Self::calculate_mean_delta_t(&rt_array);
-
-        Self {
-            rt: rt_array,
-            delta_t,
-        }
+    /// `spectrum_rt` holds the RT of each spectrum in acquisition order, `cycle_len` spectra per cycle.
+    pub fn from_rt(spectrum_rt: ArrayView1<'_, f32>, cycle_len: usize) -> Self {
+        let rt = spectrum_rt.slice(s![..;cycle_len]).to_owned();
+        let delta_t = Self::calculate_mean_delta_t(&rt);
+        Self { rt, delta_t }
     }
 
     /// Finds the index range within the retention time array that falls within a tolerance window.

@@ -1,7 +1,7 @@
 use super::evidence_weight::EvidenceWeight;
 use super::{fold_of, AdmissionRule, Example};
 use crate::candidate::{Candidate, SelectionEvidence};
-use crate::peak_group_scoring::apex_coincidence::ApexCoincidenceFeatures;
+use crate::peak_group_scoring::apex_coincidence::ApexHitMeasures;
 
 const NUM_PRECURSORS: usize = 400;
 /// Selection score of a candidate with intense fragments
@@ -18,10 +18,11 @@ fn candidate(precursor_idx: usize, score: f32, has_evidence: bool) -> Candidate 
     Candidate::new(precursor_idx, 0, score, 0, 1, 2).with_selection_evidence(SelectionEvidence {
         // differs between the candidates of a class, so that no feature separates the classes without overlap
         abs_delta_rt: (precursor_idx % 7) as f32,
-        apex_coincidence: ApexCoincidenceFeatures {
+        apex_hits: ApexHitMeasures {
             apex_fraction: apex_fraction + 0.01 * (precursor_idx % 10) as f32,
             ..Default::default()
         },
+        ..Default::default()
     })
 }
 

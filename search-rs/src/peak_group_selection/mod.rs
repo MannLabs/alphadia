@@ -1,7 +1,7 @@
 use pyo3::prelude::*;
 
+use crate::any_dia_data::{with_dia_data, AnyDIAData};
 use crate::candidate::CandidateCollection;
-use crate::dia_data::DIAData;
 use crate::SpecLibFlat;
 
 mod algorithm;
@@ -29,22 +29,25 @@ impl PeakGroupSelection {
     #[pyo3(signature = (dia_data, lib, identified_precursor_idx=None))]
     pub fn search(
         &self,
-        dia_data: &DIAData,
+        dia_data: AnyDIAData<'_>,
         lib: &SpecLibFlat,
         identified_precursor_idx: Option<Vec<usize>>,
     ) -> CandidateCollection {
-        match (self.params.score_cutoff, identified_precursor_idx) {
-            (Some(score_cutoff), Some(identified_precursor_idx)) => {
-                algorithm::search_with_admission_generic(
-                    &self.params,
-                    dia_data,
-                    lib,
-                    score_cutoff,
-                    &identified_precursor_idx,
-                )
+        with_dia_data!(
+            dia_data,
+            |data| match (self.params.score_cutoff, &identified_precursor_idx) {
+                (Some(score_cutoff), Some(identified_precursor_idx)) => {
+                    algorithm::search_with_admission_generic(
+                        &self.params,
+                        data,
+                        lib,
+                        score_cutoff,
+                        identified_precursor_idx,
+                    )
+                }
+                _ => algorithm::search_generic(&self.params, data, lib),
             }
-            _ => algorithm::search_generic(&self.params, dia_data, lib),
-        }
+        )
     }
 }
 
