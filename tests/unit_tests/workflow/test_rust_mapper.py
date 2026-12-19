@@ -6,9 +6,11 @@ import numpy as np
 import pandas as pd
 
 from alphadia.workflow.peptidecentric.rust.mapper import (
+    PEPTIDE_RT_FEATURES,
     dia_data_to_rust,
     observed_ms1_mz,
     to_features_df,
+    with_peptide_rt_features,
 )
 
 
@@ -168,3 +170,68 @@ def test_observed_ms1_mz_shifts_the_search_mz_by_the_ms1_mass_error():
     assert spectral_library.get_precursor_df.call_args.kwargs["columns"] == [
         "mz_calibrated"
     ]
+
+
+def _peptide_rt_inputs() -> tuple[pd.DataFrame, pd.DataFrame, MagicMock]:
+    """Candidates of a target and its decoy in elution group 0 and of a target in group 1; the target of group 0 is
+    confident."""
+    features_df = pd.DataFrame(
+        {
+            "precursor_idx": [0, 1, 2, 0],
+            "elution_group_idx": [0, 0, 1, 0],
+            "rt_observed": [100.0, 130.0, 200.0, 160.0],
+        }
+    )
+    confident_df = pd.DataFrame(
+        {
+            "elution_group_idx": [0, 0],
+            "decoy": [0, 1],
+            "proba": [0.01, 0.02],
+            "rt_observed": [100.0, 130.0],
+        }
+    )
+    spectral_library = MagicMock()
+    spectral_library.get_precursor_df.return_value = pd.DataFrame(
+        {
+            "precursor_idx": [0, 1, 2],
+            "elution_group_idx": [0, 0, 1],
+            "decoy": [0, 1, 0],
+            "sequence": ["PEPTIDEK", "KEDITPEP", "LESSK"],
+            "mods": ["", "", ""],
+            "rt_library": [0.1, 0.1, 0.2],
+        }
+    )
+    return features_df, confident_df, spectral_library
+
+
+@patch("alphadia.workflow.peptidecentric.rust.mapper.expected_rt")
+def test_peptide_rt_features_compare_each_candidate_with_the_rt_of_its_target(
+    expected_rt,
+):
+    # Given: the expected RT of the targets of the elution groups 0 and 1
+    features_df, confident_df, spectral_library = _peptide_rt_inputs()
+    expected_rt.return_value = np.array([110.0, 190.0])
+
+    # When: the features are added
+    with_rt_df = with_peptide_rt_features(features_df, confident_df, spectral_library)
+
+    # Then: the model gets the targets once, with the RT of the confident target only,
+    # and each candidate, decoys included, is compared with the RT of its elution group
+    sequence, _, library_rt, observed_rt = expected_rt.call_args.args
+    assert sequence.tolist() == ["PEPTIDEK", "LESSK"]
+    assert library_rt.tolist() == [0.1, 0.2]
+    np.testing.assert_array_equal(observed_rt, [100.0, np.nan])
+    assert with_rt_df[PEPTIDE_RT_FEATURES[0]].tolist() == [-10.0, 20.0, 10.0, 50.0]
+    assert with_rt_df[PEPTIDE_RT_FEATURES[1]].tolist() == [10.0, 20.0, 10.0, 50.0]
+
+
+@patch("alphadia.workflow.peptidecentric.rust.mapper.expected_rt", return_value=None)
+def test_peptide_rt_features_need_a_model(expected_rt):
+    # Given: too few confident targets for a model
+    features_df, confident_df, spectral_library = _peptide_rt_inputs()
+
+    # When: the features are added
+    with_rt_df = with_peptide_rt_features(features_df, confident_df, spectral_library)
+
+    # Then: there are none
+    assert with_rt_df is None

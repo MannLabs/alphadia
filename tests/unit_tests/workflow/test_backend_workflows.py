@@ -24,7 +24,10 @@ from alphadia.workflow.peptidecentric.python.workflow import (
 from alphadia.workflow.peptidecentric.rust.extraction_handler import (
     RustExtractionHandler,
 )
-from alphadia.workflow.peptidecentric.rust.mapper import get_feature_names
+from alphadia.workflow.peptidecentric.rust.mapper import (
+    PEPTIDE_RT_FEATURES,
+    get_feature_names,
+)
 from alphadia.workflow.peptidecentric.rust.optimization_handler import (
     RustOptimizationHandler,
 )
@@ -75,7 +78,10 @@ def _create_workflow(workflow_class, tmp_path):
     ("workflow_class", "expected_columns"),
     [
         (PythonPeptideCentricWorkflow, feature_columns),
-        (RustPeptideCentricWorkflow, get_feature_names(FeatureSet.Full)),
+        (
+            RustPeptideCentricWorkflow,
+            [*get_feature_names(FeatureSet.Full), *PEPTIDE_RT_FEATURES],
+        ),
     ],
 )
 def test_classifier_feature_columns_match_backend(

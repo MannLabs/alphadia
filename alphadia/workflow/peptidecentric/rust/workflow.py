@@ -18,10 +18,12 @@ from alphadia.workflow.peptidecentric.rust.extraction_handler import (
 )
 from alphadia.workflow.peptidecentric.rust.library import RustSpectralLibrary
 from alphadia.workflow.peptidecentric.rust.mapper import (
+    PEPTIDE_RT_FEATURES,
     candidates_of,
     dia_data_to_rust,
     get_feature_names,
     set_thread_count,
+    with_peptide_rt_features,
 )
 from alphadia.workflow.peptidecentric.rust.optimization_handler import (
     RustOptimizationHandler,
@@ -86,7 +88,7 @@ class RustPeptideCentricWorkflow(PeptideCentricWorkflow):
         """Keep the library values in the spectral library. Each extraction handler applies the current calibration to its library."""
 
     def _classifier_feature_columns(self) -> list[str]:
-        return get_feature_names(FeatureSet.Full)
+        return [*get_feature_names(FeatureSet.Full), *PEPTIDE_RT_FEATURES]
 
     def _requantification_candidates(self) -> CandidateCollection | None:
         """The candidates of the PSMs of `extraction`. The transfer library requantification gets exactly these PSMs."""
@@ -185,6 +187,20 @@ class RustPeptideCentricWorkflow(PeptideCentricWorkflow):
             final_round=True,
             train_on_best_candidate=True,
         )
+
+        # A second round with the RT expected of each peptide, learned from the identifications of the first.
+        with_rt_df = with_peptide_rt_features(
+            precursor_w_features_df,
+            precursor_fdr_df,
+            extraction_handler.spectral_library,
+        )
+        if with_rt_df is not None:
+            precursor_fdr_df = extraction_handler.perform_fdr(
+                with_rt_df,
+                candidates,
+                final_round=True,
+                train_on_best_candidate=True,
+            )
 
         self._identified_candidates = candidates_of(candidates, precursor_fdr_df)
         precursor_df, fragments_df = extraction_handler.quantify_candidates(

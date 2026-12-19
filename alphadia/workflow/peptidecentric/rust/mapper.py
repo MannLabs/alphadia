@@ -12,6 +12,7 @@ from alphadia_search_rs import (
     DIAData as DiaDataRust,
 )
 
+from alphadia.calibration.peptide_rt import expected_rt
 from alphadia.constants.keys import CalibCols
 from alphadia.raw_data import DiaData
 from alphadia.workflow.peptidecentric.rust.library import RustSpectralLibrary
@@ -61,6 +62,9 @@ def get_feature_names(feature_set: FeatureSet) -> list[str]:
 # identifications by less than 1 %. It is still scored, because the precursor output reports it as the peak width.
 FINAL_ROUND_EXCLUDED_FEATURES = ("fwhm_rt",)
 
+# The observed RT less the expected RT of the peptide, see `with_peptide_rt_features`, and its absolute value.
+PEPTIDE_RT_FEATURES = ("delta_rt_peptide", "abs_delta_rt_peptide")
+
 
 def candidates_of(
     candidates: CandidateCollection, psm_df: pd.DataFrame
@@ -105,6 +109,67 @@ def to_features_df(
     features_df[CalibCols.MZ_OBSERVED] = features_df[CalibCols.MZ_LIBRARY]
 
     return features_df
+
+
+def with_peptide_rt_features(
+    features_df: pd.DataFrame,
+    confident_df: pd.DataFrame,
+    spectral_library: RustSpectralLibrary,
+) -> pd.DataFrame | None:
+    """Add `PEPTIDE_RT_FEATURES` to the candidates `features_df`, from the RT of the confident identifications.
+
+    The expected RT of a peptide comes from `expected_rt`, trained on the targets of `confident_df`. A decoy is
+    expected at the RT of the target of its elution group, as in the library.
+
+    Parameters
+    ----------
+    features_df : pd.DataFrame
+        The candidates, with the columns `elution_group_idx` and `rt_observed`.
+    confident_df : pd.DataFrame
+        The confident precursors, with the columns `elution_group_idx`, `decoy`, `proba` and `rt_observed`.
+    spectral_library : RustSpectralLibrary
+        The library of the candidates, with the columns `sequence` and `mods`.
+
+    Returns
+    -------
+    pd.DataFrame | None
+        `features_df` with the feature columns, or None with too few confident targets for the model.
+    """
+    precursors = spectral_library.get_precursor_df(
+        columns=["elution_group_idx", "decoy", "sequence", "mods", CalibCols.RT_LIBRARY]
+    )
+    peptides = (
+        precursors[
+            (precursors["decoy"] == 0)
+            & precursors["elution_group_idx"].isin(features_df["elution_group_idx"])
+        ]
+        .drop_duplicates("elution_group_idx")
+        .reset_index(drop=True)
+    )
+    confident_rt = (
+        confident_df[confident_df["decoy"] == 0]
+        .sort_values("proba")
+        .drop_duplicates("elution_group_idx")
+        .set_index("elution_group_idx")["rt_observed"]
+    )
+    expected = expected_rt(
+        peptides["sequence"],
+        peptides["mods"],
+        peptides[CalibCols.RT_LIBRARY].to_numpy(),
+        confident_rt.reindex(peptides["elution_group_idx"]).to_numpy(dtype=np.float64),
+    )
+    if expected is None:
+        return None
+
+    delta = (
+        features_df["rt_observed"].to_numpy()
+        - pd.Series(expected, index=peptides["elution_group_idx"])
+        .reindex(features_df["elution_group_idx"])
+        .to_numpy()
+    )
+    return features_df.assign(
+        **{PEPTIDE_RT_FEATURES[0]: delta, PEPTIDE_RT_FEATURES[1]: np.abs(delta)}
+    )
 
 
 def observed_ms1_mz(
