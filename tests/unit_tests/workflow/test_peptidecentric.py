@@ -934,7 +934,7 @@ def test_rust_ms1_scoring_scores_the_extracted_identifications(
     features_df = RustOptimizationHandler._score_ms1(handler, search, identifications)
 
     # Then: a handler on these precursors scores their candidates with the MS1 calibration features, which get the
-    # observed MS1 m/z of the search m/z of these precursors
+    # observed MS1 m/z of the m/z that the handler searched, not of the uncalibrated subset
     subset_idx = handler._spectral_library.subset.call_args.args[0]
     assert subset_idx.tolist() == [1, 2]
     selected_idx, selected_rank = search.batch.candidates.select.call_args.args
@@ -948,7 +948,8 @@ def test_rust_ms1_scoring_scores_the_extracted_identifications(
         search.batch.candidates.select.return_value, FeatureSet.Ms1Calibration
     )
     mock_observed_ms1_mz.assert_called_once_with(
-        score_candidates.return_value, handler._spectral_library.subset.return_value
+        score_candidates.return_value,
+        handler._create_extraction_handler.return_value.spectral_library,
     )
     assert features_df is score_candidates.return_value
     score_candidates.return_value.__setitem__.assert_called_once_with(
