@@ -1,7 +1,8 @@
 use super::algorithm::{
-    add_rt_log_prior, candidate_cycle_limits, find_local_maxima, selection_evidence,
+    add_rt_log_prior, apex_hits, candidate_cycle_limits, find_local_maxima, separate_peaks,
 };
 use super::parameters::SelectionParameters;
+use super::score_model::PeakMeasures;
 use numpy::ndarray::{arr1, Array2};
 use pyo3::types::{PyDict, PyDictMethods};
 use pyo3::Python;
@@ -207,22 +208,22 @@ fn test_rt_log_prior_moves_the_best_peak_towards_the_predicted_rt() {
 #[test]
 fn test_search_keeps_only_candidates_above_the_score_cutoff() {
     use crate::peak_group_scoring::tests::feature_sets::{dia_data, library};
-    use crate::peak_group_selection::PeakGroupSelection;
 
     // Given: the candidates that selection finds without a cutoff
     let (dia_data, library) = (dia_data(), library());
-    let all = PeakGroupSelection::new(SelectionParameters::new()).search(&dia_data, &library, None);
+    let all =
+        super::algorithm::search_generic(&SelectionParameters::new(), &dia_data, &library, None);
     let best_score = all
         .iter()
         .map(|c| c.score)
         .fold(f32::NEG_INFINITY, f32::max);
-    assert!(all.len() >= 1);
+    assert!(!all.is_empty());
 
     // When: the cutoff is the best score, or a value just below the best score
     let search_with_cutoff = |score_cutoff: f32| {
         let mut params = SelectionParameters::new();
         params.score_cutoff = Some(score_cutoff);
-        PeakGroupSelection::new(params).search(&dia_data, &library, None)
+        super::algorithm::search_generic(&params, &dia_data, &library, None)
     };
     let at_best = search_with_cutoff(best_score);
     let below_best = search_with_cutoff(best_score - 1e-3 * best_score.abs().max(1.0));
@@ -234,8 +235,8 @@ fn test_search_keeps_only_candidates_above_the_score_cutoff() {
 }
 
 #[test]
-fn test_selection_evidence_reads_the_traces_around_the_apex() {
-    // given: 4 fragments over 40 cycles; three have signal in the apex cycle 30, one of them also next to it, and
+fn test_apex_hits_read_the_traces_around_the_apex() {
+    // Given: 4 fragments over 40 cycles; three have signal in the apex cycle 30, one of them also next to it, and
     // the fourth has signal far from the apex only
     let mut fragment_xics = Array2::<f32>::zeros((4, 40));
     fragment_xics[[0, 30]] = 10.0;
@@ -245,43 +246,43 @@ fn test_selection_evidence_reads_the_traces_around_the_apex() {
     fragment_xics[[3, 5]] = 10.0;
     let library_intensities = [4.0f32, 3.0, 2.0, 1.0];
 
-    // when
-    let evidence = selection_evidence(&fragment_xics, 30, &library_intensities, 2.5);
+    // When: the apex hits are read without a calibrated peak width
+    let hits = apex_hits(&fragment_xics, 30, &library_intensities, None).unwrap();
 
-    // then
-    let apex_coincidence = evidence.apex_coincidence;
-    assert_eq!(evidence.abs_delta_rt, 2.5);
-    assert_eq!(apex_coincidence.apex_fraction, 0.75);
-    assert!((apex_coincidence.apex_lib_share - 0.9).abs() < 1e-6);
-    assert_eq!(apex_coincidence.apex_num_persistent, 1.0);
-    assert_eq!(apex_coincidence.apex_num_near, 3.0);
-    assert!(apex_coincidence.apex_coincidence > 2.0);
+    // Then: the measures count the hits at and next to the apex
+    let (features, measures) = (hits.features(), hits.measures());
+    assert_eq!(measures.apex_fraction, 0.75);
+    assert!((measures.apex_lib_share - 0.9).abs() < 1e-6);
+    assert_eq!(measures.apex_num_persistent, 1.0);
+    assert_eq!(measures.apex_num_near, 3.0);
+    assert!(features.apex_coincidence > 2.0);
     // cycle 5 is outside the 10 cycles on each side of the apex, so no trace has signal away from the peak
-    assert!(apex_coincidence.flank_hit_rate < 0.05);
+    assert!(features.flank_hit_rate < 0.05);
 }
 
 #[test]
-fn test_selection_evidence_at_the_first_cycle_is_finite() {
-    // given: an apex in the first cycle of the traces
+fn test_peak_measures_at_the_first_cycle_are_finite() {
+    // Given: an apex in the first cycle of the traces
     let mut fragment_xics = Array2::<f32>::zeros((2, 15));
     fragment_xics[[0, 0]] = 1.0;
 
-    // when
-    let evidence = selection_evidence(&fragment_xics, 0, &[1.0, 1.0], 0.0);
+    // When: the measures of the peak are calculated
+    let hits = apex_hits(&fragment_xics, 0, &[1.0, 1.0], None);
+    let measures = PeakMeasures::new(7.0, 0.0, hits.as_ref());
 
-    // then
-    assert!(evidence.values().iter().all(|value| value.is_finite()));
-    assert_eq!(evidence.apex_coincidence.apex_fraction, 0.5);
+    // Then: every measure is finite
+    assert_eq!(hits.unwrap().measures().apex_fraction, 0.5);
+    assert!(measures.values().iter().all(|value| value.is_finite()));
 }
 
 #[test]
-fn test_search_with_too_few_identified_precursors_keeps_the_candidates_above_the_score_cutoff() {
+fn test_search_with_too_few_high_confidence_precursors_keeps_the_dot_product_cutoff() {
     use crate::peak_group_scoring::tests::feature_sets::{dia_data, library};
-    use crate::peak_group_selection::PeakGroupSelection;
 
-    // Given: a library that is too small for an admission rule, and a cutoff just below the best score
+    // Given: a library that is too small for a score model, and a cutoff just below the best score
     let (dia_data, library) = (dia_data(), library());
-    let all = PeakGroupSelection::new(SelectionParameters::new()).search(&dia_data, &library, None);
+    let all =
+        super::algorithm::search_generic(&SelectionParameters::new(), &dia_data, &library, None);
     let best = all
         .iter()
         .max_by(|a, b| a.score.total_cmp(&b.score))
@@ -289,11 +290,99 @@ fn test_search_with_too_few_identified_precursors_keeps_the_candidates_above_the
     let mut params = SelectionParameters::new();
     params.score_cutoff = Some(best.score - 1e-3 * best.score.abs().max(1.0));
 
-    // When: the search gets identified precursors
-    let admitted =
-        PeakGroupSelection::new(params).search(&dia_data, &library, Some(vec![best.precursor_idx]));
+    // When: the search gets a high-confidence precursor
+    let selected =
+        super::algorithm::search_generic(&params, &dia_data, &library, Some(&[best.precursor_idx]));
 
-    // Then: the candidates above the cutoff are kept, as without identified precursors
-    let keys: Vec<(usize, usize)> = admitted.iter().map(|c| (c.precursor_idx, c.rank)).collect();
-    assert_eq!(keys, vec![(best.precursor_idx, best.rank)]);
+    // Then: the candidates above the cutoff are kept, as without high-confidence precursors
+    let keys: Vec<(usize, usize, f32)> = selected
+        .iter()
+        .map(|c| (c.precursor_idx, c.rank, c.score))
+        .collect();
+    assert_eq!(keys, vec![(best.precursor_idx, best.rank, best.score)]);
+}
+
+/// The maxima of `score` that are separate peaks, as indices into `score`.
+fn separate_peaks_of(score: &[f32], min_prominence: f32, count: usize) -> Vec<usize> {
+    let score = arr1(score);
+    let (maxima_indices, _) = find_local_maxima(&score, 0);
+    separate_peaks(&score, &maxima_indices, 0, min_prominence, count)
+}
+
+#[test]
+fn test_separate_peaks_drops_a_ripple_on_the_tail_of_a_peak() {
+    // Given: a peak at index 2 with a slowly falling tail, and a small maximum on the tail at index 6
+    let score = [1.0, 20.0, 30.0, 24.0, 21.0, 19.0, 19.5, 18.0, 16.0, 1.0];
+
+    // When: the separate peaks are selected with a prominence of 2
+    let peaks = separate_peaks_of(&score, 2.0, 3);
+
+    // Then: the maximum on the tail is not a peak, because the score falls only 0.5 below it towards the peak
+    assert_eq!(peaks, vec![2]);
+}
+
+#[test]
+fn test_separate_peaks_keeps_a_second_peak_after_a_valley() {
+    // Given: a peak at index 2 and a lower peak at index 7, with a deep valley between them
+    let score = [1.0, 20.0, 30.0, 12.0, 3.0, 4.0, 15.0, 22.0, 10.0, 1.0];
+
+    // When: the separate peaks are selected with a prominence of 2
+    let peaks = separate_peaks_of(&score, 2.0, 3);
+
+    // Then: both peaks are candidates, the better one first
+    assert_eq!(peaks, vec![2, 7]);
+}
+
+#[test]
+fn test_separate_peaks_compares_with_every_better_peak() {
+    // Given: two separate peaks at index 1 and 9, and a small maximum at index 7 on the rising side of the second
+    let score = [1.0, 30.0, 2.0, 1.0, 2.0, 10.0, 17.0, 17.5, 17.0, 25.0, 1.0];
+
+    // When: the separate peaks are selected with a prominence of 2
+    let peaks = separate_peaks_of(&score, 2.0, 3);
+
+    // Then: the small maximum has a valley towards the first peak but not towards the second, so it is no peak
+    assert_eq!(peaks, vec![1, 9]);
+}
+
+#[test]
+fn test_separate_peaks_without_prominence_keeps_the_best_maxima() {
+    // Given: a peak with a small maximum on its tail
+    let score = [1.0, 20.0, 30.0, 24.0, 21.0, 19.0, 19.5, 18.0, 16.0, 1.0];
+
+    // When: the separate peaks are selected with a prominence of 0 and a count of 2
+    let peaks = separate_peaks_of(&score, 0.0, 2);
+
+    // Then: the two best local maxima are the result
+    assert_eq!(peaks, vec![2, 6]);
+}
+
+#[test]
+fn test_separate_peaks_stops_at_the_count() {
+    // Given: three separate peaks
+    let score = [1.0, 30.0, 1.0, 20.0, 1.0, 10.0, 1.0];
+
+    // When: the separate peaks are selected with a count of 2
+    let peaks = separate_peaks_of(&score, 2.0, 2);
+
+    // Then: the two best peaks are the result
+    assert_eq!(peaks, vec![1, 3]);
+}
+
+#[test]
+fn test_min_prominence_default_and_update() {
+    pyo3::Python::initialize();
+    Python::attach(|py| {
+        // Given: the default parameters
+        let mut params = SelectionParameters::new();
+        assert_eq!(params.min_prominence, 2.0);
+
+        // When: the prominence is updated
+        let dict = PyDict::new(py);
+        dict.set_item("min_prominence", 0.0).unwrap();
+        params.update(&dict).unwrap();
+
+        // Then: the parameter has the new value
+        assert_eq!(params.min_prominence, 0.0);
+    });
 }

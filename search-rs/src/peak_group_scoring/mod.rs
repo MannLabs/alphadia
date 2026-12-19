@@ -1,7 +1,7 @@
 use pyo3::prelude::*;
 
+use crate::any_dia_data::AnyDIAData;
 use crate::candidate::CandidateCollection;
-use crate::dia_data::DIAData;
 use crate::peak_group_scoring::features::CandidateFeatureCollection;
 use crate::SpecLibFlat;
 
@@ -9,14 +9,17 @@ mod algorithm;
 pub mod apex_coincidence;
 pub mod core;
 pub mod cross_candidate;
+pub mod detection;
 pub mod feature_block;
 pub mod feature_set;
 pub mod features;
 pub mod fragment_isotope;
 pub mod ion_coverage;
 pub mod library_agreement;
+pub mod ms1;
 pub mod observation;
 pub mod parameters;
+pub mod scan_context;
 #[cfg(test)]
 pub(crate) mod tests;
 pub mod utils;
@@ -38,10 +41,19 @@ impl PeakGroupScoring {
 
     pub fn score(
         &self,
-        dia_data: &DIAData,
+        dia_data: AnyDIAData<'_>,
         lib: &SpecLibFlat,
         candidates: &CandidateCollection,
     ) -> CandidateFeatureCollection {
-        algorithm::score(&self.params, dia_data, lib, candidates)
+        match dia_data {
+            AnyDIAData::Dia(ref data) => algorithm::score(&self.params, data, lib, candidates),
+            AnyDIAData::Tims(ref data) => algorithm::score_generic(
+                &self.params,
+                &**data,
+                lib,
+                candidates,
+                &algorithm::RunInputs::for_tims(data, &self.params),
+            ),
+        }
     }
 }

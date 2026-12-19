@@ -1,3 +1,5 @@
+use crate::traits::{check_mobility_tolerance, DEFAULT_MOBILITY_TOLERANCE};
+use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 use pyo3::types::PyDict;
 
@@ -15,6 +17,8 @@ pub struct SelectionParameters {
     #[pyo3(get)]
     pub rt_tolerance: f32,
     #[pyo3(get)]
+    pub mobility_tolerance: f32,
+    #[pyo3(get)]
     pub candidate_count: usize,
     #[pyo3(get)]
     pub top_k_fragments: usize,
@@ -22,6 +26,8 @@ pub struct SelectionParameters {
     pub rt_prior: Option<(f32, f32)>,
     #[pyo3(get)]
     pub score_cutoff: Option<f32>,
+    #[pyo3(get)]
+    pub min_prominence: f32,
 }
 
 #[pymethods]
@@ -39,6 +45,8 @@ impl SelectionParameters {
             mass_tolerance: 7.0,
             // maximum retention time error expected for fragment matching in seconds.
             rt_tolerance: 200.0,
+            // maximum ion mobility (1/K0) deviation from the precursor's library value, ignored for data without mobility.
+            mobility_tolerance: DEFAULT_MOBILITY_TOLERANCE,
             // maximum number of peak group candidates to select per precursor.
             candidate_count: 3,
             // maximum number of fragments to use for selecting precursors from a DIAData object.
@@ -47,9 +55,13 @@ impl SelectionParameters {
             // width in seconds, df the degrees of freedom. Its log density, zero at the predicted RT, is added to the
             // selection score.
             rt_prior: None,
-            // If set, selection keeps only the peak groups with a score above this value, or about as many chosen by
-            // their evidence weight, see `PeakGroupSelection::search`.
+            // If set, selection keeps only the peak groups with a score above this value. With high-confidence
+            // precursors, the score and the cutoff come from a score model, see `PeakGroupSelection::search`.
             score_cutoff: None,
+            // The score must fall by this value between a candidate and each better candidate. 0 keeps all local maxima.
+            // With 2, the main search chose the tail of an abundant precursor less often, and the identifications
+            // stayed the same.
+            min_prominence: 2.0,
         }
     }
 
@@ -69,6 +81,10 @@ impl SelectionParameters {
         if let Some(value) = config.get_item("rt_tolerance")? {
             self.rt_tolerance = value.extract::<f32>()?;
         }
+        if let Some(value) = config.get_item("mobility_tolerance")? {
+            self.mobility_tolerance =
+                check_mobility_tolerance(value.extract::<f32>()?).map_err(PyValueError::new_err)?;
+        }
         if let Some(value) = config.get_item("candidate_count")? {
             self.candidate_count = value.extract::<usize>()?;
         }
@@ -80,6 +96,9 @@ impl SelectionParameters {
         }
         if let Some(value) = config.get_item("score_cutoff")? {
             self.score_cutoff = value.extract::<Option<f32>>()?;
+        }
+        if let Some(value) = config.get_item("min_prominence")? {
+            self.min_prominence = value.extract::<f32>()?;
         }
         Ok(())
     }

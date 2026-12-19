@@ -1,10 +1,31 @@
 use numpy::ndarray::{Array1, Array2};
-use numpy::PyUntypedArrayMethods;
-use pyo3::exceptions::PyTypeError;
-use pyo3::PyResult;
+use numpy::{Element, PyReadonlyArray1, PyUntypedArrayMethods};
+use pyo3::exceptions::{PyTypeError, PyValueError};
+use pyo3::prelude::*;
+use pyo3::types::PyDict;
+use smallvec::SmallVec;
 
 #[cfg(test)]
 mod tests;
+
+/// Borrows the column `name` of `dict` without copying. `group` names the dict in the error messages.
+///
+/// Raises `ValueError` if the column is missing or is not a 1-dimensional `T` array.
+pub fn dict_array<'py, T: Element>(
+    dict: &Bound<'py, PyDict>,
+    group: &str,
+    name: &str,
+) -> PyResult<PyReadonlyArray1<'py, T>> {
+    dict.get_item(name)?
+        .ok_or_else(|| PyValueError::new_err(format!("The {group} column '{name}' is missing")))?
+        .extract()
+        .map_err(|e| {
+            PyValueError::new_err(format!(
+                "The {group} column '{name}' must be a 1-dimensional {} array: {e}",
+                std::any::type_name::<T>()
+            ))
+        })
+}
 
 /// Raises `TypeError` unless `array` is C-contiguous.
 ///
@@ -140,7 +161,7 @@ pub fn calculate_median(values: &[f32]) -> f32 {
         return 0.0;
     }
 
-    let mut sorted_values = values.to_vec();
+    let mut sorted_values: SmallVec<[f32; 16]> = SmallVec::from_slice(values);
     sorted_values.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
 
     let mid = sorted_values.len() / 2;

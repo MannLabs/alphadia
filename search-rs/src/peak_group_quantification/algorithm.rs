@@ -9,6 +9,7 @@ use crate::peak_group_scoring::utils::{
 };
 use crate::precursor::Precursor;
 use crate::precursor_quantified::PrecursorQuantified;
+use crate::speclib_flat::ShortIons;
 use crate::traits::DIADataTrait;
 use crate::utils::calculate_fragment_mz_and_errors;
 use crate::{SpecLibFlat, SpecLibFlatQuantified};
@@ -29,9 +30,7 @@ pub(super) fn quantify_generic<T: DIADataTrait + Sync>(
         .filter_map(|candidate| {
             match lib.get_precursor_by_idx_filtered(
                 candidate.precursor_idx,
-                true,
-                true,  // Filter Y1 ions by default
-                false, // Quantification uses the short ions
+                ShortIons::Keep,
                 params.top_k_fragments,
             ) {
                 Some(precursor) => {
@@ -85,6 +84,7 @@ pub(super) fn quantify_precursor<T: DIADataTrait>(
     let dense_xic_mz_obs = DenseXICMZObservation::new(
         dia_data,
         precursor.mz,
+        precursor.mobility_filter(params.mobility_tolerance),
         cycle_start,
         cycle_stop,
         params.tolerance_ppm,

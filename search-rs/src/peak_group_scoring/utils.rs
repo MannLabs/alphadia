@@ -1,5 +1,14 @@
 use crate::constants::FragmentType;
 use numpy::ndarray::{Array1, Array2};
+use smallvec::{smallvec, SmallVec};
+
+/// Number of fragments of a candidate up to which `FragmentValues` needs no memory from the heap. It is the default
+/// number of scored fragments in alphaDIA.
+pub const INLINE_FRAGMENTS: usize = 12;
+
+/// One value per fragment of a candidate. The values of up to INLINE_FRAGMENTS fragments are on the stack, so that
+/// the features of a candidate need no memory from the heap.
+pub type FragmentValues<T> = SmallVec<[T; INLINE_FRAGMENTS]>;
 
 /// Filter out rows that contain only zeros
 /// Returns a new Array2 with only non-zero rows
@@ -321,8 +330,8 @@ pub fn calculate_longest_ion_series(
     }
 
     // Collect matched b and y ions with their fragment numbers
-    let mut b_ions: Vec<u8> = Vec::new();
-    let mut y_ions: Vec<u8> = Vec::new();
+    let mut b_ions: FragmentValues<u8> = SmallVec::new();
+    let mut y_ions: FragmentValues<u8> = SmallVec::new();
 
     for i in 0..fragment_types.len() {
         if matched_mask[i] {
@@ -335,7 +344,7 @@ pub fn calculate_longest_ion_series(
     }
 
     // Helper function to find longest continuous sequence
-    let find_longest_sequence = |mut ions: Vec<u8>| -> u8 {
+    let find_longest_sequence = |mut ions: FragmentValues<u8>| -> u8 {
         if ions.is_empty() {
             return 0;
         }
@@ -381,7 +390,7 @@ pub fn calculate_hyperscore_inverse_mass_error(
     }
 
     // Calculate inverse mass error weights: 1/(|mass_error| + 0.1)
-    let weights: Vec<f32> = mass_errors
+    let weights: FragmentValues<f32> = mass_errors
         .iter()
         .map(|&error| 1.0 / (error.abs() + 0.1))
         .collect();
@@ -517,11 +526,25 @@ pub fn finite_or_zero(value: f32) -> f32 {
 }
 
 /// Each value's share of the sum; all 0 if the sum is not positive.
-pub fn shares(values: &[f64]) -> Vec<f64> {
+pub fn shares(values: &[f64]) -> FragmentValues<f64> {
     let total: f64 = values.iter().sum();
     if total > 0.0 {
         values.iter().map(|v| v / total).collect()
     } else {
-        vec![0.0; values.len()]
+        smallvec![0.0; values.len()]
     }
+}
+
+/// The half-open cycle range [start, stop) of `half_width` cycles on each side of the maximum of `profile` (its last
+/// maximum on a tie, cycle 0 if it is empty), clamped to the profile.
+pub(crate) fn apex_window(profile: &[f32], half_width: usize) -> (usize, usize) {
+    let apex = profile
+        .iter()
+        .enumerate()
+        .max_by(|a, b| a.1.total_cmp(b.1))
+        .map(|(i, _)| i)
+        .unwrap_or(0);
+    let start = apex.saturating_sub(half_width);
+    let stop = (apex + half_width + 1).min(profile.len());
+    (start, stop)
 }

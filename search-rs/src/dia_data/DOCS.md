@@ -9,7 +9,7 @@ which in the raw layout is scattered over millions of spectra.
 ordered by cycle, so an extracted ion chromatogram is one contiguous slice:
 
 ```text
-spectrum-centric (AlphaRawView)          m/z-centric (DIAData)
+spectrum-centric (alpharaw)              m/z-centric (DIAData)
 
 spectrum 122 ▸ 512.3  687.4              m/z 512.3 ▸ cycle 40  cycle 41
 spectrum 125 ▸ 512.3  903.5              m/z 687.4 ▸ cycle 40  cycle 42
@@ -23,13 +23,14 @@ one row = one scan                       one row = one chromatogram
 | Field | Meaning |
 |---|---|
 | `spectrum_idx` | Position in the flat, global list of spectra. |
-| `spectrum_delta_scan_idx` | Position of a scan *within* its cycle — the offset ("delta") from the cycle start, not a global counter. `0` is the MS1 survey scan, `1..n` the MS2 isolation windows in acquisition order. Since every cycle repeats the same sequence, one fixed value selects the same isolation window in every cycle. |
-| `spectrum_cycle_idx` | Which cycle a spectrum belongs to. |
+| `cycle_len` | Number of MS2 spectra per cycle, `cycle.shape[1]`. `cycle` holds the isolation window of each of them. The MS1 scans are not part of the cycle. |
+| `scan` | Position of an MS2 spectrum *within* its cycle, `ms2_spectrum_idx % cycle_len`, with the MS2 isolation windows in acquisition order. Since every cycle repeats the same sequence, one scan selects the same isolation window in every cycle. |
+| `cycle_idx` | The cycle of an MS2 spectrum, `ms2_spectrum_idx / cycle_len`. |
 | `mz_index` | Bin in the global `MZIndex`, a 1 ppm grid spanning 150 to 2000 m/z (2_590_781 bins). |
 
 # Data Transformation
 
-## Input: AlphaRawView (spectrum-centric)
+## Input: alpharaw spectra (spectrum-centric)
 
 An acquisition with one MS1 survey scan and two MS2 windows per cycle. The excerpt below is taken
 from mid-run, cycles 40 to 42:
@@ -45,26 +46,28 @@ from mid-run, cycles 40 to 42:
                        └───────── tracked: same window, once per cycle ──────────┘
 ```
 
+The MS1 scans are set apart first (see [MS1 survey scans](#ms1-survey-scans)), so the cycle holds
+the two MS2 windows only and `cycle_len == 2`:
+
 ```text
-spectrum_idx | spectrum_delta_scan_idx | spectrum_cycle_idx | isolation_window
--------------|-------------------------|--------------------|-----------------
-     120     |            0            |         40         |  (MS1 survey)
-     121     |            1            |         40         |    [400, 425[
-     122     |            2            |         40         |    [425, 450[
-     123     |            0            |         41         |  (MS1 survey)
-     124     |            1            |         41         |    [400, 425[
-     125     |            2            |         41         |    [425, 450[
-     126     |            0            |         42         |  (MS1 survey)
-     127     |            1            |         42         |    [400, 425[
-     128     |            2            |         42         |    [425, 450[
+spectrum_idx | ms2_spectrum_idx |  scan  | cycle_idx | isolation_window
+-------------|------------------|--------|-----------|-----------------
+     120     |        -         |   -    |     -     |  (MS1 survey)
+     121     |        80        |   0    |    40     |    [400, 425[
+     122     |        81        |   1    |    40     |    [425, 450[
+     123     |        -         |   -    |     -     |  (MS1 survey)
+     124     |        82        |   0    |    41     |    [400, 425[
+     125     |        83        |   1    |    41     |    [425, 450[
+     126     |        -         |   -    |     -     |  (MS1 survey)
+     127     |        84        |   0    |    42     |    [400, 425[
+     128     |        85        |   1    |    42     |    [425, 450[
 ```
 
-The rest of this example follows `spectrum_delta_scan_idx == 2`, the `[425, 450[` window. That pick
-is arbitrary: every MS2 window is built the same way, and all of them are built in parallel. Note
-that `spectrum_idx` and `spectrum_cycle_idx` are unrelated — the window is visited once per cycle,
-so its three spectra are 122, 125 and 128.
+The rest of this example follows `scan == 1`, the `[425, 450[` window. That pick
+is arbitrary: every MS2 window is built the same way, and all of them are built in parallel. The
+window is visited once per cycle, so its three spectra are 122, 125 and 128.
 
-Peaks of those three spectra (referenced via `spectrum_peak_start_idx` / `spectrum_peak_stop_idx`).
+Peaks of those three spectra (referenced via `peak_start_idx` / `peak_stop_idx`).
 These are fragment m/z, so they are unrelated to the precursor isolation window and generally fall
 outside it:
 
@@ -74,13 +77,14 @@ Spectrum 122 (cycle 40):     Spectrum 125 (cycle 41):     Spectrum 128 (cycle 42
   peak_mz=687.4, int=31_775    peak_mz=903.5, int=4_260
 ```
 
-## Step 1: Group by spectrum_delta_scan_idx into QuadrupoleObservation
+## Step 1: Group by scan into QuadrupoleObservation
 
-All spectra sharing a `spectrum_delta_scan_idx` become one observation. The isolation window is
-taken from the first matching spectrum, `num_cycles` counts the distinct cycles observed:
+The MS2 spectra `scan, scan + cycle_len, scan + 2 * cycle_len, ...` become observation `scan`. The
+isolation window is taken from `cycle`, `num_cycles` counts the spectra of the scan. The
+`[425, 450[` window is observation 1:
 
 ```text
-quadrupole_observations[2] = QuadrupoleObservation {
+quadrupole_observations[1] = QuadrupoleObservation {
     isolation_window: [425.0, 450.0],
     num_cycles: 3,
     ...
@@ -135,6 +139,24 @@ populated bins above are a tiny excerpt: every entry below 1_228_745 holds `0`, 
 1_795_957 holds `5`, the final one being the end sentinel. An empty bin has
 `slice_starts[i] == slice_starts[i + 1]` and therefore yields a zero-length slice.
 
+# MS1 survey scans
+
+The MS1 scans keep their own time axis in `DIAData::ms1` (`Ms1Data`), so they do not need to follow
+the MS2 cycle. All MS1 scans form one `QuadrupoleObservation` built as in steps 2 to 4, with the
+peaks indexed by MS1 scan instead of by cycle, and `rt_values` holds the retention time of each
+scan. In the example, the scans 120, 123 and 126 become MS1 scans 0, 1 and 2.
+
+alphaDIA detects the DIA cycle on the MS2 scans only and passes all spectra of a run in acquisition
+order, MS1 and MS2 scans mixed (`DIAData::from_alpharaw`, `DIAData::build_from_run`). The MS1 scans
+are found by their isolation window [-1, -1]. The k-th MS2 scan is scan `k % cycle_len` of cycle
+`k / cycle_len`. Thus the MS1 spacing does not need to fit the MS2 cycle. An MS1 scan every 14 scans
+with 20 MS2 windows gives the same cycle as an MS1 scan every 21 scans. `DIAData::build` takes MS2
+spectra only and gives no MS1 data. It rejects a cycle with an MS1 window.
+
+The MS1 scans of a candidate are those acquired from the start of its first cycle up to the start of
+the cycle after its last (`Ms1Data::scan_range`), and each scan belongs to the last cycle that starts
+at or before it.
+
 # Query Example
 
 To retrieve all observations of m/z 512.3 (`mz_index` 1_228_745):
@@ -148,6 +170,26 @@ cycles = &cycle_indices[0..2] = [40, 41]              // observed in cycles 40 a
 ints   = &intensities[0..2]   = [12_450.0, 18_820.0]
 ```
 
+# Ion mobility filter
+
+Callers pick observations with `DIADataTrait::select_observations(precursor_mz, mobility)`. Each
+selected observation comes with a `ScanFilter`, the associated type of `QuadrupoleObservationTrait`,
+which `for_each_peak` and `closest_peak_in_cycle` apply while reading peaks.
+
+- `DIAData` has no ion mobility dimension. Its `ScanFilter` is `()`, the mobility is ignored and the
+  selected observations are exactly those of `DIAData::get_valid_observations`.
+- Data with an ion mobility dimension (timsTOF) can use the filter to keep only peaks whose scan lies
+  within `mobility ± tolerance` and isolated the precursor.
+
+`MobilityFilter` is either `Any` (no restriction) or `Window { mobility, tolerance }`. Build it from a
+library mobility with `MobilityFilter::from_library(mobility, tolerance)`: a NaN mobility (the library
+has none) or an infinite tolerance gives `Any`, and a NaN or negative tolerance, or a mobility that
+is not finite and positive, is an error.
+
+Selection, scoring and quantification all take the filter from
+`precursor.mobility_filter(mobility_tolerance)`, built from the library ion mobility, the precursor
+column `mobility_library` of the flat library.
+
 # Benefits
 
 - Memory and allocation optimized storage of sparse arrays instead of list of structs
@@ -157,4 +199,4 @@ ints   = &intensities[0..2]   = [12_450.0, 18_820.0]
 
 - Requires building transposed structure once upfront
 - Upper limit of resolution needs to be known upfront
-- The DIA cycle needs to be consistent across all spectra
+- The MS2 DIA cycle needs to be consistent across all MS2 spectra; the MS1 scans do not need to follow it
