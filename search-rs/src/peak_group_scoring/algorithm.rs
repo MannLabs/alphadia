@@ -74,9 +74,9 @@ impl<'a> RunInputs<'a> {
 
 /// Position of each quadrupole observation within the DIA cycle: its scan over the number of scans.
 fn observation_positions(dia_data: &DIAData) -> Vec<f32> {
-    let num_scans = dia_data.quadrupole_observations.len().max(1) as f32;
-    (0..dia_data.quadrupole_observations.len())
-        .map(|scan| scan as f32 / num_scans)
+    let num_scans = dia_data.quadrupole_observations.len();
+    (0..num_scans)
+        .map(|scan| scan as f32 / num_scans as f32)
         .collect()
 }
 

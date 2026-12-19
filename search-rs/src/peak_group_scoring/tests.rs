@@ -1832,7 +1832,6 @@ pub(crate) mod feature_sets {
     use crate::peak_group_scoring::observation::PeakGroupObservation;
     use crate::peak_group_scoring::{FeatureSet, PeakGroupScoring, ScoringParameters};
     use crate::speclib_flat::{LibraryColumns, SpecLibFlat};
-    use numpy::ndarray::{Array1, Array4};
     use pyo3::prelude::*;
     use pyo3::types::PyDict;
 
@@ -1875,52 +1874,30 @@ pub(crate) mod feature_sets {
 
     /// One spectrum per scan of each cycle, 0.1 s apart, in the isolation window (lower, upper) of the scan ([-1, -1]
     /// for MS1), in which the scan's peaks (m/z, intensity, in m/z order) elute as a triangle around APEX_CYCLE,
-    /// scaled by the scan's factor. The DIA cycle holds the MS2 scans; the MS1 scans become the MS1 data.
+    /// scaled by the scan's factor. The DIA cycle holds the MS2 scans, and the MS1 scans become the MS1 data.
     fn dia_data_from_scans(scans: &[(f32, f32, &[(f32, f32)], f32)]) -> DIAData {
-        let mut rt = Vec::new();
-        let mut isolation_lower = Vec::new();
-        let mut isolation_upper = Vec::new();
-        let mut peak_mz = Vec::new();
-        let mut peak_intensity = Vec::new();
-        let mut peak_start = Vec::new();
-        let mut peak_stop = Vec::new();
+        let mut spectra = Vec::new();
         for cycle in 0..NUM_CYCLES {
             let elution = 5.0 - (cycle as f32 - APEX_CYCLE as f32).abs();
             for (scan, &(lower, upper, peaks, factor)) in scans.iter().enumerate() {
-                rt.push(cycle as f32 * 2.0 + scan as f32 * 0.1);
-                isolation_lower.push(lower);
-                isolation_upper.push(upper);
-                peak_start.push(peak_mz.len() as i64);
-                if elution > 0.0 {
-                    for &(mz, intensity) in peaks {
-                        peak_mz.push(mz);
-                        peak_intensity.push(intensity * elution * factor);
-                    }
-                }
-                peak_stop.push(peak_mz.len() as i64);
+                let rt = cycle as f32 * 2.0 + scan as f32 * 0.1;
+                let eluting: Vec<(f32, f32)> = if elution > 0.0 {
+                    peaks
+                        .iter()
+                        .map(|&(mz, intensity)| (mz, intensity * elution * factor))
+                        .collect()
+                } else {
+                    Vec::new()
+                };
+                spectra.push(([lower, upper], rt, eluting));
             }
         }
-        let ms2_windows: Vec<(f32, f32)> = scans
+        let ms2_windows: Vec<[f32; 2]> = scans
             .iter()
-            .filter(|&&(_, upper, _, _)| upper >= 0.0)
-            .map(|&(lower, upper, _, _)| (lower, upper))
+            .filter(|&&(_, upper, _, _)| !crate::dia_data::is_ms1_window(upper))
+            .map(|&(lower, upper, _, _)| [lower, upper])
             .collect();
-        let mut cycle = Array4::<f32>::zeros((1, ms2_windows.len(), 1, 2));
-        for (scan, &(scan_lower, scan_upper)) in ms2_windows.iter().enumerate() {
-            cycle[[0, scan, 0, 0]] = scan_lower;
-            cycle[[0, scan, 0, 1]] = scan_upper;
-        }
-        DIAData::build_from_run(
-            cycle,
-            Array1::from(rt),
-            &isolation_lower,
-            &isolation_upper,
-            &peak_start,
-            &peak_stop,
-            &peak_mz,
-            &peak_intensity,
-        )
-        .unwrap()
+        DIAData::from_run_spectra(&ms2_windows, &spectra)
     }
 
     pub(crate) fn library() -> SpecLibFlat {

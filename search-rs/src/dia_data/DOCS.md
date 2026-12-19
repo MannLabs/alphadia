@@ -151,7 +151,7 @@ order, MS1 and MS2 scans mixed (`DIAData::from_alpharaw`, `DIAData::build_from_r
 are found by their isolation window [-1, -1]. The k-th MS2 scan is scan `k % cycle_len` of cycle
 `k / cycle_len`. Thus the MS1 spacing does not need to fit the MS2 cycle. An MS1 scan every 14 scans
 with 20 MS2 windows gives the same cycle as an MS1 scan every 21 scans. `DIAData::build` takes MS2
-spectra only and gives no MS1 data; it rejects a cycle with an MS1 window.
+spectra only and gives no MS1 data. It rejects a cycle with an MS1 window.
 
 The MS1 scans of a candidate are those acquired from the start of its first cycle up to the start of
 the cycle after its last (`Ms1Data::scan_range`), and each scan belongs to the last cycle that starts

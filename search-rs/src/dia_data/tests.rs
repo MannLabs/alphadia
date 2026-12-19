@@ -198,24 +198,17 @@ fn test_array_getters() {
 #[test]
 fn test_ms1_scans_become_ms1_data_on_their_own_time_axis() {
     // Given: an MS1 survey scan (isolation [-1, -1]) before the one MS2 window of each of two cycles
-    let lower = [-1.0f32, 400.0, -1.0, 400.0];
-    let upper = [-1.0f32, 600.0, -1.0, 600.0];
-    let peak_mz = [500.0f32, 500.5017, 300.0, 500.0, 500.5017, 300.0];
-    let peak_intensity = [100.0f32, 60.0, 5.0, 200.0, 120.0, 7.0];
-    let cycle = Array4::from_shape_vec((1, 1, 1, 2), vec![400.0, 600.0]).unwrap();
+    const MS1: [f32; 2] = [-1.0, -1.0];
+    const MS2: [f32; 2] = [400.0, 600.0];
+    let spectra = [
+        (MS1, 1.0, vec![(500.0, 100.0), (500.5017, 60.0)]),
+        (MS2, 1.1, vec![(300.0, 5.0)]),
+        (MS1, 2.0, vec![(500.0, 200.0), (500.5017, 120.0)]),
+        (MS2, 2.1, vec![(300.0, 7.0)]),
+    ];
 
-    // When
-    let dia_data = DIAData::build_from_run(
-        cycle,
-        array![1.0f32, 1.1, 2.0, 2.1],
-        &lower,
-        &upper,
-        &[0, 2, 3, 5],
-        &[2, 3, 5, 6],
-        &peak_mz,
-        &peak_intensity,
-    )
-    .unwrap();
+    // When: the run is built
+    let dia_data = DIAData::from_run_spectra(&[MS2], &spectra);
 
     // Then: the MS1 scans are not an MS2 window, and the cycle RT is that of the cycle's MS2 spectrum
     assert!(dia_data.has_ms1());
@@ -290,33 +283,17 @@ fn test_build_from_run_keeps_ms1_scans_off_the_ms2_cycle() {
         Some(1),
         Some(2),
     ];
-    let window_limit = |side: usize| -> Vec<f32> {
-        windows
-            .iter()
-            .map(|w| w.map_or(-1.0, |w| WINDOWS[w][side]))
-            .collect()
-    };
-    let num_spectra = windows.len();
-    let spectra: Vec<i64> = (0..num_spectra as i64).collect();
-    let intensity: Vec<f32> = (0..num_spectra).map(|i| i as f32).collect();
-    let mut cycle = Array4::zeros((1, 3, 1, 2));
-    for (scan, &[lower, upper]) in WINDOWS.iter().enumerate() {
-        cycle[[0, scan, 0, 0]] = lower;
-        cycle[[0, scan, 0, 1]] = upper;
-    }
+    let spectra: Vec<TestRunSpectrum> = windows
+        .iter()
+        .enumerate()
+        .map(|(i, w)| {
+            let window = w.map_or([-1.0, -1.0], |w| WINDOWS[w]);
+            (window, i as f32, vec![(500.0, i as f32)])
+        })
+        .collect();
 
-    // When
-    let dia_data = DIAData::build_from_run(
-        cycle,
-        intensity.iter().copied().collect(),
-        &window_limit(0),
-        &window_limit(1),
-        &spectra,
-        &spectra.iter().map(|i| i + 1).collect::<Vec<_>>(),
-        &vec![500.0; num_spectra],
-        &intensity,
-    )
-    .unwrap();
+    // When: the run is built
+    let dia_data = DIAData::from_run_spectra(&WINDOWS, &spectra);
 
     // Then: the MS2 cycles start at the spectra 1 and 5, and W1 holds the spectra 2 and 7 as cycles 0 and 1
     assert_eq!(dia_data.rt_index.rt.to_vec(), vec![1.0, 5.0]);
