@@ -11,17 +11,19 @@
 //!   window isolates.
 //! - Each term is the fragment pattern at j times the complementary pattern at k − j.
 //!
-//! All expected signals are relative to the M0 fragment signal of a fully isolated precursor. A window isolates a
-//! precursor peak if the peak m/z is inside the window limits.
+//! All expected signals are relative to the M0 fragment signal of a fully isolated precursor. A fragment in a window
+//! that isolates the whole envelope thus has an expected M0 signal of 1. A window isolates a precursor peak if the
+//! peak m/z is inside the window limits.
 //!
 //! The model uses only the m/z and charge of the precursor and its fragments. A decoy has the m/z and charge of its
-//! target, so targets and decoys get the same windows.
+//! target, so targets and decoys get the same windows. Without a charge, the precursor envelope is unknown. The model
+//! then uses only the window of the precursor m/z and takes the precursor as fully isolated in it.
 
 use numpy::ndarray::Array2;
 
 use crate::constants::{AVERAGINE_MPLUS1_RATIO_PER_DA, ISOTOPE_SPACING, PROTON_MASS};
 use crate::dense_xic_observation::XicExtractor;
-use crate::isotope::{isotope_mz, IsotopeOffset, MONOISOTOPIC};
+use crate::isotope::{isotope_mz, IsotopeOffset, MONOISOTOPIC, MPLUS1};
 use crate::precursor::Precursor;
 use crate::traits::{DIADataTrait, MobilityFilter, ScanFilterOf};
 
@@ -32,8 +34,8 @@ pub const OWN_WINDOW: usize = 0;
 /// Expected number of atoms with two more neutrons (18O, 34S) per Da of an averagine peptide:
 /// (1.4773 O × 0.00205 + 0.0417 S × 0.0425) / 111.1254 Da.
 const AVERAGINE_PLUS2_ATOMS_PER_DA: f64 = 4.32e-5;
-/// Lower limit of an expected signal, so that the library intensity of a row stays above 0
-const MIN_EXPECTED: f64 = 1e-4;
+
+type IsotopePattern = [f64; N_PRECURSOR_ISOTOPES];
 
 /// An isolation window that isolates at least one isotope peak of a precursor.
 pub struct IsolatedWindow<T: DIADataTrait> {
@@ -68,13 +70,13 @@ impl SignalRow {
 /// The windows that isolate at least one isotope peak of a precursor. The window of the M0 peak is first
 /// (`OWN_WINDOW`).
 pub struct IsolatedPrecursor<T: DIADataTrait> {
-    /// neutral monoisotopic mass
-    mass: f32,
+    /// neutral monoisotopic mass, None without a charge
+    mass: Option<f32>,
     pub windows: Vec<IsolatedWindow<T>>,
 }
 
 impl<T: DIADataTrait> IsolatedPrecursor<T> {
-    /// None if no window isolates the precursor M0 peak, or if the charge is unknown (0).
+    /// None if no window isolates the precursor m/z.
     ///
     /// Two isotope peaks share a window only if the same scans of the same quadrupole observations isolate them. The
     /// ion mobility filter then selects the same scans for all peaks of a window.
@@ -85,7 +87,14 @@ impl<T: DIADataTrait> IsolatedPrecursor<T> {
         mobility: MobilityFilter,
     ) -> Option<Self> {
         if charge == 0 {
-            return None;
+            let observations = dia_data.select_observations(precursor_mz, mobility);
+            return (!observations.is_empty()).then(|| Self {
+                mass: None,
+                windows: vec![IsolatedWindow {
+                    observations,
+                    isolates: [true; N_PRECURSOR_ISOTOPES],
+                }],
+            });
         }
         let mut windows: Vec<IsolatedWindow<T>> = Vec::new();
         for k in 0..N_PRECURSOR_ISOTOPES {
@@ -115,7 +124,7 @@ impl<T: DIADataTrait> IsolatedPrecursor<T> {
             }
         }
         Some(Self {
-            mass: (precursor_mz - PROTON_MASS) * charge as f32,
+            mass: Some((precursor_mz - PROTON_MASS) * charge as f32),
             windows,
         })
     }
@@ -129,50 +138,78 @@ impl<T: DIADataTrait> IsolatedPrecursor<T> {
         fragment_charge: u8,
         isotope: IsotopeOffset,
     ) -> f64 {
-        let fragment_mass =
-            ((fragment_mz - PROTON_MASS) * fragment_charge.max(1) as f32).clamp(0.0, self.mass);
-        let fragment = isotope_pattern(fragment_mass);
-        let rest = isotope_pattern(self.mass - fragment_mass);
-        let j = (isotope.max(0) as usize).min(N_PRECURSOR_ISOTOPES - 1);
+        self.expected_of_split(window, &self.split(fragment_mz, fragment_charge), isotope)
+    }
+
+    fn expected_of_split(
+        &self,
+        window: usize,
+        (fragment, complementary): &(IsotopePattern, IsotopePattern),
+        isotope: IsotopeOffset,
+    ) -> f64 {
+        let j = isotope.max(0) as usize;
+        if j >= N_PRECURSOR_ISOTOPES {
+            return 0.0;
+        }
         fragment[j]
             * (j..N_PRECURSOR_ISOTOPES)
                 .filter(|&k| self.windows[window].isolates[k])
-                .map(|k| rest[k - j])
+                .map(|k| complementary[k - j])
                 .sum::<f64>()
     }
 
-    /// The fragment isotope peaks of `precursor`, in all windows, with an expected signal of at least `min_expected`.
+    /// The isotope patterns of a fragment and of its complementary part. The complementary pattern sums to 1, so that
+    /// the M0 fragment signal of the fully isolated precursor is 1.
+    fn split(&self, fragment_mz: f32, fragment_charge: u8) -> (IsotopePattern, IsotopePattern) {
+        let fragment_mass = ((fragment_mz - PROTON_MASS) * fragment_charge.max(1) as f32).max(0.0);
+        let Some(mass) = self.mass else {
+            return (isotope_pattern(fragment_mass), [1.0, 0.0, 0.0, 0.0, 0.0]);
+        };
+        let fragment_mass = fragment_mass.min(mass);
+        let complementary = isotope_pattern(mass - fragment_mass);
+        let total: f64 = complementary.iter().sum();
+        (
+            isotope_pattern(fragment_mass),
+            complementary.map(|abundance| abundance / total),
+        )
+    }
+
+    /// The M0 and M+1 peaks of the fragments of `precursor` in each window. The own window gives every peak with an
+    /// expected signal. Another window gives only the peaks with an expected signal of at least `min_expected`.
     ///
-    /// The result always contains the M0 rows of the own window, because these are the library fragments. It
-    /// contains isotope peaks above M0 only for the fragments that `isotope_eligible` marks (see
-    /// `isotope_eligible_fragments`).
+    /// Only the fragments that `isotope_eligible` marks get M+1 rows (see `isotope_eligible_fragments`). The own
+    /// window always gives the M0 rows, because the own window holds the precursor M0 peak.
     pub fn signal_rows(
         &self,
         precursor: &Precursor,
         isotope_eligible: &[bool],
-        max_fragment_isotope: IsotopeOffset,
         min_expected: f64,
     ) -> Vec<SignalRow> {
         let mut rows = Vec::new();
-        for window in 0..self.windows.len() {
-            for fragment in 0..precursor.fragment_mz.len() {
-                for isotope in MONOISOTOPIC..=max_fragment_isotope {
-                    if isotope > MONOISOTOPIC && !isotope_eligible[fragment] {
-                        continue;
-                    }
-                    let expected = self.expected(
-                        window,
-                        precursor.fragment_mz[fragment],
-                        precursor.fragment_charge[fragment],
-                        isotope,
-                    );
-                    let is_library_row = window == OWN_WINDOW && isotope == MONOISOTOPIC;
-                    if expected >= min_expected || is_library_row {
+        for fragment in 0..precursor.fragment_mz.len() {
+            let split = self.split(
+                precursor.fragment_mz[fragment],
+                precursor.fragment_charge[fragment],
+            );
+            let top_isotope = if isotope_eligible[fragment] {
+                MPLUS1
+            } else {
+                MONOISOTOPIC
+            };
+            for window in 0..self.windows.len() {
+                for isotope in MONOISOTOPIC..=top_isotope {
+                    let expected = self.expected_of_split(window, &split, isotope);
+                    let threshold_met = if window == OWN_WINDOW {
+                        expected > 0.0
+                    } else {
+                        expected >= min_expected
+                    };
+                    if threshold_met {
                         rows.push(SignalRow {
                             window,
                             fragment,
                             isotope,
-                            expected: expected.max(MIN_EXPECTED),
+                            expected,
                         });
                     }
                 }
@@ -223,7 +260,7 @@ impl<T: DIADataTrait> IsolatedPrecursor<T> {
 /// Poisson distributed. Their means are proportional to the mass. Peak M+n holds all combinations of a one-neutron
 /// atoms and b two-neutron atoms with a + 2b = n. Because both counts are Poisson, the precursor pattern is the
 /// convolution of the fragment pattern and the complementary pattern.
-pub(crate) fn isotope_pattern(mass: f32) -> [f64; N_PRECURSOR_ISOTOPES] {
+pub(crate) fn isotope_pattern(mass: f32) -> IsotopePattern {
     let one = AVERAGINE_MPLUS1_RATIO_PER_DA as f64 * mass.max(0.0) as f64;
     let two = AVERAGINE_PLUS2_ATOMS_PER_DA * mass.max(0.0) as f64;
     [

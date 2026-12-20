@@ -11,7 +11,6 @@ use crate::candidate::CandidateCollection;
 use crate::{SpecLibFlat, SpecLibFlatQuantified};
 
 mod algorithm;
-pub(crate) mod isotope_windows;
 pub mod parameters;
 #[cfg(test)]
 mod tests;

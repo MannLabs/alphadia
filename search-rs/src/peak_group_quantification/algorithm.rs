@@ -1,9 +1,14 @@
+//! Quantification of a candidate, with each fragment row summed over the isolation windows that hold its signal
+//! (see `crate::isolation`).
+
+use numpy::ndarray::{Array2, Axis};
 use rayon::prelude::*;
 use std::time::Instant;
 
+use super::QuantificationParameters;
 use crate::candidate::{Candidate, CandidateCollection};
-use crate::dense_xic_observation::DenseXICMZObservation;
-use crate::isotope::{isotope_eligible_fragments, MONOISOTOPIC};
+use crate::isolation::{IsolatedPrecursor, SignalRow, OWN_WINDOW};
+use crate::isotope::{isotope_eligible_fragments, isotope_mz, IsotopeOffset, MONOISOTOPIC};
 use crate::peak_group_scoring::utils::{
     correlation_axis_0, filter_non_zero, median_axis_0, normalize_profiles,
 };
@@ -13,11 +18,13 @@ use crate::speclib_flat::ShortIons;
 use crate::traits::DIADataTrait;
 use crate::utils::calculate_fragment_mz_and_errors;
 use crate::{SpecLibFlat, SpecLibFlatQuantified};
-use numpy::ndarray::Axis;
 
-use super::isotope_windows;
-use super::QuantificationParameters;
-use crate::isolation::IsolatedPrecursor;
+/// Smallest expected signal of another window in the sum of a fragment row, relative to the M0 fragment signal of the
+/// fully isolated precursor. A fragment row leaves out the other windows below this limit.
+///
+/// A window without the precursor still holds interference of about 2 % of that signal. Below this limit, a window
+/// adds more interference than useful signal. This compresses fold changes.
+const MIN_EXPECTED_SIGNAL: f64 = 0.2;
 
 pub(super) fn quantify_generic<T: DIADataTrait + Sync>(
     params: &QuantificationParameters,
@@ -30,39 +37,21 @@ pub(super) fn quantify_generic<T: DIADataTrait + Sync>(
     let quantified_precursors: Vec<PrecursorQuantified> = candidates
         .par_iter()
         .filter_map(|candidate| {
-            match lib.get_precursor_by_idx_filtered(
+            let precursor = lib.get_precursor_by_idx_filtered(
                 candidate.precursor_idx,
                 ShortIons::Keep,
                 params.top_k_fragments,
-            ) {
-                Some(precursor) => {
-                    if !params.fragment_isotopes {
-                        return quantify_precursor(params, dia_data, &precursor, candidate);
-                    }
-                    let eligible = isotope_eligible_fragments(
-                        &precursor,
-                        lib.elution_group_members(precursor.precursor_idx),
-                        params.tolerance_ppm,
-                    );
-                    if let Some(isolation) = IsolatedPrecursor::new(
-                        dia_data,
-                        precursor.mz,
-                        precursor.charge,
-                        precursor.mobility_filter(params.mobility_tolerance),
-                    ) {
-                        return isotope_windows::quantify(
-                            params, dia_data, &precursor, &eligible, &isolation, candidate,
-                        );
-                    }
-                    quantify_precursor(
-                        params,
-                        dia_data,
-                        &precursor.with_mplus1_rows(&eligible),
-                        candidate,
-                    )
-                }
-                None => None,
-            }
+            )?;
+            let isotope_eligible = if params.fragment_isotopes {
+                isotope_eligible_fragments(
+                    &precursor,
+                    lib.elution_group_members(precursor.precursor_idx),
+                    params.tolerance_ppm,
+                )
+            } else {
+                vec![false; precursor.fragment_mz.len()]
+            };
+            quantify_precursor(params, dia_data, &precursor, &isotope_eligible, candidate)
         })
         .collect();
 
@@ -76,60 +65,58 @@ pub(super) fn quantify_generic<T: DIADataTrait + Sync>(
     SpecLibFlatQuantified::from_precursor_quantified_vec(quantified_precursors)
 }
 
-/// Quantifies one candidate, with a row for every fragment row of `precursor`.
+/// Quantify one candidate. Each fragment gets an M0 row. Each fragment that `isotope_eligible` marks also gets an
+/// M+1 row if a window expects its signal.
 ///
-/// The correlation of every row is against the median profile of the monoisotopic rows, so that M+1 rows do not
-/// change the reference profile.
+/// The XIC of a row is the sum over the own window and the other windows with an expected signal of at least
+/// `MIN_EXPECTED_SIGNAL`. The library intensity of a row is the fragment intensity times the summed expected signal,
+/// so the library pattern still predicts every row. Each row correlates with the median profile of the M0 rows.
 pub(super) fn quantify_precursor<T: DIADataTrait>(
     params: &QuantificationParameters,
     dia_data: &T,
     precursor: &Precursor,
+    isotope_eligible: &[bool],
     candidate: &Candidate,
 ) -> Option<PrecursorQuantified> {
-    let cycle_start = candidate.cycle_start;
-    let cycle_stop = candidate.cycle_stop;
-    let cycle_center = candidate.cycle_center;
-
-    let num_cycles = cycle_stop - cycle_start;
-
-    if num_cycles == 0 || cycle_center < cycle_start || cycle_center >= cycle_stop {
+    let (cycle_start, cycle_stop, cycle_center) = (
+        candidate.cycle_start,
+        candidate.cycle_stop,
+        candidate.cycle_center,
+    );
+    if cycle_stop == cycle_start || cycle_center < cycle_start || cycle_center >= cycle_stop {
         return None;
     }
-
-    let dense_xic_mz_obs = DenseXICMZObservation::new(
+    let isolation = IsolatedPrecursor::new(
         dia_data,
         precursor.mz,
+        precursor.charge,
         precursor.mobility_filter(params.mobility_tolerance),
+    )?;
+    let window_rows = isolation.signal_rows(precursor, isotope_eligible, MIN_EXPECTED_SIGNAL);
+    let (window_xic, window_mz) = isolation.extract(
+        dia_data,
+        precursor,
+        &window_rows,
         cycle_start,
         cycle_stop,
         params.tolerance_ppm,
-        &precursor.fragment_mz,
     );
+    let (rows, xic, mz) = sum_over_windows(&window_rows, &window_xic, &window_mz);
 
-    // Calculate observed m/z values and mass errors for all fragments
-    let (fragment_mz_observed, fragment_mass_error_observed) = calculate_fragment_mz_and_errors(
-        &dense_xic_mz_obs.dense_mz,
-        &dense_xic_mz_obs.dense_xic,
-        &precursor.fragment_mz,
-    );
-
-    let normalized_xic = normalize_profiles(&dense_xic_mz_obs.dense_xic, 1);
-
-    // Filter to only non-zero profiles for median calculation (same as in scoring)
-    let monoisotopic_rows: Vec<usize> = (0..precursor.fragment_isotope.len())
-        .filter(|&i| precursor.fragment_isotope[i] == MONOISOTOPIC)
+    let row_mz: Vec<f32> = rows.iter().map(|row| row.mz(precursor)).collect();
+    let (mz_observed, mass_error) = calculate_fragment_mz_and_errors(&mz, &xic, &row_mz);
+    let normalized = normalize_profiles(&xic, 1);
+    let monoisotopic: Vec<usize> = (0..rows.len())
+        .filter(|&r| rows[r].isotope == MONOISOTOPIC)
         .collect();
-    let filtered_xic = filter_non_zero(&normalized_xic.select(Axis(0), &monoisotopic_rows));
-    let median_profile = median_axis_0(&filtered_xic);
+    let median_profile =
+        median_axis_0(&filter_non_zero(&normalized.select(Axis(0), &monoisotopic)));
+    let correlation = correlation_axis_0(&median_profile, &normalized);
+    let intensity = xic.sum_axis(Axis(1));
 
-    let fragment_correlation_observed = correlation_axis_0(&median_profile, &normalized_xic);
-
-    // Calculate observed intensities from the dense XIC observation (sum across cycles)
-    let observation_intensities = dense_xic_mz_obs.dense_xic.sum_axis(Axis(1));
-
-    let rt_observed = dia_data.rt_index().rt[cycle_center];
-
-    let precursor_quantified = PrecursorQuantified {
+    let of_fragment =
+        |values: &[u8]| -> Vec<u8> { rows.iter().map(|row| values[row.fragment]).collect() };
+    PrecursorQuantified {
         precursor_idx: precursor.precursor_idx,
         mz_library: precursor.mz_library,
         mz: precursor.mz,
@@ -137,29 +124,78 @@ pub(super) fn quantify_precursor<T: DIADataTrait>(
         rt: precursor.rt,
         naa: precursor.naa,
         rank: candidate.rank,
-        rt_observed,
+        rt_observed: dia_data.rt_index().rt[cycle_center],
         score: candidate.score,
-        cycle_start: candidate.cycle_start,
-        cycle_center: candidate.cycle_center,
-        cycle_stop: candidate.cycle_stop,
-        // Clone is necessary because we only have a borrowed reference (&Precursor) to the precursor,
-        // but PrecursorQuantified needs to own its Vec<T> data. Since Vec<T> contains heap-allocated
-        // data, we must clone to create new owned copies rather than trying to move from a borrowed value.
-        fragment_mz_library: precursor.fragment_mz_library.clone(),
-        fragment_mz: precursor.fragment_mz.clone(),
-        fragment_intensity: observation_intensities.to_vec(),
-        fragment_intensity_library: precursor.fragment_intensity.clone(),
-        fragment_cardinality: precursor.fragment_cardinality.clone(),
-        fragment_charge: precursor.fragment_charge.clone(),
-        fragment_loss_type: precursor.fragment_loss_type.clone(),
-        fragment_number: precursor.fragment_number.clone(),
-        fragment_position: precursor.fragment_position.clone(),
-        fragment_type: precursor.fragment_type.clone(),
-        fragment_isotope: precursor.fragment_isotope.clone(),
-        fragment_mz_observed,
-        fragment_correlation_observed,
-        fragment_mass_error_observed,
-    };
+        cycle_start,
+        cycle_center,
+        cycle_stop,
+        fragment_mz_library: rows
+            .iter()
+            .map(|row| {
+                isotope_mz(
+                    precursor.fragment_mz_library[row.fragment],
+                    precursor.fragment_charge[row.fragment],
+                    row.isotope,
+                )
+            })
+            .collect(),
+        fragment_mz: row_mz,
+        fragment_intensity: intensity.to_vec(),
+        fragment_intensity_library: rows
+            .iter()
+            .map(|row| (precursor.fragment_intensity[row.fragment] as f64 * row.expected) as f32)
+            .collect(),
+        fragment_cardinality: of_fragment(&precursor.fragment_cardinality),
+        fragment_charge: of_fragment(&precursor.fragment_charge),
+        fragment_loss_type: of_fragment(&precursor.fragment_loss_type),
+        fragment_number: of_fragment(&precursor.fragment_number),
+        fragment_position: of_fragment(&precursor.fragment_position),
+        fragment_type: of_fragment(&precursor.fragment_type),
+        fragment_isotope: rows.iter().map(|row| row.isotope).collect(),
+        fragment_mz_observed: mz_observed,
+        fragment_correlation_observed: correlation,
+        fragment_mass_error_observed: mass_error,
+    }
+    .filter_fragments_by_intensity(0.0)
+}
 
-    precursor_quantified.filter_fragments_by_intensity(0.0)
+/// Sum the rows of all windows into one row per fragment isotope peak: the M0 rows in fragment order, then the M+1
+/// rows. The observed m/z in a cycle comes from the window with the highest intensity in that cycle.
+fn sum_over_windows(
+    rows: &[SignalRow],
+    xic: &Array2<f32>,
+    mz: &Array2<f32>,
+) -> (Vec<SignalRow>, Array2<f32>, Array2<f32>) {
+    let mut keys: Vec<(IsotopeOffset, usize)> =
+        rows.iter().map(|row| (row.isotope, row.fragment)).collect();
+    keys.sort_unstable();
+    keys.dedup();
+    let mut summed: Vec<SignalRow> = keys
+        .iter()
+        .map(|&(isotope, fragment)| SignalRow {
+            window: OWN_WINDOW,
+            fragment,
+            isotope,
+            expected: 0.0,
+        })
+        .collect();
+    let shape = (keys.len(), xic.ncols());
+    let mut summed_xic = Array2::<f32>::zeros(shape);
+    let mut summed_mz = Array2::<f32>::zeros(shape);
+    let mut highest = Array2::<f32>::zeros(shape);
+    for (index, row) in rows.iter().enumerate() {
+        let target = keys
+            .binary_search(&(row.isotope, row.fragment))
+            .expect("every row has a key");
+        summed[target].expected += row.expected;
+        for cycle in 0..xic.ncols() {
+            let value = xic[[index, cycle]];
+            summed_xic[[target, cycle]] += value;
+            if value > highest[[target, cycle]] {
+                highest[[target, cycle]] = value;
+                summed_mz[[target, cycle]] = mz[[index, cycle]];
+            }
+        }
+    }
+    (summed, summed_xic, summed_mz)
 }

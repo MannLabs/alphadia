@@ -18,9 +18,7 @@ pub struct QuantificationParameters {
     #[pyo3(get, set)]
     pub top_k_fragments: usize,
 
-    /// Whether each isotope-eligible fragment gets an extra row for its M+1 peak. If set, each fragment row sums the
-    /// isolation windows that hold enough of its expected signal (see `crate::isolation`). For a precursor without a
-    /// charge, only its own window counts.
+    /// Whether each isotope-eligible fragment gets an extra row for its M+1 peak
     #[pyo3(get, set)]
     pub fragment_isotopes: bool,
 }

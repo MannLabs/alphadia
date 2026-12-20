@@ -100,10 +100,9 @@ mod fragment_isotopes {
     };
     use crate::precursor_quantified::PrecursorQuantified;
 
-    /// Quantifies the library precursor at its apex in `run`, with or without the M+1 rows.
+    /// Quantifies the library precursor (without a charge) at its apex in `run`, with or without the M+1 rows.
     fn quantify(run: &crate::dia_data::DIAData, fragment_isotopes: bool) -> PrecursorQuantified {
-        let mut params = QuantificationParameters::new();
-        params.fragment_isotopes = fragment_isotopes;
+        let params = QuantificationParameters::new();
         let lib = library();
         let precursor = lib
             .get_precursor_by_idx_filtered(
@@ -112,18 +111,17 @@ mod fragment_isotopes {
                 params.top_k_fragments,
             )
             .unwrap();
-        let precursor = if fragment_isotopes {
-            let eligible = isotope_eligible_fragments(
+        let eligible = if fragment_isotopes {
+            isotope_eligible_fragments(
                 &precursor,
                 lib.elution_group_members(0),
                 params.tolerance_ppm,
-            );
-            precursor.with_mplus1_rows(&eligible)
+            )
         } else {
-            precursor
+            vec![false; precursor.fragment_mz.len()]
         };
         let apex = Candidate::new(0, 0, 1.0, APEX_CYCLE - 3, APEX_CYCLE, APEX_CYCLE + 3);
-        quantify_precursor(&params, run, &precursor, &apex).unwrap()
+        quantify_precursor(&params, run, &precursor, &eligible, &apex).unwrap()
     }
 
     #[test]
@@ -189,42 +187,37 @@ mod fragment_isotopes {
 }
 
 #[cfg(test)]
-mod isotope_windows {
+mod isolation_windows {
     use super::QuantificationParameters;
     use crate::candidate::Candidate;
     use crate::dia_data::DIAData;
-    use crate::isolation::IsolatedPrecursor;
     use crate::isotope::{isotope_eligible_fragments, MONOISOTOPIC};
     use crate::peak_group_quantification::algorithm::quantify_precursor;
-    use crate::peak_group_quantification::isotope_windows::quantify;
     use crate::peak_group_scoring::tests::feature_sets::{
         dia_data_with_isotopes, library, APEX_CYCLE, FRAGMENTS,
     };
-    use crate::precursor::Precursor;
-    use crate::traits::MobilityFilter;
+    use crate::precursor_quantified::PrecursorQuantified;
 
     const NUM_CYCLES: usize = 20;
     /// Fragment signal in the scans of the second window, relative to the first
     const SECOND_WINDOW_SIGNAL: f32 = 0.5;
 
-    /// The library precursor (m/z 500) with charge 2 and its isotope-eligible fragments.
-    fn precursor() -> (Precursor, Vec<bool>) {
+    /// Quantifies the library precursor (m/z 500) with `charge` at its apex in `run`, with its M+1 rows.
+    fn quantify(run: &DIAData, charge: u8) -> PrecursorQuantified {
+        let params = QuantificationParameters::new();
         let lib = library();
         let mut precursor = lib
             .get_precursor_by_idx_filtered(0, crate::speclib_flat::ShortIons::Keep, 100)
             .unwrap();
-        precursor.charge = 2;
+        precursor.charge = charge;
         let eligible = isotope_eligible_fragments(&precursor, lib.elution_group_members(0), 7.0);
-        (precursor, eligible)
-    }
-
-    fn apex() -> Candidate {
-        Candidate::new(0, 0, 1.0, APEX_CYCLE - 3, APEX_CYCLE, APEX_CYCLE + 3)
+        let apex = Candidate::new(0, 0, 1.0, APEX_CYCLE - 3, APEX_CYCLE, APEX_CYCLE + 3);
+        quantify_precursor(&params, run, &precursor, &eligible, &apex).unwrap()
     }
 
     /// Two isolation windows per cycle: 499 to 500.3 and 500.3 to 502. The first isolates the precursor M0 peak, the
-    /// second its M+1 to M+3 peaks. The fragments elute as a triangle in both windows, with `SECOND_WINDOW_SIGNAL` of
-    /// the intensity in the second.
+    /// second its M+1 to M+3 peaks at charge 2. The fragments elute as a triangle in both windows, with
+    /// `SECOND_WINDOW_SIGNAL` of the intensity in the second.
     fn two_window_run() -> DIAData {
         let windows = [(499.0, 500.3, 1.0), (500.3, 502.0, SECOND_WINDOW_SIGNAL)];
         let mut spectra = Vec::new();
@@ -246,77 +239,71 @@ mod isotope_windows {
     }
 
     #[test]
-    fn test_one_window_that_isolates_all_isotope_peaks_gives_the_intensities_of_the_mplus1_rows() {
+    fn test_a_window_that_isolates_the_whole_envelope_gives_the_same_rows_with_and_without_a_charge(
+    ) {
         // Given: a run with one wide isolation window
         let run = dia_data_with_isotopes();
-        let params = QuantificationParameters::new();
-        let (precursor, eligible) = precursor();
 
-        // When: the precursor is quantified summed over windows, and in its own window with M+1 rows
-        let isolation =
-            IsolatedPrecursor::new(&run, precursor.mz, precursor.charge, MobilityFilter::Any)
-                .unwrap();
-        let over_windows =
-            quantify(&params, &run, &precursor, &eligible, &isolation, &apex()).unwrap();
-        let (precursor, eligible) = self::precursor();
-        let own_window = quantify_precursor(
-            &params,
-            &run,
-            &precursor.with_mplus1_rows(&eligible),
-            &apex(),
-        )
-        .unwrap();
+        // When: the precursor is quantified with charge 2 and without a charge
+        let with_charge = quantify(&run, 2);
+        let without_charge = quantify(&run, 0);
 
-        // Then: the rows and their intensities are the same
-        assert_eq!(isolation.windows.len(), 1);
-        assert_eq!(over_windows.fragment_isotope, own_window.fragment_isotope);
-        assert_eq!(over_windows.fragment_number, own_window.fragment_number);
+        // Then: the rows, their intensities and the M0 library intensities are the same
         assert_eq!(
-            over_windows.fragment_intensity,
-            own_window.fragment_intensity
+            with_charge.fragment_isotope,
+            without_charge.fragment_isotope
         );
+        assert_eq!(with_charge.fragment_number, without_charge.fragment_number);
+        assert_eq!(
+            with_charge.fragment_intensity,
+            without_charge.fragment_intensity
+        );
+        for row in (0..with_charge.fragment_mz.len())
+            .filter(|&row| with_charge.fragment_isotope[row] == MONOISOTOPIC)
+        {
+            let (charged, uncharged) = (
+                with_charge.fragment_intensity_library[row],
+                without_charge.fragment_intensity_library[row],
+            );
+            assert!(
+                (charged - uncharged).abs() < 1e-4 * uncharged,
+                "{charged} vs {uncharged}"
+            );
+        }
     }
 
     #[test]
     fn test_signal_of_the_next_window_is_added_only_where_the_model_expects_enough_of_it() {
-        // Given: a run in which the second window isolates the M+1 to M+3 peaks of the precursor
+        // Given: a run in which the second window isolates the M+1 to M+3 peaks of the precursor at charge 2
         let run = two_window_run();
-        let params = QuantificationParameters::new();
-        let (precursor, eligible) = precursor();
-        let isolation =
-            IsolatedPrecursor::new(&run, precursor.mz, precursor.charge, MobilityFilter::Any)
-                .unwrap();
 
-        // When: the precursor is quantified summed over windows, and in its own window only
-        let over_windows =
-            quantify(&params, &run, &precursor, &eligible, &isolation, &apex()).unwrap();
-        let own_window = quantify_precursor(&params, &run, &precursor, &apex()).unwrap();
+        // When: the precursor is quantified with charge 2, and without a charge in the window of its m/z only
+        let over_windows = quantify(&run, 2);
+        let own_window = quantify(&run, 0);
 
         // Then: the smallest fragment (300 of 998 Da) gets the signal of both windows and a larger library intensity.
         // The largest fragment (800 Da) gets only the signal of its own window.
-        assert_eq!(isolation.windows.len(), 2);
-        let monoisotopic: Vec<usize> = (0..over_windows.fragment_mz.len())
-            .filter(|&i| over_windows.fragment_isotope[i] == MONOISOTOPIC)
-            .collect();
-        let (first, last) = (monoisotopic[0], monoisotopic[FRAGMENTS.len() - 1]);
-        let ratio = |row: usize, fragment: usize| {
-            over_windows.fragment_intensity[row] / own_window.fragment_intensity[fragment]
+        let monoisotopic = |quantified: &PrecursorQuantified| -> Vec<usize> {
+            (0..quantified.fragment_mz.len())
+                .filter(|&i| quantified.fragment_isotope[i] == MONOISOTOPIC)
+                .collect()
+        };
+        let (windows_rows, own_rows) = (monoisotopic(&over_windows), monoisotopic(&own_window));
+        let last = FRAGMENTS.len() - 1;
+        let ratio = |fragment: usize| {
+            over_windows.fragment_intensity[windows_rows[fragment]]
+                / own_window.fragment_intensity[own_rows[fragment]]
         };
         assert!(
-            (ratio(first, 0) - (1.0 + SECOND_WINDOW_SIGNAL)).abs() < 1e-4,
+            (ratio(0) - (1.0 + SECOND_WINDOW_SIGNAL)).abs() < 1e-4,
             "{}",
-            ratio(first, 0)
+            ratio(0)
         );
-        assert!(
-            (ratio(last, FRAGMENTS.len() - 1) - 1.0).abs() < 1e-4,
-            "{}",
-            ratio(last, FRAGMENTS.len() - 1)
-        );
-        assert!(
-            over_windows.fragment_intensity_library[first]
-                / over_windows.fragment_intensity_library[last]
-                > own_window.fragment_intensity_library[0]
-                    / own_window.fragment_intensity_library[FRAGMENTS.len() - 1]
-        );
+        assert!((ratio(last) - 1.0).abs() < 1e-4, "{}", ratio(last));
+        let library = |quantified: &PrecursorQuantified, rows: &[usize]| {
+            quantified.fragment_intensity_library[rows[0]]
+                / quantified.fragment_intensity_library[rows[last]]
+        };
+        assert!(library(&over_windows, &windows_rows) > library(&own_window, &own_rows));
     }
 }
