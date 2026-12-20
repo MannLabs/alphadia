@@ -175,6 +175,8 @@ class RustExtractionHandler(ExtractionHandler):
     ) -> tuple[pd.DataFrame, pd.DataFrame]:
         """Quantify candidates using the Rust backend.
 
+        Each fragment row sums the isolation windows that hold enough of its expected signal.
+
         Parameters
         ----------
         candidates : CandidateCollection
@@ -185,8 +187,7 @@ class RustExtractionHandler(ExtractionHandler):
             Number of fragments to quantify per precursor. If None, the quantification uses its default.
         fragment_isotopes : bool
             If True, each fragment whose M+1 peak cannot overlap a peak of a different ion gets one more fragment row
-            for its M+1 peak. The `isotope` column tells the rows apart. Each fragment row then sums the isolation
-            windows that hold enough of its expected signal.
+            for its M+1 peak. The `isotope` column tells the rows apart.
 
         Returns
         -------
