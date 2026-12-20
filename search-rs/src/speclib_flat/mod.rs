@@ -8,7 +8,7 @@
 
 use crate::calibration::CalibrationEstimator;
 use crate::isotope::MONOISOTOPIC;
-use crate::precursor::{Precursor, PrecursorIsotopes};
+use crate::precursor::Precursor;
 use crate::utils::{dict_array, require_c_contiguous};
 use alphabase_core::peptide::fragment::FragmentType;
 use alphabase_core::peptide::mass_calc::{MassConstants, ModificationPatterns};
@@ -939,8 +939,8 @@ fn check_lengths(group: &str, expected: usize, lengths: &[(&str, usize)]) -> Res
 }
 
 impl LibraryColumns {
-    /// Returns `Err` if two precursor columns or two fragment columns have different lengths, or if a
-    /// fragment range is not in the fragment columns.
+    /// Returns `Err` if two precursor columns or two fragment columns have different lengths, if a precursor has no
+    /// charge, or if a fragment range is not in the fragment columns.
     fn validate(&self) -> Result<(), String> {
         let num_precursors = self.precursor_idx.len();
         check_lengths(
@@ -958,6 +958,11 @@ impl LibraryColumns {
                 ("flat_frag_stop_idx", self.flat_frag_stop_idx.len()),
             ],
         )?;
+        if let Some(index) = self.precursor_charge.iter().position(|&charge| charge == 0) {
+            return Err(format!(
+                "precursor charge must be at least 1, found 0 at precursor {index}"
+            ));
+        }
         if !self.precursor_mobility_library.is_empty() {
             check_lengths(
                 "precursor",
@@ -1084,11 +1089,11 @@ impl LibraryColumns {
 
 #[cfg(test)]
 impl LibraryColumns {
-    /// Fills the empty annotation columns: charge 0, target, own elution group, channel 0.
+    /// Fills the empty annotation columns: charge 2, target, own elution group, channel 0.
     pub(crate) fn with_default_annotations(mut self) -> Self {
         let n = self.precursor_idx.len();
         if self.precursor_charge.is_empty() {
-            self.precursor_charge = vec![0; n];
+            self.precursor_charge = vec![2; n];
         }
         if self.precursor_decoy.is_empty() {
             self.precursor_decoy = vec![0; n];
@@ -1275,20 +1280,14 @@ impl SpecLibFlat {
         mobility_of(&self.data, row)
     }
 
-    /// The MS1 isotopes of precursor `index` of this view. None if the library has no isotope abundances or the
-    /// precursor no charge.
-    fn isotopes_at(&self, index: usize) -> Option<PrecursorIsotopes> {
+    /// The library isotope abundances of precursor `index` of this view. None if the library has none.
+    fn isotope_abundance_at(&self, index: usize) -> Option<Vec<f32>> {
         let data = &self.data;
-        let row = self.rows[index] as usize;
-        let charge = data.precursor_charge[row];
-        if data.num_isotopes == 0 || charge == 0 {
+        if data.num_isotopes == 0 {
             return None;
         }
-        let start = row * data.num_isotopes;
-        Some(PrecursorIsotopes {
-            charge,
-            abundance: data.precursor_isotope_intensity[start..start + data.num_isotopes].to_vec(),
-        })
+        let start = self.rows[index] as usize * data.num_isotopes;
+        Some(data.precursor_isotope_intensity[start..start + data.num_isotopes].to_vec())
     }
 
     /// Position in this view of the precursor `precursor_idx`, or None if it is not in this view.
@@ -1347,6 +1346,7 @@ impl SpecLibFlat {
             rt_library: self.precursor_rt_library[index],
             mobility: self.mobility_at(row),
             naa: data.precursor_naa[row],
+            charge: data.precursor_charge[row],
             fragment_mz: self.fragment_mz_of(index).to_vec(),
             fragment_mz_library: data.fragment_mz_library[range.clone()].to_vec(),
             fragment_intensity: data.fragment_intensity[range.clone()].to_vec(),
@@ -1357,7 +1357,7 @@ impl SpecLibFlat {
             fragment_position: Vec::new(),
             fragment_type: Vec::new(),
             fragment_isotope: vec![MONOISOTOPIC; range.len()],
-            isotopes: self.isotopes_at(index),
+            isotope_abundance: self.isotope_abundance_at(index),
         };
         fill_annotations(data, range.start, 0..range.len(), &mut precursor);
         precursor
@@ -1395,6 +1395,7 @@ impl SpecLibFlat {
         precursor.rt_library = self.precursor_rt_library[index];
         precursor.mobility = self.mobility_at(row);
         precursor.naa = data.precursor_naa[row];
+        precursor.charge = data.precursor_charge[row];
         gather_into(&selected, fragment_mz, &mut precursor.fragment_mz);
         gather_into(
             &selected,
@@ -1411,7 +1412,7 @@ impl SpecLibFlat {
         precursor
             .fragment_isotope
             .resize(selected.len(), MONOISOTOPIC);
-        precursor.isotopes = self.isotopes_at(index);
+        precursor.isotope_abundance = self.isotope_abundance_at(index);
     }
 
     /// The `precursor_idx` of precursor `index` of this view.

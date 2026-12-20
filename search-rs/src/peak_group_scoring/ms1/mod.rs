@@ -22,7 +22,7 @@
 
 use numpy::ndarray::{Array1, Array2};
 
-use crate::isotope::ISOTOPE_SPACING;
+use crate::isotope::{isotope_mz, IsotopeOffset};
 use crate::peak_group_scoring::feature_block::feature_block;
 use crate::peak_group_scoring::utils::{apex_window, finite_or_zero};
 use crate::peak_group_scoring::window_share::apex_column;
@@ -88,7 +88,13 @@ feature_block! {
 /// m/z of the isotope traces M-ISOTOPES_BELOW .. M+(num_isotopes-1) of a precursor.
 pub fn isotope_trace_mz(mono_mz: f32, charge: u8, num_isotopes: usize) -> Vec<f32> {
     (0..ISOTOPES_BELOW + num_isotopes)
-        .map(|k| mono_mz + (k as f32 - ISOTOPES_BELOW as f32) * ISOTOPE_SPACING / charge as f32)
+        .map(|k| {
+            isotope_mz(
+                mono_mz,
+                charge,
+                (k as isize - ISOTOPES_BELOW as isize) as IsotopeOffset,
+            )
+        })
         .collect()
 }
 

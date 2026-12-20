@@ -49,11 +49,15 @@ pub fn isotope_mz(mz: f32, charge: u8, offset: IsotopeOffset) -> f32 {
     mz + offset as f32 * isotope_spacing(charge)
 }
 
+/// The neutral mass of an ion at `mz` with `charge`.
+pub fn neutral_mass(mz: f32, charge: u8) -> f32 {
+    (mz - PROTON_MASS) * charge.max(1) as f32
+}
+
 /// The expected M+1 / M0 intensity ratio of a fragment.
 pub fn expected_mplus1_ratio(fragment_mz: f32, fragment_charge: u8) -> f32 {
-    let charge = fragment_charge.max(1) as f32;
-    let fragment_mass = (fragment_mz - PROTON_MASS) * charge;
-    (AVERAGINE_MPLUS1_RATIO_PER_DA * fragment_mass).max(MIN_EXPECTED_MPLUS1_RATIO)
+    (AVERAGINE_MPLUS1_RATIO_PER_DA * neutral_mass(fragment_mz, fragment_charge))
+        .max(MIN_EXPECTED_MPLUS1_RATIO)
 }
 
 /// The m/z distance at which two m/z windows of `mass_tolerance` ppm overlap. It does not depend on the order of the
