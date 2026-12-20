@@ -16,7 +16,7 @@ pub mod features;
 pub mod fragment_isotope;
 pub mod ion_coverage;
 pub mod library_agreement;
-mod mobility;
+pub mod mobility;
 pub mod ms1;
 pub mod observation;
 pub mod parameters;

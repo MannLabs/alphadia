@@ -14,6 +14,7 @@ use crate::peak_group_scoring::feature_set::{FeatureBlockId, FeatureSet};
 use crate::peak_group_scoring::fragment_isotope::FragmentIsotopeFeatures;
 use crate::peak_group_scoring::ion_coverage::IonCoverageFeatures;
 use crate::peak_group_scoring::library_agreement::LibraryAgreementFeatures;
+use crate::peak_group_scoring::mobility::MobilityFeatures;
 use crate::peak_group_scoring::ms1::{Ms1ApexFeatures, Ms1Features};
 use crate::peak_group_scoring::scan_context::ScanContextFeatures;
 use crate::peak_group_scoring::window_share::WindowShareFeatures;
@@ -41,6 +42,7 @@ pub struct CandidateFeature {
     pub ms1_apex: Option<Ms1ApexFeatures>,
     pub apex_coincidence: Option<ApexCoincidenceFeatures>,
     pub scan_context: Option<ScanContextFeatures>,
+    pub mobility: Option<MobilityFeatures>,
 }
 
 impl CandidateFeature {
@@ -72,6 +74,7 @@ impl CandidateFeature {
                 self.apex_coincidence.map(|features| features.values())
             }
             FeatureBlockId::ScanContext => self.scan_context.map(|features| features.values()),
+            FeatureBlockId::Mobility => self.mobility.map(|features| features.values()),
         }
     }
 }

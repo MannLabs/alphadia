@@ -17,7 +17,9 @@ use crate::peak_group_scoring::features::{CandidateFeature, CandidateFeatureColl
 use crate::peak_group_scoring::fragment_isotope::calculate_fragment_isotope_features;
 use crate::peak_group_scoring::ion_coverage::calculate_ion_coverage_features;
 use crate::peak_group_scoring::library_agreement::calculate_library_agreement_features;
-use crate::peak_group_scoring::mobility::{apex_cycles, observed_fwhm};
+use crate::peak_group_scoring::mobility::{
+    apex_cycles, calculate_mobility_features, observed_fwhm, MobilityFeatures,
+};
 use crate::peak_group_scoring::ms1::{
     calculate_ms1_apex_features, calculate_ms1_features, fragment_position, Ms1ApexFeatures,
     Ms1Features,
@@ -29,7 +31,7 @@ use crate::peak_group_scoring::window_share::{window_share_entry, WindowShareRun
 use crate::precursor::Precursor;
 use crate::speclib_flat::ShortIons;
 use crate::tims_dia_data::TimsDIAData;
-use crate::traits::{DIADataTrait, MobilityFilter, QuadrupoleObservationTrait};
+use crate::traits::{DIADataTrait, MobilityFilter, Mobilograms, QuadrupoleObservationTrait};
 use crate::SpecLibFlat;
 
 use super::ScoringParameters;
@@ -354,6 +356,15 @@ fn score_candidate_generic<T: DIADataTrait + Sync>(
         features
     });
 
+    let mobilograms = apex_mobilograms(params, dia_data, precursor, candidate);
+    let mobility = feature_set.has_block(FeatureBlockId::Mobility).then(|| {
+        mobilograms
+            .as_ref()
+            .map_or_else(MobilityFeatures::default, |mobilograms| {
+                calculate_mobility_features(mobilograms, precursor.mobility)
+            })
+    });
+
     let feature = CandidateFeature {
         precursor_idx: candidate.precursor_idx,
         rank: candidate.rank,
@@ -364,7 +375,10 @@ fn score_candidate_generic<T: DIADataTrait + Sync>(
             candidate,
             observation.mobility,
         ),
-        fwhm_mobility: observed_fwhm_mobility(params, dia_data, precursor, candidate),
+        fwhm_mobility: mobilograms
+            .as_ref()
+            .and_then(observed_fwhm)
+            .unwrap_or(f32::NAN),
         core,
         ion_coverage,
         library_agreement,
@@ -378,6 +392,7 @@ fn score_candidate_generic<T: DIADataTrait + Sync>(
         apex_coincidence,
         // set with the whole block by set_cross_candidate_features
         scan_context: None,
+        mobility,
     };
     Some((feature, cross_candidate_input))
 }
@@ -403,34 +418,30 @@ fn observed_mobility<T: DIADataTrait>(
         .unwrap_or(f32::NAN)
 }
 
-/// The FWHM in 1/K0 of the fragment mobility peak of `candidate` at its apex. NaN for data without ion mobility or
-/// without fragment signal.
+/// The mobilograms of the fragments and the MS1 peak of `candidate` at its apex. None for data without ion mobility.
 ///
 /// The mobilograms span the search window around the library mobility, not the window of the candidate, which is about
 /// one peak wide and would cut the peak.
-fn observed_fwhm_mobility<T: DIADataTrait>(
+fn apex_mobilograms<T: DIADataTrait>(
     params: &ScoringParameters,
     dia_data: &T,
     precursor: &Precursor,
     candidate: &Candidate,
-) -> f32 {
+) -> Option<Mobilograms> {
     let (apex_start, apex_stop) = apex_cycles(
         candidate.cycle_start,
         candidate.cycle_center,
         candidate.cycle_stop,
     );
-    dia_data
-        .mobilograms(
-            precursor.mz,
-            precursor.mobility_filter(params.mobility_tolerance),
-            &precursor.fragment_mz,
-            apex_start,
-            apex_stop,
-            params.mass_tolerance,
-        )
-        .as_ref()
-        .and_then(observed_fwhm)
-        .unwrap_or(f32::NAN)
+    dia_data.mobilograms(
+        precursor.mz,
+        precursor.mobility_filter(params.mobility_tolerance),
+        &precursor.fragment_mz,
+        apex_start,
+        apex_stop,
+        params.mass_tolerance,
+        params.ms1_mass_tolerance,
+    )
 }
 
 /// The distinct peaks that the fragments match in the cycle `apex_cycle` of the quadrupole observations that

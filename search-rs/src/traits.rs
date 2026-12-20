@@ -68,13 +68,15 @@ impl MobilityFilter {
 pub type ScanFilterOf<T> =
     <<T as DIADataTrait>::QuadrupoleObservation as QuadrupoleObservationTrait>::ScanFilter;
 
-/// The intensity of a precursor's fragments on every scan of a mobility window.
+/// The intensity of a precursor's fragments and MS1 peak on every scan of a mobility window.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Mobilograms {
     /// 1/K0 of every scan of the window
     pub mobility: Vec<f32>,
     /// fragments x scans
     pub fragments: Array2<f32>,
+    /// the MS1 peak of the precursor on every scan; empty for a run without MS1 scans
+    pub ms1: Vec<f32>,
 }
 
 /// XICs in consecutive ion mobility bins.
@@ -135,9 +137,9 @@ pub trait DIADataTrait {
         None
     }
 
-    /// The mobilograms of `fragment_mz`: their intensity on every scan within `mobility`, summed over the cycles
-    /// `cycle_start..cycle_stop`, from the observations that isolated the precursor. None for data without ion
-    /// mobility.
+    /// The mobilograms of `fragment_mz` and of the MS1 peak at `precursor_mz`: their intensity on every scan within
+    /// `mobility`, summed over the cycles `cycle_start..cycle_stop`. The fragments come from the observations that
+    /// isolated the precursor. None for data without ion mobility.
     #[allow(clippy::too_many_arguments)]
     fn mobilograms(
         &self,
@@ -147,6 +149,7 @@ pub trait DIADataTrait {
         _cycle_start: usize,
         _cycle_stop: usize,
         _mass_tolerance: f32,
+        _ms1_mass_tolerance: f32,
     ) -> Option<Mobilograms> {
         None
     }
