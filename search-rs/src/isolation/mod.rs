@@ -1,21 +1,22 @@
-//! Which isolation windows hold the fragment signal of a precursor.
+//! The isolation windows that hold the fragment signal of a precursor, and the expected signal in each window.
 //!
-//! A precursor has the isotope peaks k = 0, 1, .. at `m/z + k * 1.00336 / z`. With narrow isolation windows, the
-//! peaks of one precursor are isolated by different windows, so that the scans of the window of the monoisotopic
-//! peak hold only a part of the fragment signal. The heavy atoms of the precursor are on the fragment or on the
-//! rest of the precursor, in proportion to the masses of the two parts. With `p_n(m)` the abundance of the isotope
-//! peak n of a peptide part of mass m relative to its monoisotopic peak (see `isotope_pattern`), the expected signal
-//! of the isotope peak j of fragment f in the scans of window w, relative to the monoisotopic signal of the fully
-//! isolated precursor, is
+//! The isotope peaks k = 0, 1, .. of a precursor are at `m/z + k * 1.00336 / z`. With narrow isolation windows,
+//! different windows isolate different isotope peaks of one precursor. The window of the monoisotopic peak then
+//! holds only a part of the fragment signal.
+//!
+//! The heavy atoms of a precursor are on the fragment or on the rest, in proportion to the masses of the two parts.
+//! `p_n(m)` is the abundance of isotope peak n of a peptide part of mass m, relative to its monoisotopic peak (see
+//! `isotope_pattern`). The expected signal of isotope peak j of fragment f in window w is
 //!
 //! ```text
 //! E(w, f, j) = p_j(m_f) * sum of p_(k-j)(m_precursor - m_f) over the precursor peaks k >= j that w isolates
 //! ```
 //!
-//! A window isolates a peak if the m/z of the peak is inside the window limits.
+//! E is relative to the monoisotopic fragment signal of the fully isolated precursor. A window isolates a peak if
+//! the m/z of the peak is inside the window limits.
 //!
-//! The model uses the precursor m/z and charge, the fragment m/z and charge, and the isolation windows. A decoy has
-//! the precursor m/z and charge of its target, so the model selects the same windows for targets and decoys.
+//! The model uses only the m/z and charge of the precursor and its fragments, and the isolation windows. A decoy has
+//! the precursor m/z and charge of its target, so targets and decoys get the same windows.
 
 use numpy::ndarray::Array2;
 
@@ -32,7 +33,7 @@ pub const OWN_WINDOW: usize = 0;
 /// Expected number of atoms with two more neutrons (18O, 34S) per Da of an averagine peptide:
 /// (1.4773 O * 0.00205 + 0.0417 S * 0.0425) / 111.1254 Da.
 const AVERAGINE_PLUS2_ATOMS_PER_DA: f64 = 4.32e-5;
-/// Smallest expected signal that is kept as a number, so that a library intensity stays above 0
+/// Lower limit of an expected signal. It keeps the library intensity of a row above 0.
 const MIN_EXPECTED: f64 = 1e-4;
 
 /// One isolation window that isolates a part of a precursor.
@@ -43,7 +44,7 @@ pub struct IsolatedWindow<T: DIADataTrait> {
     pub isolates: [bool; N_PRECURSOR_ISOTOPES],
 }
 
-/// One (window, fragment, fragment isotope peak) with expected signal.
+/// The expected signal of one fragment isotope peak in one window.
 #[derive(Clone, Copy, Debug)]
 pub struct SignalRow {
     /// index into `IsolatedPrecursor::windows`
@@ -74,10 +75,10 @@ pub struct IsolatedPrecursor<T: DIADataTrait> {
 }
 
 impl<T: DIADataTrait> IsolatedPrecursor<T> {
-    /// None if no window isolates the precursor m/z or the charge is unknown (0).
+    /// None if no window isolates the precursor m/z or if the charge is unknown (0).
     ///
-    /// Two isotope peaks share a window only if they are isolated by the same scans of the same observations, so
-    /// that the mobility filter restricts the scans of every isotope peak like those of the monoisotopic peak.
+    /// Two isotope peaks share a window only if the same scans of the same observations isolate them. The mobility
+    /// filter then restricts the scans of each isotope peak like those of the monoisotopic peak.
     pub fn new(
         dia_data: &T,
         precursor_mz: f32,
@@ -143,9 +144,8 @@ impl<T: DIADataTrait> IsolatedPrecursor<T> {
 
     /// The signal rows of the fragments of `precursor` with an expected signal of at least `min_expected`.
     ///
-    /// The monoisotopic rows of the own window are always rows: they are the fragments of the library. Rows of the
-    /// isotope peaks above M0 exist only for the fragments that `isotope_eligible` marks (see
-    /// `isotope_eligible_fragments`).
+    /// The monoisotopic rows of the own window are the library fragments, so they are always rows. Only the fragments
+    /// that `isotope_eligible` marks get rows for isotope peaks above M0 (see `isotope_eligible_fragments`).
     pub fn signal_rows(
         &self,
         precursor: &Precursor,
@@ -219,10 +219,10 @@ impl<T: DIADataTrait> IsolatedPrecursor<T> {
 
 /// Abundance of the isotope peaks 0 to 4 of an averagine peptide part of `mass`, relative to its monoisotopic peak.
 ///
-/// The number of atoms with one more neutron (13C, 15N, 2H, 17O, 33S) and the number with two more (18O, 34S) are
-/// Poisson distributed with means in proportion to the mass. The isotope peak n holds all combinations of a
-/// one-neutron atoms and b two-neutron atoms with a + 2 b = n. Because both numbers are Poisson, the pattern of a
-/// precursor is the convolution of the patterns of its fragment and of the rest.
+/// Two atom counts are Poisson distributed, with means in proportion to the mass. One is the number of atoms with
+/// one more neutron (13C, 15N, 2H, 17O, 33S). The other is the number of atoms with two more neutrons (18O, 34S).
+/// Isotope peak n holds all combinations of a one-neutron atoms and b two-neutron atoms with a + 2 b = n. Because
+/// both counts are Poisson, the pattern of a precursor is the convolution of the patterns of its fragment and rest.
 pub(crate) fn isotope_pattern(mass: f32) -> [f64; N_PRECURSOR_ISOTOPES] {
     let one = AVERAGINE_MPLUS1_RATIO_PER_DA as f64 * mass.max(0.0) as f64;
     let two = AVERAGINE_PLUS2_ATOMS_PER_DA * mass.max(0.0) as f64;

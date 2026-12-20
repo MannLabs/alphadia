@@ -101,7 +101,7 @@ pub trait DIADataTrait {
 /// Trait for quadrupole observation types that give the peaks of a range of m/z indices and cycles
 pub trait QuadrupoleObservationTrait {
     /// Which peaks of the observation belong to the precursor, `()` when all of them do.
-    /// `PartialEq` and `Clone` let the isolation windows of a precursor be compared and extracted by their scans.
+    /// Two isotope peaks share a window only if their scan filters are equal. Each window keeps a copy of its filters.
     type ScanFilter: PartialEq + Clone;
 
     /// The m/z index of the peak of `cycle_idx` closest to `mz` within the mass tolerance, or `None` without a peak

@@ -14,21 +14,20 @@ use crate::precursor_quantified::PrecursorQuantified;
 use crate::traits::DIADataTrait;
 use crate::utils::calculate_fragment_mz_and_errors;
 
-/// Smallest expected signal of a (window, fragment, isotope peak) that is added to a fragment row, relative to the
-/// monoisotopic signal of the fragment of the fully isolated precursor.
+/// Smallest expected signal of a window that a fragment row adds, relative to the monoisotopic fragment signal of the
+/// fully isolated precursor.
 ///
-/// A window without signal of the precursor holds signal of other precursors of about 2 % of the monoisotopic
-/// fragment signal. Windows with less expected signal than the threshold add more of that signal than they add
-/// precision, which compresses fold changes.
+/// A window without signal of the precursor still holds about 2 % of that signal from other precursors. Below this
+/// limit, a window adds more signal of other precursors than signal of the precursor. This compresses fold changes.
 const MIN_EXPECTED_SIGNAL: f64 = 0.2;
 
-/// Quantifies one candidate with one row for the M0 peak of each fragment and one for the M+1 peak of each
-/// isotope-eligible fragment, like `quantify_precursor`. The XIC of a row is the sum over the isolation windows with
-/// an expected signal of at least `MIN_EXPECTED_SIGNAL` for the row. The library intensity of a row is the library
-/// intensity of its fragment times the summed expected signal, so that the library pattern of the precursor
-/// predicts all rows.
+/// Quantify one candidate over the isolation windows that hold its fragment signal. The rows are the same as the
+/// rows of `quantify_precursor` with M+1 rows.
 ///
-/// The correlation of every row is against the median profile of the monoisotopic rows.
+/// The XIC of a row is the sum over the windows with an expected signal of at least `MIN_EXPECTED_SIGNAL`. The
+/// library intensity of a row is its fragment intensity times the summed expected signal. The library pattern of the
+/// precursor then predicts all rows. The correlation of each row is against the median profile of the monoisotopic
+/// rows.
 pub(super) fn quantify<T: DIADataTrait>(
     params: &QuantificationParameters,
     dia_data: &T,
@@ -113,9 +112,8 @@ pub(super) fn quantify<T: DIADataTrait>(
     .filter_fragments_by_intensity(0.0)
 }
 
-/// One row for each (fragment, isotope peak), with the XICs and the expected signals of the windows added. The
-/// rows are in the order of `quantify_precursor`: the monoisotopic rows in fragment order, then the M+1 rows. The
-/// observed m/z of a cycle is the one of the window with the highest intensity in that cycle.
+/// Sum the rows of all windows into one row for each fragment isotope peak, in the row order of
+/// `quantify_precursor`. The observed m/z of a cycle comes from the window with the highest intensity in that cycle.
 fn sum_over_windows(
     rows: &[SignalRow],
     xic: &Array2<f32>,

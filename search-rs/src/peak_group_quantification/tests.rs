@@ -292,8 +292,8 @@ mod isotope_windows {
             quantify(&params, &run, &precursor, &eligible, &isolation, &apex()).unwrap();
         let own_window = quantify_precursor(&params, &run, &precursor, &apex()).unwrap();
 
-        // Then: the smallest fragment (300 of 998 Da: most heavy atoms are off the fragment) gets the signal of both
-        // windows, and the largest fragment (800 Da) only the signal of the own window
+        // Then: the smallest fragment (300 of 998 Da) gets the signal of both windows and a larger library intensity.
+        // The largest fragment (800 Da) gets only the signal of the own window.
         assert_eq!(isolation.windows.len(), 2);
         let monoisotopic: Vec<usize> = (0..over_windows.fragment_mz.len())
             .filter(|&i| over_windows.fragment_isotope[i] == MONOISOTOPIC)
@@ -312,7 +312,6 @@ mod isotope_windows {
             "{}",
             ratio(last, FRAGMENTS.len() - 1)
         );
-        // the library intensity of the first fragment grows with its expected signal in the second window
         assert!(
             over_windows.fragment_intensity_library[first]
                 / over_windows.fragment_intensity_library[last]
