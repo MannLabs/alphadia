@@ -1,35 +1,21 @@
-//! Fragment mass-accuracy block (final feature set only).
+//! Fragment mass-accuracy block (final feature set only): how well the fragment hits at the apex scan match their
+//! m/z, and how likely such hits are by chance.
 //!
-//! The mass tolerance is set by the faint ions: an ion seen with a few charges is measured to a few ppm, a bright one
-//! to well under 1 ppm. A mean absolute error inside the tolerance treats both alike. This block scores the mass error
-//! of each fragment hit at the apex scan against what a real fragment of that intensity and ion length shows in this
-//! run.
+//! A faint fragment is measured to a few ppm, a bright one to well under 1 ppm, so the same error means different
+//! things. Three features score each hit against the errors of real hits in this run:
+//! - `mass_llr_apex`: sum over the hits of the log likelihood ratio of their mass error, in nats (`MassModel`).
+//! - `mass_llr_expected`: the value a real peptide with the same hits has on average.
+//! - `mass_llr_z`: the difference of the two in standard deviations of a real peptide.
 //!
-//! The hits are binned by intensity (`NUM_INTENSITY_BINS` quantile bins) and by ion length (`ion_class`): a chance
-//! hit on a short ion is mostly a real ion of the same composition, so it is as accurate as a real fragment, while a
-//! chance hit on a long ion falls anywhere in the tolerance. Per cell, the error histogram of the hits of the
-//! reference candidates (the best-ranked candidates with the highest selection scores: mostly real peptides) over
-//! that of the hits of all candidates (mostly chance) is the likelihood ratio of a hit. Targets and decoys enter
-//! alike, so the model is the same for every candidate (`MassModel`).
-//! - `mass_llr_apex`: sum of the log ratios of the candidate's apex hits, in nats.
-//! - `mass_llr_expected`: that sum for a real peptide with hits of the same intensities and ion lengths, on average.
-//! - `mass_llr_z`: (`mass_llr_apex` - `mass_llr_expected`) over the spread of the sum of a real peptide: whether the
-//!   hits are as accurate as real hits of their intensity. It does not grow with the number or the brightness of the
-//!   hits, so a faint real peptide scores like a bright one.
-//!
-//! The second part reads the peaks around each fragment in a window `WIDE_TOLERANCE_FACTOR` times the mass tolerance
-//! at the apex scan (`PeakGroupObservation::apex_wide_peaks`): the peaks beside the tolerance window measure how
-//! crowded the spectrum is around the candidate's fragments, which is the chance level of its hits.
+//! Four features count the peaks around each fragment in a window `WIDE_TOLERANCE_FACTOR` times the mass tolerance,
+//! because a crowded spectrum gives hits by chance:
 //! - `mass_near_misses`: fragments with peaks in the wide window but none within the tolerance.
 //! - `mass_side_density`: log10 of the peaks beside the tolerance window per ppm and fragment.
-//! - `mass_hit_excess`: fragments with a peak inside the tolerance window minus the number that this density gives by
-//!   chance.
-//! - `mass_hit_surprise`: the hits times the surprisal of one chance hit at this density, in nats: a hit in a quiet
-//!   spectrum counts more than one in a crowded spectrum.
+//! - `mass_hit_excess`: hits minus the number expected by chance at this density.
+//! - `mass_hit_surprise`: the hits times the surprisal of one chance hit at this density, in nats.
 //!
-//! Each candidate keeps a small `MassEvidence` (its apex hits); the cross-candidate step of the block
-//! (`set_cross_candidate_fields`) fits the model on the evidence of all candidates and fills the first three values.
-//! All values are finite.
+//! The model is fitted in the cross-candidate step (`set_cross_candidate_fields`) on the `MassEvidence` of all
+//! candidates, without labels.
 
 use numpy::ndarray::Array2;
 use rayon::prelude::*;
@@ -105,7 +91,9 @@ pub struct MassEvidence {
     pub selection_score: f32,
 }
 
-/// Ion length class of a fragment with `fragment_number` residues: short, mid or long.
+/// Ion length class of a fragment with `fragment_number` residues: short, mid or long. A chance hit on a short ion
+/// is mostly a real ion of the same composition and as accurate as a real fragment; one on a long ion falls anywhere
+/// in the tolerance.
 pub fn ion_class(fragment_number: u8) -> u8 {
     u8::from(fragment_number > SHORT_ION_MAX_NUMBER)
         + u8::from(fragment_number >= LONG_ION_MIN_NUMBER)
@@ -215,7 +203,9 @@ fn density(counts: &ErrorHistogram) -> ErrorHistogram {
 }
 
 /// The run-wide model of the block: per cell (intensity bin x ion class), the log likelihood ratio of a hit by its
-/// error bin, and the mean and the variance of that ratio over the hits of the reference candidates.
+/// error bin, and the mean and the variance of that ratio over the hits of the reference candidates. The ratio is the
+/// error histogram of the hits of the reference candidates (the best-ranked candidates with the highest selection
+/// scores: mostly real peptides) over that of the hits of all candidates (mostly chance).
 #[derive(Debug, Clone, PartialEq)]
 pub struct MassModel {
     /// upper edge of every intensity bin but the last, as intensity level
