@@ -18,7 +18,7 @@ pub struct QuantificationParameters {
     #[pyo3(get, set)]
     pub top_k_fragments: usize,
 
-    /// Whether each isotope-eligible fragment gets one more fragment row for its M+1 peak
+    /// Whether each isotope-eligible fragment gets an extra row for its M+1 peak
     #[pyo3(get, set)]
     pub fragment_isotopes: bool,
 }
