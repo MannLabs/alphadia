@@ -470,7 +470,7 @@ fn find_peaks<T: DIADataTrait>(
                 .then(|| {
                     apex_hits(
                         &dense_xic_obs.dense_xic,
-                        cycle_center - dense_xic_obs.cycle_start_idx,
+                        cycle_center - cycle_start_idx,
                         &precursor.fragment_intensity,
                         fwhm_cycles,
                     )

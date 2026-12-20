@@ -178,12 +178,6 @@ pub fn calculate_correlation_safe(x: &[f32], y: &[f32]) -> f32 {
     correlation.clamp(-1.0, 1.0)
 }
 
-/// Calculate correlation between two f32 slices
-/// Returns 0.0 if correlation cannot be calculated safely
-pub fn correlation(x: &[f32], y: &[f32]) -> f32 {
-    calculate_correlation_safe(x, y)
-}
-
 /// Calculate hyperscore with optional per-fragment weights
 ///
 /// hyperscore = log(Nb! * Ny! * sum(Ib,i * w_i) * sum(Iy,i * w_i))

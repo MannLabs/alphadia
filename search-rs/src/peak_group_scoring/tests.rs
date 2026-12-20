@@ -1,6 +1,7 @@
 use super::utils::{
-    calculate_fwhm_rt, calculate_hyperscore, calculate_longest_ion_series, correlation,
-    correlation_axis_0, intensity_ion_series, median_axis_0, normalize_profiles,
+    calculate_correlation_safe, calculate_fwhm_rt, calculate_hyperscore,
+    calculate_longest_ion_series, correlation_axis_0, intensity_ion_series, median_axis_0,
+    normalize_profiles,
 };
 use crate::constants::FragmentType;
 use numpy::ndarray::{arr1, arr2, Array2};
@@ -162,27 +163,27 @@ fn test_correlation_standalone() {
     // Test perfect positive correlation
     let x = vec![1.0, 2.0, 3.0];
     let y = vec![2.0, 4.0, 6.0];
-    assert!((correlation(&x, &y) - 1.0).abs() < 1e-6);
+    assert!((calculate_correlation_safe(&x, &y) - 1.0).abs() < 1e-6);
 
     // Test perfect negative correlation
     let x = vec![1.0, 2.0, 3.0];
     let y = vec![3.0, 2.0, 1.0];
-    assert!((correlation(&x, &y) - (-1.0)).abs() < 1e-6);
+    assert!((calculate_correlation_safe(&x, &y) - (-1.0)).abs() < 1e-6);
 
     // Test zero correlation
     let x = vec![1.0, 2.0, 3.0];
     let y = vec![1.0, 1.0, 1.0];
-    assert_eq!(correlation(&x, &y), 0.0);
+    assert_eq!(calculate_correlation_safe(&x, &y), 0.0);
 
     // Test all zeros
     let x = vec![0.0, 0.0, 0.0];
     let y = vec![1.0, 2.0, 3.0];
-    assert_eq!(correlation(&x, &y), 0.0);
+    assert_eq!(calculate_correlation_safe(&x, &y), 0.0);
 
     // Test mismatched lengths
     let x = vec![1.0, 2.0, 3.0];
     let y = vec![1.0, 2.0];
-    assert_eq!(correlation(&x, &y), 0.0);
+    assert_eq!(calculate_correlation_safe(&x, &y), 0.0);
 }
 
 #[test]

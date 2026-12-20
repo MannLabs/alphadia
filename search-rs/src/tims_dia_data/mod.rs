@@ -60,37 +60,6 @@ impl TimsDIAData {
     }
 
     #[getter]
-    pub fn num_observations(&self) -> usize {
-        self.quadrupole_observations.len()
-    }
-
-    #[getter]
-    pub fn num_peaks(&self) -> usize {
-        self.quadrupole_observations
-            .iter()
-            .map(TimsQuadrupoleObservation::num_peaks)
-            .sum()
-    }
-
-    pub fn memory_footprint_bytes(&self) -> usize {
-        (self.rt_index.len() + self.scan_mobility.len() + self.rt_values.len() + self.cycle.len())
-            * std::mem::size_of::<f32>()
-            + self
-                .quadrupole_observations
-                .iter()
-                .map(TimsQuadrupoleObservation::memory_footprint_bytes)
-                .sum::<usize>()
-            + self.ms1.as_ref().map_or(0, |ms1| {
-                ms1.quadrupole_observation.memory_footprint_bytes()
-                    + ms1.rt_values.len() * std::mem::size_of::<f32>()
-            })
-    }
-
-    pub fn memory_footprint_mb(&self) -> f64 {
-        self.memory_footprint_bytes() as f64 / (1024.0 * 1024.0)
-    }
-
-    #[getter]
     pub fn has_mobility(&self) -> bool {
         true
     }
@@ -161,7 +130,7 @@ impl TimsDIAData {
         Ok(Self {
             rt_index: RTIndex::from_rt(cycle_rt.view(), 1),
             quadrupole_observations,
-            ms1: (ms1.num_peaks() > 0).then(|| Ms1Data {
+            ms1: (!ms1.intensities.is_empty()).then(|| Ms1Data {
                 quadrupole_observation: ms1,
                 rt_values: cycle_rt,
             }),
@@ -217,10 +186,6 @@ impl DIADataTrait for TimsDIAData {
 
     fn quadrupole_observations(&self) -> &[TimsQuadrupoleObservation] {
         &self.quadrupole_observations
-    }
-
-    fn memory_footprint_bytes(&self) -> usize {
-        self.memory_footprint_bytes()
     }
 
     /// The MS1 frames. Only the scans within `mobility` count.

@@ -78,23 +78,12 @@ pub trait DIADataTrait {
     fn rt_index(&self) -> &RTIndex;
     fn quadrupole_observations(&self) -> &[Self::QuadrupoleObservation];
 
-    // Common functionality that both implementations have
-    fn num_observations(&self) -> usize {
-        self.quadrupole_observations().len()
-    }
-
-    fn memory_footprint_bytes(&self) -> usize;
-
     /// The MS1 scans of the run and the scan filter of a precursor in `mobility`. None if the run has no MS1 scans.
     fn ms1(
         &self,
         _mobility: MobilityFilter,
     ) -> Option<(&Ms1Data<Self::QuadrupoleObservation>, ScanFilterOf<Self>)> {
         None
-    }
-
-    fn memory_footprint_mb(&self) -> f64 {
-        self.memory_footprint_bytes() as f64 / (1024.0 * 1024.0)
     }
 }
 

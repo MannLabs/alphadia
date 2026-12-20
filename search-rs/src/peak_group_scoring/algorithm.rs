@@ -66,7 +66,7 @@ impl RunInputs {
     pub fn for_tims(dia_data: &TimsDIAData, params: &ScoringParameters) -> Self {
         let observation_positions = if params.feature_set.has_block(FeatureBlockId::Ms1) {
             let num_slots = dia_data.cycle_len() as f32;
-            (0..dia_data.num_observations())
+            (0..dia_data.quadrupole_observations.len())
                 .map(|group| (group + 1) as f32 / num_slots)
                 .collect()
         } else {
