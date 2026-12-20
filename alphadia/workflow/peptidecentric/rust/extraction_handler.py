@@ -84,12 +84,15 @@ class RustExtractionHandler(ExtractionHandler):
         selection_params.update(
             {
                 "fwhm_rt": self._optimization_context.fwhm_rt,
+                "fwhm_mobility": self._optimization_context.fwhm_mobility,
                 "top_k_fragments": self._config["search"]["top_k_fragments_selection"],
                 "peak_length": self._config["search"]["quant_window"],
                 "mass_tolerance": self._optimization_context.ms2_error,
                 "rt_tolerance": self._optimization_context.rt_error,
+                "mobility_tolerance": self._optimization_context.mobility_error,
                 "candidate_count": self._optimization_context.num_candidates,
                 "rt_prior": self._optimization_context.rt_prior,
+                "mobility_prior": self._optimization_context.mobility_prior,
                 "score_cutoff": score_cutoff,
             }
         )
@@ -131,6 +134,7 @@ class RustExtractionHandler(ExtractionHandler):
             {
                 "top_k_fragments": self._config["search"]["top_k_fragments_scoring"],
                 "mass_tolerance": self._optimization_context.ms2_error,
+                "mobility_tolerance": self._optimization_context.mobility_error,
                 "ms1_mass_tolerance": self._optimization_context.ms1_error,
                 "feature_set": feature_set,
             }
@@ -196,10 +200,15 @@ class RustExtractionHandler(ExtractionHandler):
         precursor_df = self.add_columns_from_library(precursor_df)
 
         if precursor_fdr_df is not None:
-            # fwhm_rt is a scoring feature (not produced by quantification), so it is
+            # The peak widths and the observed mobility come from scoring, not from quantification, so they are
             # carried over from the post-FDR precursors into the quantified output.
+            scoring_columns = ["fwhm_rt"]
+            if self._dia_data.has_mobility:
+                scoring_columns += ["fwhm_mobility", CalibCols.MOBILITY_OBSERVED]
             precursor_df = precursor_df.merge(
-                precursor_fdr_df[["precursor_idx", "rank", "qval", "proba", "fwhm_rt"]],
+                precursor_fdr_df[
+                    ["precursor_idx", "rank", "qval", "proba", *scoring_columns]
+                ],
                 on=["precursor_idx", "rank"],
                 how="left",
             )
@@ -223,7 +232,7 @@ class RustExtractionHandler(ExtractionHandler):
         """
         library = self._spectral_library
         rt_column = library.rt_column
-        mobility_column = self._column_name_handler.get_mobility_column()
+        mobility_column = library.mobility_column
         precursor_mz_column = library.precursor_mz_column
         precursor_df_columns = DEFAULT_PRECURSOR_COLUMNS + ["elution_group_idx"]
         isotope_columns = [c for c in library.columns if c.startswith("i_")]
@@ -250,11 +259,13 @@ class RustExtractionHandler(ExtractionHandler):
             CalibCols.MZ_LIBRARY
         ]  # required for transfer library building
 
-        # dummy values required to satisfy some downstream calculations
-        features_or_precursor_df["fwhm_mobility"] = -1
-        features_or_precursor_df[CalibCols.MOBILITY_OBSERVED] = (
-            DEFAULT_VALUE_NO_MOBILITY
-        )
+        if not self._dia_data.has_mobility:
+            # Data without ion mobility has no mobility peak; placeholder values satisfy downstream calculations.
+            # With ion mobility, scoring measures both.
+            features_or_precursor_df["fwhm_mobility"] = -1
+            features_or_precursor_df[CalibCols.MOBILITY_OBSERVED] = (
+                DEFAULT_VALUE_NO_MOBILITY
+            )
 
         return features_or_precursor_df
 

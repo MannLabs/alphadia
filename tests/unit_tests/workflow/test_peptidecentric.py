@@ -12,6 +12,7 @@ from alphadia.calibration.tolerance import TrueMatchDistribution
 from alphadia.constants.keys import SearchTolerance
 from alphadia.constants.settings import CalibrationLoop
 from alphadia.exceptions import NoOptimizationLockTargetError
+from alphadia.workflow.managers.calibration_manager import CalibrationEstimators
 from alphadia.workflow.managers.optimization_manager import OptimizationManager
 from alphadia.workflow.peptidecentric.optimization_handler import (
     CalibrationResult,
@@ -120,6 +121,7 @@ def _lock_search(handler, precursor_df: pd.DataFrame) -> LockSearch:
         batch=MagicMock(),
         precursor_df=precursor_df,
         rt_tolerance=handler._optimization_manager.rt_error,
+        mobility_tolerance=handler._optimization_manager.mobility_error,
     )
 
 
@@ -406,6 +408,36 @@ def test_searches_after_a_calibration_use_the_rt_prior_of_the_true_matches():
     # Then: only the first search is without the prior, and the main search keeps it
     assert priors == [None, (20.0, 5.0), (20.0, 5.0)]
     assert optimization_manager.rt_prior == (20.0, 5.0)
+
+
+@pytest.mark.parametrize("has_mobility", [True, False])
+def test_calibration_sets_the_mobility_prior_of_the_true_matches_of_a_run_with_ion_mobility(
+    has_mobility,
+):
+    """Test that a calibration fits the mobility residuals of the true matches in the searched mobility tolerance,
+    and sets the mobility prior from them, on a run with ion mobility only."""
+    # Given: a search whose true matches can be fitted in mobility, on a run with or without ion mobility
+    handler, optimization_manager = _create_calibration_loop_handler(
+        identifications_per_round=[], rt_residual_intervals=[]
+    )
+    handler._dia_data.has_mobility = has_mobility
+    handler._true_match_distribution = MagicMock(
+        return_value=TrueMatchDistribution(scale=0.01, df=4.0, window=0.04)
+    )
+    search = _lock_search(handler, _identifications(20))
+
+    # When: the handler calibrates on the search
+    handler._calibrate(MagicMock(), search, MagicMock(), MagicMock())
+
+    # Then: with ion mobility, the mobility residuals are fitted within the searched tolerance and give the prior
+    if has_mobility:
+        handler._true_match_distribution.assert_called_once_with(
+            search, CalibrationEstimators.MOBILITY, search.mobility_tolerance
+        )
+        assert optimization_manager.mobility_prior == (0.01, 4.0)
+    else:
+        handler._true_match_distribution.assert_not_called()
+        assert optimization_manager.mobility_prior is None
 
 
 def test_main_search_takes_the_true_match_interval_of_an_automatic_rt_tolerance():
@@ -767,6 +799,7 @@ def test_true_match_rt_distribution_fits_the_targets_of_the_search():
         batch=MagicMock(),
         precursor_df=precursor_df,
         rt_tolerance=120.0,
+        mobility_tolerance=0.04,
     )
     estimator = handler._calibration_manager.get_estimator.return_value
     estimator.is_fitted = True
