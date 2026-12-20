@@ -11,7 +11,7 @@ pub struct Precursor {
     /// Ion mobility (1/K0), NaN when the library has none.
     pub mobility: f32,
     pub naa: u8,
-    /// precursor charge, 0 if unknown
+    /// precursor charge, at least 1
     pub charge: u8,
     pub fragment_mz: Vec<f32>,
     pub fragment_mz_library: Vec<f32>,
@@ -24,8 +24,7 @@ pub struct Precursor {
     pub fragment_type: Vec<u8>,
     /// Isotope peak of every fragment row. Library fragments are monoisotopic.
     pub fragment_isotope: Vec<IsotopeOffset>,
-    /// MS1 isotopes of the precursor, `None` if the library has no isotope abundances (`i_0`, `i_1`, ...) or the
-    /// precursor no charge
+    /// MS1 isotopes of the precursor, `None` if the library has no isotope abundances (`i_0`, `i_1`, ...)
     pub isotopes: Option<PrecursorIsotopes>,
 }
 

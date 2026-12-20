@@ -1,11 +1,10 @@
 use super::*;
 use crate::dia_data::DIAData;
 use crate::isotope::MPLUS1;
-use crate::traits::MobilityFilter;
 
 fn isolated(windows: &[[bool; N_PRECURSOR_ISOTOPES]], mass: f32) -> IsolatedPrecursor<DIAData> {
     IsolatedPrecursor {
-        mass: Some(mass),
+        mass,
         windows: windows
             .iter()
             .enumerate()
@@ -116,22 +115,4 @@ fn test_a_fully_isolating_window_gives_the_m0_fragment_an_expected_signal_of_1()
 
     // Then: it is the signal of the fully isolated precursor
     assert!((monoisotopic - 1.0).abs() < 1e-9, "{monoisotopic}");
-}
-
-#[test]
-fn test_without_a_charge_the_fragment_keeps_its_own_isotope_pattern() {
-    // Given: a precursor without a charge in a run with one window
-    let run = DIAData::from_spectra(&[[400.0, 600.0]], &[(0.0, vec![(300.0, 1.0)])]);
-    let isolation = IsolatedPrecursor::new(&run, 500.0, 0, MobilityFilter::Any).unwrap();
-    let fragment_mz = 600.0 + PROTON_MASS;
-
-    // When: the expected signals of the fragment M0 and M+1 peaks are calculated
-    let monoisotopic = isolation.expected(OWN_WINDOW, fragment_mz, 1, MONOISOTOPIC);
-    let mplus1 = isolation.expected(OWN_WINDOW, fragment_mz, 1, MPLUS1);
-
-    // Then: they are the averagine pattern of the fragment, in the one window of the precursor m/z
-    let fragment = isotope_pattern(600.0);
-    assert_eq!(isolation.windows.len(), 1);
-    assert!((monoisotopic - fragment[0]).abs() < 1e-9);
-    assert!((mplus1 - fragment[1]).abs() < 1e-9);
 }

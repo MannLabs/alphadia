@@ -326,6 +326,24 @@ fn test_new_with_a_repeated_precursor_idx_is_an_error() {
 }
 
 #[test]
+fn test_new_with_a_precursor_without_charge_is_an_error() {
+    // Given: columns in which the second precursor has charge 0
+    let columns = LibraryColumns {
+        precursor_charge: vec![3, 0, 2],
+        ..three_precursor_columns()
+    };
+
+    // When: the library is built
+    let result = SpecLibFlat::new(columns);
+
+    // Then: the result is an error that names the precursor
+    assert_eq!(
+        result.unwrap_err(),
+        "precursor charge must be at least 1, found 0 at precursor 1"
+    );
+}
+
+#[test]
 fn test_new_with_a_fragment_range_outside_the_fragments_is_an_error() {
     // Given: a precursor whose fragments stop after the last fragment
     let columns = LibraryColumns {

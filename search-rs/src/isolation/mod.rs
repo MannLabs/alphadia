@@ -16,8 +16,7 @@
 //! peak m/z is inside the window limits.
 //!
 //! The model uses only the m/z and charge of the precursor and its fragments. A decoy has the m/z and charge of its
-//! target, so targets and decoys get the same windows. Without a charge, the precursor envelope is unknown. The model
-//! then uses only the window of the precursor m/z and takes the precursor as fully isolated in it.
+//! target, so targets and decoys get the same windows.
 
 use numpy::ndarray::Array2;
 
@@ -70,8 +69,8 @@ impl SignalRow {
 /// The windows that isolate at least one isotope peak of a precursor. The window of the M0 peak is first
 /// (`OWN_WINDOW`).
 pub struct IsolatedPrecursor<T: DIADataTrait> {
-    /// neutral monoisotopic mass, None without a charge
-    mass: Option<f32>,
+    /// neutral monoisotopic mass
+    mass: f32,
     pub windows: Vec<IsolatedWindow<T>>,
 }
 
@@ -86,16 +85,6 @@ impl<T: DIADataTrait> IsolatedPrecursor<T> {
         charge: u8,
         mobility: MobilityFilter,
     ) -> Option<Self> {
-        if charge == 0 {
-            let observations = dia_data.select_observations(precursor_mz, mobility);
-            return (!observations.is_empty()).then(|| Self {
-                mass: None,
-                windows: vec![IsolatedWindow {
-                    observations,
-                    isolates: [true; N_PRECURSOR_ISOTOPES],
-                }],
-            });
-        }
         let mut windows: Vec<IsolatedWindow<T>> = Vec::new();
         for k in 0..N_PRECURSOR_ISOTOPES {
             let observations = dia_data.select_observations(
@@ -124,7 +113,7 @@ impl<T: DIADataTrait> IsolatedPrecursor<T> {
             }
         }
         Some(Self {
-            mass: Some((precursor_mz - PROTON_MASS) * charge as f32),
+            mass: (precursor_mz - PROTON_MASS) * charge as f32,
             windows,
         })
     }
@@ -161,12 +150,9 @@ impl<T: DIADataTrait> IsolatedPrecursor<T> {
     /// The isotope patterns of a fragment and of its complementary part. The complementary pattern sums to 1, so that
     /// the M0 fragment signal of the fully isolated precursor is 1.
     fn split(&self, fragment_mz: f32, fragment_charge: u8) -> (IsotopePattern, IsotopePattern) {
-        let fragment_mass = ((fragment_mz - PROTON_MASS) * fragment_charge.max(1) as f32).max(0.0);
-        let Some(mass) = self.mass else {
-            return (isotope_pattern(fragment_mass), [1.0, 0.0, 0.0, 0.0, 0.0]);
-        };
-        let fragment_mass = fragment_mass.min(mass);
-        let complementary = isotope_pattern(mass - fragment_mass);
+        let fragment_mass =
+            ((fragment_mz - PROTON_MASS) * fragment_charge.max(1) as f32).clamp(0.0, self.mass);
+        let complementary = isotope_pattern(self.mass - fragment_mass);
         let total: f64 = complementary.iter().sum();
         (
             isotope_pattern(fragment_mass),

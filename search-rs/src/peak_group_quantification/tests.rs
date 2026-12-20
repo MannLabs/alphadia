@@ -100,7 +100,7 @@ mod fragment_isotopes {
     };
     use crate::precursor_quantified::PrecursorQuantified;
 
-    /// Quantifies the library precursor (without a charge) at its apex in `run`, with or without the M+1 rows.
+    /// Quantifies the library precursor at its apex in `run`, with or without the M+1 rows.
     fn quantify(run: &crate::dia_data::DIAData, fragment_isotopes: bool) -> PrecursorQuantified {
         let params = QuantificationParameters::new();
         let lib = library();
@@ -202,24 +202,25 @@ mod isolation_windows {
     /// Fragment signal in the scans of the second window, relative to the first
     const SECOND_WINDOW_SIGNAL: f32 = 0.5;
 
-    /// Quantifies the library precursor (m/z 500) with `charge` at its apex in `run`, with its M+1 rows.
-    fn quantify(run: &DIAData, charge: u8) -> PrecursorQuantified {
+    /// Quantifies the library precursor (m/z 500, charge 2) at its apex in `run`, with its M+1 rows.
+    fn quantify(run: &DIAData) -> PrecursorQuantified {
         let params = QuantificationParameters::new();
         let lib = library();
-        let mut precursor = lib
+        let precursor = lib
             .get_precursor_by_idx_filtered(0, crate::speclib_flat::ShortIons::Keep, 100)
             .unwrap();
-        precursor.charge = charge;
         let eligible = isotope_eligible_fragments(&precursor, lib.elution_group_members(0), 7.0);
         let apex = Candidate::new(0, 0, 1.0, APEX_CYCLE - 3, APEX_CYCLE, APEX_CYCLE + 3);
         quantify_precursor(&params, run, &precursor, &eligible, &apex).unwrap()
     }
 
-    /// Two isolation windows per cycle: 499 to 500.3 and 500.3 to 502. The first isolates the precursor M0 peak, the
-    /// second its M+1 to M+3 peaks at charge 2. The fragments elute as a triangle in both windows, with
-    /// `SECOND_WINDOW_SIGNAL` of the intensity in the second.
-    fn two_window_run() -> DIAData {
-        let windows = [(499.0, 500.3, 1.0), (500.3, 502.0, SECOND_WINDOW_SIGNAL)];
+    /// The window 499 to 500.3 isolates the precursor M0 peak. The window 500.3 to 502 isolates its M+1 to M+3 peaks.
+    const OWN_WINDOW: (f32, f32, f32) = (499.0, 500.3, 1.0);
+    const NEXT_WINDOW: (f32, f32, f32) = (500.3, 502.0, SECOND_WINDOW_SIGNAL);
+
+    /// A run with one scan per (lower limit, upper limit, signal) window and cycle. The fragments elute as a triangle
+    /// in every window, with `signal` of the intensity.
+    fn run_with_windows(windows: &[(f32, f32, f32)]) -> DIAData {
         let mut spectra = Vec::new();
         for cycle in 0..NUM_CYCLES {
             let elution = 5.0 - (cycle as f32 - APEX_CYCLE as f32).abs();
@@ -235,51 +236,41 @@ mod isolation_windows {
                 spectra.push((cycle as f32 * 2.0 + scan as f32, peaks));
             }
         }
-        DIAData::from_spectra(&windows.map(|(low, high, _)| [low, high]), &spectra)
+        let limits: Vec<[f32; 2]> = windows.iter().map(|&(low, high, _)| [low, high]).collect();
+        DIAData::from_spectra(&limits, &spectra)
     }
 
     #[test]
-    fn test_a_window_that_isolates_the_whole_envelope_gives_the_same_rows_with_and_without_a_charge(
-    ) {
+    fn test_a_window_that_isolates_the_whole_envelope_keeps_the_library_intensities() {
         // Given: a run with one wide isolation window
         let run = dia_data_with_isotopes();
 
-        // When: the precursor is quantified with charge 2 and without a charge
-        let with_charge = quantify(&run, 2);
-        let without_charge = quantify(&run, 0);
+        // When: the precursor is quantified
+        let quantified = quantify(&run);
 
-        // Then: the rows, their intensities and the M0 library intensities are the same
-        assert_eq!(
-            with_charge.fragment_isotope,
-            without_charge.fragment_isotope
-        );
-        assert_eq!(with_charge.fragment_number, without_charge.fragment_number);
-        assert_eq!(
-            with_charge.fragment_intensity,
-            without_charge.fragment_intensity
-        );
-        for row in (0..with_charge.fragment_mz.len())
-            .filter(|&row| with_charge.fragment_isotope[row] == MONOISOTOPIC)
-        {
-            let (charged, uncharged) = (
-                with_charge.fragment_intensity_library[row],
-                without_charge.fragment_intensity_library[row],
-            );
+        // Then: each M0 row has the library intensity of its fragment
+        let library_intensity: Vec<f32> =
+            FRAGMENTS.iter().map(|&(_, intensity)| intensity).collect();
+        let monoisotopic: Vec<f32> = (0..quantified.fragment_mz.len())
+            .filter(|&row| quantified.fragment_isotope[row] == MONOISOTOPIC)
+            .map(|row| quantified.fragment_intensity_library[row])
+            .collect();
+        for (quantified, library) in monoisotopic.iter().zip(&library_intensity) {
             assert!(
-                (charged - uncharged).abs() < 1e-4 * uncharged,
-                "{charged} vs {uncharged}"
+                (quantified - library).abs() < 1e-4 * library,
+                "{quantified} vs {library}"
             );
         }
     }
 
     #[test]
     fn test_signal_of_the_next_window_is_added_only_where_the_model_expects_enough_of_it() {
-        // Given: a run in which the second window isolates the M+1 to M+3 peaks of the precursor at charge 2
-        let run = two_window_run();
+        // Given: a run in which the second window isolates the M+1 to M+3 peaks of the precursor
+        let run = run_with_windows(&[OWN_WINDOW, NEXT_WINDOW]);
 
-        // When: the precursor is quantified with charge 2, and without a charge in the window of its m/z only
-        let over_windows = quantify(&run, 2);
-        let own_window = quantify(&run, 0);
+        // When: the precursor is quantified in this run and in a run with the own window only
+        let over_windows = quantify(&run);
+        let own_window = quantify(&run_with_windows(&[OWN_WINDOW]));
 
         // Then: the smallest fragment (300 of 998 Da) gets the signal of both windows and a larger library intensity.
         // The largest fragment (800 Da) gets only the signal of its own window.
