@@ -14,6 +14,7 @@ use crate::peak_group_scoring::detection::shadow::shadow_mz;
 use crate::peak_group_scoring::detection::window;
 use crate::peak_group_scoring::feature_set::FeatureBlockId;
 use crate::peak_group_scoring::fragment_isotope::counts_for_isotope_features;
+use crate::peak_group_scoring::mass_accuracy::WIDE_TOLERANCE_FACTOR;
 use crate::peak_group_scoring::ms1::accuracy::ACCURATE_PPM;
 use crate::peak_group_scoring::ms1::{isotope_trace_mz, ISOTOPES_BELOW};
 use crate::peak_group_scoring::utils::{
@@ -78,6 +79,9 @@ pub struct PeakGroupObservation {
     /// fragment XICs over the cycles of the apex-coincidence block (`apex_coincidence::cycle_range`): only with that block in
     /// the feature set
     pub context_xic: Option<ContextXic>,
+    /// number of peaks within `WIDE_TOLERANCE_FACTOR` times the mass tolerance of each fragment at the apex scan:
+    /// only with the mass-accuracy block in the feature set
+    pub apex_wide_peaks: Option<Vec<u32>>,
 }
 
 impl PeakGroupObservation {
@@ -93,7 +97,8 @@ impl PeakGroupObservation {
     /// the MS1 apex block, the observation holds the MS1 slice if the run has MS1 scans and the precursor has
     /// isotopes. Only the MS1 block extracts the accurate-mass traces. With the
     /// apex-coincidence block, the extraction also covers `apex_coincidence::cycle_range` for `params.fwhm_rt`, and the
-    /// observation holds the summed fragment XICs over it.
+    /// observation holds the summed fragment XICs over it. With the mass-accuracy block, the observation holds the
+    /// peak counts of a wider mass window at the apex scan.
     pub fn for_feature_set<T: DIADataTrait>(
         dia_data: &T,
         precursor: &Precursor,
@@ -152,6 +157,16 @@ impl PeakGroupObservation {
                     mobility,
                 ),
             });
+        }
+
+        if feature_set.has_block(FeatureBlockId::MassAccuracy) {
+            observation.apex_wide_peaks = Some(apex_wide_peaks(
+                dia_data,
+                precursor,
+                candidate,
+                params.mass_tolerance,
+                mobility,
+            ));
         }
 
         let has_ms1_block = feature_set.has_block(FeatureBlockId::Ms1);
@@ -289,6 +304,7 @@ impl PeakGroupObservation {
             ms1: None,
             detection: None,
             context_xic,
+            apex_wide_peaks: None,
         };
         (observation, window_xic)
     }
@@ -442,6 +458,31 @@ fn shadow_xic<T: DIADataTrait>(
         &shadow_mz(&precursor.fragment_mz),
     )
     .dense_xic
+}
+
+/// The number of peaks within `WIDE_TOLERANCE_FACTOR` times the mass tolerance of each fragment at the apex scan of
+/// the candidate.
+fn apex_wide_peaks<T: DIADataTrait>(
+    dia_data: &T,
+    precursor: &Precursor,
+    candidate: &Candidate,
+    mass_tolerance: f32,
+    mobility: MobilityFilter,
+) -> Vec<u32> {
+    let mut num_peaks = vec![0; precursor.fragment_mz.len()];
+    XicExtractor::new(
+        dia_data,
+        precursor.mz,
+        mobility,
+        candidate.cycle_center,
+        candidate.cycle_center + 1,
+        WIDE_TOLERANCE_FACTOR * mass_tolerance,
+    )
+    .for_each_row_peak(
+        precursor.fragment_mz.iter().copied().enumerate(),
+        |row, _, _, _| num_peaks[row] += 1,
+    );
+    num_peaks
 }
 
 /// The (row, m/z) pairs of the isotope peak `offset` of the fragments that `rows` marks.

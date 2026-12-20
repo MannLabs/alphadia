@@ -88,8 +88,11 @@ impl<'a, T: DIADataTrait> XicExtractor<'a, T> {
 
     /// Calls `add_peak(row, cycle - cycle_start_idx, intensity, mz_idx)` for every peak within the mass tolerance of
     /// each (row, m/z) pair of `rows`, in the cycles and quadrupole observations of the extractor.
-    fn for_each_row_peak<I>(&self, rows: I, mut add_peak: impl FnMut(usize, usize, f32, usize))
-    where
+    pub(crate) fn for_each_row_peak<I>(
+        &self,
+        rows: I,
+        mut add_peak: impl FnMut(usize, usize, f32, usize),
+    ) where
         I: IntoIterator<Item = (usize, f32)>,
     {
         let mz_index = self.dia_data.mz_index();

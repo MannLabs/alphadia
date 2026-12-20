@@ -17,6 +17,7 @@ use crate::peak_group_scoring::features::{CandidateFeature, CandidateFeatureColl
 use crate::peak_group_scoring::fragment_isotope::calculate_fragment_isotope_features;
 use crate::peak_group_scoring::ion_coverage::calculate_ion_coverage_features;
 use crate::peak_group_scoring::library_agreement::calculate_library_agreement_features;
+use crate::peak_group_scoring::mass_accuracy::calculate_mass_accuracy_features;
 use crate::peak_group_scoring::ms1::{
     calculate_ms1_apex_features, calculate_ms1_features, fragment_position, Ms1ApexFeatures,
     Ms1Features,
@@ -352,6 +353,21 @@ fn score_candidate_generic<T: DIADataTrait + Sync>(
         features
     });
 
+    let mass_accuracy = observation.apex_wide_peaks.as_ref().map(|wide_peaks| {
+        let (features, evidence) = calculate_mass_accuracy_features(
+            observation.monoisotopic_xic(),
+            &observation.dense_mz,
+            candidate.cycle_center.saturating_sub(candidate.cycle_start),
+            wide_peaks,
+            &precursor.fragment_mz,
+            &precursor.fragment_number,
+            params.mass_tolerance,
+            candidate.score,
+        );
+        cross_candidate_input.mass = evidence;
+        features
+    });
+
     let feature = CandidateFeature {
         precursor_idx: candidate.precursor_idx,
         rank: candidate.rank,
@@ -368,6 +384,8 @@ fn score_candidate_generic<T: DIADataTrait + Sync>(
         apex_coincidence,
         // set with the whole block by set_cross_candidate_features
         scan_context: None,
+        // model values set by set_cross_candidate_features
+        mass_accuracy,
     };
     Some((feature, cross_candidate_input))
 }

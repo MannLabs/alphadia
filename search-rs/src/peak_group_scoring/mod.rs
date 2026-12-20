@@ -16,6 +16,7 @@ pub mod features;
 pub mod fragment_isotope;
 pub mod ion_coverage;
 pub mod library_agreement;
+pub mod mass_accuracy;
 pub mod ms1;
 pub mod observation;
 pub mod parameters;
