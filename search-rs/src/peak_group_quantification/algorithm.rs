@@ -1,14 +1,14 @@
 //! Quantification of a candidate, with each fragment row summed over the isolation windows that hold its signal
 //! (see `crate::isolation`).
 
-use numpy::ndarray::{Array2, Axis};
+use numpy::ndarray::Axis;
 use rayon::prelude::*;
 use std::time::Instant;
 
 use super::QuantificationParameters;
 use crate::candidate::{Candidate, CandidateCollection};
-use crate::isolation::{IsolatedPrecursor, SignalRow, OWN_WINDOW};
-use crate::isotope::{isotope_eligible_fragments, isotope_mz, IsotopeOffset, MONOISOTOPIC};
+use crate::isolation::IsolatedPrecursor;
+use crate::isotope::{isotope_eligible_fragments, isotope_mz, MONOISOTOPIC};
 use crate::peak_group_scoring::utils::{
     correlation_axis_0, filter_non_zero, median_axis_0, normalize_profiles,
 };
@@ -92,16 +92,15 @@ pub(super) fn quantify_precursor<T: DIADataTrait>(
         precursor.charge,
         precursor.mobility_filter(params.mobility_tolerance),
     )?;
-    let window_rows = isolation.signal_rows(precursor, isotope_eligible, MIN_EXPECTED_SIGNAL);
-    let (window_xic, window_mz) = isolation.extract(
+    let rows = isolation.fragment_rows(precursor, isotope_eligible, MIN_EXPECTED_SIGNAL);
+    let (xic, mz) = isolation.extract(
         dia_data,
         precursor,
-        &window_rows,
+        &rows,
         cycle_start,
         cycle_stop,
         params.tolerance_ppm,
     );
-    let (rows, xic, mz) = sum_over_windows(&window_rows, &window_xic, &window_mz);
 
     let row_mz: Vec<f32> = rows.iter().map(|row| row.mz(precursor)).collect();
     let (mz_observed, mass_error) = calculate_fragment_mz_and_errors(&mz, &xic, &row_mz);
@@ -157,45 +156,4 @@ pub(super) fn quantify_precursor<T: DIADataTrait>(
         fragment_mass_error_observed: mass_error,
     }
     .filter_fragments_by_intensity(0.0)
-}
-
-/// Sum the rows of all windows into one row per fragment isotope peak: the M0 rows in fragment order, then the M+1
-/// rows. The observed m/z in a cycle comes from the window with the highest intensity in that cycle.
-fn sum_over_windows(
-    rows: &[SignalRow],
-    xic: &Array2<f32>,
-    mz: &Array2<f32>,
-) -> (Vec<SignalRow>, Array2<f32>, Array2<f32>) {
-    let mut keys: Vec<(IsotopeOffset, usize)> =
-        rows.iter().map(|row| (row.isotope, row.fragment)).collect();
-    keys.sort_unstable();
-    keys.dedup();
-    let mut summed: Vec<SignalRow> = keys
-        .iter()
-        .map(|&(isotope, fragment)| SignalRow {
-            window: OWN_WINDOW,
-            fragment,
-            isotope,
-            expected: 0.0,
-        })
-        .collect();
-    let shape = (keys.len(), xic.ncols());
-    let mut summed_xic = Array2::<f32>::zeros(shape);
-    let mut summed_mz = Array2::<f32>::zeros(shape);
-    let mut highest = Array2::<f32>::zeros(shape);
-    for (index, row) in rows.iter().enumerate() {
-        let target = keys
-            .binary_search(&(row.isotope, row.fragment))
-            .expect("every row has a key");
-        summed[target].expected += row.expected;
-        for cycle in 0..xic.ncols() {
-            let value = xic[[index, cycle]];
-            summed_xic[[target, cycle]] += value;
-            if value > highest[[target, cycle]] {
-                highest[[target, cycle]] = value;
-                summed_mz[[target, cycle]] = mz[[index, cycle]];
-            }
-        }
-    }
-    (summed, summed_xic, summed_mz)
 }
