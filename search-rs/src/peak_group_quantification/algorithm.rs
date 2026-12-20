@@ -44,7 +44,6 @@ pub(super) fn quantify_generic<T: DIADataTrait + Sync>(
                         lib.elution_group_members(precursor.precursor_idx),
                         params.tolerance_ppm,
                     );
-                    // None if the precursor charge is unknown: then only the own window is quantified
                     if let Some(isolation) = IsolatedPrecursor::new(
                         dia_data,
                         precursor.mz,

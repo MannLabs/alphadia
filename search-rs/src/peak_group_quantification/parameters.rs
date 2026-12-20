@@ -18,9 +18,9 @@ pub struct QuantificationParameters {
     #[pyo3(get, set)]
     pub top_k_fragments: usize,
 
-    /// Whether each isotope-eligible fragment gets one more fragment row for its M+1 peak. Then a fragment row
-    /// also holds the signal of the other isolation windows that isolate a part of the precursor isotope peaks
-    /// (see `crate::isolation`), if the precursor charge is known.
+    /// Whether each isotope-eligible fragment gets one more fragment row for its M+1 peak. With it, the XIC of a
+    /// fragment row is the sum over the isolation windows that hold enough of its expected signal (see
+    /// `crate::isolation`). A precursor without a charge gets the signal of its own window only.
     #[pyo3(get, set)]
     pub fragment_isotopes: bool,
 }
