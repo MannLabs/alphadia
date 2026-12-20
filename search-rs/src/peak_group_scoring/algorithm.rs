@@ -295,18 +295,21 @@ fn score_candidate_generic<T: DIADataTrait + Sync>(
     });
 
     // the MS1 slice with the precursor's isotopes, read by the MS1 and the MS1 apex block; None without MS1 data
-    let ms1_slice = observation.ms1.as_ref().zip(precursor.isotopes.as_ref());
+    let ms1_slice = observation
+        .ms1
+        .as_ref()
+        .zip(precursor.isotope_abundance.as_ref());
     let cycle_rt =
         || &rt_slice(&dia_data.rt_index().rt)[candidate.cycle_start..candidate.cycle_stop];
     let ms1 = feature_set.has_block(FeatureBlockId::Ms1).then(|| {
-        ms1_slice.map_or_else(Ms1Features::default, |(slice, isotopes)| {
+        ms1_slice.map_or_else(Ms1Features::default, |(slice, abundance)| {
             calculate_ms1_features(
                 &slice.dense_xic,
                 &slice.dense_mz,
                 &slice.dense_xic_accurate,
                 &slice.scan_rt,
                 cycle_rt(),
-                &isotopes.abundance,
+                abundance,
                 &observation.median_profile_filtered,
                 candidate.cycle_center.saturating_sub(candidate.cycle_start),
                 fragment_position(
@@ -318,7 +321,7 @@ fn score_candidate_generic<T: DIADataTrait + Sync>(
         })
     });
     let ms1_apex = feature_set.has_block(FeatureBlockId::Ms1Apex).then(|| {
-        ms1_slice.map_or_else(Ms1ApexFeatures::default, |(slice, isotopes)| {
+        ms1_slice.map_or_else(Ms1ApexFeatures::default, |(slice, abundance)| {
             calculate_ms1_apex_features(
                 &slice.dense_xic,
                 &slice.dense_mz,
@@ -326,7 +329,7 @@ fn score_candidate_generic<T: DIADataTrait + Sync>(
                 &slice.scan_rt,
                 cycle_rt(),
                 precursor.mz,
-                &isotopes.abundance,
+                abundance,
                 &observation.median_profile_filtered,
             )
         })

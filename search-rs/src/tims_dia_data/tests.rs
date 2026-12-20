@@ -568,21 +568,16 @@ mod ms1 {
     use crate::peak_group_scoring::ms1::ISOTOPES_BELOW;
     use crate::peak_group_scoring::observation::Ms1Observation;
 
-    use crate::precursor::PrecursorIsotopes;
-
     /// The MS1 slice of a precursor whose monoisotopic m/z is the m/z of the MS1 peaks, over cycles 0-2.
     fn ms1_slice(data: &TimsDIAData, mobility: MobilityFilter) -> Ms1Observation {
-        let isotopes = PrecursorIsotopes {
-            charge: 2,
-            abundance: vec![1.0, 0.5],
-        };
         let candidate = Candidate::new(0, 0, 1.0, 0, 1, 3);
         let (ms1, scan_filter) = data.ms1(mobility).unwrap();
         Ms1Observation::new(
             ms1,
             &scan_filter,
             FRAGMENT_MZ,
-            &isotopes,
+            2,
+            2,
             &candidate,
             &data.rt_index.rt,
             10.0,

@@ -20,7 +20,7 @@ use crate::peak_group_scoring::utils::{
     correlation_axis_0, filter_non_zero, median_axis_0, normalize_profiles,
 };
 use crate::peak_group_scoring::ScoringParameters;
-use crate::precursor::{Precursor, PrecursorIsotopes};
+use crate::precursor::Precursor;
 use crate::quadrupole_observation::add_peak_with_mz;
 use crate::traits::{DIADataTrait, MobilityFilter, QuadrupoleObservationTrait};
 
@@ -157,13 +157,14 @@ impl PeakGroupObservation {
         let has_ms1_block = feature_set.has_block(FeatureBlockId::Ms1);
         let has_ms1_apex_block = feature_set.has_block(FeatureBlockId::Ms1Apex);
         if has_ms1_block || has_ms1_apex_block {
-            observation.ms1 = precursor.isotopes.as_ref().and_then(|isotopes| {
+            observation.ms1 = precursor.isotope_abundance.as_ref().and_then(|abundance| {
                 let (ms1, scan_filter) = dia_data.ms1(mobility)?;
                 Some(Ms1Observation::new(
                     ms1,
                     &scan_filter,
                     precursor.mz,
-                    isotopes,
+                    precursor.charge,
+                    abundance.len(),
                     candidate,
                     &dia_data.rt_index().rt,
                     params.ms1_mass_tolerance,
@@ -329,7 +330,8 @@ impl Ms1Observation {
         ms1: &Ms1Data<O>,
         scan_filter: &O::ScanFilter,
         mono_mz: f32,
-        isotopes: &PrecursorIsotopes,
+        charge: u8,
+        num_isotopes: usize,
         candidate: &Candidate,
         cycle_rt: &Array1<f32>,
         ms1_mass_tolerance: f32,
@@ -346,7 +348,7 @@ impl Ms1Observation {
         let observation = &ms1.quadrupole_observation;
         let mz_index = MZIndex::global();
 
-        let traces = isotope_trace_mz(mono_mz, isotopes.charge, isotopes.abundance.len());
+        let traces = isotope_trace_mz(mono_mz, charge, num_isotopes);
         let mut dense_xic = Array2::zeros((traces.len(), n_scans));
         let mut dense_mz = Array2::zeros((traces.len(), n_scans));
         for (k, &mz) in traces.iter().enumerate() {
