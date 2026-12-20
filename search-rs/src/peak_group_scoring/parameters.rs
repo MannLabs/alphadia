@@ -20,9 +20,6 @@ pub struct ScoringParameters {
     pub ms1_mass_tolerance: f32,
     #[pyo3(get)]
     pub fwhm_rt: Option<f32>,
-    /// FWHM of the ion mobility peak in 1/K0, as `fwhm_rt`. The refined mobility window follows from it.
-    #[pyo3(get)]
-    pub fwhm_mobility: Option<f32>,
 }
 
 #[pymethods]
@@ -41,7 +38,6 @@ impl ScoringParameters {
             ms1_mass_tolerance: 10.0,
             // calibrated peak width in seconds for the apex-coincidence block; None: fixed widths
             fwhm_rt: None,
-            fwhm_mobility: None,
         }
     }
 

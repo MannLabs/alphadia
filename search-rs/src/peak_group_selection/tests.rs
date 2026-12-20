@@ -1,8 +1,12 @@
 use super::algorithm::{
-    add_rt_log_prior, apex_hits, candidate_cycle_limits, find_local_maxima, separate_peaks,
+    add_rt_log_prior, apex_hits, best_window_score, candidate_cycle_limits, find_local_maxima,
+    separate_peaks, student_t_log_prior,
 };
 use super::parameters::SelectionParameters;
 use super::score_model::PeakMeasures;
+use crate::kernel::GaussianKernel;
+use crate::traits::MobilityBinnedXics;
+use numpy::ndarray::Array3;
 use numpy::ndarray::{arr1, Array2};
 use pyo3::types::{PyDict, PyDictMethods};
 use pyo3::Python;
@@ -385,4 +389,73 @@ fn test_min_prominence_default_and_update() {
         // Then: the parameter has the new value
         assert_eq!(params.min_prominence, 0.0);
     });
+}
+
+/// Three mobility bins of one scan each, with one fragment over 9 cycles and a peak at cycle 4 in bin 2.
+fn binned_with_a_peak_in_the_last_bin() -> MobilityBinnedXics {
+    let mut xics = Array3::<f32>::zeros((3, 1, 9));
+    for (cycle, intensity) in [(3, 50.0), (4, 100.0), (5, 50.0)] {
+        xics[[2, 0, cycle]] = intensity;
+    }
+    MobilityBinnedXics {
+        xics,
+        scans: vec![0..1, 1..2, 2..3],
+    }
+}
+
+#[test]
+fn test_best_window_score_takes_the_window_of_the_peak() {
+    // Given a peak in the last of three mobility bins
+    let binned = binned_with_a_peak_in_the_last_bin();
+    let kernel = GaussianKernel::new(1.0, 1.0, 5, 1.0);
+
+    // When every cycle is scored in its best window of two bins
+    let (score, windows) = best_window_score(&kernel, &binned, &[1.0], |_| 0.0);
+
+    // Then the apex scores in the window that holds the peak
+    assert_eq!(score.len(), 9);
+    assert_eq!(windows[4], 1..3);
+}
+
+#[test]
+fn test_best_window_score_adds_the_prior_of_the_window() {
+    // Given a peak in the last bin, and a prior that rules out the window holding it
+    let binned = binned_with_a_peak_in_the_last_bin();
+    let kernel = GaussianKernel::new(1.0, 1.0, 5, 1.0);
+    let prior = |bins: &std::ops::Range<usize>| if bins.end == 3 { -1000.0 } else { 0.0 };
+
+    // When every cycle is scored in its best window
+    let (_, windows) = best_window_score(&kernel, &binned, &[1.0], prior);
+
+    // Then the apex scores in the other window
+    assert_eq!(windows[4], 0..2);
+}
+
+#[test]
+fn test_best_window_score_without_bins_is_empty() {
+    // Given no mobility bins, as for a library mobility outside the scans of the run
+    let binned = MobilityBinnedXics {
+        xics: Array3::zeros((0, 1, 9)),
+        scans: Vec::new(),
+    };
+    let kernel = GaussianKernel::new(1.0, 1.0, 5, 1.0);
+
+    // When the cycles are scored
+    let (score, windows) = best_window_score(&kernel, &binned, &[1.0], |_| 0.0);
+
+    // Then there is no score to find a peak in
+    assert!(score.is_empty());
+    assert!(windows.is_empty());
+}
+
+#[test]
+fn test_student_t_log_prior_is_zero_at_the_prediction_and_falls_away_from_it() {
+    // Given a prior of scale 0.02 and 4 degrees of freedom
+    // When it is evaluated at deviations of 0, 0.02 and 0.04
+    // Then it is zero at the prediction, and falls symmetrically with the deviation
+    assert_eq!(student_t_log_prior(0.0, 0.02, 4.0), 0.0);
+    let near = student_t_log_prior(0.02, 0.02, 4.0);
+    let far = student_t_log_prior(0.04, 0.02, 4.0);
+    assert!(far < near && near < 0.0);
+    assert_eq!(student_t_log_prior(-0.02, 0.02, 4.0), near);
 }

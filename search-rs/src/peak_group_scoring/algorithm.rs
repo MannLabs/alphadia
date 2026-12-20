@@ -17,6 +17,7 @@ use crate::peak_group_scoring::features::{CandidateFeature, CandidateFeatureColl
 use crate::peak_group_scoring::fragment_isotope::calculate_fragment_isotope_features;
 use crate::peak_group_scoring::ion_coverage::calculate_ion_coverage_features;
 use crate::peak_group_scoring::library_agreement::calculate_library_agreement_features;
+use crate::peak_group_scoring::mobility::{apex_cycles, observed_fwhm};
 use crate::peak_group_scoring::ms1::{
     calculate_ms1_apex_features, calculate_ms1_features, fragment_position, Ms1ApexFeatures,
     Ms1Features,
@@ -28,7 +29,7 @@ use crate::peak_group_scoring::window_share::{window_share_entry, WindowShareRun
 use crate::precursor::Precursor;
 use crate::speclib_flat::ShortIons;
 use crate::tims_dia_data::TimsDIAData;
-use crate::traits::{DIADataTrait, QuadrupoleObservationTrait};
+use crate::traits::{DIADataTrait, MobilityFilter, QuadrupoleObservationTrait};
 use crate::SpecLibFlat;
 
 use super::ScoringParameters;
@@ -281,6 +282,7 @@ fn score_candidate_generic<T: DIADataTrait + Sync>(
             params,
             dia_data,
             precursor,
+            observation.mobility,
             cross_candidate_input.window_share.apex_cycle as usize,
         );
     }
@@ -352,6 +354,14 @@ fn score_candidate_generic<T: DIADataTrait + Sync>(
     let feature = CandidateFeature {
         precursor_idx: candidate.precursor_idx,
         rank: candidate.rank,
+        mobility_observed: observed_mobility(
+            params,
+            dia_data,
+            precursor,
+            candidate,
+            observation.mobility,
+        ),
+        fwhm_mobility: observed_fwhm_mobility(params, dia_data, precursor, candidate),
         core,
         ion_coverage,
         library_agreement,
@@ -369,18 +379,67 @@ fn score_candidate_generic<T: DIADataTrait + Sync>(
     Some((feature, cross_candidate_input))
 }
 
+/// The intensity-weighted mean ion mobility of the fragment peaks of `candidate` in `mobility`, its window. NaN for
+/// data without ion mobility.
+fn observed_mobility<T: DIADataTrait>(
+    params: &ScoringParameters,
+    dia_data: &T,
+    precursor: &Precursor,
+    candidate: &Candidate,
+    mobility: MobilityFilter,
+) -> f32 {
+    dia_data
+        .observed_mobility(
+            precursor.mz,
+            mobility,
+            &precursor.fragment_mz,
+            candidate.cycle_start,
+            candidate.cycle_stop,
+            params.mass_tolerance,
+        )
+        .unwrap_or(f32::NAN)
+}
+
+/// The FWHM in 1/K0 of the fragment mobility peak of `candidate` at its apex. NaN for data without ion mobility or
+/// without fragment signal.
+///
+/// The mobilograms span the search window around the library mobility, not the window of the candidate, which is about
+/// one peak wide and would cut the peak.
+fn observed_fwhm_mobility<T: DIADataTrait>(
+    params: &ScoringParameters,
+    dia_data: &T,
+    precursor: &Precursor,
+    candidate: &Candidate,
+) -> f32 {
+    let (apex_start, apex_stop) = apex_cycles(
+        candidate.cycle_start,
+        candidate.cycle_center,
+        candidate.cycle_stop,
+    );
+    dia_data
+        .mobilograms(
+            precursor.mz,
+            precursor.mobility_filter(params.mobility_tolerance),
+            &precursor.fragment_mz,
+            apex_start,
+            apex_stop,
+            params.mass_tolerance,
+        )
+        .as_ref()
+        .and_then(observed_fwhm)
+        .unwrap_or(f32::NAN)
+}
+
 /// The distinct peaks that the fragments match in the cycle `apex_cycle` of the quadrupole observations that
-/// isolated the precursor. A fragment matches its closest peak in the first observation that has one.
+/// isolated the precursor within `mobility`. A fragment matches its closest peak in the first observation that has one.
 fn matched_peaks<T: DIADataTrait>(
     params: &ScoringParameters,
     dia_data: &T,
     precursor: &Precursor,
+    mobility: MobilityFilter,
     apex_cycle: usize,
 ) -> Vec<Peak> {
-    let observations = dia_data.select_observations(
-        precursor.mz,
-        precursor.mobility_filter(params.mobility_tolerance),
-    );
+    let observations = dia_data.select_observations(precursor.mz, mobility);
     let matched_peak = |mz: f32| {
         observations.iter().find_map(|(observation, scan_filter)| {
             dia_data.quadrupole_observations()[*observation]

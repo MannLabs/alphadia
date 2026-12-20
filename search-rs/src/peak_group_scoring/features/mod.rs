@@ -26,6 +26,11 @@ mod tests;
 pub struct CandidateFeature {
     pub precursor_idx: usize,
     pub rank: usize,
+    /// intensity-weighted mean ion mobility (1/K0) of the fragment peaks in the window of the candidate; NaN for
+    /// data without ion mobility
+    pub mobility_observed: f32,
+    /// FWHM in 1/K0 of the fragment mobility peak at the apex; NaN for data without ion mobility or without signal
+    pub fwhm_mobility: f32,
     pub core: CoreFeatures,
     pub ion_coverage: Option<IonCoverageFeatures>,
     pub library_agreement: Option<LibraryAgreementFeatures>,
@@ -98,11 +103,15 @@ impl CandidateFeatureCollection {
 
         let mut precursor_idxs = Array1::<u64>::zeros(n);
         let mut ranks = Array1::<u64>::zeros(n);
+        let mut mobility_observed = Array1::<f32>::zeros(n);
+        let mut fwhm_mobility = Array1::<f32>::zeros(n);
         let mut columns: Vec<Array1<f32>> = vec![Array1::<f32>::zeros(n); names.len()];
 
         for (i, feature) in self.features.iter().enumerate() {
             precursor_idxs[i] = feature.precursor_idx as u64;
             ranks[i] = feature.rank as u64;
+            mobility_observed[i] = feature.mobility_observed;
+            fwhm_mobility[i] = feature.fwhm_mobility;
             let values = feature.values(self.feature_set).ok_or_else(|| {
                 PyValueError::new_err(format!(
                     "Candidate with precursor_idx {} and rank {} misses a block of the {:?} feature set",
@@ -117,6 +126,8 @@ impl CandidateFeatureCollection {
         let dict = PyDict::new(py);
         dict.set_item("precursor_idx", precursor_idxs.into_pyarray(py))?;
         dict.set_item("rank", ranks.into_pyarray(py))?;
+        dict.set_item("mobility_observed", mobility_observed.into_pyarray(py))?;
+        dict.set_item("fwhm_mobility", fwhm_mobility.into_pyarray(py))?;
         for (name, column) in names.iter().zip(columns) {
             dict.set_item(*name, column.into_pyarray(py))?;
         }

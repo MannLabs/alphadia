@@ -8,7 +8,8 @@ use pyo3::types::PyDict;
 pub struct SelectionParameters {
     #[pyo3(get)]
     pub fwhm_rt: f32,
-    /// FWHM of the ion mobility peak in 1/K0, as `fwhm_rt`. The refined mobility window follows from it.
+    /// FWHM of the ion mobility peak in 1/K0, as `fwhm_rt`. On data with ion mobility, selection scores mobility
+    /// windows of this width.
     #[pyo3(get)]
     pub fwhm_mobility: f32,
     #[pyo3(get)]
@@ -79,8 +80,13 @@ impl SelectionParameters {
             self.fwhm_rt = value.extract::<f32>()?;
         }
         if let Some(value) = config.get_item("fwhm_mobility")? {
-            self.fwhm_mobility =
-                check_mobility_tolerance(value.extract::<f32>()?).map_err(PyValueError::new_err)?;
+            let fwhm_mobility = value.extract::<f32>()?;
+            if !(fwhm_mobility.is_finite() && fwhm_mobility > 0.0) {
+                return Err(PyValueError::new_err(format!(
+                    "fwhm_mobility must be a positive number, got {fwhm_mobility}"
+                )));
+            }
+            self.fwhm_mobility = fwhm_mobility;
         }
         if let Some(value) = config.get_item("kernel_size")? {
             self.kernel_size = value.extract::<usize>()?;

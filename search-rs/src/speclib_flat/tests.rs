@@ -596,7 +596,9 @@ fn test_isotopes_are_extracted_at_the_calibrated_precursor_mz() {
     let view = three_precursor_library_with_isotopes();
 
     // When: the precursor m/z is calibrated
-    let calibrated = view.with_calibration(None, Some(&estimator), None, None).unwrap();
+    let calibrated = view
+        .with_calibration(None, Some(&estimator), None, None)
+        .unwrap();
 
     // Then: the precursor m/z, at which the MS1 isotopes are extracted, is the search m/z
     let ms1_mz = |library: &SpecLibFlat, index: usize| {

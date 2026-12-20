@@ -164,12 +164,13 @@ impl ElutionGroupIndex {
 }
 
 /// Names of the columns that `precursor_table` can return.
-const PRECURSOR_TABLE_COLUMNS: [&str; 12] = [
+const PRECURSOR_TABLE_COLUMNS: [&str; 13] = [
     "precursor_idx",
     "mz_library",
     "mz",
     "rt_library",
     "rt",
+    "mobility",
     "nAA",
     "charge",
     "decoy",
@@ -655,7 +656,8 @@ impl SpecLibFlat {
     /// Returns precursor columns of this view as a dict of numpy arrays, in the order of `precursor_idx`.
     ///
     /// The dict has `precursor_idx` and the `columns`. If `columns` is None, the dict has all columns of
-    /// `PRECURSOR_TABLE_COLUMNS`. `mz` and `rt` are the search values.
+    /// `PRECURSOR_TABLE_COLUMNS`. `mz`, `rt` and `mobility` are the search values; `mobility` is NaN for a precursor
+    /// without a library mobility.
     /// `flat_frag_start_idx` and `flat_frag_stop_idx` are the fragment positions in the library.
     ///
     /// Raises `ValueError` for an unknown column.
@@ -703,6 +705,7 @@ impl SpecLibFlat {
                     .into_pyarray(py)
                     .into_any(),
                 "rt" => self.precursor_rt.clone().into_pyarray(py).into_any(),
+                "mobility" => self.precursor_mobility.clone().into_pyarray(py).into_any(),
                 "nAA" => gather_rows(rows, &data.precursor_naa)
                     .into_pyarray(py)
                     .into_any(),

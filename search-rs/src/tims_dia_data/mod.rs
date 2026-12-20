@@ -19,7 +19,7 @@ mod observation;
 use crate::dia_data::Ms1Data;
 use crate::mz_index::MZIndex;
 use crate::rt_index::RTIndex;
-use crate::traits::{DIADataTrait, MobilityFilter, Mobilograms, MobilityBinnedXics};
+use crate::traits::{DIADataTrait, MobilityBinnedXics, MobilityFilter, Mobilograms};
 use layout::RunLayout;
 pub use observation::TimsQuadrupoleObservation;
 
@@ -246,9 +246,7 @@ impl DIADataTrait for TimsDIAData {
         mobility: MobilityFilter,
     ) -> Option<(&Ms1Data<TimsQuadrupoleObservation>, Vec<bool>)> {
         let ms1 = self.ms1.as_ref()?;
-        let mut mask = vec![false; self.scan_mobility.len()];
-        mask[self.scan_range(mobility)].fill(true);
-        Some((ms1, mask))
+        Some((ms1, self.mobility_scan_mask(mobility)))
     }
 
     fn observed_mobility(
@@ -266,7 +264,7 @@ impl DIADataTrait for TimsDIAData {
             for &mz in fragment_mz {
                 self.quadrupole_observations[obs_idx].for_each_peak_with_scan(
                     &scan_mask,
-                    MZIndex::global().mz_range_indices(mz, mass_tolerance),
+                    MZIndex::global().tolerance_range(mz, mass_tolerance),
                     cycle_start,
                     cycle_stop,
                     |_, intensity, _, scan| {
@@ -293,7 +291,6 @@ impl DIADataTrait for TimsDIAData {
         cycle_start: usize,
         cycle_stop: usize,
         mass_tolerance: f32,
-        ms1_mass_tolerance: f32,
     ) -> Option<Mobilograms> {
         let scans = self.scan_range(mobility);
         let mut fragments = Array2::zeros((fragment_mz.len(), scans.len()));
@@ -301,29 +298,16 @@ impl DIADataTrait for TimsDIAData {
             for (k, &mz) in fragment_mz.iter().enumerate() {
                 self.quadrupole_observations[obs_idx].for_each_peak_with_scan(
                     &scan_mask,
-                    MZIndex::global().mz_range_indices(mz, mass_tolerance),
+                    MZIndex::global().tolerance_range(mz, mass_tolerance),
                     cycle_start,
                     cycle_stop,
                     |_, intensity, _, scan| fragments[[k, scan - scans.start]] += intensity,
                 );
             }
         }
-        let mut ms1 = Vec::new();
-        if let Some(ms1_data) = self.ms1.as_ref() {
-            ms1 = vec![0.0; scans.len()];
-            let mask = self.mobility_scan_mask(mobility);
-            ms1_data.quadrupole_observation.for_each_peak_with_scan(
-                &mask,
-                MZIndex::global().mz_range_indices(precursor_mz, ms1_mass_tolerance),
-                cycle_start,
-                cycle_stop,
-                |_, intensity, _, scan| ms1[scan - scans.start] += intensity,
-            );
-        }
         Some(Mobilograms {
             mobility: self.scan_mobility[scans].to_vec(),
             fragments,
-            ms1,
         })
     }
 
@@ -357,7 +341,7 @@ impl DIADataTrait for TimsDIAData {
             for (k, &mz) in fragment_mz.iter().enumerate() {
                 self.quadrupole_observations[obs_idx].for_each_peak_with_scan(
                     &scan_mask,
-                    MZIndex::global().mz_range_indices(mz, mass_tolerance),
+                    MZIndex::global().tolerance_range(mz, mass_tolerance),
                     cycle_start,
                     cycle_stop,
                     |cycle, intensity, _, scan| {

@@ -27,12 +27,9 @@ pub struct OptimizationContext {
     /// Full width at half maximum of the retention time peak in seconds.
     #[pyo3(get)]
     pub fwhm_rt: f64,
-    /// Full width at half maximum of the ion mobility peak in 1/K0, as `fwhm_rt`.
-    ///
-    /// None for a run without ion mobility, which has no peak to measure. Unlike retention time, which every
-    /// run has, ion mobility is a dimension a run may not have at all.
+    /// Full width at half maximum of the ion mobility peak in 1/K0. Data without ion mobility does not use it.
     #[pyo3(get)]
-    pub fwhm_mobility: Option<f64>,
+    pub fwhm_mobility: f64,
     /// Maximum number of peak group candidates per precursor.
     #[pyo3(get)]
     pub num_candidates: usize,
@@ -62,7 +59,7 @@ impl OptimizationContext {
         ms2_error: f64,
         mobility_error: f64,
         fwhm_rt: f64,
-        fwhm_mobility: Option<f64>,
+        fwhm_mobility: f64,
         num_candidates: usize,
         score_cutoff: f64,
         rt_prior: Option<(f64, f64)>,
@@ -73,26 +70,19 @@ impl OptimizationContext {
             ("ms1_error", ms1_error),
             ("ms2_error", ms2_error),
             ("fwhm_rt", fwhm_rt),
+            ("fwhm_mobility", fwhm_mobility),
         ] {
             if !(value.is_finite() && value > 0.0) {
                 return Err(format!("{name} must be a positive number, got {value}"));
             }
         }
-        // A run without ion mobility still reports a mobility tolerance, which it does not use.
+        // The mobility tolerance is a placeholder for data without ion mobility.
         for (name, value) in [
             ("mobility_error", mobility_error),
             ("score_cutoff", score_cutoff),
         ] {
             if !value.is_finite() {
                 return Err(format!("{name} must be a finite number, got {value}"));
-            }
-        }
-        // A run with ion mobility has a real peak width; a run without has none at all.
-        if let Some(value) = fwhm_mobility {
-            if !(value.is_finite() && value > 0.0) {
-                return Err(format!(
-                    "fwhm_mobility must be a positive number or None, got {value}"
-                ));
             }
         }
         if num_candidates == 0 {
@@ -148,7 +138,7 @@ impl OptimizationContext {
         ms2_error: f64,
         mobility_error: f64,
         fwhm_rt: f64,
-        fwhm_mobility: Option<f64>,
+        fwhm_mobility: f64,
         num_candidates: usize,
         score_cutoff: f64,
         rt_prior: Option<(f64, f64)>,
@@ -172,7 +162,7 @@ impl OptimizationContext {
     fn __repr__(&self) -> String {
         format!(
             "OptimizationContext(rt_error={}, ms1_error={}, ms2_error={}, mobility_error={}, fwhm_rt={}, \
-             fwhm_mobility={:?}, num_candidates={}, score_cutoff={}, rt_prior={:?}, mobility_prior={:?})",
+             fwhm_mobility={}, num_candidates={}, score_cutoff={}, rt_prior={:?}, mobility_prior={:?})",
             self.rt_error,
             self.ms1_error,
             self.ms2_error,
@@ -192,8 +182,7 @@ mod tests {
     use super::*;
 
     fn valid() -> OptimizationContext {
-        OptimizationContext::try_new(120.0, 30.0, 15.0, 0.1, 5.0, Some(0.01), 3, 0.0, None, None)
-            .unwrap()
+        OptimizationContext::try_new(120.0, 30.0, 15.0, 0.1, 5.0, 0.01, 3, 0.0, None, None).unwrap()
     }
 
     fn with(modify: impl FnOnce(&mut OptimizationContext)) -> Result<OptimizationContext, String> {
@@ -249,7 +238,7 @@ mod tests {
         assert_eq!(context.ms2_error, 15.0);
         assert_eq!(context.mobility_error, 0.1);
         assert_eq!(context.fwhm_rt, 5.0);
-        assert_eq!(context.fwhm_mobility, Some(0.01));
+        assert_eq!(context.fwhm_mobility, 0.01);
         assert_eq!(context.num_candidates, 3);
         assert_eq!(context.score_cutoff, 0.0);
     }
@@ -284,13 +273,10 @@ mod tests {
     }
 
     #[test]
-    fn test_try_new_takes_a_run_without_ion_mobility() {
-        // given: a run without ion mobility, which has no mobility peak to measure
+    fn test_try_new_accepts_a_placeholder_mobility_tolerance() {
+        // given: data without ion mobility, which does not use the mobility tolerance
         // when
-        let result = with(|t| {
-            t.mobility_error = 0.0;
-            t.fwhm_mobility = None;
-        });
+        let result = with(|t| t.mobility_error = 0.0);
 
         // then
         assert!(result.is_ok());
@@ -299,7 +285,10 @@ mod tests {
     #[test]
     fn test_try_new_rejects_a_mobility_peak_width_that_is_not_positive() {
         for width in [0.0, -1.0] {
-            let error = with(|t| t.fwhm_mobility = Some(width)).expect_err("invalid width");
+            // when
+            let error = with(|t| t.fwhm_mobility = width).expect_err("invalid width");
+
+            // then
             assert!(error.contains("fwhm_mobility"), "{error}");
         }
     }
@@ -307,7 +296,7 @@ mod tests {
     #[test]
     fn test_try_new_rejects_non_finite_mobility_values() {
         // when
-        let result = with(|t| t.fwhm_mobility = Some(f64::NAN));
+        let result = with(|t| t.fwhm_mobility = f64::NAN);
 
         // then
         assert!(result.unwrap_err().contains("fwhm_mobility"));
@@ -327,6 +316,7 @@ mod tests {
         // when / then
         assert!(with(|t| t.score_cutoff = -2.5).is_ok());
     }
+
     #[test]
     fn test_mobility_prior_is_off_by_default() {
         assert_eq!(valid().mobility_prior, None);
@@ -345,5 +335,4 @@ mod tests {
             assert!(error.contains("mobility_prior"), "{error}");
         }
     }
-
 }
