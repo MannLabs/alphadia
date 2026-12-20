@@ -6,6 +6,7 @@ import pandas as pd
 import pytest
 from alphadia_search_rs import CandidateCollection, FeatureSet, OptimizationContext
 
+from alphadia.fdr.fdr import CROSS_FIT_FOLDS
 from alphadia.workflow.peptidecentric.rust.extraction_handler import (
     RustExtractionHandler,
 )
@@ -266,6 +267,23 @@ def test_perform_fdr_passes_train_on_best_candidate(
     # Then: the FDR step gets the setting
     kwargs = fdr_manager.fit_predict.call_args.kwargs
     assert kwargs["train_on_best_candidate"] is train_on_best_candidate
+
+
+@pytest.mark.parametrize("final_round", [True, False])
+def test_perform_fdr_cross_fits_only_the_final_round(final_round):
+    # Given: an FDR step that accepts all precursors
+    def fit_predict(features_df, **kwargs):
+        return features_df.assign(qval=0.0)
+
+    handler, fdr_manager = _fdr_handler(fit_predict)
+    features_df, _ = _fdr_inputs()
+
+    # When: the handler performs FDR
+    handler.perform_fdr(features_df, pd.DataFrame(), final_round=final_round)
+
+    # Then: only the final round is cross-fitted, in the folds of the config
+    kwargs = fdr_manager.fit_predict.call_args.kwargs
+    assert kwargs["cross_fit_folds"] == (CROSS_FIT_FOLDS if final_round else 0)
 
 
 @pytest.mark.parametrize("fragment_isotopes", [False, True])
