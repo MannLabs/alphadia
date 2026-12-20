@@ -222,9 +222,9 @@ mod isotope_windows {
         Candidate::new(0, 0, 1.0, APEX_CYCLE - 3, APEX_CYCLE, APEX_CYCLE + 3)
     }
 
-    /// Two isolation windows per cycle, 499 to 500.3 and 500.3 to 502. The first isolates the M0 peak of the
-    /// precursor, the second its M+1 to M+3 peaks. The fragments elute as a triangle in both, in the second with
-    /// `SECOND_WINDOW_SIGNAL` of the intensity.
+    /// Two isolation windows per cycle: 499 to 500.3 and 500.3 to 502. The first isolates the precursor M0 peak, the
+    /// second its M+1 to M+3 peaks. The fragments elute as a triangle in both windows, with `SECOND_WINDOW_SIGNAL` of
+    /// the intensity in the second.
     fn two_window_run() -> DIAData {
         let windows = [(499.0, 500.3, 1.0), (500.3, 502.0, SECOND_WINDOW_SIGNAL)];
         let mut spectra = Vec::new();
@@ -252,7 +252,7 @@ mod isotope_windows {
         let params = QuantificationParameters::new();
         let (precursor, eligible) = precursor();
 
-        // When: the precursor is quantified over its isotope windows and with the M+1 rows of the own window
+        // When: the precursor is quantified summed over windows, and in its own window with M+1 rows
         let isolation =
             IsolatedPrecursor::new(&run, precursor.mz, precursor.charge, MobilityFilter::Any)
                 .unwrap();
@@ -287,13 +287,13 @@ mod isotope_windows {
             IsolatedPrecursor::new(&run, precursor.mz, precursor.charge, MobilityFilter::Any)
                 .unwrap();
 
-        // When: the precursor is quantified over its isotope windows and in its own window
+        // When: the precursor is quantified summed over windows, and in its own window only
         let over_windows =
             quantify(&params, &run, &precursor, &eligible, &isolation, &apex()).unwrap();
         let own_window = quantify_precursor(&params, &run, &precursor, &apex()).unwrap();
 
         // Then: the smallest fragment (300 of 998 Da) gets the signal of both windows and a larger library intensity.
-        // The largest fragment (800 Da) gets only the signal of the own window.
+        // The largest fragment (800 Da) gets only the signal of its own window.
         assert_eq!(isolation.windows.len(), 2);
         let monoisotopic: Vec<usize> = (0..over_windows.fragment_mz.len())
             .filter(|&i| over_windows.fragment_isotope[i] == MONOISOTOPIC)

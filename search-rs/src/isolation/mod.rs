@@ -1,22 +1,20 @@
-//! The isolation windows that hold the fragment signal of a precursor, and the expected signal in each window.
+//! The expected fragment signal of a precursor in each isolation window.
 //!
-//! The isotope peaks k = 0, 1, .. of a precursor are at `m/z + k * 1.00336 / z`. With narrow isolation windows,
-//! different windows isolate different isotope peaks of one precursor. The window of the monoisotopic peak then
-//! holds only a part of the fragment signal.
+//! The peaks of a precursor isotope envelope (M0, M+1, ..) are 1.00336 / z apart in m/z. With narrow isolation
+//! windows, the M+1 and M+2 peaks often fall into the next window. Their fragments then appear in the MS2 scans of
+//! that window, not in the window of M0.
 //!
-//! The heavy atoms of a precursor are on the fragment or on the rest, in proportion to the masses of the two parts.
-//! `p_n(m)` is the abundance of isotope peak n of a peptide part of mass m, relative to its monoisotopic peak (see
-//! `isotope_pattern`). The expected signal of isotope peak j of fragment f in window w is
+//! A fragment of the precursor peak M+k carries 0 to k extra neutrons. The complementary part of the precursor
+//! carries the others. The split follows the averagine isotope patterns of the fragment and of the complementary
+//! part (see `isotope_pattern`). The expected signal of fragment peak M+j in a window sums over the precursor peaks
+//! M+k (k >= j) that the window isolates. Each term is the fragment pattern at j times the complementary pattern at
+//! k - j.
 //!
-//! ```text
-//! E(w, f, j) = p_j(m_f) * sum of p_(k-j)(m_precursor - m_f) over the precursor peaks k >= j that w isolates
-//! ```
+//! All expected signals are relative to the M0 fragment signal of a fully isolated precursor. A window isolates a
+//! precursor peak if the peak m/z is inside the window limits.
 //!
-//! E is relative to the monoisotopic fragment signal of the fully isolated precursor. A window isolates a peak if
-//! the m/z of the peak is inside the window limits.
-//!
-//! The model uses only the m/z and charge of the precursor and its fragments, and the isolation windows. A decoy has
-//! the precursor m/z and charge of its target, so targets and decoys get the same windows.
+//! The model uses only the m/z and charge of the precursor and its fragments. A decoy has the m/z and charge of its
+//! target, so targets and decoys get the same windows.
 
 use numpy::ndarray::Array2;
 
@@ -26,25 +24,25 @@ use crate::isotope::{isotope_mz, IsotopeOffset, MONOISOTOPIC};
 use crate::precursor::Precursor;
 use crate::traits::{DIADataTrait, MobilityFilter, ScanFilterOf};
 
-/// Precursor isotope peaks in the model: M0 to M+4. The peaks above M+4 hold less than 2 % of a 3 kDa peptide.
+/// Precursor isotope peaks in the model: M0 to M+4. Above M+4, a 3 kDa peptide has less than 2 % of its signal.
 pub const N_PRECURSOR_ISOTOPES: usize = 5;
-/// Index of the window of the monoisotopic precursor peak in `IsolatedPrecursor::windows`
+/// Index of the window of the precursor M0 peak in `IsolatedPrecursor::windows`
 pub const OWN_WINDOW: usize = 0;
 /// Expected number of atoms with two more neutrons (18O, 34S) per Da of an averagine peptide:
 /// (1.4773 O * 0.00205 + 0.0417 S * 0.0425) / 111.1254 Da.
 const AVERAGINE_PLUS2_ATOMS_PER_DA: f64 = 4.32e-5;
-/// Lower limit of an expected signal. It keeps the library intensity of a row above 0.
+/// Lower limit of an expected signal, so that the library intensity of a row stays above 0
 const MIN_EXPECTED: f64 = 1e-4;
 
-/// One isolation window that isolates a part of a precursor.
+/// An isolation window that isolates at least one isotope peak of a precursor.
 pub struct IsolatedWindow<T: DIADataTrait> {
-    /// the quadrupole observations of the window, each with its scan restriction
+    /// the quadrupole observations of the window, each with its scan filter
     pub observations: Vec<(usize, ScanFilterOf<T>)>,
-    /// whether the window isolates each precursor isotope peak
+    /// which precursor isotope peaks the window isolates
     pub isolates: [bool; N_PRECURSOR_ISOTOPES],
 }
 
-/// The expected signal of one fragment isotope peak in one window.
+/// One fragment isotope peak in one window, with its expected signal.
 #[derive(Clone, Copy, Debug)]
 pub struct SignalRow {
     /// index into `IsolatedPrecursor::windows`
@@ -52,7 +50,7 @@ pub struct SignalRow {
     /// index of the fragment in the precursor
     pub fragment: usize,
     pub isotope: IsotopeOffset,
-    /// expected signal relative to the monoisotopic signal of the fragment of the fully isolated precursor
+    /// expected signal, relative to the M0 fragment signal of the fully isolated precursor
     pub expected: f64,
 }
 
@@ -66,8 +64,8 @@ impl SignalRow {
     }
 }
 
-/// The isolation of one precursor: the windows that isolate at least one of its isotope peaks. The window of the
-/// monoisotopic peak is first (`OWN_WINDOW`).
+/// The windows that isolate at least one isotope peak of a precursor. The window of the M0 peak is first
+/// (`OWN_WINDOW`).
 pub struct IsolatedPrecursor<T: DIADataTrait> {
     /// neutral monoisotopic mass
     mass: f32,
@@ -75,10 +73,10 @@ pub struct IsolatedPrecursor<T: DIADataTrait> {
 }
 
 impl<T: DIADataTrait> IsolatedPrecursor<T> {
-    /// None if no window isolates the precursor m/z or if the charge is unknown (0).
+    /// None if no window isolates the precursor M0 peak, or if the charge is unknown (0).
     ///
-    /// Two isotope peaks share a window only if the same scans of the same observations isolate them. The mobility
-    /// filter then restricts the scans of each isotope peak like those of the monoisotopic peak.
+    /// Two isotope peaks share a window only if the same scans of the same quadrupole observations isolate them. The
+    /// ion mobility filter then selects the same scans for all peaks of a window.
     pub fn new(
         dia_data: &T,
         precursor_mz: f32,
@@ -121,8 +119,8 @@ impl<T: DIADataTrait> IsolatedPrecursor<T> {
         })
     }
 
-    /// Expected signal of the isotope peak `isotope` of a fragment in the scans of `window`, relative to the
-    /// monoisotopic signal of the fragment of the fully isolated precursor.
+    /// Expected signal of the fragment isotope peak `isotope` in `window`, relative to the M0 fragment signal of the
+    /// fully isolated precursor.
     pub fn expected(
         &self,
         window: usize,
@@ -142,10 +140,11 @@ impl<T: DIADataTrait> IsolatedPrecursor<T> {
                 .sum::<f64>()
     }
 
-    /// The signal rows of the fragments of `precursor` with an expected signal of at least `min_expected`.
+    /// The fragment isotope peaks of `precursor`, in all windows, with an expected signal of at least `min_expected`.
     ///
-    /// The monoisotopic rows of the own window are the library fragments, so they are always rows. Only the fragments
-    /// that `isotope_eligible` marks get rows for isotope peaks above M0 (see `isotope_eligible_fragments`).
+    /// The result always contains the M0 rows of the own window, because these are the library fragments. It
+    /// contains isotope peaks above M0 only for the fragments that `isotope_eligible` marks (see
+    /// `isotope_eligible_fragments`).
     pub fn signal_rows(
         &self,
         precursor: &Precursor,
@@ -181,7 +180,7 @@ impl<T: DIADataTrait> IsolatedPrecursor<T> {
         rows
     }
 
-    /// The XIC and the observed m/z of each row: rows x cycles.
+    /// The XIC and the observed m/z of each row, as rows x cycles.
     pub fn extract(
         &self,
         dia_data: &T,
@@ -217,12 +216,12 @@ impl<T: DIADataTrait> IsolatedPrecursor<T> {
     }
 }
 
-/// Abundance of the isotope peaks 0 to 4 of an averagine peptide part of `mass`, relative to its monoisotopic peak.
+/// Averagine isotope pattern M0 to M+4 of a peptide part of `mass`, relative to M0.
 ///
-/// Two atom counts are Poisson distributed, with means in proportion to the mass. One is the number of atoms with
-/// one more neutron (13C, 15N, 2H, 17O, 33S). The other is the number of atoms with two more neutrons (18O, 34S).
-/// Isotope peak n holds all combinations of a one-neutron atoms and b two-neutron atoms with a + 2 b = n. Because
-/// both counts are Poisson, the pattern of a precursor is the convolution of the patterns of its fragment and rest.
+/// The counts of atoms with one extra neutron (13C, 15N, 2H, 17O, 33S) and with two extra neutrons (18O, 34S) are
+/// Poisson distributed. Their means are proportional to the mass. Peak M+n holds all combinations of a one-neutron
+/// atoms and b two-neutron atoms with a + 2b = n. Because both counts are Poisson, the precursor pattern is the
+/// convolution of the fragment pattern and the complementary pattern.
 pub(crate) fn isotope_pattern(mass: f32) -> [f64; N_PRECURSOR_ISOTOPES] {
     let one = AVERAGINE_MPLUS1_RATIO_PER_DA as f64 * mass.max(0.0) as f64;
     let two = AVERAGINE_PLUS2_ATOMS_PER_DA * mass.max(0.0) as f64;
