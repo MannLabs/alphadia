@@ -20,9 +20,9 @@
 
 use numpy::ndarray::Array2;
 
-use crate::constants::{AVERAGINE_MPLUS1_RATIO_PER_DA, ISOTOPE_SPACING, PROTON_MASS};
+use crate::constants::AVERAGINE_MPLUS1_RATIO_PER_DA;
 use crate::dense_xic_observation::XicExtractor;
-use crate::isotope::{isotope_mz, IsotopeOffset, MONOISOTOPIC, MPLUS1};
+use crate::isotope::{isotope_mz, neutral_mass, IsotopeOffset, MONOISOTOPIC, MPLUS1};
 use crate::precursor::Precursor;
 use crate::traits::{DIADataTrait, MobilityFilter, ScanFilterOf};
 
@@ -88,7 +88,7 @@ impl<T: DIADataTrait> IsolatedPrecursor<T> {
         let mut windows: Vec<IsolatedWindow<T>> = Vec::new();
         for k in 0..N_PRECURSOR_ISOTOPES {
             let observations = dia_data.select_observations(
-                precursor_mz + k as f32 * ISOTOPE_SPACING / charge as f32,
+                isotope_mz(precursor_mz, charge, k as IsotopeOffset),
                 mobility,
             );
             if observations.is_empty() {
@@ -113,7 +113,7 @@ impl<T: DIADataTrait> IsolatedPrecursor<T> {
             }
         }
         Some(Self {
-            mass: (precursor_mz - PROTON_MASS) * charge as f32,
+            mass: neutral_mass(precursor_mz, charge),
             windows,
         })
     }
@@ -150,8 +150,7 @@ impl<T: DIADataTrait> IsolatedPrecursor<T> {
     /// The isotope patterns of a fragment and of its complementary part. The complementary pattern sums to 1, so that
     /// the M0 fragment signal of the fully isolated precursor is 1.
     fn split(&self, fragment_mz: f32, fragment_charge: u8) -> (IsotopePattern, IsotopePattern) {
-        let fragment_mass =
-            ((fragment_mz - PROTON_MASS) * fragment_charge.max(1) as f32).clamp(0.0, self.mass);
+        let fragment_mass = neutral_mass(fragment_mz, fragment_charge).clamp(0.0, self.mass);
         let complementary = isotope_pattern(self.mass - fragment_mass);
         let total: f64 = complementary.iter().sum();
         (

@@ -24,8 +24,9 @@ pub struct Precursor {
     pub fragment_type: Vec<u8>,
     /// Isotope peak of every fragment row. Library fragments are monoisotopic.
     pub fragment_isotope: Vec<IsotopeOffset>,
-    /// MS1 isotopes of the precursor, `None` if the library has no isotope abundances (`i_0`, `i_1`, ...)
-    pub isotopes: Option<PrecursorIsotopes>,
+    /// library isotope abundances M0.. of the precursor for the MS1 blocks, `None` if the library has none (`i_0`,
+    /// `i_1`, ...). The MS1 blocks extract them at the precursor search m/z (`mz`).
+    pub isotope_abundance: Option<Vec<f32>>,
 }
 
 impl Precursor {
@@ -36,15 +37,6 @@ impl Precursor {
         MobilityFilter::from_library(self.mobility, tolerance)
             .expect("LibraryColumns and the mobility_tolerance setters validate both")
     }
-}
-
-/// What the MS1 blocks read of a precursor's isotopes, which they extract at the precursor's search m/z
-/// (`Precursor::mz`).
-#[derive(Debug, Clone, PartialEq)]
-pub struct PrecursorIsotopes {
-    pub charge: u8,
-    /// library isotope abundances M0..
-    pub abundance: Vec<f32>,
 }
 
 #[cfg(test)]

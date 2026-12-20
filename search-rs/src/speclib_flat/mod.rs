@@ -8,7 +8,7 @@
 
 use crate::calibration::CalibrationEstimator;
 use crate::isotope::MONOISOTOPIC;
-use crate::precursor::{Precursor, PrecursorIsotopes};
+use crate::precursor::Precursor;
 use crate::utils::{dict_array, require_c_contiguous};
 use alphabase_core::peptide::fragment::FragmentType;
 use alphabase_core::peptide::mass_calc::{MassConstants, ModificationPatterns};
@@ -1237,19 +1237,14 @@ impl SpecLibFlat {
         }
     }
 
-    /// The MS1 isotopes of precursor `index` of this view. None if the library has no isotope abundances.
-    fn isotopes_at(&self, index: usize) -> Option<PrecursorIsotopes> {
+    /// The library isotope abundances of precursor `index` of this view. None if the library has none.
+    fn isotope_abundance_at(&self, index: usize) -> Option<Vec<f32>> {
         let data = &self.data;
-        let row = self.rows[index] as usize;
-        let charge = data.precursor_charge[row];
         if data.num_isotopes == 0 {
             return None;
         }
-        let start = row * data.num_isotopes;
-        Some(PrecursorIsotopes {
-            charge,
-            abundance: data.precursor_isotope_intensity[start..start + data.num_isotopes].to_vec(),
-        })
+        let start = self.rows[index] as usize * data.num_isotopes;
+        Some(data.precursor_isotope_intensity[start..start + data.num_isotopes].to_vec())
     }
 
     /// Position in this view of the precursor `precursor_idx`, or None if it is not in this view.
@@ -1317,7 +1312,7 @@ impl SpecLibFlat {
             fragment_position: Vec::new(),
             fragment_type: Vec::new(),
             fragment_isotope: vec![MONOISOTOPIC; range.len()],
-            isotopes: self.isotopes_at(index),
+            isotope_abundance: self.isotope_abundance_at(index),
         };
         fill_annotations(data, range.start, 0..range.len(), &mut precursor);
         precursor
@@ -1372,7 +1367,7 @@ impl SpecLibFlat {
         precursor
             .fragment_isotope
             .resize(selected.len(), MONOISOTOPIC);
-        precursor.isotopes = self.isotopes_at(index);
+        precursor.isotope_abundance = self.isotope_abundance_at(index);
     }
 
     /// The `precursor_idx` of precursor `index` of this view.

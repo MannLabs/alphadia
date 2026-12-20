@@ -1,4 +1,5 @@
 use super::*;
+use crate::constants::PROTON_MASS;
 use crate::dia_data::DIAData;
 use crate::isotope::MPLUS1;
 
