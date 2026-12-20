@@ -57,7 +57,9 @@ class CandidateSelection:
     """The main search of the rust backend keeps the candidates down to a q-value of the selection score, see
     `alphadia_search_rs.QValueSelection`."""
 
-    MAX_Q_VALUE = 0.95
+    # The selection ranker of alphadia-search-rs (a pretrained network fine-tuned per run) ranks well enough that 0.8
+    # keeps the precursors of 0.95 on HeLa (5 to 200 ng); 0.6 lost 4 % at 5 ng.
+    MAX_Q_VALUE = 0.8
     # With `search.optimized_peak_group_score`, a stricter q-value and a cap on the share of kept candidates save memory
     # and runtime at a small loss of precursors. The q-value 0.90 keeps about half the candidates of 0.95 on HeLa at the
     # same precursors. The cap bounds the files where every candidate is kept (plasma: 0.6 lost 2 % of the precursors
