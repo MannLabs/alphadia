@@ -1,14 +1,15 @@
 //! The expected fragment signal of a precursor in each isolation window.
 //!
-//! The peaks of a precursor isotope envelope (M0, M+1, ..) are 1.00336 / z apart in m/z. With narrow isolation
+//! The peaks of a precursor isotope envelope (M0, M+1, …) are 1.00336 / z apart in m/z. With narrow isolation
 //! windows, the M+1 and M+2 peaks often fall into the next window. Their fragments then appear in the MS2 scans of
 //! that window, not in the window of M0.
 //!
-//! A fragment of the precursor peak M+k carries 0 to k extra neutrons. The complementary part of the precursor
-//! carries the others. The split follows the averagine isotope patterns of the fragment and of the complementary
-//! part (see `isotope_pattern`). The expected signal of fragment peak M+j in a window sums over the precursor peaks
-//! M+k (k >= j) that the window isolates. Each term is the fragment pattern at j times the complementary pattern at
-//! k - j.
+//! A fragment of the precursor peak M+k carries 0 to k of its extra neutrons. The complementary part of the precursor
+//! carries the others. The averagine isotope patterns of both parts give the split (see `isotope_pattern`):
+//!
+//! - The expected signal of fragment peak M+j in a window is a sum over the precursor peaks M+k (k ≥ j) that the
+//!   window isolates.
+//! - Each term is the fragment pattern at j times the complementary pattern at k − j.
 //!
 //! All expected signals are relative to the M0 fragment signal of a fully isolated precursor. A window isolates a
 //! precursor peak if the peak m/z is inside the window limits.
@@ -29,7 +30,7 @@ pub const N_PRECURSOR_ISOTOPES: usize = 5;
 /// Index of the window of the precursor M0 peak in `IsolatedPrecursor::windows`
 pub const OWN_WINDOW: usize = 0;
 /// Expected number of atoms with two more neutrons (18O, 34S) per Da of an averagine peptide:
-/// (1.4773 O * 0.00205 + 0.0417 S * 0.0425) / 111.1254 Da.
+/// (1.4773 O × 0.00205 + 0.0417 S × 0.0425) / 111.1254 Da.
 const AVERAGINE_PLUS2_ATOMS_PER_DA: f64 = 4.32e-5;
 /// Lower limit of an expected signal, so that the library intensity of a row stays above 0
 const MIN_EXPECTED: f64 = 1e-4;
@@ -180,7 +181,7 @@ impl<T: DIADataTrait> IsolatedPrecursor<T> {
         rows
     }
 
-    /// The XIC and the observed m/z of each row, as rows x cycles.
+    /// The XIC and the observed m/z of each row, as rows × cycles.
     pub fn extract(
         &self,
         dia_data: &T,
