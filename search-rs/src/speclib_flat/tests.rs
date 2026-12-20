@@ -344,6 +344,21 @@ fn test_new_with_a_precursor_without_charge_is_an_error() {
 }
 
 #[test]
+fn test_charge_stays_with_its_precursor_when_the_columns_are_sorted() {
+    // Given: columns in the order 30, 10, 20 with the charges 3, 1 and 2
+    // When: the library is built, which sorts the precursors by precursor_idx
+    let library = three_precursor_library();
+
+    // Then: each precursor has its own charge, also when a filtered read reuses one precursor
+    let mut filtered = Precursor::default();
+    for (index, charge) in [(0, 1), (1, 2), (2, 3)] {
+        assert_eq!(library.get_precursor(index).charge, charge);
+        library.fill_precursor_filtered(index, ShortIons::Keep, 10, &mut filtered);
+        assert_eq!(filtered.charge, charge);
+    }
+}
+
+#[test]
 fn test_new_with_a_fragment_range_outside_the_fragments_is_an_error() {
     // Given: a precursor whose fragments stop after the last fragment
     let columns = LibraryColumns {
@@ -576,11 +591,12 @@ fn test_isotopes_stay_with_their_precursor_when_the_columns_are_sorted() {
     // When: the library is built, which sorts the precursors by precursor_idx
     let library = three_precursor_library_with_isotopes();
 
-    // Then: each precursor has its own abundances and charge
+    // Then: each precursor has its own abundances
     assert!(library.has_isotopes());
-    let precursor = library.get_precursor(0);
-    assert_eq!(precursor.isotope_abundance, Some(vec![0.1, 0.01]));
-    assert_eq!(precursor.charge, 1);
+    assert_eq!(
+        library.get_precursor(0).isotope_abundance,
+        Some(vec![0.1, 0.01])
+    );
     assert_eq!(
         library.get_precursor(2).isotope_abundance,
         Some(vec![0.3, 0.03])
