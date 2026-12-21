@@ -14,6 +14,7 @@ from alphadia.constants.settings import CalibrationLoop
 from alphadia.exceptions import NoOptimizationLockTargetError
 from alphadia.workflow.managers.optimization_manager import OptimizationManager
 from alphadia.workflow.peptidecentric.optimization_handler import (
+    CalibrationCheckpoint,
     CalibrationResult,
     LockSearch,
     OptimizationHandler,
@@ -496,9 +497,9 @@ def test_main_search_keeps_a_targeted_rt_tolerance():
 def test_calibration_restores_the_best_checkpoint_on_identification_loss():
     """Test that a round that loses identifications ends the loop with the tolerances of the best checkpoint and the
     latest calibration."""
-    # Given: the third round loses 25% of the identifications of the second round
+    # Given: the third round loses more than half of the identifications of the second round
     handler, optimization_manager = _create_calibration_loop_handler(
-        identifications_per_round=[20, 40, 30],
+        identifications_per_round=[20, 40, 15],
         rt_residual_intervals=[100.0, 40.0, 40.0],
     )
 
@@ -514,6 +515,71 @@ def test_calibration_restores_the_best_checkpoint_on_identification_loss():
     )
     last_call = recalibration_handler.return_value.recalibrate.call_args_list[-1]
     assert len(last_call.args[0]) == 40
+
+
+@pytest.mark.parametrize(
+    ("n_identifications", "n_best", "n_elution_groups", "expected"),
+    [(1000, 1100, 100_000, False), (10_000, 11_000, 1_000_000, True)],
+)
+def test_identification_loss_needs_more_than_the_counting_noise(
+    n_identifications, n_best, n_elution_groups, expected
+):
+    """Test that the same loss of 9% in the identification rate counts only when the identifications are many enough
+    to tell it from counting noise."""
+    # Given: a checkpoint with 9% fewer identifications than the best checkpoint on the same number of elution groups
+    best = CalibrationCheckpoint(n_best, n_elution_groups, tolerances={})
+    checkpoint = CalibrationCheckpoint(
+        n_identifications, n_elution_groups, tolerances={}
+    )
+
+    # When: the checkpoint is compared with the best checkpoint
+    has_lost_identifications = checkpoint.has_lost_identifications(best)
+
+    # Then: only the loss on ten times the identifications exceeds the noise
+    assert has_lost_identifications == expected
+
+
+def test_calibration_goes_on_when_the_identification_loss_is_within_the_counting_noise():
+    """Test that a round with fewer identifications does not end the loop when the difference is counting noise."""
+    # Given: the third round has 25% fewer identifications than the second, 30 instead of 40, and the RT residual
+    # intervals settle in the fourth round
+    handler, _ = _create_calibration_loop_handler(
+        identifications_per_round=[20, 40, 30, 41],
+        rt_residual_intervals=[100.0, 40.0, 30.0, 29.0],
+    )
+
+    # When: the handler runs the calibration loop
+    with patch(
+        "alphadia.workflow.peptidecentric.optimization_handler.RecalibrationHandler"
+    ):
+        result = handler.search_parameter_optimization()
+
+    # Then: the loop goes on to the fourth round and converges there
+    assert handler._process_batch.call_count == 4
+    assert result.tolerances[SearchTolerance.RT_ERROR] == pytest.approx(
+        RT_TOLERANCE_FACTOR * 30.0
+    )
+
+
+def test_converged_tolerances_go_forward_when_an_earlier_round_had_a_higher_rate():
+    """Test that the main search takes the tolerances of the converged round, not those of an earlier round whose
+    identification rate is higher within the noise."""
+    # Given: the second round has 40 identifications, the third 38 and the tolerances converge in the third
+    handler, _ = _create_calibration_loop_handler(
+        identifications_per_round=[20, 40, 38],
+        rt_residual_intervals=[100.0, 70.0, 68.0],
+    )
+
+    # When: the handler runs the calibration loop
+    with patch(
+        "alphadia.workflow.peptidecentric.optimization_handler.RecalibrationHandler"
+    ):
+        result = handler.search_parameter_optimization()
+
+    # Then: the main search takes the tolerance that the converged round searched with
+    assert result.tolerances[SearchTolerance.RT_ERROR] == pytest.approx(
+        RT_TOLERANCE_FACTOR * 70.0
+    )
 
 
 def test_identification_loss_is_measured_per_elution_group():
@@ -934,7 +1000,7 @@ def test_rust_ms1_scoring_scores_the_extracted_identifications(
     features_df = RustOptimizationHandler._score_ms1(handler, search, identifications)
 
     # Then: a handler on these precursors scores their candidates with the MS1 calibration features, which get the
-    # observed MS1 m/z of the search m/z of these precursors
+    # observed MS1 m/z of the m/z that the handler searched, not of the uncalibrated subset
     subset_idx = handler._spectral_library.subset.call_args.args[0]
     assert subset_idx.tolist() == [1, 2]
     selected_idx, selected_rank = search.batch.candidates.select.call_args.args
@@ -948,7 +1014,8 @@ def test_rust_ms1_scoring_scores_the_extracted_identifications(
         search.batch.candidates.select.return_value, FeatureSet.Ms1Calibration
     )
     mock_observed_ms1_mz.assert_called_once_with(
-        score_candidates.return_value, handler._spectral_library.subset.return_value
+        score_candidates.return_value,
+        handler._create_extraction_handler.return_value.spectral_library,
     )
     assert features_df is score_candidates.return_value
     score_candidates.return_value.__setitem__.assert_called_once_with(

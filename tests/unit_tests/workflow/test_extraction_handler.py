@@ -374,3 +374,30 @@ def test_ms1_features_are_0_with_a_warning_when_they_cannot_be_scored(
     # Then: a warning says why
     message = handler._reporter.log_string.call_args.args[0]
     assert reason in message
+
+
+@pytest.mark.parametrize(
+    ("feature_set", "trims_the_heap"),
+    [(FeatureSet.Calibration, False), (FeatureSet.Full, True)],
+)
+@patch(f"{HANDLER}.release_memory")
+@patch(f"{HANDLER}.trim_heap")
+@patch(f"{HANDLER}.to_features_df")
+@patch(f"{HANDLER}.PeakGroupScoring")
+def test_score_candidates_trims_the_heap_only_after_the_full_scoring(  # noqa: PLR0913 # the patched functions
+    mock_scoring,
+    mock_to_features_df,
+    mock_trim_heap,
+    mock_release_memory,
+    feature_set,
+    trims_the_heap,
+):
+    # Given: a handler
+    handler = _create_handler({"search": {"top_k_fragments_scoring": 12}})
+
+    # When: the handler scores the candidates with the feature set
+    handler.score_candidates(MagicMock(name="candidates"), feature_set)
+
+    # Then: only the full scoring gives the free heap memory back, before and after the features table is built
+    assert mock_trim_heap.called == trims_the_heap
+    assert mock_release_memory.called == trims_the_heap

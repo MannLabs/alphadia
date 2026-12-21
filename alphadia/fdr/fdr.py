@@ -355,8 +355,8 @@ def perform_fdr(  # noqa: C901, PLR0912, PLR0913, PLR0915 # too complex, too man
     if random_state is not None:
         logger.info(f"Using random state {random_state} for FDR calculation")
 
-    # X and y hold the targets first and the decoys after them. The groups of the rows are read here in that order
-    # from the table as it came in, so that they belong to the rows of X whether or not the table is reordered too.
+    # X and y hold the targets first and the decoys after them. The groups of the rows are read here in that order.
+    # The full table is reordered after the classifier is fit, so it is not held together with X.
     row_order = np.concatenate([target_rows, decoy_rows])
     cross_fit_groups = (
         psm_df[CROSS_FIT_GROUP_COLUMN].to_numpy()[row_order]
@@ -368,8 +368,7 @@ def perform_fdr(  # noqa: C901, PLR0912, PLR0913, PLR0915 # too complex, too man
         if train_on_best_candidate
         else None
     )
-    psm_df = psm_df.take(row_order)
-    X = psm_df[available_columns].to_numpy()
+    X = psm_df[available_columns].take(row_order).to_numpy()
     y = np.concatenate([np.zeros(n_target), np.ones(n_decoy)])
 
     try:
@@ -380,6 +379,7 @@ def perform_fdr(  # noqa: C901, PLR0912, PLR0913, PLR0915 # too complex, too man
         logger.warning(
             "Too few PSMs for FDR classification, assigning qval=1.0 and proba=1.0 to all PSMs."
         )
+        psm_df = psm_df.take(row_order)
         psm_df["qval"] = 1.0
         psm_df["proba"] = 1.0
         return psm_df
@@ -406,8 +406,6 @@ def perform_fdr(  # noqa: C901, PLR0912, PLR0913, PLR0915 # too complex, too man
             f"training on the best candidate of each precursor: {len(idxs_fit):,} of {len(idxs_train):,} rows"
         )
 
-    psm_df["_decoy"] = y
-
     if competitive:
         group_columns = (
             ["elution_group_idx", "channel"]
@@ -429,6 +427,8 @@ def perform_fdr(  # noqa: C901, PLR0912, PLR0913, PLR0915 # too complex, too man
     else:
         predicted_proba = _fit_and_score(classifier, X, y, idxs_fit)
     del X
+    psm_df = psm_df.take(row_order)
+    psm_df["_decoy"] = y
 
     if _is_collapsed(predicted_proba):
         logger.warning(
