@@ -15,6 +15,7 @@ from alphadia_search_rs import (
 from alphadia_search_rs import DIAData as DiaDataRust
 
 from alphadia.constants.keys import CalibCols
+from alphadia.fragcomp.fragcomp import RT_TOLERANCE_FWHM
 from alphadia.raw_data.alpharaw_wrapper import DEFAULT_VALUE_NO_MOBILITY
 from alphadia.reporting.reporting import Pipeline
 from alphadia.search.python.scoring.scoring import (
@@ -306,6 +307,8 @@ class RustExtractionHandler(ExtractionHandler):
             fragment_provider=None if fragments_given else quantified_fragments,
             excluded_columns=FINAL_ROUND_EXCLUDED_FEATURES if final_round else (),
             train_on_best_candidate=train_on_best_candidate,
+            fragment_competition_rt_tol_seconds=RT_TOLERANCE_FWHM
+            * self._optimization_context.fwhm_rt,
         )
         return precursor_fdr_df[
             precursor_fdr_df["qval"]

@@ -14,7 +14,10 @@ from sklearn.preprocessing import StandardScaler
 from alphadia.exceptions import TooFewPSMError
 from alphadia.fdr.plotting import plot_fdr
 from alphadia.fdr.utils import manage_torch_threads, train_test_split_indices
-from alphadia.fragcomp.fragcomp import compete_for_fragments
+from alphadia.fragcomp.fragcomp import (
+    DEFAULT_RT_TOLERANCE_SECONDS,
+    compete_for_fragments,
+)
 
 if TYPE_CHECKING:
     import pandas as pd
@@ -80,6 +83,7 @@ def perform_fdr(  # noqa: C901, PLR0912, PLR0913, PLR0915 # too complex, too man
     df_fragments: pd.DataFrame | None = None,
     fragment_provider: Callable[[pd.DataFrame], pd.DataFrame] | None = None,
     dia_data: DiaDataRust | None = None,
+    fragment_competition_rt_tol_seconds: float = DEFAULT_RT_TOLERANCE_SECONDS,
     train_on_best_candidate: bool = False,
     fdr_heuristic: float = 0.1,
     random_state: int | None = None,
@@ -122,6 +126,9 @@ def perform_fdr(  # noqa: C901, PLR0912, PLR0913, PLR0915 # too complex, too man
 
     dia_data : DiaDataRust, default=None
         The DIA data of the run. Without it, there is no fragment competition.
+
+    fragment_competition_rt_tol_seconds : float
+        The RT tolerance of fragment competition in seconds; the competition uses at least 1.5 DIA cycles.
 
     train_on_best_candidate : bool, default=False
         Train the classifier only on the most target-like candidate of each precursor, as picked by a logistic
@@ -252,7 +259,10 @@ def perform_fdr(  # noqa: C901, PLR0912, PLR0913, PLR0915 # too complex, too man
         # make sure fragments are not reused
         if df_fragments is not None:
             psm_df = compete_for_fragments(
-                psm_df.iloc[:start_idx], df_fragments, dia_data
+                psm_df.iloc[:start_idx],
+                df_fragments,
+                dia_data,
+                rt_tol_seconds=fragment_competition_rt_tol_seconds,
             )
 
     psm_df = keep_best(psm_df, group_columns=group_columns)

@@ -22,6 +22,8 @@ logger = logging.getLogger(__name__)
 # neighbouring cycle on every instrument; a tolerance in seconds would reach a different number of cycles per method.
 DEFAULT_RT_TOLERANCE_SECONDS = 0.0
 DEFAULT_RT_TOLERANCE_CYCLES = 1.5
+# Peaks wider than 1.5 cycles share signal further out; the workflow passes this many calibrated FWHM as rt_tol_seconds.
+RT_TOLERANCE_FWHM = 1.0
 DEFAULT_MASS_TOLERANCE_PPM = 15.0
 
 

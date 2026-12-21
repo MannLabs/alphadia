@@ -9,6 +9,7 @@ import xxhash
 
 from alphadia.fdr import fdr
 from alphadia.fdr.classifiers import Classifier
+from alphadia.fragcomp.fragcomp import DEFAULT_RT_TOLERANCE_SECONDS
 from alphadia.workflow.config import Config
 from alphadia.workflow.managers.base import BaseManager
 
@@ -105,6 +106,7 @@ class FDRManager(BaseManager):
         fragment_provider: Callable[[pd.DataFrame], pd.DataFrame] | None = None,
         excluded_columns: Collection[str] = (),
         train_on_best_candidate: bool = False,
+        fragment_competition_rt_tol_seconds: float = DEFAULT_RT_TOLERANCE_SECONDS,
     ):
         """Fit the classifier and perform FDR estimation.
 
@@ -128,6 +130,8 @@ class FDRManager(BaseManager):
         train_on_best_candidate: bool
             Train the classifier only on the most target-like candidate of each precursor. Only used with
             decoy_strategy "precursor".
+        fragment_competition_rt_tol_seconds: float
+            The RT tolerance of fragment competition in seconds. Only used with decoy_strategy "precursor".
         """
         available_columns = list(
             set(features_df.columns)
@@ -179,6 +183,7 @@ class FDRManager(BaseManager):
                 if self._compete_for_fragments
                 else None,
                 dia_data=self._dia_data,
+                fragment_competition_rt_tol_seconds=fragment_competition_rt_tol_seconds,
                 train_on_best_candidate=train_on_best_candidate,
                 figure_path=self.figure_path,
                 random_state=random_state,
