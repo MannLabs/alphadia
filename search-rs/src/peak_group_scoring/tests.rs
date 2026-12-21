@@ -1,9 +1,10 @@
 use super::utils::{
-    calculate_fwhm_rt, calculate_hyperscore, calculate_longest_ion_series, correlation,
-    correlation_axis_0, intensity_ion_series, median_axis_0, normalize_profiles,
+    calculate_correlation_safe, calculate_fwhm_rt, calculate_hyperscore,
+    calculate_longest_ion_series, correlation_axis_0, intensity_ion_series, median_axis_0,
+    normalize_profiles, profile_apex,
 };
 use crate::constants::FragmentType;
-use numpy::ndarray::{arr1, arr2, Array2};
+use numpy::ndarray::{arr1, arr2, Array1, Array2};
 
 #[test]
 fn test_median_axis_0_basic() {
@@ -162,27 +163,27 @@ fn test_correlation_standalone() {
     // Test perfect positive correlation
     let x = vec![1.0, 2.0, 3.0];
     let y = vec![2.0, 4.0, 6.0];
-    assert!((correlation(&x, &y) - 1.0).abs() < 1e-6);
+    assert!((calculate_correlation_safe(&x, &y) - 1.0).abs() < 1e-6);
 
     // Test perfect negative correlation
     let x = vec![1.0, 2.0, 3.0];
     let y = vec![3.0, 2.0, 1.0];
-    assert!((correlation(&x, &y) - (-1.0)).abs() < 1e-6);
+    assert!((calculate_correlation_safe(&x, &y) - (-1.0)).abs() < 1e-6);
 
     // Test zero correlation
     let x = vec![1.0, 2.0, 3.0];
     let y = vec![1.0, 1.0, 1.0];
-    assert_eq!(correlation(&x, &y), 0.0);
+    assert_eq!(calculate_correlation_safe(&x, &y), 0.0);
 
     // Test all zeros
     let x = vec![0.0, 0.0, 0.0];
     let y = vec![1.0, 2.0, 3.0];
-    assert_eq!(correlation(&x, &y), 0.0);
+    assert_eq!(calculate_correlation_safe(&x, &y), 0.0);
 
     // Test mismatched lengths
     let x = vec![1.0, 2.0, 3.0];
     let y = vec![1.0, 2.0];
-    assert_eq!(correlation(&x, &y), 0.0);
+    assert_eq!(calculate_correlation_safe(&x, &y), 0.0);
 }
 
 #[test]
@@ -906,6 +907,15 @@ fn test_intensity_ion_series_no_matches() {
     assert_eq!(c_intensity, 0.0);
 }
 
+/// The FWHM of `profile` at its apex, with the RT of its first cycle at `rt[cycle_start]`
+fn fwhm(profile: &[f32], cycle_start: usize, rt: &Array1<f32>) -> f32 {
+    calculate_fwhm_rt(
+        profile,
+        profile_apex(profile, 0),
+        &rt.to_vec()[cycle_start..],
+    )
+}
+
 #[test]
 fn test_calculate_fwhm_rt_basic() {
     // Given: Simple XIC profile with clear peak
@@ -916,7 +926,7 @@ fn test_calculate_fwhm_rt_basic() {
     ]);
 
     // When: Calculating FWHM
-    let fwhm = calculate_fwhm_rt(&xic_profile, cycle_start_idx, &rt_values);
+    let fwhm = fwhm(&xic_profile, cycle_start_idx, &rt_values);
 
     // Then: Should return reasonable FWHM value
     assert!(fwhm > 0.0);
@@ -931,7 +941,7 @@ fn test_calculate_fwhm_rt_empty_profile() {
     let rt_values = arr1(&[0.0, 1.0, 2.0, 3.0, 4.0, 5.0]);
 
     // When: Calculating FWHM
-    let fwhm = calculate_fwhm_rt(&xic_profile, cycle_start_idx, &rt_values);
+    let fwhm = fwhm(&xic_profile, cycle_start_idx, &rt_values);
 
     // Then: Should return 0
     assert_eq!(fwhm, 0.0);
@@ -945,7 +955,7 @@ fn test_calculate_fwhm_rt_interpolates_between_cycles() {
     let rt_values = arr1(&[0.0, 1.0, 2.0]);
 
     // When
-    let fwhm = calculate_fwhm_rt(&xic_profile, cycle_start_idx, &rt_values);
+    let fwhm = fwhm(&xic_profile, cycle_start_idx, &rt_values);
 
     // Then: crossings interpolated at rt=0.5 and rt=1.5 -> width 1.0
     assert!((fwhm - 1.0).abs() < 1e-6);
@@ -959,7 +969,7 @@ fn test_calculate_fwhm_rt_off_center_apex() {
     let rt_values = arr1(&[0.0, 1.0, 2.0, 3.0, 4.0]);
 
     // When
-    let fwhm = calculate_fwhm_rt(&xic_profile, cycle_start_idx, &rt_values);
+    let fwhm = fwhm(&xic_profile, cycle_start_idx, &rt_values);
 
     // Then: half-max 50; left crossing interpolated at rt=0.5, right crossing at rt=2.0
     assert!((fwhm - 1.5).abs() < 1e-6);
@@ -973,7 +983,7 @@ fn test_calculate_fwhm_rt_asymmetric_peak() {
     let rt_values = arr1(&[0.0, 1.0, 2.0, 3.0, 4.0]);
 
     // When
-    let fwhm = calculate_fwhm_rt(&xic_profile, cycle_start_idx, &rt_values);
+    let fwhm = fwhm(&xic_profile, cycle_start_idx, &rt_values);
 
     // Then: apex at idx 1 (or 2, equal); left crossing at rt=0.5, right crossing at rt=3.0
     assert!((fwhm - 2.5).abs() < 1e-6);
@@ -987,7 +997,7 @@ fn test_calculate_fwhm_rt_no_crossing_clamps_to_window() {
     let rt_values = arr1(&[0.0, 1.0, 2.0, 3.0, 4.0, 5.0]);
 
     // When
-    let fwhm = calculate_fwhm_rt(&xic_profile, cycle_start_idx, &rt_values);
+    let fwhm = fwhm(&xic_profile, cycle_start_idx, &rt_values);
 
     // Then: both flanks clamp to the profile edges -> full window width (rt[4]-rt[2])
     assert!((fwhm - 2.0).abs() < 1e-6);
@@ -1182,6 +1192,7 @@ fn test_calculate_library_agreement_features() {
     let features = calculate_library_agreement_features(
         &xic,
         &[1.0],
+        profile_apex(&[1.0], 0),
         &library,
         &observed,
         &correlations,
@@ -1211,6 +1222,7 @@ fn test_lib_cosine_over_50_uses_only_coeluting_fragments() {
     let coeluting = calculate_library_agreement_features(
         &xic,
         &profile,
+        profile_apex(&profile, 0),
         &library,
         &observed,
         &[0.99, 0.99, 0.99, -0.5],
@@ -1219,6 +1231,7 @@ fn test_lib_cosine_over_50_uses_only_coeluting_fragments() {
     let too_few = calculate_library_agreement_features(
         &xic,
         &profile,
+        profile_apex(&profile, 0),
         &library,
         &observed,
         &[0.99, 0.99, 0.1, -0.5],
@@ -1239,6 +1252,7 @@ fn test_calculate_library_agreement_features_entropy_similarity() {
     let proportional = calculate_library_agreement_features(
         &xic,
         &[0.0],
+        profile_apex(&[0.0], 0),
         &library,
         &[40.0, 20.0, 10.0],
         &[1.0, 1.0, 1.0],
@@ -1247,6 +1261,7 @@ fn test_calculate_library_agreement_features_entropy_similarity() {
     let no_signal = calculate_library_agreement_features(
         &xic,
         &[0.0],
+        profile_apex(&[0.0], 0),
         &library,
         &[0.0, 0.0, 0.0],
         &[0.0, 0.0, 0.0],
@@ -1294,7 +1309,7 @@ fn test_fit_to_profile_without_profile_is_zero() {
     use super::library_agreement::fit_to_profile;
     let xic = arr2(&[[1.0, 3.0]]);
 
-    assert_eq!(fit_to_profile(&xic, &[0.0, 0.0]), vec![0.0]);
+    assert_eq!(fit_to_profile(&xic, &[0.0, 0.0]).as_slice(), [0.0]);
 }
 
 #[test]
@@ -1364,6 +1379,7 @@ fn test_fitted_spread_is_zero_for_a_clean_candidate() {
     let features = calculate_library_agreement_features(
         &xic,
         &profile,
+        profile_apex(&profile, 0),
         &library,
         &observed,
         &[1.0, 1.0, 1.0],
@@ -1391,6 +1407,7 @@ fn test_fitted_spread_drops_a_borrowed_peak() {
     let features = calculate_library_agreement_features(
         &xic,
         &profile,
+        profile_apex(&profile, 0),
         &library,
         &observed,
         &[1.0, -0.5, 1.0],
@@ -1409,6 +1426,7 @@ fn test_fitted_spread_without_signal_is_finite() {
     let features = calculate_library_agreement_features(
         &xic,
         &[0.0, 0.0],
+        profile_apex(&[0.0, 0.0], 0),
         &[1.0, 1.0],
         &[0.0, 0.0],
         &[0.0, 0.0],
@@ -1429,6 +1447,7 @@ fn test_fitted_spread_is_zero_if_the_xic_rows_do_not_match_the_fragments() {
     let features = calculate_library_agreement_features(
         &xic,
         &[1.0, 1.0],
+        profile_apex(&[1.0, 1.0], 0),
         &[1.0, 2.0],
         &[1.0, 2.0],
         &[1.0, 1.0],
@@ -1467,16 +1486,15 @@ fn test_window_share_feature_names() {
 }
 
 #[test]
-fn test_apex_column_takes_the_profile_maximum() {
-    use super::window_share::apex_column;
-    assert_eq!(apex_column(&[0.1, 0.5, 0.2], 0), 1);
+fn test_profile_apex_takes_the_profile_maximum() {
+    assert_eq!(profile_apex(&[0.1, 0.5, 0.2], 0), 1);
+    assert_eq!(profile_apex(&[0.0, 3.0, 1.0, 3.0], 0), 3);
 }
 
 #[test]
-fn test_apex_column_without_signal_falls_back() {
-    use super::window_share::apex_column;
-    assert_eq!(apex_column(&[0.0, 0.0, 0.0], 2), 2);
-    assert_eq!(apex_column(&[], 4), 4);
+fn test_profile_apex_without_signal_falls_back() {
+    assert_eq!(profile_apex(&[0.0, 0.0, 0.0], 2), 2);
+    assert_eq!(profile_apex(&[], 4), 4);
 }
 
 #[test]
@@ -1529,23 +1547,18 @@ fn test_window_share_entry_reads_the_quadrupole_observations_at_the_apex_cycle()
     cycle_intensities[1][11] = 10.0;
     cycle_intensities[2][11] = 1000.0;
 
-    let entry = window_share_entry(&xic, &profile, 10, 12, &[0, 1], &cycle_intensities, 7);
+    let entry = window_share_entry(
+        &xic,
+        profile_apex(&profile, 2),
+        10,
+        &[0, 1],
+        &cycle_intensities,
+        7,
+    );
 
     assert_eq!(entry.window_group, 7);
     assert_eq!(entry.apex_cycle, 11);
     assert_close(entry.frac, 0.25);
-}
-
-#[test]
-fn test_window_share_entry_without_signal_uses_the_cycle_center() {
-    use super::window_share::window_share_entry;
-    let xic = arr2(&[[0.0, 0.0, 0.0]]);
-
-    let entry = window_share_entry(&xic, &[0.0, 0.0, 0.0], 10, 12, &[], &[], 0);
-
-    assert_eq!(entry.apex_cycle, 12);
-    assert_eq!(entry.window_group, 0);
-    assert_eq!(entry.frac, 0.0);
 }
 
 #[test]
@@ -1804,12 +1817,14 @@ fn test_set_cross_candidate_features_fills_the_faint_terms_from_the_evidence() {
 }
 
 #[test]
-fn test_apex_window_spans_the_half_width_around_the_profile_maximum() {
+fn test_apex_window_spans_the_half_width_around_the_apex() {
     use super::utils::apex_window;
-    assert_eq!(apex_window(&[0.0, 1.0, 3.0, 1.0, 0.0], 1), (1, 4));
-    assert_eq!(apex_window(&[5.0, 1.0], 1), (0, 2));
-    assert_eq!(apex_window(&[0.0, 3.0, 1.0, 3.0], 1), (2, 4));
-    assert_eq!(apex_window(&[], 1), (0, 0));
+    assert_eq!(apex_window(2, 1, 5), (1, 4));
+    assert_eq!(apex_window(0, 1, 2), (0, 2));
+    assert_eq!(apex_window(3, 1, 4), (2, 4));
+    assert_eq!(apex_window(0, 1, 0), (0, 0));
+    // a very wide peak gives a half width near usize::MAX
+    assert_eq!(apex_window(50, usize::MAX, 100), (0, 100));
 }
 
 #[test]
@@ -1826,13 +1841,13 @@ pub(crate) mod feature_sets {
     use crate::constants::{FragmentType, Loss};
     use crate::dia_data::DIAData;
     use crate::isotope::ISOTOPE_SPACING;
-    use crate::peak_group_scoring::detection::window;
     use crate::peak_group_scoring::features::CandidateFeatureCollection;
+    use crate::peak_group_scoring::flank::{ContextWindow, HALF_WIDTH};
     use crate::peak_group_scoring::ms1::Ms1Features;
     use crate::peak_group_scoring::observation::PeakGroupObservation;
+    use crate::peak_group_scoring::utils::apex_window;
     use crate::peak_group_scoring::{FeatureSet, PeakGroupScoring, ScoringParameters};
     use crate::speclib_flat::{LibraryColumns, SpecLibFlat};
-    use numpy::ndarray::{Array1, Array4};
     use pyo3::prelude::*;
     use pyo3::types::PyDict;
 
@@ -1875,41 +1890,30 @@ pub(crate) mod feature_sets {
 
     /// One spectrum per scan of each cycle, 0.1 s apart, in the isolation window (lower, upper) of the scan ([-1, -1]
     /// for MS1), in which the scan's peaks (m/z, intensity, in m/z order) elute as a triangle around APEX_CYCLE,
-    /// scaled by the scan's factor.
+    /// scaled by the scan's factor. The DIA cycle holds the MS2 scans, and the MS1 scans become the MS1 data.
     fn dia_data_from_scans(scans: &[(f32, f32, &[(f32, f32)], f32)]) -> DIAData {
-        let mut rt = Vec::new();
-        let mut peak_mz = Vec::new();
-        let mut peak_intensity = Vec::new();
-        let mut peak_start = Vec::new();
-        let mut peak_stop = Vec::new();
+        let mut spectra = Vec::new();
         for cycle in 0..NUM_CYCLES {
             let elution = 5.0 - (cycle as f32 - APEX_CYCLE as f32).abs();
-            for (scan, &(_, _, peaks, factor)) in scans.iter().enumerate() {
-                rt.push(cycle as f32 * 2.0 + scan as f32 * 0.1);
-                peak_start.push(peak_mz.len() as i64);
-                if elution > 0.0 {
-                    for &(mz, intensity) in peaks {
-                        peak_mz.push(mz);
-                        peak_intensity.push(intensity * elution * factor);
-                    }
-                }
-                peak_stop.push(peak_mz.len() as i64);
+            for (scan, &(lower, upper, peaks, factor)) in scans.iter().enumerate() {
+                let rt = cycle as f32 * 2.0 + scan as f32 * 0.1;
+                let eluting: Vec<(f32, f32)> = if elution > 0.0 {
+                    peaks
+                        .iter()
+                        .map(|&(mz, intensity)| (mz, intensity * elution * factor))
+                        .collect()
+                } else {
+                    Vec::new()
+                };
+                spectra.push(([lower, upper], rt, eluting));
             }
         }
-        let mut cycle = Array4::<f32>::zeros((1, scans.len(), 1, 2));
-        for (scan, &(scan_lower, scan_upper, _, _)) in scans.iter().enumerate() {
-            cycle[[0, scan, 0, 0]] = scan_lower;
-            cycle[[0, scan, 0, 1]] = scan_upper;
-        }
-        DIAData::build(
-            cycle,
-            Array1::from(rt),
-            &peak_start,
-            &peak_stop,
-            &peak_mz,
-            &peak_intensity,
-        )
-        .unwrap()
+        let ms2_windows: Vec<[f32; 2]> = scans
+            .iter()
+            .filter(|&&(_, upper, _, _)| !crate::dia_data::is_ms1_window(upper))
+            .map(|&(lower, upper, _, _)| [lower, upper])
+            .collect();
+        DIAData::from_run_spectra(&ms2_windows, &spectra)
     }
 
     pub(crate) fn library() -> SpecLibFlat {
@@ -2225,7 +2229,6 @@ pub(crate) mod feature_sets {
     #[test]
     fn test_the_context_cycles_leave_the_xics_of_the_candidate_unchanged() {
         use crate::isotope::isotope_eligible_fragments;
-        use crate::peak_group_scoring::apex_coincidence::FLANK_MIN_DISTANCE;
         use crate::peak_group_scoring::observation::PeakGroupObservation;
 
         // Given: a candidate in a run with isotope peaks, and a context range wider than the candidate on both sides
@@ -2233,7 +2236,11 @@ pub(crate) mod feature_sets {
         let lib = library();
         let params = ScoringParameters::new();
         let precursor = lib
-            .get_precursor_by_idx_filtered(0, true, true, false, params.top_k_fragments)
+            .get_precursor_by_idx_filtered(
+                0,
+                crate::speclib_flat::ShortIons::Keep,
+                params.top_k_fragments,
+            )
             .unwrap();
         let eligible = isotope_eligible_fragments(
             &precursor,
@@ -2241,16 +2248,7 @@ pub(crate) mod feature_sets {
             params.mass_tolerance,
         );
         let candidate = Candidate::new(0, 0, 1.0, APEX_CYCLE - 3, APEX_CYCLE, APEX_CYCLE + 3);
-        let observe = |context_cycles: Option<(usize, usize)>| {
-            let (start, stop) = context_cycles.map_or(
-                (candidate.cycle_start, candidate.cycle_stop),
-                |(start, stop)| {
-                    (
-                        start.min(candidate.cycle_start),
-                        stop.max(candidate.cycle_stop),
-                    )
-                },
-            );
+        let observe = |context_window| {
             PeakGroupObservation::extract(
                 &run,
                 &precursor,
@@ -2258,17 +2256,16 @@ pub(crate) mod feature_sets {
                 params.mass_tolerance,
                 crate::traits::MobilityFilter::Any,
                 Some(&eligible),
-                start,
-                stop,
-                context_cycles,
+                context_window,
             )
-            .0
         };
 
         // When: the candidate is observed with and without the context range
         let without_context = observe(None);
-        let (context_start, context_stop) = (candidate.cycle_start - 5, candidate.cycle_stop + 5);
-        let with_context = observe(Some((context_start, context_stop)));
+        let with_context = observe(Some(ContextWindow {
+            half_width: 5,
+            flank_min_distance: 3,
+        }));
 
         // Then: the candidate's XICs are the same, and the context XICs hold them at the candidate's cycles
         assert_eq!(with_context.dense_xic, without_context.dense_xic);
@@ -2281,7 +2278,8 @@ pub(crate) mod feature_sets {
         assert_eq!(with_isotopes.mplus1, without_isotopes.mplus1);
         assert_eq!(with_isotopes.mminus1, without_isotopes.mminus1);
         let context = with_context.context_xic.unwrap();
-        assert_eq!(context.dense_xic.ncols(), context_stop - context_start);
+        assert_eq!(context.dense_xic.ncols(), 11);
+        let context_start = candidate.cycle_start + with_context.apex_col - context.apex;
         let first = candidate.cycle_start - context_start;
         let last = candidate.cycle_stop - context_start;
         assert_eq!(
@@ -2369,12 +2367,12 @@ pub(crate) mod feature_sets {
             .collect()
     }
 
-    /// Like `dia_data`, with an MS1 survey scan before the MS2 window of every cycle, in which the precursor's
-    /// isotopes M0..M2 elute with the fragments.
+    /// Like `dia_data`, with an MS1 survey scan after the MS2 window of every cycle, in which the precursor's
+    /// isotopes M0..M2 elute with the fragments. The MS1 scan follows the start of its cycle, so it belongs to it.
     fn dia_data_with_ms1() -> DIAData {
         dia_data_from_scans(&[
-            (-1.0, -1.0, &isotope_peaks(), 1000.0),
             (400.0, 600.0, &FRAGMENTS, 100.0),
+            (-1.0, -1.0, &isotope_peaks(), 1000.0),
         ])
     }
 
@@ -2453,64 +2451,6 @@ pub(crate) mod feature_sets {
         }
     }
 
-    /// The MS1 scans of `dia_data_with_ms1` on their own: one per cycle at the cycle's RT, with the precursor's
-    /// isotopes M0..M2.
-    fn ms1_scans() -> Option<crate::dia_data::Ms1Data> {
-        let mut rt = Vec::new();
-        let mut peak_mz = Vec::new();
-        let mut peak_intensity = Vec::new();
-        let mut peak_start = Vec::new();
-        let mut peak_stop = Vec::new();
-        for cycle in 0..NUM_CYCLES {
-            let elution = 5.0 - (cycle as f32 - APEX_CYCLE as f32).abs();
-            rt.push(cycle as f32 * 2.0);
-            peak_start.push(peak_mz.len() as i64);
-            if elution > 0.0 {
-                for (mz, abundance) in isotope_peaks() {
-                    peak_mz.push(mz);
-                    peak_intensity.push(abundance * elution * 1000.0);
-                }
-            }
-            peak_stop.push(peak_mz.len() as i64);
-        }
-        crate::dia_data::build_ms1(&rt, &peak_start, &peak_stop, &peak_mz, &peak_intensity).unwrap()
-    }
-
-    #[test]
-    fn test_ms1_scans_apart_from_the_cycle_score_like_ms1_scans_in_the_cycle() {
-        // given: the MS2-only run with the same MS1 scans set apart from the DIA cycle
-        let lib = library_with_isotopes();
-        let mut apart = dia_data();
-        apart.ms1 = ms1_scans();
-
-        // when
-        let in_cycle = score_lib(&dia_data_with_ms1(), &lib, FeatureSet::Full);
-        let apart = score_lib(&apart, &lib, FeatureSet::Full);
-
-        // then: the same MS1 features, except the fine shape: the MS2 window sits at 0.5 of the cycle with the MS1
-        // scan in the cycle, at 0 without it
-        let apex = |collection: &CandidateFeatureCollection| {
-            collection
-                .iter()
-                .find(|f| f.rank == 0)
-                .unwrap()
-                .ms1
-                .unwrap()
-        };
-        let (in_cycle, apart) = (apex(&in_cycle), apex(&apart));
-        assert!(apart.ms1_isotope_cosine > 0.99);
-        assert_eq!(
-            Ms1Features {
-                ms1_fine_shape: 0.0,
-                ..in_cycle
-            },
-            Ms1Features {
-                ms1_fine_shape: 0.0,
-                ..apart
-            }
-        );
-    }
-
     #[test]
     fn test_calibration_scores_no_ms1() {
         // given / when
@@ -2576,7 +2516,7 @@ pub(crate) mod feature_sets {
 
     #[test]
     fn test_observation_for_the_full_set_holds_the_same_candidate_xics() {
-        // given: the detection block extracts the fragment XICs over the wider detection window
+        // given: the detection block extracts the fragment XICs over the wider context window
         let dia_data = dia_data_with_ms1();
         let lib = library_with_isotopes();
         let params = ScoringParameters::new();
@@ -2585,7 +2525,11 @@ pub(crate) mod feature_sets {
 
         for candidate in candidates().iter() {
             let precursor = lib
-                .get_precursor_by_idx_filtered(candidate.precursor_idx, true, true, false, 100)
+                .get_precursor_by_idx_filtered(
+                    candidate.precursor_idx,
+                    crate::speclib_flat::ShortIons::Keep,
+                    100,
+                )
                 .unwrap();
 
             // when: the candidate's cycles only, and the full set
@@ -2594,16 +2538,10 @@ pub(crate) mod feature_sets {
                 &precursor,
                 candidate,
                 &calibration_params,
-                dia_data.ms1.as_ref(),
                 None,
             );
             let full = PeakGroupObservation::for_feature_set(
-                &dia_data,
-                &precursor,
-                candidate,
-                &params,
-                dia_data.ms1.as_ref(),
-                None,
+                &dia_data, &precursor, candidate, &params, None,
             );
 
             // then: the blocks see the same XICs over the candidate's cycles as without it
@@ -2614,18 +2552,11 @@ pub(crate) mod feature_sets {
                 full.quadrupole_observation_indices,
                 plain.quadrupole_observation_indices
             );
-            let detection = full.detection.unwrap();
-            let (start, stop) = window(candidate.cycle_center, NUM_CYCLES);
-            assert_eq!(detection.dense_xic.ncols(), stop - start);
-            assert_eq!(detection.apex_col, candidate.cycle_center - start);
-            let offset = candidate.cycle_start - start;
-            let n = candidate.cycle_stop - candidate.cycle_start;
-            assert_eq!(
-                detection
-                    .dense_xic
-                    .slice(numpy::ndarray::s![.., offset..offset + n]),
-                plain.dense_xic
-            );
+            let context = full.context_xic.unwrap();
+            let apex = candidate.cycle_start + full.apex_col;
+            let (start, stop) = apex_window(apex, HALF_WIDTH, NUM_CYCLES);
+            assert_eq!(context.apex, apex - start);
+            assert_eq!(context.dense_xic.ncols(), stop - start);
             assert_eq!(full.ms1.unwrap().dense_xic_accurate.nrows(), 2);
         }
     }
@@ -2638,7 +2569,7 @@ pub(crate) mod feature_sets {
         let mut params = ScoringParameters::new();
         params.feature_set = FeatureSet::Calibration;
         let precursor = lib
-            .get_precursor_by_idx_filtered(0, true, true, false, 100)
+            .get_precursor_by_idx_filtered(0, crate::speclib_flat::ShortIons::Keep, 100)
             .unwrap();
         let candidates = candidates();
 
@@ -2648,13 +2579,12 @@ pub(crate) mod feature_sets {
             &precursor,
             candidates.iter().next().unwrap(),
             &params,
-            dia_data.ms1.as_ref(),
             None,
         );
 
         // then
         assert!(observation.ms1.is_none());
-        assert!(observation.detection.is_none());
+        assert!(observation.shadow_xic.is_none());
     }
 
     #[test]

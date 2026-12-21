@@ -15,7 +15,7 @@
 use crate::window_groups::{WindowGroups, NO_WINDOW_GROUP};
 use numpy::ndarray::Array2;
 use rayon::prelude::*;
-use std::collections::HashMap;
+use std::ops::{Range, RangeInclusive};
 
 use crate::peak_group_scoring::cross_candidate::CrossCandidateInput;
 use crate::peak_group_scoring::feature_block::feature_block;
@@ -53,21 +53,18 @@ pub struct WindowShareEntry {
 /// The window-share entry of one candidate.
 ///
 /// * `dense_xic` - fragment XICs, fragments x cycles, starting at cycle `cycle_start`
-/// * `median_profile` - the candidate's median elution profile over the XICs with signal
-/// * `cycle_center` - the candidate's cycle center, the apex if the median profile has no signal
+/// * `apex` - the column of the candidate's apex in `dense_xic` (`utils::profile_apex`)
 /// * `quadrupole_observation_indices` - the quadrupole observations the XICs were extracted from
 /// * `cycle_intensities` - summed MS2 intensity per quadrupole observation and cycle (`cycle_intensity_sums`)
 /// * `window_group` - the window group of the precursor, which the candidate is compared in
 pub fn window_share_entry(
     dense_xic: &Array2<f32>,
-    median_profile: &[f32],
+    apex: usize,
     cycle_start: usize,
-    cycle_center: usize,
     quadrupole_observation_indices: &[usize],
     cycle_intensities: &[Vec<f32>],
     window_group: u32,
 ) -> WindowShareEntry {
-    let apex = apex_column(median_profile, cycle_center.saturating_sub(cycle_start));
     let apex_cycle = cycle_start + apex;
     let window_intensity: f32 = quadrupole_observation_indices
         .iter()
@@ -116,17 +113,6 @@ impl WindowShareRunInputs {
     }
 }
 
-/// Apex of the candidate (index into the XIC columns): the maximum of the median profile, or `fallback` if the
-/// profile has no signal.
-pub fn apex_column(median_profile: &[f32], fallback: usize) -> usize {
-    median_profile
-        .iter()
-        .enumerate()
-        .filter(|(_, &v)| v > 0.0)
-        .max_by(|a, b| a.1.total_cmp(b.1))
-        .map_or(fallback, |(i, _)| i)
-}
-
 /// Share of the isolation window's MS2 intensity at the apex that the candidate's fragments carry: the summed
 /// fragment XICs in column `apex` divided by `window_intensity`, 0 without signal.
 ///
@@ -143,12 +129,68 @@ pub fn apex_window_signal_frac(xic: &Array2<f32>, apex: usize, window_intensity:
 /// one is rounding noise of the summed squares.
 const WINDOW_SHARE_MIN_STD: f64 = 1e-6;
 
-/// The window shares of the candidates of one window group and apex cycle, with their sum and sum of
-/// squares.
-struct WindowShareBucket {
-    sorted: Vec<f32>,
+/// The candidates of one window group and apex cycle: their shares in `Comparison::sorted_fracs`, with their sum and
+/// sum of squares.
+struct Bucket {
+    key: (u32, u32),
+    fracs: Range<usize>,
     sum: f64,
     sum_sq: f64,
+}
+
+/// The shares of all candidates with a window group, sorted by window group, apex cycle and share, so that one sort
+/// serves every candidate.
+struct Comparison {
+    sorted_fracs: Vec<f32>,
+    /// in the order of `key`
+    buckets: Vec<Bucket>,
+}
+
+impl Comparison {
+    fn new(entries: &[WindowShareEntry]) -> Self {
+        let mut sorted: Vec<&WindowShareEntry> = entries
+            .iter()
+            .filter(|entry| entry.window_group != NO_WINDOW_GROUP)
+            .collect();
+        sorted.par_sort_unstable_by(|a, b| {
+            (a.window_group, a.apex_cycle)
+                .cmp(&(b.window_group, b.apex_cycle))
+                .then(a.frac.total_cmp(&b.frac))
+        });
+
+        let mut buckets = Vec::new();
+        let mut start = 0;
+        for group in
+            sorted.chunk_by(|a, b| (a.window_group, a.apex_cycle) == (b.window_group, b.apex_cycle))
+        {
+            let fracs = group.iter().map(|entry| entry.frac as f64);
+            buckets.push(Bucket {
+                key: (group[0].window_group, group[0].apex_cycle),
+                fracs: start..start + group.len(),
+                sum: fracs.clone().sum(),
+                sum_sq: fracs.map(|frac| frac * frac).sum(),
+            });
+            start += group.len();
+        }
+        Self {
+            sorted_fracs: sorted.iter().map(|entry| entry.frac).collect(),
+            buckets,
+        }
+    }
+
+    /// The buckets of `window_group` with an apex cycle in `cycles`.
+    fn buckets(
+        &self,
+        window_group: u32,
+        cycles: RangeInclusive<u32>,
+    ) -> impl Iterator<Item = &Bucket> {
+        let first = self
+            .buckets
+            .partition_point(|bucket| bucket.key < (window_group, *cycles.start()));
+        self.buckets[first..]
+            .iter()
+            .take_while(move |bucket| bucket.key <= (window_group, *cycles.end()))
+    }
 }
 
 /// The window-share features of every candidate, in the order of `entries`.
@@ -165,26 +207,7 @@ pub fn window_share_features(
     entries: &[WindowShareEntry],
     radius: u32,
 ) -> Vec<WindowShareFeatures> {
-    let mut buckets: HashMap<(u32, u32), WindowShareBucket> = HashMap::new();
-    for entry in entries {
-        if entry.window_group == NO_WINDOW_GROUP {
-            continue;
-        }
-        let bucket = buckets
-            .entry((entry.window_group, entry.apex_cycle))
-            .or_insert(WindowShareBucket {
-                sorted: Vec::new(),
-                sum: 0.0,
-                sum_sq: 0.0,
-            });
-        bucket.sorted.push(entry.frac);
-        bucket.sum += entry.frac as f64;
-        bucket.sum_sq += (entry.frac as f64) * (entry.frac as f64);
-    }
-    for bucket in buckets.values_mut() {
-        bucket.sorted.sort_by(|a, b| a.total_cmp(b));
-    }
-
+    let comparison = Comparison::new(entries);
     entries
         .par_iter()
         .map(|entry| {
@@ -198,18 +221,17 @@ pub fn window_share_features(
             }
             let (mut n, mut lower, mut equal) = (0usize, 0usize, 0usize);
             let (mut sum, mut sum_sq) = (0.0f64, 0.0f64);
-            for c in
-                entry.apex_cycle.saturating_sub(radius)..=entry.apex_cycle.saturating_add(radius)
-            {
-                if let Some(bucket) = buckets.get(&(entry.window_group, c)) {
-                    let below = bucket.sorted.partition_point(|&v| v < frac);
-                    let not_above = bucket.sorted.partition_point(|&v| v <= frac);
-                    n += bucket.sorted.len();
-                    lower += below;
-                    equal += not_above - below;
-                    sum += bucket.sum;
-                    sum_sq += bucket.sum_sq;
-                }
+            let cycles =
+                entry.apex_cycle.saturating_sub(radius)..=entry.apex_cycle.saturating_add(radius);
+            for bucket in comparison.buckets(entry.window_group, cycles) {
+                let sorted = &comparison.sorted_fracs[bucket.fracs.clone()];
+                let below = sorted.partition_point(|&v| v < frac);
+                let not_above = sorted.partition_point(|&v| v <= frac);
+                n += sorted.len();
+                lower += below;
+                equal += not_above - below;
+                sum += bucket.sum;
+                sum_sq += bucket.sum_sq;
             }
             // the candidate itself is one of the equal values
             let others = n.saturating_sub(1);

@@ -19,6 +19,43 @@ fn single_peak_cycle_dia_data(window: [f32; 2], cycle: usize, peaks: Vec<(f32, f
     DIAData::from_spectra(&[window], &spectra)
 }
 
+/// Dense XIC and intensity-weighted m/z matrices: [fragment_index, cycle_index]
+struct XicMz {
+    dense_xic: Array2<f32>,
+    dense_mz: Array2<f32>,
+}
+
+fn xic_mz<T: DIADataTrait>(
+    dia_data: &T,
+    precursor_mz: f32,
+    mobility: MobilityFilter,
+    cycle_start_idx: usize,
+    cycle_stop_idx: usize,
+    mass_tolerance: f32,
+    fragment_mz: &[f32],
+) -> XicMz {
+    let extractor = XicExtractor::new(
+        dia_data,
+        precursor_mz,
+        mobility,
+        cycle_start_idx,
+        cycle_stop_idx,
+        mass_tolerance,
+    );
+    let shape = (fragment_mz.len(), extractor.num_cycles());
+    let mut dense_xic = Array2::zeros(shape);
+    let mut dense_mz = Array2::zeros(shape);
+    extractor.fill_rows_with_mz(
+        &mut dense_xic,
+        &mut dense_mz,
+        fragment_mz.iter().copied().enumerate(),
+    );
+    XicMz {
+        dense_xic,
+        dense_mz,
+    }
+}
+
 #[test]
 fn test_basic_creation() {
     // Given: DIA data with a single spectrum and one fragment m/z
@@ -86,30 +123,6 @@ fn test_empty_fragments() {
 }
 
 #[test]
-fn test_metadata_storage() {
-    // Given: DIA data and specific extraction parameters
-    let dia_data = simple_dia_data();
-    let fragment_mz = vec![200.0];
-
-    // When: Creating a DenseXICObservation with specific parameters
-    let obs = DenseXICObservation::new(
-        &dia_data,
-        200.0,
-        MobilityFilter::Any,
-        10,
-        15,
-        50.0,
-        &fragment_mz,
-    );
-
-    // Then: The metadata should be correctly stored
-    assert_eq!(obs.cycle_start_idx, 10);
-    assert_eq!(obs.cycle_stop_idx, 15);
-    assert_eq!(obs.mass_tolerance, 50.0);
-    assert!(!obs.contributing_obs_indices.is_empty());
-}
-
-#[test]
 fn test_multiple_fragments() {
     // Given: DIA data and multiple fragment m/z values
     let dia_data = simple_dia_data();
@@ -137,8 +150,8 @@ fn test_dense_xic_mz_basic_creation() {
     let dia_data = simple_dia_data();
     let fragment_mz = vec![200.0];
 
-    // When: Creating a DenseXICMZObservation for cycles 10-12
-    let obs = DenseXICMZObservation::new(
+    // When: Extracting XICs and m/z for cycles 10-12
+    let obs = xic_mz(
         &dia_data,
         200.0,
         MobilityFilter::Any,
@@ -162,8 +175,8 @@ fn test_dense_xic_mz_intensity_values() {
     let dia_data = simple_dia_data();
     let fragment_mz = vec![200.05]; // Target m/z between the two peaks
 
-    // When: Creating a DenseXICMZObservation with high tolerance (1000 ppm)
-    let obs = DenseXICMZObservation::new(
+    // When: Extracting XICs and m/z with high tolerance (1000 ppm)
+    let obs = xic_mz(
         &dia_data,
         200.0,
         MobilityFilter::Any,
@@ -191,8 +204,8 @@ fn test_dense_xic_mz_weighted_average() {
     );
     let fragment_mz = vec![250.0];
 
-    // When: Creating a DenseXICMZObservation that matches all three peaks
-    let obs = DenseXICMZObservation::new(
+    // When: Extracting XICs and m/z that matches all three peaks
+    let obs = xic_mz(
         &dia_data,
         250.0,
         MobilityFilter::Any,
@@ -222,8 +235,8 @@ fn test_dense_xic_mz_zero_intensity_handling() {
     );
     let fragment_mz = vec![300.05];
 
-    // When: Creating a DenseXICMZObservation for both cycles
-    let obs = DenseXICMZObservation::new(
+    // When: Extracting XICs and m/z for both cycles
+    let obs = xic_mz(
         &dia_data,
         300.0,
         MobilityFilter::Any,
@@ -249,8 +262,8 @@ fn test_dense_xic_mz_no_matching_fragments() {
     let dia_data = simple_dia_data();
     let fragment_mz = vec![300.0]; // Fragment m/z far from any peaks
 
-    // When: Creating a DenseXICMZObservation with non-matching fragment
-    let obs = DenseXICMZObservation::new(
+    // When: Extracting XICs and m/z with non-matching fragment
+    let obs = xic_mz(
         &dia_data,
         200.0,
         MobilityFilter::Any,
@@ -274,8 +287,8 @@ fn test_dense_xic_mz_multiple_fragments() {
     let dia_data = simple_dia_data();
     let fragment_mz = vec![200.0, 200.1, 300.0]; // Two matching, one not
 
-    // When: Creating a DenseXICMZObservation with low tolerance (20 ppm)
-    let obs = DenseXICMZObservation::new(
+    // When: Extracting XICs and m/z with low tolerance (20 ppm)
+    let obs = xic_mz(
         &dia_data,
         200.0,
         MobilityFilter::Any,
@@ -305,7 +318,7 @@ fn test_dense_xic_mz_single_cycle_single_fragment() {
     let dia_data = simple_dia_data();
 
     // When: Extracting a single cycle with a single fragment
-    let obs = DenseXICMZObservation::new(
+    let obs = xic_mz(
         &dia_data,
         200.0,
         MobilityFilter::Any,
@@ -327,7 +340,7 @@ fn test_dense_xic_mz_overlapping_tolerance_windows() {
     let dia_data = simple_dia_data();
 
     // When: Using high tolerance that causes both fragments to see both peaks
-    let obs = DenseXICMZObservation::new(
+    let obs = xic_mz(
         &dia_data,
         200.0,
         MobilityFilter::Any,
@@ -348,7 +361,7 @@ fn test_dense_xic_mz_out_of_mz_index_range() {
     let dia_data = simple_dia_data();
 
     // When: Requesting a fragment below m/z 150
-    let obs = DenseXICMZObservation::new(
+    let obs = xic_mz(
         &dia_data,
         200.0,
         MobilityFilter::Any,
@@ -370,7 +383,7 @@ fn test_dense_xic_mz_exact_tolerance_boundary() {
 
     // When: Using 400 ppm tolerance to match 200.0 but not 200.1
     // 200.05 ± 400ppm = 200.05 ± 0.08 = [199.97, 200.13]
-    let obs = DenseXICMZObservation::new(
+    let obs = xic_mz(
         &dia_data,
         200.0,
         MobilityFilter::Any,
@@ -405,7 +418,7 @@ mod scan_filter {
     use crate::mz_index::MZIndex;
     use crate::rt_index::RTIndex;
     use crate::traits::{DIADataTrait, QuadrupoleObservationTrait};
-    use numpy::ndarray::ArrayViewMut1;
+    use std::ops::Range;
 
     /// Adds its own value plus its scan filter to the first cycle, so a test can see which
     /// observation was read and which filter reached it.
@@ -425,32 +438,15 @@ mod scan_filter {
             None
         }
 
-        fn fill_xic_slice(
+        fn for_each_peak(
             &self,
-            _mz_index: &MZIndex,
             scan_filter: &f32,
-            dense_xic: &mut ArrayViewMut1<f32>,
+            mz_indices: Range<usize>,
             _cycle_start_idx: usize,
             _cycle_stop_idx: usize,
-            _mass_tolerance: f32,
-            _mz: f32,
+            mut add_peak: impl FnMut(usize, f32, usize),
         ) {
-            dense_xic[0] += self.0 + *scan_filter;
-        }
-
-        fn fill_xic_and_mz_slice(
-            &self,
-            _mz_index: &MZIndex,
-            scan_filter: &f32,
-            dense_xic: &mut ArrayViewMut1<f32>,
-            dense_mz: &mut ArrayViewMut1<f32>,
-            _cycle_start_idx: usize,
-            _cycle_stop_idx: usize,
-            _mass_tolerance: f32,
-            _mz: f32,
-        ) {
-            dense_xic[0] += self.0 + *scan_filter;
-            dense_mz[0] += self.0 + *scan_filter;
+            add_peak(0, self.0 + *scan_filter, mz_indices.start);
         }
     }
 
@@ -498,10 +494,6 @@ mod scan_filter {
         fn quadrupole_observations(&self) -> &[FilterEcho] {
             &self.observations
         }
-
-        fn memory_footprint_bytes(&self) -> usize {
-            0
-        }
     }
 
     const MOBILITY: MobilityFilter = MobilityFilter::Window {
@@ -524,17 +516,16 @@ mod scan_filter {
             10.0,
             &[300.0, 400.0],
         );
-        assert_eq!(obs.contributing_obs_indices, vec![0, 1]);
         assert_eq!(obs.dense_xic.column(0).to_vec(), vec![EXPECTED, EXPECTED]);
         assert_eq!(obs.dense_xic.column(1).to_vec(), vec![0.0, 0.0]);
     }
 
     #[test]
     fn test_xic_mz_gets_the_scan_filter_of_each_selected_observation() {
-        let obs =
-            DenseXICMZObservation::new(&MobilityEcho::new(), 500.0, MOBILITY, 0, 2, 10.0, &[300.0]);
-        assert_eq!(obs.contributing_obs_indices, vec![0, 1]);
+        let obs = xic_mz(&MobilityEcho::new(), 500.0, MOBILITY, 0, 2, 10.0, &[300.0]);
         assert_eq!(obs.dense_xic[[0, 0]], EXPECTED);
-        assert_eq!(obs.dense_mz[[0, 0]], EXPECTED);
+        // both observations give a peak at the first m/z index within the tolerance of 300
+        let first_mz = MZIndex::global().mz[MZIndex::global().tolerance_range(300.0, 10.0).start];
+        assert!((obs.dense_mz[[0, 0]] - first_mz).abs() < 1e-3);
     }
 }

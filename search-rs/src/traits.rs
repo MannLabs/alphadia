@@ -1,6 +1,8 @@
+use crate::dia_data::Ms1Data;
 use crate::mz_index::MZIndex;
 use crate::rt_index::RTIndex;
 use numpy::ndarray::ArrayViewMut1;
+use std::ops::Range;
 
 /// Default for the `mobility_tolerance` parameter of selection, scoring and quantification.
 pub const DEFAULT_MOBILITY_TOLERANCE: f32 = 0.04;
@@ -76,22 +78,20 @@ pub trait DIADataTrait {
     fn rt_index(&self) -> &RTIndex;
     fn quadrupole_observations(&self) -> &[Self::QuadrupoleObservation];
 
-    // Common functionality that both implementations have
-    fn num_observations(&self) -> usize {
-        self.quadrupole_observations().len()
-    }
-
-    fn memory_footprint_bytes(&self) -> usize;
-
-    fn memory_footprint_mb(&self) -> f64 {
-        self.memory_footprint_bytes() as f64 / (1024.0 * 1024.0)
+    /// The MS1 scans of the run and the scan filter of a precursor in `mobility`. None if the run has no MS1 scans.
+    fn ms1(
+        &self,
+        _mobility: MobilityFilter,
+    ) -> Option<(&Ms1Data<Self::QuadrupoleObservation>, ScanFilterOf<Self>)> {
+        None
     }
 }
 
-/// Trait for quadrupole observation types that support XIC slice filling
+/// Trait for quadrupole observation types that give the peaks of a range of m/z indices and cycles
 pub trait QuadrupoleObservationTrait {
     /// Which peaks of the observation belong to the precursor, `()` when all of them do.
-    type ScanFilter;
+    /// Two isotope peaks share a window only if their scan filters are equal. Each window keeps a copy of its filters.
+    type ScanFilter: PartialEq + Clone;
 
     /// The m/z index of the peak of `cycle_idx` closest to `mz` within the mass tolerance, or `None` without a peak
     fn closest_peak_in_cycle(
@@ -103,29 +103,47 @@ pub trait QuadrupoleObservationTrait {
         mz: f32,
     ) -> Option<usize>;
 
-    fn fill_xic_slice(
+    /// Calls `add_peak(cycle - cycle_start_idx, intensity, mz_idx)` for every peak of the m/z indices `mz_indices`
+    /// that `scan_filter` keeps, in the cycles from `cycle_start_idx` to `cycle_stop_idx` (exclusive).
+    fn for_each_peak(
         &self,
-        mz_index: &MZIndex,
         scan_filter: &Self::ScanFilter,
-        dense_xic: &mut ArrayViewMut1<f32>,
+        mz_indices: Range<usize>,
         cycle_start_idx: usize,
         cycle_stop_idx: usize,
-        mass_tolerance: f32,
-        mz: f32,
+        add_peak: impl FnMut(usize, f32, usize),
     );
 
+    /// For each cycle in `cycle_start_idx..cycle_stop_idx`, the m/z of the peak closest to `mz` within
+    /// `mass_tolerance` (ppm), into `closest_mz`. A cycle without a peak gets 0. The m/z is the m/z of the bin of the
+    /// peak. Unlike the intensity-weighted m/z of `add_peak_with_mz`, another peak in the tolerance does not shift it.
     #[allow(clippy::too_many_arguments)]
-    fn fill_xic_and_mz_slice(
+    fn fill_closest_mz_slice(
         &self,
         mz_index: &MZIndex,
         scan_filter: &Self::ScanFilter,
-        dense_xic: &mut ArrayViewMut1<f32>,
-        dense_mz: &mut ArrayViewMut1<f32>,
+        closest_mz: &mut ArrayViewMut1<f32>,
         cycle_start_idx: usize,
         cycle_stop_idx: usize,
         mass_tolerance: f32,
         mz: f32,
-    );
+    ) {
+        self.for_each_peak(
+            scan_filter,
+            mz_index.tolerance_range(mz, mass_tolerance),
+            cycle_start_idx,
+            cycle_stop_idx,
+            |cycle, intensity, mz_idx| {
+                let actual_mz = mz_index.mz[mz_idx];
+                let current = &mut closest_mz[cycle];
+                if intensity > 0.0
+                    && (*current == 0.0 || (actual_mz - mz).abs() < (*current - mz).abs())
+                {
+                    *current = actual_mz;
+                }
+            },
+        );
+    }
 }
 
 #[cfg(test)]

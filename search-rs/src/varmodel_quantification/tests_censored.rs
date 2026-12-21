@@ -1,7 +1,7 @@
 use approx::assert_relative_eq;
 
 use super::algorithm::{fit, FitConfig, FitResult};
-use super::numeric::{log_normal_cdf, nelder_mead, normal_cdf, quantile};
+use crate::numeric::functions::{log_normal_cdf, nelder_mead, normal_cdf, quantile};
 
 fn uniform(seed: usize) -> f64 {
     let hashed = (seed as u64 ^ 0x9E37_79B9_7F4A_7C15)

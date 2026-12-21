@@ -4,7 +4,7 @@ use approx::assert_relative_eq;
 #[test]
 fn test_gaussian_kernel_dimensions() {
     let kernel = GaussianKernel::default();
-    assert_eq!(kernel.kernel_width, 30);
+    assert_eq!(kernel.kernel_array.len(), 30);
 }
 
 #[test]

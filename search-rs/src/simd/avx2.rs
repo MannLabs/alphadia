@@ -12,17 +12,8 @@ pub struct Avx2Backend;
 // SAFETY (every `unsafe` block below): `get_backend` returns this backend only when
 // `is_available` is true. Then the CPU supports the instruction set of the kernels.
 impl SimdBackend for Avx2Backend {
-    fn test_backend(&self) -> String {
-        // Dummy function to track which backend was called
-        "avx2".to_string()
-    }
-
     fn axis_log_dot_product(&self, array: &Array2<f32>, weights: &[f32]) -> Array1<f32> {
         unsafe { crate::score::avx2::axis_log_dot_product_avx2(array, weights) }
-    }
-
-    fn axis_sqrt_dot_product(&self, array: &Array2<f32>, weights: &[f32]) -> Array1<f32> {
-        unsafe { crate::score::avx2::axis_sqrt_dot_product_avx2(array, weights) }
     }
 
     fn convolution(
