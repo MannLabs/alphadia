@@ -4,9 +4,7 @@ use std::time::Instant;
 use crate::candidate::{Candidate, CandidateCollection};
 use crate::dia_data::DIAData;
 use crate::isotope::isotope_eligible_fragments;
-use crate::peak_group_scoring::apex_coincidence::{
-    calculate_apex_coincidence_features, flank_min_distance, fwhm_cycles,
-};
+use crate::peak_group_scoring::apex_coincidence::calculate_apex_coincidence_features;
 use crate::peak_group_scoring::core::calculate_core_features;
 use crate::peak_group_scoring::cross_candidate::{
     has_cross_candidate_blocks, set_cross_candidate_features, CrossCandidateInput,
@@ -285,14 +283,11 @@ fn score_candidate_generic<T: DIADataTrait + Sync>(
         );
     }
 
-    let apex_coincidence = observation.context_xic.as_ref().map(|context| {
-        calculate_apex_coincidence_features(
-            &context.dense_xic,
-            candidate.cycle_center - context.cycle_start,
-            &precursor.fragment_intensity,
-            flank_min_distance(fwhm_cycles(params.fwhm_rt, dia_data.rt_index().delta_t())),
-        )
-    });
+    let apex_coincidence = observation
+        .context_xic
+        .as_ref()
+        .filter(|_| feature_set.has_block(FeatureBlockId::ApexCoincidence))
+        .map(|context| calculate_apex_coincidence_features(context, &precursor.fragment_intensity));
 
     // the MS1 slice with the precursor's isotopes, read by the MS1 and the MS1 apex block; None without MS1 data
     let ms1_slice = observation
@@ -335,22 +330,12 @@ fn score_candidate_generic<T: DIADataTrait + Sync>(
         })
     });
 
-    let detection = observation.detection.as_ref().map(|detection| {
-        let (features, evidence) = calculate_detection_features(
-            &detection.dense_xic,
-            detection.apex_col,
-            &detection.shadow_xic,
-            &observation.dense_xic,
-            &observation.median_profile_filtered,
-            &observation.correlations,
-            &precursor.fragment_intensity,
-            &precursor.fragment_mz,
-            candidate.score,
-            background_sample,
-        );
-        cross_candidate_input.detection = evidence;
-        features
-    });
+    let detection =
+        calculate_detection_features(&observation, precursor, candidate.score, background_sample)
+            .map(|(features, evidence)| {
+                cross_candidate_input.detection = evidence;
+                features
+            });
 
     let feature = CandidateFeature {
         precursor_idx: candidate.precursor_idx,

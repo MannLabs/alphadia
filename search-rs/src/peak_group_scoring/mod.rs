@@ -13,6 +13,7 @@ pub mod detection;
 pub mod feature_block;
 pub mod feature_set;
 pub mod features;
+pub mod flank;
 pub mod fragment_isotope;
 pub mod ion_coverage;
 pub mod library_agreement;

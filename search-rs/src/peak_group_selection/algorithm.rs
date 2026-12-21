@@ -8,9 +8,8 @@ use crate::candidate::{Candidate, CandidateCollection};
 use crate::convolution::convolution;
 use crate::dense_xic_observation::DenseXICObservation;
 use crate::kernel::GaussianKernel;
-use crate::peak_group_scoring::apex_coincidence::{
-    cycle_range, flank_min_distance, fwhm_cycles, half_width, ApexHits,
-};
+use crate::peak_group_scoring::apex_coincidence::ApexHits;
+use crate::peak_group_scoring::flank::{fwhm_cycles, ContextWindow, ContextXic};
 use crate::precursor::Precursor;
 use crate::score::axis_log_dot_product;
 use crate::speclib_flat::ShortIons;
@@ -105,20 +104,20 @@ pub(super) fn find_local_maxima(array: &Array1<f32>, offset: usize) -> (Vec<usiz
 ///
 /// `fragment_xics` holds the traces (fragments x cycles) that selection extracted over the retention time
 /// tolerance, and `library_intensities` holds one value per fragment. The hits are read in the cycles of the
-/// apex-coincidence block around the apex. `fwhm_cycles` is the peak width in cycles, see
-/// `apex_coincidence::fwhm_cycles`.
+/// apex-coincidence block around the apex. `fwhm_cycles` is the peak width in cycles, see `flank::fwhm_cycles`.
 pub(super) fn apex_hits(
     fragment_xics: &Array2<f32>,
     apex: usize,
     library_intensities: &[f32],
     fwhm_cycles: Option<f32>,
 ) -> Option<ApexHits> {
-    let (start, stop) = cycle_range(apex, half_width(fwhm_cycles), fragment_xics.ncols());
+    let window = ContextWindow::around(apex, fwhm_cycles, fragment_xics.ncols());
+    let xics = fragment_xics
+        .slice(s![.., window.start..window.stop])
+        .to_owned();
     ApexHits::new(
-        &fragment_xics.slice(s![.., start..stop]).to_owned(),
-        apex - start,
+        &ContextXic::new(xics, apex - window.start, window.flank_min_distance),
         library_intensities,
-        flank_min_distance(fwhm_cycles),
     )
 }
 
