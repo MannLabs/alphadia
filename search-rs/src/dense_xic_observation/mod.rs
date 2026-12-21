@@ -149,53 +149,5 @@ impl DenseXICObservation {
     }
 }
 
-/// Dense XIC and m/z matrices
-pub struct DenseXICMZObservation {
-    /// Dense XIC matrix: [fragment_index, cycle_index] -> intensity
-    pub dense_xic: Array2<f32>,
-
-    /// Dense m/z matrix: [fragment_index, cycle_index] -> m/z
-    pub dense_mz: Array2<f32>,
-}
-
-impl DenseXICMZObservation {
-    /// Create a new DenseXICMZObservation from DIA data and parameters
-    ///
-    /// This constructor pattern allows for zero-cost abstractions and full
-    /// compiler optimization through monomorphization.
-    #[inline]
-    pub fn new<T: DIADataTrait>(
-        dia_data: &T,
-        precursor_mz: f32,
-        mobility: MobilityFilter,
-        cycle_start_idx: usize,
-        cycle_stop_idx: usize,
-        mass_tolerance: f32,
-        fragment_mz: &[f32], // Use slice for better performance
-    ) -> Self {
-        let extractor = XicExtractor::new(
-            dia_data,
-            precursor_mz,
-            mobility,
-            cycle_start_idx,
-            cycle_stop_idx,
-            mass_tolerance,
-        );
-        let shape = (fragment_mz.len(), extractor.num_cycles());
-        let mut dense_xic = Array2::zeros(shape);
-        let mut dense_mz = Array2::zeros(shape);
-        extractor.fill_rows_with_mz(
-            &mut dense_xic,
-            &mut dense_mz,
-            fragment_mz.iter().copied().enumerate(),
-        );
-
-        Self {
-            dense_xic,
-            dense_mz,
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests;
