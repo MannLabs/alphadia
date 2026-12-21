@@ -74,7 +74,7 @@ pub struct Mobilograms {
     pub mobility: Vec<f32>,
     /// fragments x scans
     pub fragments: Array2<f32>,
-    /// the MS1 peak of the precursor on every scan; empty for a run without MS1 scans
+    /// the MS1 peak of the precursor on every scan. Empty for a run without MS1 scans.
     pub ms1: Vec<f32>,
 }
 

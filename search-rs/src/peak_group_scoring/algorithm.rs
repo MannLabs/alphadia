@@ -420,8 +420,8 @@ fn observed_mobility<T: DIADataTrait>(
 
 /// The mobilograms of the fragments and the MS1 peak of `candidate` at its apex. None for data without ion mobility.
 ///
-/// The mobilograms span the search window around the library mobility, not the window of the candidate, which is about
-/// one peak wide and would cut the peak.
+/// The mobilograms span the search window around the library mobility. The window of the candidate is about one peak
+/// wide, and would cut the peak.
 fn apex_mobilograms<T: DIADataTrait>(
     params: &ScoringParameters,
     dia_data: &T,

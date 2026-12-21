@@ -1,5 +1,5 @@
-//! The ion mobility of a candidate on data with ion mobility: where its fragments are, how wide their mobility peak
-//! is, and whether they share one mobility peak.
+//! The ion mobility of a candidate: where its fragments are, how wide their mobility peak is, and whether they share
+//! one mobility peak.
 //!
 //! The fragments of a precursor leave the trap at the mobility of the precursor. Near the apex in retention time,
 //! their mobilograms thus have the same shape, and the MS1 peak of the precursor has it too. A fragment that matches
