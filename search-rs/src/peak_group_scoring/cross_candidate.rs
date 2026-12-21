@@ -19,8 +19,9 @@
 use rayon::prelude::*;
 
 use crate::peak_group_scoring::detection::{self, DetectionEvidence};
-use crate::peak_group_scoring::feature_set::{FeatureBlockId, FeatureSet};
+use crate::peak_group_scoring::feature_set::FeatureSet;
 use crate::peak_group_scoring::features::CandidateFeature;
+use crate::peak_group_scoring::features::FeatureBlockId;
 use crate::peak_group_scoring::ion_coverage::{self, IonEvidence};
 use crate::peak_group_scoring::scan_context::{self, Peak};
 use crate::peak_group_scoring::window_share::{self, WindowShareEntry};

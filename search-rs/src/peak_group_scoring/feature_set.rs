@@ -4,17 +4,7 @@
 
 use pyo3::prelude::*;
 
-use crate::peak_group_scoring::apex_coincidence::ApexCoincidenceFeatures;
-use crate::peak_group_scoring::core::CoreFeatures;
-use crate::peak_group_scoring::detection::DetectionFeatures;
-use crate::peak_group_scoring::feature_block::FeatureBlock;
-use crate::peak_group_scoring::fragment_isotope::FragmentIsotopeFeatures;
-use crate::peak_group_scoring::ion_coverage::IonCoverageFeatures;
-use crate::peak_group_scoring::library_agreement::LibraryAgreementFeatures;
-use crate::peak_group_scoring::mobility::MobilityFeatures;
-use crate::peak_group_scoring::ms1::{Ms1ApexFeatures, Ms1Features};
-use crate::peak_group_scoring::scan_context::ScanContextFeatures;
-use crate::peak_group_scoring::window_share::WindowShareFeatures;
+use crate::peak_group_scoring::features::FeatureBlockId;
 
 #[pyclass(eq, eq_int, hash, frozen, from_py_object)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -22,22 +12,6 @@ pub enum FeatureSet {
     Full,
     Calibration,
     Ms1Calibration,
-}
-
-/// Identifies one `FeatureBlock` struct.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum FeatureBlockId {
-    Core,
-    IonCoverage,
-    LibraryAgreement,
-    WindowShare,
-    FragmentIsotope,
-    Ms1,
-    Detection,
-    Ms1Apex,
-    ApexCoincidence,
-    ScanContext,
-    Mobility,
 }
 
 impl FeatureSet {
@@ -77,23 +51,5 @@ impl FeatureSet {
             .iter()
             .flat_map(|block| block.names().iter().copied())
             .collect()
-    }
-}
-
-impl FeatureBlockId {
-    pub fn names(self) -> &'static [&'static str] {
-        match self {
-            FeatureBlockId::Core => CoreFeatures::NAMES,
-            FeatureBlockId::IonCoverage => IonCoverageFeatures::NAMES,
-            FeatureBlockId::LibraryAgreement => LibraryAgreementFeatures::NAMES,
-            FeatureBlockId::WindowShare => WindowShareFeatures::NAMES,
-            FeatureBlockId::FragmentIsotope => FragmentIsotopeFeatures::NAMES,
-            FeatureBlockId::Ms1 => Ms1Features::NAMES,
-            FeatureBlockId::Detection => DetectionFeatures::NAMES,
-            FeatureBlockId::Ms1Apex => Ms1ApexFeatures::NAMES,
-            FeatureBlockId::ApexCoincidence => ApexCoincidenceFeatures::NAMES,
-            FeatureBlockId::ScanContext => ScanContextFeatures::NAMES,
-            FeatureBlockId::Mobility => MobilityFeatures::NAMES,
-        }
     }
 }

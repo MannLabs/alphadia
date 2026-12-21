@@ -1672,15 +1672,8 @@ fn test_set_cross_candidate_features_sets_the_whole_window_share_block() {
         fwhm_mobility: f32::NAN,
         core: Default::default(),
         ion_coverage: Some(IonCoverageFeatures::default()),
-        library_agreement: None,
-        window_share: None,
-        fragment_isotope: None,
-        ms1_apex: None,
-        ms1: None,
         detection: Some(Default::default()),
-        apex_coincidence: None,
-        scan_context: None,
-        mobility: None,
+        ..Default::default()
     };
     let mut features = vec![candidate(), candidate()];
     let inputs = vec![
@@ -1719,15 +1712,7 @@ fn test_set_cross_candidate_features_sets_the_whole_scan_context_block() {
         fwhm_mobility: f32::NAN,
         core: Default::default(),
         ion_coverage: Some(IonCoverageFeatures::default()),
-        library_agreement: None,
-        window_share: None,
-        fragment_isotope: None,
-        ms1: None,
-        detection: None,
-        ms1_apex: None,
-        apex_coincidence: None,
-        scan_context: None,
-        mobility: None,
+        ..Default::default()
     };
     let mut features = vec![candidate(), candidate(), candidate()];
     let inputs = [(1, 5), (1, 5), (2, 5)]
@@ -1785,18 +1770,11 @@ fn test_set_cross_candidate_features_fills_the_faint_terms_from_the_evidence() {
         fwhm_mobility: f32::NAN,
         core: Default::default(),
         ion_coverage: Some(Default::default()),
-        library_agreement: None,
-        window_share: None,
-        fragment_isotope: None,
-        ms1_apex: None,
-        ms1: None,
-        apex_coincidence: None,
         detection: Some(DetectionFeatures {
             shadow_lib_share: 0.25,
             ..Default::default()
         }),
-        scan_context: None,
-        mobility: None,
+        ..Default::default()
     };
     let evidence = [detection_evidence(1000.0), detection_evidence(0.0)];
     let mut features = vec![candidate(), candidate()];
@@ -2652,15 +2630,8 @@ fn test_set_cross_candidate_features_fits_noise_model_on_non_best_candidates() {
         fwhm_mobility: f32::NAN,
         core: Default::default(),
         ion_coverage: Some(IonCoverageFeatures::default()),
-        library_agreement: None,
-        window_share: None,
-        fragment_isotope: None,
-        ms1_apex: None,
-        ms1: None,
         detection: Some(Default::default()),
-        apex_coincidence: None,
-        scan_context: None,
-        mobility: None,
+        ..Default::default()
     };
     let evidence = vec![
         vec![fragment(90, true, true), fragment(0, false, false)],

@@ -10,7 +10,7 @@ use crate::peak_group_scoring::apex_coincidence::ApexCoincidenceFeatures;
 use crate::peak_group_scoring::core::CoreFeatures;
 use crate::peak_group_scoring::detection::DetectionFeatures;
 use crate::peak_group_scoring::feature_block::FeatureBlock;
-use crate::peak_group_scoring::feature_set::{FeatureBlockId, FeatureSet};
+use crate::peak_group_scoring::feature_set::FeatureSet;
 use crate::peak_group_scoring::fragment_isotope::FragmentIsotopeFeatures;
 use crate::peak_group_scoring::ion_coverage::IonCoverageFeatures;
 use crate::peak_group_scoring::library_agreement::LibraryAgreementFeatures;
@@ -22,60 +22,78 @@ use crate::peak_group_scoring::window_share::WindowShareFeatures;
 #[cfg(test)]
 mod tests;
 
-/// The features of one candidate: one field per block, `None` unless the feature set has the block.
-#[derive(Debug, Clone, PartialEq)]
-pub struct CandidateFeature {
-    pub precursor_idx: usize,
-    pub rank: usize,
-    /// intensity-weighted mean ion mobility (1/K0) of the fragment peaks in the window of the candidate. NaN for
-    /// data without ion mobility.
-    pub mobility_observed: f32,
-    /// FWHM in 1/K0 of the fragment mobility peak at the apex. NaN for data without ion mobility or without signal.
-    pub fwhm_mobility: f32,
-    pub core: CoreFeatures,
-    pub ion_coverage: Option<IonCoverageFeatures>,
-    pub library_agreement: Option<LibraryAgreementFeatures>,
-    pub window_share: Option<WindowShareFeatures>,
-    pub fragment_isotope: Option<FragmentIsotopeFeatures>,
-    pub ms1: Option<Ms1Features>,
-    pub detection: Option<DetectionFeatures>,
-    pub ms1_apex: Option<Ms1ApexFeatures>,
-    pub apex_coincidence: Option<ApexCoincidenceFeatures>,
-    pub scan_context: Option<ScanContextFeatures>,
-    pub mobility: Option<MobilityFeatures>,
+/// Defines the blocks of a candidate from one list: `FeatureBlockId`, its column names, and `CandidateFeature`. To add
+/// a block, add it here and to the feature sets that score it (`FeatureSet::blocks`).
+macro_rules! candidate_blocks {
+    ($($id:ident => $field:ident: $block:ty,)*) => {
+        /// Identifies one `FeatureBlock` struct.
+        #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+        pub enum FeatureBlockId {
+            Core,
+            $($id,)*
+        }
+
+        impl FeatureBlockId {
+            pub fn names(self) -> &'static [&'static str] {
+                match self {
+                    FeatureBlockId::Core => CoreFeatures::NAMES,
+                    $(FeatureBlockId::$id => <$block>::NAMES,)*
+                }
+            }
+        }
+
+        /// The features of one candidate: one field per block, `None` unless the feature set has the block. Every
+        /// feature set has the core block.
+        #[derive(Debug, Clone, Default, PartialEq)]
+        pub struct CandidateFeature {
+            pub precursor_idx: usize,
+            pub rank: usize,
+            /// intensity-weighted mean ion mobility (1/K0) of the fragment peaks in the window of the candidate. NaN
+            /// for data without ion mobility.
+            pub mobility_observed: f32,
+            /// FWHM in 1/K0 of the fragment mobility peak at the apex. NaN for data without ion mobility or without
+            /// signal.
+            pub fwhm_mobility: f32,
+            pub core: CoreFeatures,
+            $(pub $field: Option<$block>,)*
+        }
+
+        impl CandidateFeature {
+            /// Appends the values of `block` to `values`, or returns `None` if the candidate misses the block.
+            fn append_block(&self, block: FeatureBlockId, values: &mut Vec<f32>) -> Option<()> {
+                match block {
+                    FeatureBlockId::Core => self.core.append_to(values),
+                    $(FeatureBlockId::$id => self.$field.as_ref()?.append_to(values),)*
+                }
+                Some(())
+            }
+        }
+    };
+}
+
+candidate_blocks! {
+    IonCoverage => ion_coverage: IonCoverageFeatures,
+    LibraryAgreement => library_agreement: LibraryAgreementFeatures,
+    WindowShare => window_share: WindowShareFeatures,
+    FragmentIsotope => fragment_isotope: FragmentIsotopeFeatures,
+    Ms1 => ms1: Ms1Features,
+    Detection => detection: DetectionFeatures,
+    Ms1Apex => ms1_apex: Ms1ApexFeatures,
+    ApexCoincidence => apex_coincidence: ApexCoincidenceFeatures,
+    ScanContext => scan_context: ScanContextFeatures,
+    Mobility => mobility: MobilityFeatures,
 }
 
 impl CandidateFeature {
     /// Feature values in the order of `feature_set.feature_names()`, or `None` if a block of the set is missing.
     pub fn values(&self, feature_set: FeatureSet) -> Option<Vec<f32>> {
-        let blocks: Option<Vec<Vec<f32>>> = feature_set
-            .blocks()
-            .iter()
-            .map(|block| self.block_values(*block))
-            .collect();
-        blocks.map(|blocks| blocks.concat())
+        let mut values = Vec::new();
+        self.append_values(feature_set, &mut values)?;
+        Some(values)
     }
 
-    fn block_values(&self, block: FeatureBlockId) -> Option<Vec<f32>> {
-        match block {
-            FeatureBlockId::Core => Some(self.core.values()),
-            FeatureBlockId::IonCoverage => self.ion_coverage.map(|features| features.values()),
-            FeatureBlockId::LibraryAgreement => {
-                self.library_agreement.map(|features| features.values())
-            }
-            FeatureBlockId::WindowShare => self.window_share.map(|features| features.values()),
-            FeatureBlockId::FragmentIsotope => {
-                self.fragment_isotope.map(|features| features.values())
-            }
-            FeatureBlockId::Ms1 => self.ms1.map(|features| features.values()),
-            FeatureBlockId::Detection => self.detection.map(|features| features.values()),
-            FeatureBlockId::Ms1Apex => self.ms1_apex.map(|features| features.values()),
-            FeatureBlockId::ApexCoincidence => {
-                self.apex_coincidence.map(|features| features.values())
-            }
-            FeatureBlockId::ScanContext => self.scan_context.map(|features| features.values()),
-            FeatureBlockId::Mobility => self.mobility.map(|features| features.values()),
-        }
+    fn append_values(&self, feature_set: FeatureSet, values: &mut Vec<f32>) -> Option<()> {
+        (feature_set.blocks().iter()).try_for_each(|&block| self.append_block(block, values))
     }
 }
 
@@ -110,18 +128,20 @@ impl CandidateFeatureCollection {
         let mut fwhm_mobility = Array1::<f32>::zeros(n);
         let mut columns: Vec<Array1<f32>> = vec![Array1::<f32>::zeros(n); names.len()];
 
+        let mut values = Vec::with_capacity(names.len());
         for (i, feature) in self.features.iter().enumerate() {
             precursor_idxs[i] = feature.precursor_idx as u64;
             ranks[i] = feature.rank as u64;
             mobility_observed[i] = feature.mobility_observed;
             fwhm_mobility[i] = feature.fwhm_mobility;
-            let values = feature.values(self.feature_set).ok_or_else(|| {
+            values.clear();
+            feature.append_values(self.feature_set, &mut values).ok_or_else(|| {
                 PyValueError::new_err(format!(
                     "Candidate with precursor_idx {} and rank {} misses a block of the {:?} feature set",
                     feature.precursor_idx, feature.rank, self.feature_set
                 ))
             })?;
-            for (column, value) in columns.iter_mut().zip(values) {
+            for (column, &value) in columns.iter_mut().zip(&values) {
                 column[i] = value;
             }
         }

@@ -10,7 +10,7 @@ use crate::dia_data::Ms1Data;
 use crate::isotope::{isotope_mz, IsotopeOffset, MMINUS1, MPLUS1};
 use crate::mz_index::MZIndex;
 use crate::peak_group_scoring::detection::shadow::shadow_mz;
-use crate::peak_group_scoring::feature_set::FeatureBlockId;
+use crate::peak_group_scoring::features::FeatureBlockId;
 use crate::peak_group_scoring::flank::{fwhm_cycles, ContextWindow, ContextXic};
 use crate::peak_group_scoring::fragment_isotope::counts_for_isotope_features;
 use crate::peak_group_scoring::ms1::accuracy::ACCURATE_PPM;
