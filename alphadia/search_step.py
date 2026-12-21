@@ -57,7 +57,12 @@ from alphadia.workflow.peptidecentric.peptidecentric import PeptideCentricWorkfl
 from alphadia.workflow.peptidecentric.python.workflow import (
     PythonPeptideCentricWorkflow,
 )
+from alphadia.workflow.peptidecentric.rust.base_library import (
+    build_rust_library,
+    can_build_rust_library,
+)
 from alphadia.workflow.peptidecentric.rust.library import RustSpectralLibrary
+from alphadia.workflow.peptidecentric.rust.mapper import set_thread_count
 from alphadia.workflow.peptidecentric.rust.workflow import RustPeptideCentricWorkflow
 
 SPECLIB_FILE_NAME = "speclib.hdf"
@@ -390,6 +395,30 @@ class SearchStep:
 
         # 4. prepare library for search
         # This part is always performed, even if a fully compliant library is provided
+        top_k_fragments = max(
+            self.config["search"]["top_k_fragments_selection"],
+            self.config["search"]["top_k_fragments_scoring"],
+        )
+        if (
+            self._is_rust_backend(self.config, [])
+            and not self.config["multiplexing"]["enabled"]
+            and not general_config["save_flat_library"]
+            and can_build_rust_library(spectral_library)
+        ):
+            logger.progress("Building spectral library for alphadia-search-rs")
+            # the build starts the thread pool of alphadia-search-rs, which keeps its first thread count
+            set_thread_count(thread_count)
+            self.spectral_library = build_rust_library(
+                spectral_library,
+                decoy_type=self.config["fdr"]["decoy_type"],
+                top_k_fragments=top_k_fragments,
+                min_fragment_intensity=self.config["search"]["min_fragment_intensity"],
+            )
+            spectral_library = None
+            release_memory()
+            self.spectral_library.log_stats()
+            return
+
         flatten_pipeline = ProcessingPipeline(
             [
                 DecoyGenerator(
@@ -397,10 +426,7 @@ class SearchStep:
                     mp_process_num=thread_count,
                 ),
                 FlattenLibrary(
-                    max(
-                        self.config["search"]["top_k_fragments_selection"],
-                        self.config["search"]["top_k_fragments_scoring"],
-                    ),
+                    top_k_fragments,
                     self.config["search"]["min_fragment_intensity"],
                 ),
             ]
