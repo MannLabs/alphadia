@@ -656,7 +656,7 @@ impl SpecLibFlat {
     /// Returns precursor columns of this view as a dict of numpy arrays, in the order of `precursor_idx`.
     ///
     /// The dict has `precursor_idx` and the `columns`. If `columns` is None, the dict has all columns of
-    /// `PRECURSOR_TABLE_COLUMNS`. `mz`, `rt` and `mobility` are the search values; `mobility` is NaN for a precursor
+    /// `PRECURSOR_TABLE_COLUMNS`. `mz`, `rt` and `mobility` are the search values. `mobility` is NaN for a precursor
     /// without a library mobility.
     /// `flat_frag_start_idx` and `flat_frag_stop_idx` are the fragment positions in the library.
     ///
@@ -1226,7 +1226,7 @@ impl SpecLibFlat {
             .collect();
         let mobility_estimator_given = mobility.is_some();
         let precursor_mobility = match mobility {
-            // A precursor without a library mobility stays NaN; the estimator cannot place it.
+            // A precursor without a library mobility stays NaN. The estimator has no value to calibrate.
             Some(estimator) => {
                 let predicted = estimator.predict_values(&mobility_library)?;
                 predicted

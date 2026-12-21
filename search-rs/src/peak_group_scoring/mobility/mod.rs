@@ -17,7 +17,7 @@ mod tests;
 
 /// Cycles on each side of the apex that the mobilograms sum.
 pub const APEX_HALF_WIDTH: usize = 1;
-/// Standard deviation in scans of the Gaussian that smooths the mobilograms; the scans sample single ions.
+/// Standard deviation in scans of the Gaussian that smooths the mobilograms. A scan holds only a few ions.
 const SMOOTHING_SIGMA_SCANS: f32 = 2.0;
 /// A fragment with a correlation above this counts as co-mobile.
 const COMOBILE_CORRELATION: f32 = 0.5;
@@ -165,7 +165,7 @@ fn smooth_rows(rows: &Array2<f32>) -> Array2<f32> {
     smoothed
 }
 
-/// `values` convolved with a Gaussian of `SMOOTHING_SIGMA_SCANS`, the same length; scans outside count as 0.
+/// `values` convolved with a Gaussian of `SMOOTHING_SIGMA_SCANS`, with the same length. Scans outside count as 0.
 fn smooth(values: &Array1<f32>) -> Array1<f32> {
     let radius = (3.0 * SMOOTHING_SIGMA_SCANS).ceil() as isize;
     let kernel: Vec<f32> = (-radius..=radius)
