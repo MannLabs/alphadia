@@ -18,9 +18,10 @@ from alphadia.fragcomp.utils import add_frag_start_stop_idx, candidate_hash
 
 logger = logging.getLogger(__name__)
 
-DEFAULT_RT_TOLERANCE_SECONDS = 3.0
-# One elution peak spans a few DIA cycles. With a cycle of 4 s, 3 s never reach the neighbouring cycle.
-DEFAULT_RT_TOLERANCE_CYCLES = 2.5
+# The apex RT of a PSM is the start of its apex cycle, so RT distances are whole cycles. 1.5 cycles reach the
+# neighbouring cycle on every instrument; a tolerance in seconds would reach a different number of cycles per method.
+DEFAULT_RT_TOLERANCE_SECONDS = 0.0
+DEFAULT_RT_TOLERANCE_CYCLES = 1.5
 DEFAULT_MASS_TOLERANCE_PPM = 15.0
 
 
