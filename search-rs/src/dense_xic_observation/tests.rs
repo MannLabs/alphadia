@@ -1,13 +1,31 @@
 use super::*;
 use crate::dia_data::DIAData;
 
-/// The intensity and the intensity-weighted m/z of each fragment, as `XicExtractor::fill_rows_with_mz` fills them
+/// One isolation window, 199-201, and 11 cycles. Only cycle 10 has peaks: 200.0 and 200.1.
+fn simple_dia_data() -> DIAData {
+    single_peak_cycle_dia_data([199.0, 201.0], 10, vec![(200.0, 1000.0), (200.1, 2000.0)])
+}
+
+/// One isolation window and cycles 0 to `cycle`, of which only `cycle` has peaks.
+fn single_peak_cycle_dia_data(window: [f32; 2], cycle: usize, peaks: Vec<(f32, f32)>) -> DIAData {
+    let spectra: Vec<(f32, Vec<(f32, f32)>)> = (0..=cycle)
+        .map(|c| {
+            (
+                c as f32 * 10.0,
+                if c == cycle { peaks.clone() } else { vec![] },
+            )
+        })
+        .collect();
+    DIAData::from_spectra(&[window], &spectra)
+}
+
+/// Dense XIC and intensity-weighted m/z matrices: [fragment_index, cycle_index]
 struct XicMz {
     dense_xic: Array2<f32>,
     dense_mz: Array2<f32>,
 }
 
-fn xic_and_mz<T: DIADataTrait>(
+fn xic_mz<T: DIADataTrait>(
     dia_data: &T,
     precursor_mz: f32,
     mobility: MobilityFilter,
@@ -36,24 +54,6 @@ fn xic_and_mz<T: DIADataTrait>(
         dense_xic,
         dense_mz,
     }
-}
-
-/// One isolation window, 199-201, and 11 cycles. Only cycle 10 has peaks: 200.0 and 200.1.
-fn simple_dia_data() -> DIAData {
-    single_peak_cycle_dia_data([199.0, 201.0], 10, vec![(200.0, 1000.0), (200.1, 2000.0)])
-}
-
-/// One isolation window and cycles 0 to `cycle`, of which only `cycle` has peaks.
-fn single_peak_cycle_dia_data(window: [f32; 2], cycle: usize, peaks: Vec<(f32, f32)>) -> DIAData {
-    let spectra: Vec<(f32, Vec<(f32, f32)>)> = (0..=cycle)
-        .map(|c| {
-            (
-                c as f32 * 10.0,
-                if c == cycle { peaks.clone() } else { vec![] },
-            )
-        })
-        .collect();
-    DIAData::from_spectra(&[window], &spectra)
 }
 
 #[test]
@@ -150,8 +150,8 @@ fn test_dense_xic_mz_basic_creation() {
     let dia_data = simple_dia_data();
     let fragment_mz = vec![200.0];
 
-    // When: Extracting the XIC and m/z for cycles 10-12
-    let obs = xic_and_mz(
+    // When: Extracting XICs and m/z for cycles 10-12
+    let obs = xic_mz(
         &dia_data,
         200.0,
         MobilityFilter::Any,
@@ -175,8 +175,8 @@ fn test_dense_xic_mz_intensity_values() {
     let dia_data = simple_dia_data();
     let fragment_mz = vec![200.05]; // Target m/z between the two peaks
 
-    // When: Extracting the XIC and m/z with high tolerance (1000 ppm)
-    let obs = xic_and_mz(
+    // When: Extracting XICs and m/z with high tolerance (1000 ppm)
+    let obs = xic_mz(
         &dia_data,
         200.0,
         MobilityFilter::Any,
@@ -204,8 +204,8 @@ fn test_dense_xic_mz_weighted_average() {
     );
     let fragment_mz = vec![250.0];
 
-    // When: Extracting the XIC and m/z that matches all three peaks
-    let obs = xic_and_mz(
+    // When: Extracting XICs and m/z that matches all three peaks
+    let obs = xic_mz(
         &dia_data,
         250.0,
         MobilityFilter::Any,
@@ -235,8 +235,8 @@ fn test_dense_xic_mz_zero_intensity_handling() {
     );
     let fragment_mz = vec![300.05];
 
-    // When: Extracting the XIC and m/z for both cycles
-    let obs = xic_and_mz(
+    // When: Extracting XICs and m/z for both cycles
+    let obs = xic_mz(
         &dia_data,
         300.0,
         MobilityFilter::Any,
@@ -262,8 +262,8 @@ fn test_dense_xic_mz_no_matching_fragments() {
     let dia_data = simple_dia_data();
     let fragment_mz = vec![300.0]; // Fragment m/z far from any peaks
 
-    // When: Extracting the XIC and m/z with non-matching fragment
-    let obs = xic_and_mz(
+    // When: Extracting XICs and m/z with non-matching fragment
+    let obs = xic_mz(
         &dia_data,
         200.0,
         MobilityFilter::Any,
@@ -287,8 +287,8 @@ fn test_dense_xic_mz_multiple_fragments() {
     let dia_data = simple_dia_data();
     let fragment_mz = vec![200.0, 200.1, 300.0]; // Two matching, one not
 
-    // When: Extracting the XIC and m/z with low tolerance (20 ppm)
-    let obs = xic_and_mz(
+    // When: Extracting XICs and m/z with low tolerance (20 ppm)
+    let obs = xic_mz(
         &dia_data,
         200.0,
         MobilityFilter::Any,
@@ -318,7 +318,7 @@ fn test_dense_xic_mz_single_cycle_single_fragment() {
     let dia_data = simple_dia_data();
 
     // When: Extracting a single cycle with a single fragment
-    let obs = xic_and_mz(
+    let obs = xic_mz(
         &dia_data,
         200.0,
         MobilityFilter::Any,
@@ -340,7 +340,7 @@ fn test_dense_xic_mz_overlapping_tolerance_windows() {
     let dia_data = simple_dia_data();
 
     // When: Using high tolerance that causes both fragments to see both peaks
-    let obs = xic_and_mz(
+    let obs = xic_mz(
         &dia_data,
         200.0,
         MobilityFilter::Any,
@@ -361,7 +361,7 @@ fn test_dense_xic_mz_out_of_mz_index_range() {
     let dia_data = simple_dia_data();
 
     // When: Requesting a fragment below m/z 150
-    let obs = xic_and_mz(
+    let obs = xic_mz(
         &dia_data,
         200.0,
         MobilityFilter::Any,
@@ -383,7 +383,7 @@ fn test_dense_xic_mz_exact_tolerance_boundary() {
 
     // When: Using 400 ppm tolerance to match 200.0 but not 200.1
     // 200.05 ± 400ppm = 200.05 ± 0.08 = [199.97, 200.13]
-    let obs = xic_and_mz(
+    let obs = xic_mz(
         &dia_data,
         200.0,
         MobilityFilter::Any,
@@ -522,7 +522,7 @@ mod scan_filter {
 
     #[test]
     fn test_xic_mz_gets_the_scan_filter_of_each_selected_observation() {
-        let obs = xic_and_mz(&MobilityEcho::new(), 500.0, MOBILITY, 0, 2, 10.0, &[300.0]);
+        let obs = xic_mz(&MobilityEcho::new(), 500.0, MOBILITY, 0, 2, 10.0, &[300.0]);
         assert_eq!(obs.dense_xic[[0, 0]], EXPECTED);
         // both observations give a peak at the first m/z index within the tolerance of 300
         let first_mz = MZIndex::global().mz[MZIndex::global().tolerance_range(300.0, 10.0).start];
