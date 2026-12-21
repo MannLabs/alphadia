@@ -421,7 +421,7 @@ def _run_perform_fdr_with_mocked_competition(**fragment_kwargs):
     """
     psm_df = _gen_psm_df()
     with patch.object(
-        fdr, "compete_for_fragments", side_effect=lambda psm_df, *_: psm_df
+        fdr, "compete_for_fragments", side_effect=lambda psm_df, *_, **__: psm_df
     ) as mock_compete:
         fdr.perform_fdr(
             _CollapsingClassifier(n_collapses=0),
