@@ -87,8 +87,8 @@ class RawFileManager(BaseManager):
         )
 
         if file_extension.lower() == ".d" and keep_ms1:
-            # The Rust backend reads Bruker data itself; alphadia-search-rs keeps the MS1 frames
-            # on their own time axis, as it does for the other formats.
+            # The Rust backend reads Bruker data with alphadia-search-rs, which keeps the MS1 frames on their own time
+            # axis, as for the other formats.
             raw_data_type = "bruker"
             dia_data = TimsDIAData.from_bruker(dia_data_path)
 

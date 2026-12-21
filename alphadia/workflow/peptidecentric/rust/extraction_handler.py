@@ -272,8 +272,8 @@ class RustExtractionHandler(ExtractionHandler):
         ]  # required for transfer library building
 
         if not self._dia_data.has_mobility:
-            # Data without ion mobility has no mobility peak; placeholder values satisfy downstream calculations.
-            # With ion mobility, scoring measures both.
+            # Data without ion mobility has no mobility peak. Later steps need these columns, so they get placeholder
+            # values.
             features_or_precursor_df["fwhm_mobility"] = -1
             features_or_precursor_df[CalibCols.MOBILITY_OBSERVED] = (
                 DEFAULT_VALUE_NO_MOBILITY
