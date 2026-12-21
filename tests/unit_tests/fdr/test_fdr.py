@@ -465,6 +465,20 @@ def test_perform_fdr_prefers_given_fragments_over_the_provider():
     assert mock_compete.call_args.args[1] is df_fragments
 
 
+def test_perform_fdr_passes_the_rt_tolerance_to_the_competition():
+    # Given: fragments and an RT tolerance in seconds
+    rt_tol_seconds = 7.5
+
+    # When: perform_fdr runs with them
+    mock_compete = _run_perform_fdr_with_mocked_competition(
+        df_fragments=pd.DataFrame(),
+        fragment_competition_rt_tol_seconds=rt_tol_seconds,
+    )
+
+    # Then: the competition gets the tolerance
+    assert mock_compete.call_args.kwargs["rt_tol_seconds"] == rt_tol_seconds
+
+
 def test_best_candidate_positions_picks_the_most_target_like_row_of_each_group():
     # given: groups of candidates whose decoy label follows the first feature, so a lower first feature is more
     # target-like

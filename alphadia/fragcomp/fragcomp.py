@@ -19,10 +19,12 @@ from alphadia.fragcomp.utils import add_frag_start_stop_idx, candidate_hash
 logger = logging.getLogger(__name__)
 
 # The apex RT of a PSM is the start of its apex cycle, so RT distances are whole cycles. 1.5 cycles reach the
-# neighbouring cycle on every instrument; a tolerance in seconds would reach a different number of cycles per method.
+# neighbouring cycle on every instrument; a fixed tolerance in seconds would reach a different number of cycles per
+# method.
 DEFAULT_RT_TOLERANCE_SECONDS = 0.0
 DEFAULT_RT_TOLERANCE_CYCLES = 1.5
-# Peaks wider than 1.5 cycles share signal further out; the workflow passes this many calibrated FWHM as rt_tol_seconds.
+# Where a peak spans many cycles (4 on a Lumos), candidates of the same peak have apexes further apart than one cycle.
+# The workflow therefore passes this many calibrated FWHM as `rt_tol_seconds`; 1.5 cycles remain the minimum.
 RT_TOLERANCE_FWHM = 1.0
 DEFAULT_MASS_TOLERANCE_PPM = 15.0
 
