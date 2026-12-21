@@ -1,10 +1,10 @@
 use super::utils::{
     calculate_correlation_safe, calculate_fwhm_rt, calculate_hyperscore,
     calculate_longest_ion_series, correlation_axis_0, intensity_ion_series, median_axis_0,
-    normalize_profiles,
+    normalize_profiles, profile_apex,
 };
 use crate::constants::FragmentType;
-use numpy::ndarray::{arr1, arr2, Array2};
+use numpy::ndarray::{arr1, arr2, Array1, Array2};
 
 #[test]
 fn test_median_axis_0_basic() {
@@ -907,6 +907,15 @@ fn test_intensity_ion_series_no_matches() {
     assert_eq!(c_intensity, 0.0);
 }
 
+/// The FWHM of `profile` at its apex, with the RT of its first cycle at `rt[cycle_start]`
+fn fwhm(profile: &[f32], cycle_start: usize, rt: &Array1<f32>) -> f32 {
+    calculate_fwhm_rt(
+        profile,
+        profile_apex(profile, 0),
+        &rt.to_vec()[cycle_start..],
+    )
+}
+
 #[test]
 fn test_calculate_fwhm_rt_basic() {
     // Given: Simple XIC profile with clear peak
@@ -917,7 +926,7 @@ fn test_calculate_fwhm_rt_basic() {
     ]);
 
     // When: Calculating FWHM
-    let fwhm = calculate_fwhm_rt(&xic_profile, cycle_start_idx, &rt_values);
+    let fwhm = fwhm(&xic_profile, cycle_start_idx, &rt_values);
 
     // Then: Should return reasonable FWHM value
     assert!(fwhm > 0.0);
@@ -932,7 +941,7 @@ fn test_calculate_fwhm_rt_empty_profile() {
     let rt_values = arr1(&[0.0, 1.0, 2.0, 3.0, 4.0, 5.0]);
 
     // When: Calculating FWHM
-    let fwhm = calculate_fwhm_rt(&xic_profile, cycle_start_idx, &rt_values);
+    let fwhm = fwhm(&xic_profile, cycle_start_idx, &rt_values);
 
     // Then: Should return 0
     assert_eq!(fwhm, 0.0);
@@ -946,7 +955,7 @@ fn test_calculate_fwhm_rt_interpolates_between_cycles() {
     let rt_values = arr1(&[0.0, 1.0, 2.0]);
 
     // When
-    let fwhm = calculate_fwhm_rt(&xic_profile, cycle_start_idx, &rt_values);
+    let fwhm = fwhm(&xic_profile, cycle_start_idx, &rt_values);
 
     // Then: crossings interpolated at rt=0.5 and rt=1.5 -> width 1.0
     assert!((fwhm - 1.0).abs() < 1e-6);
@@ -960,7 +969,7 @@ fn test_calculate_fwhm_rt_off_center_apex() {
     let rt_values = arr1(&[0.0, 1.0, 2.0, 3.0, 4.0]);
 
     // When
-    let fwhm = calculate_fwhm_rt(&xic_profile, cycle_start_idx, &rt_values);
+    let fwhm = fwhm(&xic_profile, cycle_start_idx, &rt_values);
 
     // Then: half-max 50; left crossing interpolated at rt=0.5, right crossing at rt=2.0
     assert!((fwhm - 1.5).abs() < 1e-6);
@@ -974,7 +983,7 @@ fn test_calculate_fwhm_rt_asymmetric_peak() {
     let rt_values = arr1(&[0.0, 1.0, 2.0, 3.0, 4.0]);
 
     // When
-    let fwhm = calculate_fwhm_rt(&xic_profile, cycle_start_idx, &rt_values);
+    let fwhm = fwhm(&xic_profile, cycle_start_idx, &rt_values);
 
     // Then: apex at idx 1 (or 2, equal); left crossing at rt=0.5, right crossing at rt=3.0
     assert!((fwhm - 2.5).abs() < 1e-6);
@@ -988,7 +997,7 @@ fn test_calculate_fwhm_rt_no_crossing_clamps_to_window() {
     let rt_values = arr1(&[0.0, 1.0, 2.0, 3.0, 4.0, 5.0]);
 
     // When
-    let fwhm = calculate_fwhm_rt(&xic_profile, cycle_start_idx, &rt_values);
+    let fwhm = fwhm(&xic_profile, cycle_start_idx, &rt_values);
 
     // Then: both flanks clamp to the profile edges -> full window width (rt[4]-rt[2])
     assert!((fwhm - 2.0).abs() < 1e-6);
@@ -1183,6 +1192,7 @@ fn test_calculate_library_agreement_features() {
     let features = calculate_library_agreement_features(
         &xic,
         &[1.0],
+        profile_apex(&[1.0], 0),
         &library,
         &observed,
         &correlations,
@@ -1212,6 +1222,7 @@ fn test_lib_cosine_over_50_uses_only_coeluting_fragments() {
     let coeluting = calculate_library_agreement_features(
         &xic,
         &profile,
+        profile_apex(&profile, 0),
         &library,
         &observed,
         &[0.99, 0.99, 0.99, -0.5],
@@ -1220,6 +1231,7 @@ fn test_lib_cosine_over_50_uses_only_coeluting_fragments() {
     let too_few = calculate_library_agreement_features(
         &xic,
         &profile,
+        profile_apex(&profile, 0),
         &library,
         &observed,
         &[0.99, 0.99, 0.1, -0.5],
@@ -1240,6 +1252,7 @@ fn test_calculate_library_agreement_features_entropy_similarity() {
     let proportional = calculate_library_agreement_features(
         &xic,
         &[0.0],
+        profile_apex(&[0.0], 0),
         &library,
         &[40.0, 20.0, 10.0],
         &[1.0, 1.0, 1.0],
@@ -1248,6 +1261,7 @@ fn test_calculate_library_agreement_features_entropy_similarity() {
     let no_signal = calculate_library_agreement_features(
         &xic,
         &[0.0],
+        profile_apex(&[0.0], 0),
         &library,
         &[0.0, 0.0, 0.0],
         &[0.0, 0.0, 0.0],
@@ -1365,6 +1379,7 @@ fn test_fitted_spread_is_zero_for_a_clean_candidate() {
     let features = calculate_library_agreement_features(
         &xic,
         &profile,
+        profile_apex(&profile, 0),
         &library,
         &observed,
         &[1.0, 1.0, 1.0],
@@ -1392,6 +1407,7 @@ fn test_fitted_spread_drops_a_borrowed_peak() {
     let features = calculate_library_agreement_features(
         &xic,
         &profile,
+        profile_apex(&profile, 0),
         &library,
         &observed,
         &[1.0, -0.5, 1.0],
@@ -1410,6 +1426,7 @@ fn test_fitted_spread_without_signal_is_finite() {
     let features = calculate_library_agreement_features(
         &xic,
         &[0.0, 0.0],
+        profile_apex(&[0.0, 0.0], 0),
         &[1.0, 1.0],
         &[0.0, 0.0],
         &[0.0, 0.0],
@@ -1430,6 +1447,7 @@ fn test_fitted_spread_is_zero_if_the_xic_rows_do_not_match_the_fragments() {
     let features = calculate_library_agreement_features(
         &xic,
         &[1.0, 1.0],
+        profile_apex(&[1.0, 1.0], 0),
         &[1.0, 2.0],
         &[1.0, 2.0],
         &[1.0, 1.0],
@@ -1468,16 +1486,15 @@ fn test_window_share_feature_names() {
 }
 
 #[test]
-fn test_apex_column_takes_the_profile_maximum() {
-    use super::window_share::apex_column;
-    assert_eq!(apex_column(&[0.1, 0.5, 0.2], 0), 1);
+fn test_profile_apex_takes_the_profile_maximum() {
+    assert_eq!(profile_apex(&[0.1, 0.5, 0.2], 0), 1);
+    assert_eq!(profile_apex(&[0.0, 3.0, 1.0, 3.0], 0), 3);
 }
 
 #[test]
-fn test_apex_column_without_signal_falls_back() {
-    use super::window_share::apex_column;
-    assert_eq!(apex_column(&[0.0, 0.0, 0.0], 2), 2);
-    assert_eq!(apex_column(&[], 4), 4);
+fn test_profile_apex_without_signal_falls_back() {
+    assert_eq!(profile_apex(&[0.0, 0.0, 0.0], 2), 2);
+    assert_eq!(profile_apex(&[], 4), 4);
 }
 
 #[test]
@@ -1530,23 +1547,18 @@ fn test_window_share_entry_reads_the_quadrupole_observations_at_the_apex_cycle()
     cycle_intensities[1][11] = 10.0;
     cycle_intensities[2][11] = 1000.0;
 
-    let entry = window_share_entry(&xic, &profile, 10, 12, &[0, 1], &cycle_intensities, 7);
+    let entry = window_share_entry(
+        &xic,
+        profile_apex(&profile, 2),
+        10,
+        &[0, 1],
+        &cycle_intensities,
+        7,
+    );
 
     assert_eq!(entry.window_group, 7);
     assert_eq!(entry.apex_cycle, 11);
     assert_close(entry.frac, 0.25);
-}
-
-#[test]
-fn test_window_share_entry_without_signal_uses_the_cycle_center() {
-    use super::window_share::window_share_entry;
-    let xic = arr2(&[[0.0, 0.0, 0.0]]);
-
-    let entry = window_share_entry(&xic, &[0.0, 0.0, 0.0], 10, 12, &[], &[], 0);
-
-    assert_eq!(entry.apex_cycle, 12);
-    assert_eq!(entry.window_group, 0);
-    assert_eq!(entry.frac, 0.0);
 }
 
 #[test]
@@ -1805,12 +1817,14 @@ fn test_set_cross_candidate_features_fills_the_faint_terms_from_the_evidence() {
 }
 
 #[test]
-fn test_apex_window_spans_the_half_width_around_the_profile_maximum() {
+fn test_apex_window_spans_the_half_width_around_the_apex() {
     use super::utils::apex_window;
-    assert_eq!(apex_window(&[0.0, 1.0, 3.0, 1.0, 0.0], 1), (1, 4));
-    assert_eq!(apex_window(&[5.0, 1.0], 1), (0, 2));
-    assert_eq!(apex_window(&[0.0, 3.0, 1.0, 3.0], 1), (2, 4));
-    assert_eq!(apex_window(&[], 1), (0, 0));
+    assert_eq!(apex_window(2, 1, 5), (1, 4));
+    assert_eq!(apex_window(0, 1, 2), (0, 2));
+    assert_eq!(apex_window(3, 1, 4), (2, 4));
+    assert_eq!(apex_window(0, 1, 0), (0, 0));
+    // a very wide peak gives a half width near usize::MAX
+    assert_eq!(apex_window(50, usize::MAX, 100), (0, 100));
 }
 
 #[test]
@@ -1828,9 +1842,10 @@ pub(crate) mod feature_sets {
     use crate::dia_data::DIAData;
     use crate::isotope::ISOTOPE_SPACING;
     use crate::peak_group_scoring::features::CandidateFeatureCollection;
-    use crate::peak_group_scoring::flank::ContextWindow;
+    use crate::peak_group_scoring::flank::{ContextWindow, HALF_WIDTH};
     use crate::peak_group_scoring::ms1::Ms1Features;
     use crate::peak_group_scoring::observation::PeakGroupObservation;
+    use crate::peak_group_scoring::utils::apex_window;
     use crate::peak_group_scoring::{FeatureSet, PeakGroupScoring, ScoringParameters};
     use crate::speclib_flat::{LibraryColumns, SpecLibFlat};
     use pyo3::prelude::*;
@@ -2247,10 +2262,8 @@ pub(crate) mod feature_sets {
 
         // When: the candidate is observed with and without the context range
         let without_context = observe(None);
-        let (context_start, context_stop) = (candidate.cycle_start - 5, candidate.cycle_stop + 5);
         let with_context = observe(Some(ContextWindow {
-            start: context_start,
-            stop: context_stop,
+            half_width: 5,
             flank_min_distance: 3,
         }));
 
@@ -2265,7 +2278,8 @@ pub(crate) mod feature_sets {
         assert_eq!(with_isotopes.mplus1, without_isotopes.mplus1);
         assert_eq!(with_isotopes.mminus1, without_isotopes.mminus1);
         let context = with_context.context_xic.unwrap();
-        assert_eq!(context.dense_xic.ncols(), context_stop - context_start);
+        assert_eq!(context.dense_xic.ncols(), 11);
+        let context_start = candidate.cycle_start + with_context.apex_col - context.apex;
         let first = candidate.cycle_start - context_start;
         let last = candidate.cycle_stop - context_start;
         assert_eq!(
@@ -2539,9 +2553,10 @@ pub(crate) mod feature_sets {
                 plain.quadrupole_observation_indices
             );
             let context = full.context_xic.unwrap();
-            let window = ContextWindow::around(candidate.cycle_center, None, NUM_CYCLES);
-            assert_eq!(context.apex, candidate.cycle_center - window.start);
-            assert_eq!(context.dense_xic.ncols(), window.stop - window.start);
+            let apex = candidate.cycle_start + full.apex_col;
+            let (start, stop) = apex_window(apex, HALF_WIDTH, NUM_CYCLES);
+            assert_eq!(context.apex, apex - start);
+            assert_eq!(context.dense_xic.ncols(), stop - start);
             assert_eq!(full.ms1.unwrap().dense_xic_accurate.nrows(), 2);
         }
     }

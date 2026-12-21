@@ -10,6 +10,7 @@ use crate::dense_xic_observation::DenseXICObservation;
 use crate::kernel::GaussianKernel;
 use crate::peak_group_scoring::apex_coincidence::ApexHits;
 use crate::peak_group_scoring::flank::{fwhm_cycles, ContextWindow, ContextXic};
+use crate::peak_group_scoring::utils::apex_window;
 use crate::precursor::Precursor;
 use crate::score::axis_log_dot_product;
 use crate::speclib_flat::ShortIons;
@@ -111,12 +112,11 @@ pub(super) fn apex_hits(
     library_intensities: &[f32],
     fwhm_cycles: Option<f32>,
 ) -> Option<ApexHits> {
-    let window = ContextWindow::around(apex, fwhm_cycles, fragment_xics.ncols());
-    let xics = fragment_xics
-        .slice(s![.., window.start..window.stop])
-        .to_owned();
+    let window = ContextWindow::new(fwhm_cycles);
+    let (start, stop) = apex_window(apex, window.half_width, fragment_xics.ncols());
+    let xics = fragment_xics.slice(s![.., start..stop]).to_owned();
     ApexHits::new(
-        &ContextXic::new(xics, apex - window.start, window.flank_min_distance),
+        &ContextXic::new(xics, apex - start, window.flank_min_distance),
         library_intensities,
     )
 }

@@ -53,12 +53,14 @@ fn m0_over_m1(mass: f32) -> f32 {
 /// 0 if the inputs do not fit together.
 ///
 /// `xic`: [fragment, cycle] over the candidate window, `shadow_xic`: [trace, cycle] over the same cycles with traces
-/// as in `shadow_mz`, `median_profile`: the median fragment profile, `correlations`: each fragment's correlation with
+/// as in `shadow_mz`, `median_profile`: the median fragment profile, `apex`: the column of its apex
+/// (`utils::profile_apex`), `correlations`: each fragment's correlation with
 /// it, `library_intensity` and `fragment_mz`: per fragment.
 pub fn shadow_lib_share(
     xic: &Array2<f32>,
     shadow_xic: &Array2<f32>,
     median_profile: &[f32],
+    apex: usize,
     correlations: &[f32],
     library_intensity: &[f32],
     fragment_mz: &[f32],
@@ -79,7 +81,7 @@ pub fn shadow_lib_share(
         return 0.0;
     }
 
-    let (start, stop) = apex_window(median_profile, SHADOW_APEX_HALF_WIDTH);
+    let (start, stop) = apex_window(apex, SHADOW_APEX_HALF_WIDTH, n_cycles);
     let apex_sum =
         |m: &Array2<f32>, row: usize| -> f32 { (start..stop).map(|c| m[[row, c]]).sum() };
 
