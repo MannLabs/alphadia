@@ -1,5 +1,7 @@
 import logging
 
+import numpy as np
+import pandas as pd
 from alphabase.peptide import fragment
 from alphabase.spectral_library.base import SpecLibBase
 from alphabase.spectral_library.flat import SpecLibFlat
@@ -38,6 +40,7 @@ class FlattenLibrary(ProcessingStep):
 
     def forward(self, input: SpecLibBase) -> SpecLibFlat:
         """Convert a `SpecLibBase` object into a `SpecLibFlat` object."""
+        store_rows_contiguously(input, ["_fragment_mz_df", "_fragment_intensity_df"])
         input._fragment_cardinality_df = fragment.calc_fragment_cardinality(  # type: ignore[attr-defined]
             input.precursor_df, input._fragment_mz_df
         )
@@ -53,20 +56,45 @@ class FlattenLibrary(ProcessingStep):
         return output
 
 
-class InitFlatColumns(ProcessingStep):
-    def __init__(self) -> None:
-        """Initialize the columns of a `SpecLibFlat` object for alphadia search.
-        Calibratable columns are `mz_library`, `rt_library` and `mobility_library` will be initialized with the first matching column in the input dataframe.
-        """
-        super().__init__()
+def store_rows_contiguously(library: SpecLibBase, table_names: list[str]) -> None:
+    """Store the dense fragment tables `table_names` of `library` row by row, one table at a time.
 
-    def validate(self, input: SpecLibFlat) -> bool:
-        """Validate the input object. It is expected that the input is a `SpecLibFlat` object."""
-        return isinstance(input, SpecLibFlat)
+    `alphabase.peptide.fragment.flatten_fragments` reads each dense table as one flat array. For a table that is
+    stored column by column, for example after `pd.concat` in the decoy step, this array is a copy of the whole table,
+    and the copies of all tables are in memory at the same time. A table that is stored row by row gives the array
+    without a copy. The values, the columns and the index of the tables do not change.
+    """
+    for name in table_names:
+        table = getattr(library, name)
+        if table.dtypes.nunique() != 1 or table.to_numpy().flags.c_contiguous:
+            continue
+        setattr(
+            library,
+            name,
+            pd.DataFrame(
+                np.ascontiguousarray(table.to_numpy()),
+                columns=table.columns,
+                index=table.index,
+                copy=False,
+            ),
+        )
+        del table
 
-    def forward(self, input: SpecLibFlat) -> SpecLibFlat:
-        """Initialize the columns of a `SpecLibFlat` object for alphadia search."""
-        precursor_columns = {
+
+def _rename_first_match(df: pd.DataFrame, candidates: dict[str, list[str]]) -> None:
+    """Rename the first column of each candidate list that `df` has to the key of the list, in place."""
+    for name, columns in candidates.items():
+        for column in columns:
+            if column in df.columns:
+                df.rename(columns={column: name}, inplace=True)
+                break
+
+
+def init_flat_precursor_columns(precursor_df: pd.DataFrame) -> None:
+    """Initialize the library columns and the column types of flat precursors, in place."""
+    _rename_first_match(
+        precursor_df,
+        {
             CalibCols.MZ_LIBRARY: ["mz_library", "mz", "precursor_mz"],
             CalibCols.RT_LIBRARY: [
                 "rt_library",
@@ -81,28 +109,34 @@ class InitFlatColumns(ProcessingStep):
                 "mobility",
                 "mobility_pred",
             ],
-        }
+        },
+    )
+    if CalibCols.MOBILITY_LIBRARY not in precursor_df.columns:
+        precursor_df[CalibCols.MOBILITY_LIBRARY] = 0
+        logger.warning("Library contains no ion mobility annotations")
 
-        fragment_columns = {
-            CalibCols.MZ_LIBRARY: ["mz_library", "mz", "predicted_mz"],
-        }
+    precursors_flat_schema.validate(precursor_df)
 
-        for column_mapping, df in [
-            (precursor_columns, input.precursor_df),
-            (fragment_columns, input.fragment_df),
-        ]:
-            for key, value in column_mapping.items():
-                for candidate_columns in value:
-                    if candidate_columns in df.columns:
-                        df.rename(columns={candidate_columns: key}, inplace=True)
-                        # break after first match
-                        break
 
-        if CalibCols.MOBILITY_LIBRARY not in input.precursor_df.columns:
-            input.precursor_df[CalibCols.MOBILITY_LIBRARY] = 0
-            logger.warning("Library contains no ion mobility annotations")
+class InitFlatColumns(ProcessingStep):
+    def __init__(self) -> None:
+        """Initialize the columns of a `SpecLibFlat` object for alphadia search.
+        Calibratable columns are `mz_library`, `rt_library` and `mobility_library` will be initialized with the first matching column in the input dataframe.
+        """
+        super().__init__()
 
-        precursors_flat_schema.validate(input.precursor_df)
+    def validate(self, input: SpecLibFlat) -> bool:
+        """Validate the input object. It is expected that the input is a `SpecLibFlat` object."""
+        return isinstance(input, SpecLibFlat)
+
+    def forward(self, input: SpecLibFlat) -> SpecLibFlat:
+        """Initialize the columns of a `SpecLibFlat` object for alphadia search."""
+        init_flat_precursor_columns(input.precursor_df)
+
+        _rename_first_match(
+            input.fragment_df,
+            {CalibCols.MZ_LIBRARY: ["mz_library", "mz", "predicted_mz"]},
+        )
         fragments_flat_schema.validate(input.fragment_df)
 
         return input

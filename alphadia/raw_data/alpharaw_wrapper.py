@@ -85,15 +85,13 @@ class AlphaRaw(MSData_Base, ABC):
         """
         if not self._keep_ms1:
             self.spectrum_df = self.spectrum_df[self.spectrum_df["ms_level"] > 1]
-        is_ms2 = (self.spectrum_df["ms_level"] > 1).to_numpy()
-        self.has_ms1 = not is_ms2.all()
+        self.has_ms1 = bool((self.spectrum_df["ms_level"] == 1).any())
 
-        ms2_df = self.spectrum_df[is_ms2]
-        self.cycle, self._cycle_start, self._cycle_length = determine_dia_cycle(ms2_df)
-
-        first_cycle_position = np.flatnonzero(is_ms2)[self._cycle_start]
-        self.spectrum_df = self.spectrum_df.iloc[first_cycle_position:]
-        ms2_df = ms2_df.iloc[self._cycle_start :]
+        self.cycle, self._cycle_start, self._cycle_length = determine_dia_cycle(
+            self.spectrum_df
+        )
+        self.spectrum_df = self.spectrum_df.iloc[self._cycle_start :]
+        ms2_df = self.spectrum_df[self.spectrum_df["ms_level"] > 1]
 
         self.rt_values = ms2_df["rt"].values.astype(np.float32) * 60
 

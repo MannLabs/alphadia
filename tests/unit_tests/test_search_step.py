@@ -1,5 +1,5 @@
-import os
 import tempfile
+import weakref
 from copy import deepcopy
 from pathlib import Path
 from unittest.mock import MagicMock, call, patch
@@ -11,7 +11,7 @@ from alphadia import __version__ as alphadia_version
 from alphadia import search_step
 from alphadia.constants.keys import ExtractionBackend
 from alphadia.exceptions import ConfigError, GenericUserError
-from alphadia.search_step import LIBRARY_ANNOTATIONS_FILE_NAME, SearchStep
+from alphadia.search_step import SearchStep
 from alphadia.workflow.config import Config
 from alphadia.workflow.peptidecentric.python.workflow import (
     PythonPeptideCentricWorkflow,
@@ -502,7 +502,7 @@ def test_run_creates_no_workflow_for_reused_folder(mock_output_cls, tmp_path):
             },
         },
     )
-    step.spectral_library = MagicMock()
+    step.spectral_library = library = MagicMock()
 
     with (
         patch.object(step, "_process_raw_file"),
@@ -519,7 +519,7 @@ def test_run_creates_no_workflow_for_reused_folder(mock_output_cls, tmp_path):
     mock_output_cls.return_value.build.assert_called_once_with(
         [str(reused_folder), mock_workflow_cls.return_value.path],
         None,
-        step.spectral_library.precursor_df,
+        library.precursor_df,
     )
 
 
@@ -609,8 +609,8 @@ def test_run_passes_the_rust_library_to_the_rust_workflow(mock_output_cls, tmp_p
             "general": {"save_mbr_library": False},
         },
     )
-    step.spectral_library = MagicMock(spec=RustSpectralLibrary)
-    step.spectral_library.columns = ["proteins", "decoy", "pg_qval"]
+    step.spectral_library = library = MagicMock(spec=RustSpectralLibrary)
+    library.columns = ["proteins", "decoy", "pg_qval"]
     mock_workflow = MagicMock(spec=RustPeptideCentricWorkflow)
     mock_workflow.path = str(tmp_path / "output" / "quant" / "raw")
     mock_workflow.instance_name = "raw"
@@ -627,13 +627,61 @@ def test_run_passes_the_rust_library_to_the_rust_workflow(mock_output_cls, tmp_p
     # Then: each workflow loads the Rust library, and the output gets only the library columns that it uses
     assert mock_workflow.load.call_count == 2
     for load_call in mock_workflow.load.call_args_list:
-        assert load_call.args[1] is step.spectral_library
-    step.spectral_library.get_precursor_df.assert_called_once_with(
+        assert load_call.args[1] is library
+    library.get_precursor_df.assert_called_once_with(
         columns=["proteins", "decoy", "pg_qval"]
     )
     assert (
         mock_output_cls.return_value.build.call_args.args[2]
-        is step.spectral_library.get_precursor_df.return_value
+        is library.get_precursor_df.return_value
+    )
+
+
+@patch("alphadia.search_step.SearchPlanOutput")
+def test_build_search_output_releases_the_library(mock_output_cls, tmp_path):
+    # Given: a step with a Rust library without protein q-values
+    step = SearchStep(
+        str(tmp_path / "output"),
+        config={
+            "search": {"extraction_backend": "rust"},
+            "general": {"save_mbr_library": False},
+        },
+    )
+    step.spectral_library = library = MagicMock(spec=RustSpectralLibrary)
+    library.columns = ["proteins", "decoy"]
+
+    # When: the step builds the search output
+    step._build_search_output(["/quant/raw1"])
+
+    # Then: the output gets no library table, and the step does not keep the library
+    library.get_precursor_df.assert_not_called()
+    mock_output_cls.return_value.build.assert_called_once_with(
+        ["/quant/raw1"], None, None
+    )
+    assert step.spectral_library is None
+
+
+@patch("alphadia.search_step.SearchPlanOutput")
+def test_build_search_output_lets_the_output_load_the_base_library(
+    mock_output_cls, tmp_path
+):
+    # Given: a step that saves an MBR library
+    step = SearchStep(
+        str(tmp_path / "output"),
+        config={
+            "search": {"extraction_backend": "rust"},
+            "general": {"save_mbr_library": True},
+        },
+    )
+    step.spectral_library = library = MagicMock(spec=RustSpectralLibrary)
+    library.columns = ["proteins", "decoy"]
+
+    # When: the step builds the search output
+    step._build_search_output(["/quant/raw1"])
+
+    # Then: the output gets the function that loads the base library, not the loaded library
+    mock_output_cls.return_value.build.assert_called_once_with(
+        ["/quant/raw1"], step._load_base_spec_lib, None
     )
 
 
@@ -659,8 +707,9 @@ def test_load_library_reads_a_flat_library_for_the_backend(
 
     # Then: the Rust backend reads the flat library file only into the Rust library
     if backend == "rust":
+        # the config path goes through Path(), which uses backslashes on Windows
         mock_rust_library_cls.from_hdf.assert_called_once_with(
-            "/libraries/speclib_flat.hdf"
+            str(Path("/libraries/speclib_flat.hdf"))
         )
         assert step.spectral_library is mock_rust_library_cls.from_hdf.return_value
         mock_speclib_cls.assert_not_called()
@@ -706,16 +755,16 @@ def test_raises_if_search_output_is_disabled_with_multistep(multistep_key, tmp_p
 
 
 @pytest.mark.parametrize(
-    ("backend", "reason", "builds_rust_library"),
+    ("backend", "can_build", "builds_rust_library"),
     [
-        ("rust", None, True),
-        ("rust", "the library has decoys", False),
-        ("python", None, False),
+        ("rust", True, True),
+        ("rust", False, False),
+        ("python", True, False),
     ],
 )
 @patch("alphadia.search_step.set_thread_count")
 @patch("alphadia.search_step.build_rust_library")
-@patch("alphadia.search_step.unsupported_reason")
+@patch("alphadia.search_step.can_build_rust_library")
 @patch("alphadia.search_step.ProcessingPipeline")
 @patch("alphadia.search_step.FlattenLibrary")
 @patch("alphadia.search_step.DecoyGenerator")
@@ -727,15 +776,15 @@ def test_load_library_builds_the_rust_library_from_a_supported_base_library(  # 
     mock_decoy_generator_cls,
     mock_flatten_cls,
     mock_pipeline_cls,
-    mock_unsupported_reason,
+    mock_can_build,
     mock_build_rust_library,
     mock_set_thread_count,
     backend,
-    reason,
+    can_build,
     builds_rust_library,
     tmp_path,
 ):
-    # Given: a step with a base library that `unsupported_reason` rates
+    # Given: a step with a base library that `can_build_rust_library` rates
     step = SearchStep(
         str(tmp_path / "output"),
         config={
@@ -744,7 +793,7 @@ def test_load_library_builds_the_rust_library_from_a_supported_base_library(  # 
             "general": {"input_library_type": "base", "save_mbr_library": False},
         },
     )
-    mock_unsupported_reason.return_value = reason
+    mock_can_build.return_value = can_build
 
     # When: the step loads the library
     step.load_library()
@@ -757,9 +806,6 @@ def test_load_library_builds_the_rust_library_from_a_supported_base_library(  # 
         mock_build_rust_library.assert_called_once()
         kwargs = mock_build_rust_library.call_args.kwargs
         assert kwargs["decoy_type"] == step.config["fdr"]["decoy_type"]
-        assert kwargs["annotation_path"] == os.path.join(
-            str(tmp_path / "output"), LIBRARY_ANNOTATIONS_FILE_NAME
-        )
         assert step.spectral_library is mock_build_rust_library.return_value
         mock_decoy_generator_cls.assert_not_called()
     else:
@@ -768,14 +814,68 @@ def test_load_library_builds_the_rust_library_from_a_supported_base_library(  # 
         mock_flatten_cls.assert_called_once()
 
 
-def test_clean_removes_the_library_annotations(tmp_path):
-    # Given: a step whose library wrote its annotations
-    step = SearchStep(str(tmp_path / "output"), config={})
-    annotations_path = tmp_path / "output" / LIBRARY_ANNOTATIONS_FILE_NAME
-    annotations_path.write_text("annotations")
+class _Library:
+    """A spectral library that only can be saved."""
 
-    # When: the step cleans its output folder
-    step._clean()
+    def save_hdf(self, path: str) -> None:
+        pass
 
-    # Then: the annotations file is removed
-    assert not annotations_path.exists()
+
+def _unchanged_step(*args, **kwargs):
+    """Return a library step that returns its input."""
+    return lambda library: library
+
+
+def test_load_library_releases_the_base_library_before_the_flat_library_is_prepared(
+    tmp_path,
+):
+    # Given: a step that loads a base library, which only the loader holds
+    loaded_libraries = [_Library()]
+    base_library = weakref.ref(loaded_libraries[0])
+    step = SearchStep(
+        str(tmp_path / "output"),
+        config={
+            "library_path": "/libraries/speclib.hdf",
+            "search": {"extraction_backend": "python"},
+            "general": {"input_library_type": "base", "save_mbr_library": False},
+        },
+    )
+    base_library_alive_during_preparation = []
+
+    def init_flat_columns():
+        def record(library):
+            base_library_alive_during_preparation.append(base_library() is not None)
+            return library
+
+        return record
+
+    flat_library = _Library()
+    library_steps = {
+        name: _unchanged_step
+        for name in [
+            "PrecursorInitializer",
+            "AnnotateFasta",
+            "IsotopeGenerator",
+            "RTNormalization",
+            "DecoyGenerator",
+            "LogFlatLibraryStats",
+        ]
+    }
+    with (
+        patch.multiple("alphadia.search_step", **library_steps),
+        patch(
+            "alphadia.search_step.DynamicLoader",
+            return_value=lambda path: loaded_libraries.pop(),
+        ),
+        patch(
+            "alphadia.search_step.FlattenLibrary",
+            return_value=lambda library: flat_library,
+        ),
+        patch("alphadia.search_step.InitFlatColumns", init_flat_columns),
+    ):
+        # When: the step loads the library
+        step.load_library()
+
+    # Then: the base library with its dense fragment tables is released before the flat library is prepared
+    assert base_library_alive_during_preparation == [False]
+    assert step.spectral_library is flat_library

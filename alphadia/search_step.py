@@ -43,7 +43,7 @@ from alphadia.libtransform.loader import DynamicLoader
 from alphadia.libtransform.multiplex import MultiplexLibrary
 from alphadia.outputtransform.search_plan_output import SearchPlanOutput
 from alphadia.reporting.reporting import init_logging, move_existing_file
-from alphadia.utils import expand_path
+from alphadia.utils import expand_path, release_memory
 from alphadia.workflow.base import WorkflowBase, get_quant_path
 from alphadia.workflow.config import (
     MODIFICATIONS_DELIM,
@@ -59,7 +59,7 @@ from alphadia.workflow.peptidecentric.python.workflow import (
 )
 from alphadia.workflow.peptidecentric.rust.base_library import (
     build_rust_library,
-    unsupported_reason,
+    can_build_rust_library,
 )
 from alphadia.workflow.peptidecentric.rust.library import RustSpectralLibrary
 from alphadia.workflow.peptidecentric.rust.mapper import set_thread_count
@@ -67,8 +67,6 @@ from alphadia.workflow.peptidecentric.rust.workflow import RustPeptideCentricWor
 
 SPECLIB_FILE_NAME = "speclib.hdf"
 SPECLIB_FLAT_FILE_NAME = "speclib_flat.hdf"
-# the precursor annotations of a library that `build_rust_library` built, removed after the step
-LIBRARY_ANNOTATIONS_FILE_NAME = "library_annotations.parquet"
 
 WORKFLOW_CLASSES: dict[str, type[PeptideCentricWorkflow]] = {
     ExtractionBackend.PYTHON: PythonPeptideCentricWorkflow,
@@ -401,7 +399,12 @@ class SearchStep:
             self.config["search"]["top_k_fragments_selection"],
             self.config["search"]["top_k_fragments_scoring"],
         )
-        if self._builds_rust_library(spectral_library):
+        if (
+            self._is_rust_backend(self.config, [])
+            and not self.config["multiplexing"]["enabled"]
+            and not general_config["save_flat_library"]
+            and can_build_rust_library(spectral_library)
+        ):
             logger.progress("Building spectral library for alphadia-search-rs")
             # the build starts the thread pool of alphadia-search-rs, which keeps its first thread count
             set_thread_count(thread_count)
@@ -410,14 +413,13 @@ class SearchStep:
                 decoy_type=self.config["fdr"]["decoy_type"],
                 top_k_fragments=top_k_fragments,
                 min_fragment_intensity=self.config["search"]["min_fragment_intensity"],
-                annotation_path=os.path.join(
-                    self.output_folder, LIBRARY_ANNOTATIONS_FILE_NAME
-                ),
             )
+            spectral_library = None
+            release_memory()
             self.spectral_library.log_stats()
             return
 
-        prepare_pipeline = ProcessingPipeline(
+        flatten_pipeline = ProcessingPipeline(
             [
                 DecoyGenerator(
                     decoy_type=self.config["fdr"]["decoy_type"],
@@ -427,12 +429,18 @@ class SearchStep:
                     top_k_fragments,
                     self.config["search"]["min_fragment_intensity"],
                 ),
-                InitFlatColumns(),
-                LogFlatLibraryStats(),
             ]
         )
+        flat_library = flatten_pipeline(spectral_library)
+        # the flat library holds all values that the search needs, so the dense fragment tables are released
+        spectral_library = None
+        release_memory()
 
-        self.spectral_library = prepare_pipeline(spectral_library)
+        prepare_pipeline = ProcessingPipeline(
+            [InitFlatColumns(), LogFlatLibraryStats()]
+        )
+        self.spectral_library = prepare_pipeline(flat_library)
+        flat_library = None
 
         if self.config["multiplexing"]["enabled"]:
             self._validate_multiplexing()
@@ -447,25 +455,7 @@ class SearchStep:
             self.spectral_library = RustSpectralLibrary.from_speclib(
                 self.spectral_library
             )
-
-    def _builds_rust_library(self, spectral_library: SpecLibBase) -> bool:
-        """Whether `load_library` builds the Rust library directly from the base library `spectral_library`.
-
-        This is the case for the Rust backend, unless the search needs the alphabase flat library or the library
-        is not supported, see `unsupported_reason`.
-        """
-        if not self._is_rust_backend(self.config, []):
-            return False
-        if (
-            self.config["multiplexing"]["enabled"]
-            or self.config["general"]["save_flat_library"]
-        ):
-            return False
-        reason = unsupported_reason(spectral_library, self.config["fdr"]["decoy_type"])
-        if reason is not None:
-            logger.info(f"Building the library with alphabase: {reason}")
-            return False
-        return True
+            release_memory()
 
     def _validate_multiplexing(self):
         """Validate that the spectral library contains the required channels for multiplexing."""
@@ -672,6 +662,9 @@ class SearchStep:
                     workflow.reporter.__exit__(None, None, None)
                 del workflow
 
+        # the loop variable keeps the library alive, `_build_search_output` releases it
+        speclib = None
+
         try:
             if self.config["search_output"]["enabled"]:
                 self._build_search_output(workflow_folder_list)
@@ -691,31 +684,47 @@ class SearchStep:
         return raw_files_with_errors
 
     def _build_search_output(self, workflow_folder_list: list[str]) -> None:
-        """Combine the per-run results of all raw files into the search output."""
-        if self.config["general"]["save_mbr_library"]:
-            # TODO: find a way to avoid loading the library again from disk
-            base_spec_lib = SpecLibBase()
-            base_spec_lib.load_hdf(
-                os.path.join(self.output_folder, SPECLIB_FILE_NAME),
-                load_mod_seq=True,
-            )
-        else:
-            base_spec_lib = None
+        """Combine the per-run results of all raw files into the search output.
+
+        The output does not search the library again. The library is released before the output is built, so that it
+        is not in memory together with the base library and the quantification tables.
+        """
+        library_precursor_df = self._library_precursor_df()
+        self.spectral_library = None
+        release_memory()
 
         output = SearchPlanOutput(self.config, self.output_folder)
         output.build(
             workflow_folder_list,
-            base_spec_lib,
-            self._library_precursor_df(),
+            # the output loads the library only for the MBR library, and releases it before the quantification
+            self._load_base_spec_lib
+            if self.config["general"]["save_mbr_library"]
+            else None,
+            library_precursor_df,
         )
 
-    def _library_precursor_df(self) -> pd.DataFrame:
-        """Return the library precursors with at least the columns that `SearchPlanOutput.build` uses."""
+    def _load_base_spec_lib(self) -> SpecLibBase:
+        """Load the base library that `load_library` saved before it added the decoys."""
+        # TODO: find a way to avoid loading the library again from disk
+        base_spec_lib = SpecLibBase()
+        base_spec_lib.load_hdf(
+            os.path.join(self.output_folder, SPECLIB_FILE_NAME),
+            load_mod_seq=True,
+        )
+        return base_spec_lib
+
+    def _library_precursor_df(self) -> pd.DataFrame | None:
+        """Return the library precursors with at least the columns that `SearchPlanOutput.build` uses.
+
+        `SearchPlanOutput.build` uses the table only if it has the column `pg_qval`. For a Rust library without
+        `pg_qval`, the result is None.
+        """
         if isinstance(self.spectral_library, RustSpectralLibrary):
-            columns = ["proteins", "decoy"]
-            if "pg_qval" in self.spectral_library.columns:
-                columns.append("pg_qval")
-            return self.spectral_library.get_precursor_df(columns=columns)
+            if "pg_qval" not in self.spectral_library.columns:
+                return None
+            return self.spectral_library.get_precursor_df(
+                columns=["proteins", "decoy", "pg_qval"]
+            )
         return self.spectral_library.precursor_df
 
     def _process_raw_file(
@@ -758,11 +767,6 @@ class SearchStep:
         workflow.timing_manager.save()
 
     def _clean(self):
-        annotations_path = Path(self.output_folder) / LIBRARY_ANNOTATIONS_FILE_NAME
-        try:
-            annotations_path.unlink(missing_ok=True)
-        except Exception as e:
-            logger.exception(f"Error removing {annotations_path}: {e}")
         if not self.config["general"]["save_library"]:
             library_path = Path(self.output_folder) / SPECLIB_FILE_NAME
             try:

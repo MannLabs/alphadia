@@ -9,7 +9,7 @@ from alphadia.libtransform.decoy import DecoyGenerator
 from alphadia.libtransform.flatten import FlattenLibrary, InitFlatColumns
 from alphadia.workflow.peptidecentric.rust.base_library import (
     build_rust_library,
-    unsupported_reason,
+    can_build_rust_library,
 )
 from alphadia.workflow.peptidecentric.rust.library import RustSpectralLibrary
 
@@ -48,6 +48,7 @@ def _base_library() -> SpecLibBase:
     precursor_df = pd.DataFrame(rows)
     precursor_df["nAA"] = precursor_df["sequence"].str.len()
     precursor_df["channel"] = 0
+    precursor_df["decoy"] = 0
     precursor_df["rt_pred"] = rng.random(len(precursor_df))
     precursor_df["mobility_pred"] = rng.random(len(precursor_df))
     precursor_df["i_0"] = np.float32(0.6)
@@ -76,13 +77,11 @@ def _alphabase_library(decoy_type: str, top_k: int) -> RustSpectralLibrary:
     ("decoy_type", "top_k"),
     [("diann", 12), ("diann", 5), ("pseudo_reverse", 12), ("diann_inner", 12)],
 )
-def test_build_rust_library_is_the_library_of_the_alphabase_steps(
-    tmp_path, decoy_type, top_k
-):
+def test_build_rust_library_is_the_library_of_the_alphabase_steps(decoy_type, top_k):
     # Given: the library that the alphabase steps build from the base library
     expected = _alphabase_library(decoy_type, top_k)
     library = _base_library()
-    assert unsupported_reason(library, decoy_type) is None
+    assert can_build_rust_library(library)
 
     # When: alphadia-search-rs builds it from the same base library
     result = build_rust_library(
@@ -90,7 +89,6 @@ def test_build_rust_library_is_the_library_of_the_alphabase_steps(
         decoy_type=decoy_type,
         top_k_fragments=top_k,
         min_fragment_intensity=0.01,
-        annotation_path=str(tmp_path / "annotations.parquet"),
     )
 
     # Then: the precursors, the fragments, the isotopes and the annotations are the same
@@ -114,14 +112,13 @@ def test_build_rust_library_is_the_library_of_the_alphabase_steps(
     )
 
 
-def test_build_rust_library_removes_decoys_with_a_target_sequence(tmp_path):
+def test_build_rust_library_removes_decoys_with_a_target_sequence():
     # When
     result = build_rust_library(
         _base_library(),
         decoy_type="diann",
         top_k_fragments=12,
         min_fragment_intensity=0.01,
-        annotation_path=str(tmp_path / "annotations.parquet"),
     )
 
     # Then: the two precursors of GAKLKR have no decoy, because their decoy is the target GLKLLR
@@ -131,47 +128,23 @@ def test_build_rust_library_removes_decoys_with_a_target_sequence(tmp_path):
     assert len(decoys) == len(SEQUENCES) * 2 - 2
 
 
-def test_annotations_of_a_subset_and_of_unknown_precursors(tmp_path):
-    # Given
-    result = build_rust_library(
-        _base_library(),
-        decoy_type="diann",
-        top_k_fragments=12,
-        min_fragment_intensity=0.01,
-        annotation_path=str(tmp_path / "annotations.parquet"),
-    )
-    precursors = result.get_precursor_df(columns=["sequence"])
-
-    # When
-    values = result._annotations.values(np.array([3, 1000, 0]), ["sequence"])
-
-    # Then: an unknown precursor has a missing value
-    assert values["sequence"][0] == precursors["sequence"][3]
-    assert pd.isna(values["sequence"][1])
-    assert values["sequence"][2] == precursors["sequence"][0]
-
-
 @pytest.mark.parametrize(
-    ("change", "reason"),
-    [
-        (lambda lib: lib._precursor_df.assign(decoy=1), "the library has decoys"),
-        (
-            lambda lib: lib._precursor_df.drop(columns=["channel"]),
-            "the library does not have the columns ['channel']",
-        ),
-        (
-            lambda lib: lib._precursor_df.assign(mods="Unknown@K"),
-            "a modification has no mass",
-        ),
-    ],
+    "columns",
+    [{"decoy": 1}, {"nAA": 3}, {"nAA": 256}, {"aa_mass_diffs": ""}],
 )
-def test_unsupported_reason_of_a_library_that_alphadia_search_rs_does_not_build(
-    change, reason
-):
+def test_can_build_rust_library_is_false_for_unsupported_precursors(columns):
+    # Given
     library = _base_library()
-    library._precursor_df = change(library)
-    assert unsupported_reason(library, "diann") == reason
+    library._precursor_df = library._precursor_df.assign(**columns)
+
+    # When / Then
+    assert not can_build_rust_library(library)
 
 
-def test_unsupported_reason_of_an_unsupported_decoy_type():
-    assert unsupported_reason(_base_library(), "unknown") is not None
+def test_can_build_rust_library_is_false_for_modification_losses():
+    # Given
+    library = _base_library()
+    library._fragment_mz_df = library._fragment_mz_df.assign(b_modloss_z1=0.0)
+
+    # When / Then
+    assert not can_build_rust_library(library)
