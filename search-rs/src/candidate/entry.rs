@@ -4,7 +4,11 @@ use rayon::prelude::*;
 use std::collections::HashSet;
 use std::ops::Range;
 
+use crate::precursor::Precursor;
 use crate::traits::{DIADataTrait, MobilityFilter};
+
+/// Steps by which the mobility window of a candidate moves to the observed mobility of its fragments.
+const CENTRING_STEPS: usize = 2;
 
 #[derive(Clone, Debug)]
 pub struct Candidate {
@@ -61,6 +65,43 @@ impl Candidate {
         dia_data
             .scans_mobility_filter(self.scan_start..self.scan_stop)
             .unwrap_or(search)
+    }
+
+    /// The mobility window of the candidate, see `mobility_filter`, moved to the observed mobility of `precursor`.
+    ///
+    /// Selection places the window on the mobility bins, so it can cut the mobility peak. The window keeps its width,
+    /// and its centre moves `CENTRING_STEPS` times to the intensity-weighted mean mobility of the fragment peaks in
+    /// the cycles of the candidate.
+    pub fn centred_mobility_filter<T: DIADataTrait>(
+        &self,
+        dia_data: &T,
+        precursor: &Precursor,
+        search: MobilityFilter,
+        mass_tolerance: f32,
+    ) -> MobilityFilter {
+        let mut window = self.mobility_filter(dia_data, search);
+        let MobilityFilter::Window { tolerance, .. } = window else {
+            return window;
+        };
+        for _ in 0..CENTRING_STEPS {
+            match dia_data.observed_mobility(
+                precursor.mz,
+                window,
+                &precursor.fragment_mz,
+                self.cycle_start,
+                self.cycle_stop,
+                mass_tolerance,
+            ) {
+                Some(mobility) => {
+                    window = MobilityFilter::Window {
+                        mobility,
+                        tolerance,
+                    }
+                }
+                None => break,
+            }
+        }
+        window
     }
 }
 

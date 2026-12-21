@@ -127,9 +127,11 @@ impl PeakGroupObservation {
                 (candidate.cycle_start, candidate.cycle_stop),
                 |range, other| (range.0.min(other.0), range.1.max(other.1)),
             );
-        let mobility = candidate.mobility_filter(
+        let mobility = candidate.centred_mobility_filter(
             dia_data,
+            precursor,
             precursor.mobility_filter(params.mobility_tolerance),
+            params.mass_tolerance,
         );
         let (mut observation, window_xic) = Self::extract(
             dia_data,

@@ -90,9 +90,11 @@ pub(super) fn quantify_precursor<T: DIADataTrait>(
         dia_data,
         precursor.mz,
         precursor.charge,
-        candidate.mobility_filter(
+        candidate.centred_mobility_filter(
             dia_data,
+            precursor,
             precursor.mobility_filter(params.mobility_tolerance),
+            params.tolerance_ppm,
         ),
     )?;
     let rows = isolation.fragment_rows(precursor, isotope_eligible, MIN_EXPECTED_SIGNAL);
