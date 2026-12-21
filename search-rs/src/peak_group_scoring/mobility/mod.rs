@@ -10,7 +10,7 @@ mod tests;
 
 /// Cycles on each side of the apex that the mobilograms sum.
 pub const APEX_HALF_WIDTH: usize = 1;
-/// Standard deviation in scans of the Gaussian that smooths the mobilograms; the scans sample single ions.
+/// Standard deviation in scans of the Gaussian that smooths the mobilograms. A scan holds only a few ions.
 const SMOOTHING_SIGMA_SCANS: f32 = 2.0;
 
 /// The cycles of the mobilograms: the apex and `APEX_HALF_WIDTH` cycles on each side, within the candidate.
@@ -44,7 +44,7 @@ pub fn observed_fwhm(mobilograms: &Mobilograms) -> Option<f32> {
     Some(above as f32 * scan_width)
 }
 
-/// `values` convolved with a Gaussian of `SMOOTHING_SIGMA_SCANS`, the same length; scans outside count as 0.
+/// `values` convolved with a Gaussian of `SMOOTHING_SIGMA_SCANS`, with the same length. Scans outside count as 0.
 fn smooth(values: &Array1<f32>) -> Array1<f32> {
     let radius = (3.0 * SMOOTHING_SIGMA_SCANS).ceil() as isize;
     let kernel: Vec<f32> = (-radius..=radius)

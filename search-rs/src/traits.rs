@@ -12,8 +12,7 @@ pub const DEFAULT_MOBILITY_TOLERANCE: f32 = 0.04;
 
 /// Checks a mobility window half width: finite and positive.
 ///
-/// Zero matches no scan and infinity is no restriction at all; neither is a window, and a run either
-/// has ion mobility, and then a width, or it has none and no window is built.
+/// A width of zero matches no scan, and an infinite width matches every scan. Neither is a window.
 pub fn check_mobility_tolerance(tolerance: f32) -> Result<f32, String> {
     if !(tolerance.is_finite() && tolerance > 0.0) {
         Err(format!(

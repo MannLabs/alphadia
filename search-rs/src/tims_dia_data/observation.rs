@@ -58,8 +58,7 @@ impl TimsQuadrupoleObservation {
 
     /// Like `for_each_peak`, but `add_peak` also gets the scan of the peak.
     ///
-    /// The ion mobility of a peak is the mobility of its scan, so every mobility quantity needs the scan. Only
-    /// timsTOF data has scans, so this stays beside the trait method instead of widening it.
+    /// The ion mobility of a peak is the mobility of its scan, so every mobility quantity needs the scan.
     #[inline]
     pub(crate) fn for_each_peak_with_scan(
         &self,

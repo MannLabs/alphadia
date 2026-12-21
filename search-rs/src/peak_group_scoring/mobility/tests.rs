@@ -37,10 +37,13 @@ fn test_observed_fwhm_is_none_without_signal_or_scans() {
 
 #[test]
 fn test_apex_cycles_stay_within_the_candidate() {
-    // Given candidates with the apex inside and at the first cycle
-    // When the apex cycles are taken
-    // Then they are the apex and one cycle on each side, within the candidate
-    assert_eq!(apex_cycles(0, 5, 10), (4, 7));
-    assert_eq!(apex_cycles(3, 3, 10), (3, 5));
-    assert_eq!(apex_cycles(0, 9, 10), (8, 10));
+    // Given: candidates with the apex inside, at the first cycle and at the last cycle
+    let (inside, at_first, at_last) = ((0, 5, 10), (3, 3, 10), (0, 9, 10));
+
+    // When: the apex cycles are taken
+    let cycles =
+        [inside, at_first, at_last].map(|(start, apex, stop)| apex_cycles(start, apex, stop));
+
+    // Then: they are the apex and one cycle on each side, within the candidate
+    assert_eq!(cycles, [(4, 7), (3, 5), (8, 10)]);
 }

@@ -26,10 +26,10 @@ mod tests;
 pub struct CandidateFeature {
     pub precursor_idx: usize,
     pub rank: usize,
-    /// intensity-weighted mean ion mobility (1/K0) of the fragment peaks in the window of the candidate; NaN for
-    /// data without ion mobility
+    /// intensity-weighted mean ion mobility (1/K0) of the fragment peaks in the window of the candidate. NaN for
+    /// data without ion mobility.
     pub mobility_observed: f32,
-    /// FWHM in 1/K0 of the fragment mobility peak at the apex; NaN for data without ion mobility or without signal
+    /// FWHM in 1/K0 of the fragment mobility peak at the apex. NaN for data without ion mobility or without signal.
     pub fwhm_mobility: f32,
     pub core: CoreFeatures,
     pub ion_coverage: Option<IonCoverageFeatures>,
