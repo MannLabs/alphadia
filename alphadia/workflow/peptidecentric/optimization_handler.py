@@ -157,6 +157,19 @@ class OptimizationHandler(ABC, Generic[ExtractionHandlerT]):
 
         self._optlock: OptimizationLock = self._create_optimization_lock()
 
+    def _warn_of_timstof_ms2_tolerance(self) -> None:
+        """Warn that timsTOF data does not use `search.target_ms2_tolerance`, see `TIMSTOF_MS2_TOLERANCE`."""
+        configured = self._config["search"][_TOLERANCES[SearchTolerance.MS2_ERROR][2]]
+        if (
+            self._dia_data.has_mobility
+            and configured != CalibrationLoop.TIMSTOF_MS2_TOLERANCE
+        ):
+            self._reporter.log_string(
+                f"For timsTOF data a fixed tolerance of {CalibrationLoop.TIMSTOF_MS2_TOLERANCE:g}ppm is always used. "
+                f"search.target_ms2_tolerance ({configured}) is not used.",
+                verbosity="warning",
+            )
+
     def _create_optimization_lock(self) -> OptimizationLock:
         """Create the optimization lock on the spectral library."""
         return OptimizationLock(self._spectral_library, self._config)
@@ -193,7 +206,12 @@ class OptimizationHandler(ABC, Generic[ExtractionHandlerT]):
         ]
 
     def _target_tolerance(self, name: str) -> float | None:
-        """Return the target of a targeted parameter, or None for an automatic parameter."""
+        """Return the target of a targeted parameter, or None for an automatic parameter.
+
+        timsTOF data always uses `TIMSTOF_MS2_TOLERANCE` as the MS2 target.
+        """
+        if name == SearchTolerance.MS2_ERROR and self._dia_data.has_mobility:
+            return CalibrationLoop.TIMSTOF_MS2_TOLERANCE
         target = self._config["search"][_TOLERANCES[name][2]]
         if target <= 0:
             return None
@@ -320,6 +338,7 @@ class OptimizationHandler(ABC, Generic[ExtractionHandlerT]):
         """
         log_string = self._reporter.log_string
         max_calibrations = self._config["calibration"]["max_steps"]
+        self._warn_of_timstof_ms2_tolerance()
         names = self._loop_tolerances()
 
         recalibration_handler = RecalibrationHandler(

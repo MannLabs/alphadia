@@ -672,6 +672,85 @@ def test_warm_up_calibrates_and_grows_the_lock():
     )
 
 
+def _create_handler_on_run(*, has_mobility: bool, target_ms2: float):
+    """A handler for a run with or without ion mobility and the MS2 target `target_ms2`."""
+    config = {
+        "search": {
+            "target_ms2_tolerance": target_ms2,
+            "target_rt_tolerance": 0.0,
+            "target_ms1_tolerance": 5.0,
+            "target_mobility_tolerance": 0.0,
+        },
+    }
+    with patch(
+        "alphadia.workflow.peptidecentric.rust.optimization_handler.RustOptimizationLock"
+    ):
+        return RustOptimizationHandler(
+            config,
+            _create_optimization_manager(30.0, 800.0),
+            MagicMock(),
+            MagicMock(),
+            MagicMock(),
+            MagicMock(),
+            MagicMock(has_ms1=True, has_mobility=has_mobility),
+            create_extraction_handler=MagicMock(),
+        )
+
+
+def _warnings(handler) -> list[str]:
+    return [
+        call.args[0]
+        for call in handler._reporter.log_string.call_args_list
+        if call.kwargs.get("verbosity") == "warning"
+    ]
+
+
+@pytest.mark.parametrize("configured_target", [10.0, -1.0])
+def test_timstof_ms2_tolerance_is_fixed_and_a_different_setting_warns(
+    configured_target,
+):
+    # Given: timsTOF data with an MS2 target other than 15 ppm
+    handler = _create_handler_on_run(has_mobility=True, target_ms2=configured_target)
+
+    # When: calibration starts
+    handler._warn_of_timstof_ms2_tolerance()
+    target = handler._target_tolerance(SearchTolerance.MS2_ERROR)
+
+    # Then: the MS2 target is 15 ppm, and one warning names the setting
+    assert target == CalibrationLoop.TIMSTOF_MS2_TOLERANCE
+    warnings = _warnings(handler)
+    assert len(warnings) == 1
+    assert "target_ms2_tolerance" in warnings[0]
+
+
+def test_timstof_ms2_tolerance_of_the_same_setting_does_not_warn():
+    # Given: timsTOF data with an MS2 target of 15 ppm
+    handler = _create_handler_on_run(
+        has_mobility=True, target_ms2=CalibrationLoop.TIMSTOF_MS2_TOLERANCE
+    )
+
+    # When: calibration starts
+    handler._warn_of_timstof_ms2_tolerance()
+    target = handler._target_tolerance(SearchTolerance.MS2_ERROR)
+
+    # Then: the MS2 target is 15 ppm, and there is no warning
+    assert target == CalibrationLoop.TIMSTOF_MS2_TOLERANCE
+    assert _warnings(handler) == []
+
+
+def test_ms2_tolerance_without_ion_mobility_follows_the_setting():
+    # Given: data without ion mobility and an MS2 target of 10 ppm
+    handler = _create_handler_on_run(has_mobility=False, target_ms2=10.0)
+
+    # When: calibration starts
+    handler._warn_of_timstof_ms2_tolerance()
+    target = handler._target_tolerance(SearchTolerance.MS2_ERROR)
+
+    # Then: the MS2 target is 10 ppm, and there is no warning
+    assert target == 10.0
+    assert _warnings(handler) == []
+
+
 def test_targeted_tolerance_reaches_its_target_after_warm_up():
     """Test that the loop does not converge before the main search tolerance of a targeted parameter is its target.
 
