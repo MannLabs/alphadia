@@ -274,8 +274,7 @@ impl PeakGroupObservation {
             shadow_xic: None,
             context_xic,
             apex_wide_peaks: None,
-        };
-        (observation, window_xic)
+        }
     }
 
     /// The monoisotopic fragment XICs, which `dense_mz` belongs to.
