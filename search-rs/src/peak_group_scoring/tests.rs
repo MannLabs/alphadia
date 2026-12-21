@@ -1906,8 +1906,8 @@ pub(crate) mod feature_sets {
     use crate::constants::{FragmentType, Loss, PPM};
     use crate::dia_data::DIAData;
     use crate::isotope::ISOTOPE_SPACING;
-    use crate::peak_group_scoring::detection::window;
     use crate::peak_group_scoring::features::CandidateFeatureCollection;
+    use crate::peak_group_scoring::flank::ContextWindow;
     use crate::peak_group_scoring::ms1::Ms1Features;
     use crate::peak_group_scoring::observation::PeakGroupObservation;
     use crate::peak_group_scoring::{FeatureSet, PeakGroupScoring, ScoringParameters};
@@ -2352,16 +2352,7 @@ pub(crate) mod feature_sets {
             params.mass_tolerance,
         );
         let candidate = Candidate::new(0, 0, 1.0, APEX_CYCLE - 3, APEX_CYCLE, APEX_CYCLE + 3);
-        let observe = |context_cycles: Option<(usize, usize)>| {
-            let (start, stop) = context_cycles.map_or(
-                (candidate.cycle_start, candidate.cycle_stop),
-                |(start, stop)| {
-                    (
-                        start.min(candidate.cycle_start),
-                        stop.max(candidate.cycle_stop),
-                    )
-                },
-            );
+        let observe = |context_window| {
             PeakGroupObservation::extract(
                 &run,
                 &precursor,
@@ -2369,17 +2360,18 @@ pub(crate) mod feature_sets {
                 params.mass_tolerance,
                 crate::traits::MobilityFilter::Any,
                 Some(&eligible),
-                start,
-                stop,
-                context_cycles,
+                context_window,
             )
-            .0
         };
 
         // When: the candidate is observed with and without the context range
         let without_context = observe(None);
         let (context_start, context_stop) = (candidate.cycle_start - 5, candidate.cycle_stop + 5);
-        let with_context = observe(Some((context_start, context_stop)));
+        let with_context = observe(Some(ContextWindow {
+            start: context_start,
+            stop: context_stop,
+            flank_min_distance: 3,
+        }));
 
         // Then: the candidate's XICs are the same, and the context XICs hold them at the candidate's cycles
         assert_eq!(with_context.dense_xic, without_context.dense_xic);
@@ -2629,7 +2621,7 @@ pub(crate) mod feature_sets {
 
     #[test]
     fn test_observation_for_the_full_set_holds_the_same_candidate_xics() {
-        // given: the detection block extracts the fragment XICs over the wider detection window
+        // given: the detection block extracts the fragment XICs over the wider context window
         let dia_data = dia_data_with_ms1();
         let lib = library_with_isotopes();
         let params = ScoringParameters::new();
@@ -2665,18 +2657,10 @@ pub(crate) mod feature_sets {
                 full.quadrupole_observation_indices,
                 plain.quadrupole_observation_indices
             );
-            let detection = full.detection.unwrap();
-            let (start, stop) = window(candidate.cycle_center, NUM_CYCLES);
-            assert_eq!(detection.dense_xic.ncols(), stop - start);
-            assert_eq!(detection.apex_col, candidate.cycle_center - start);
-            let offset = candidate.cycle_start - start;
-            let n = candidate.cycle_stop - candidate.cycle_start;
-            assert_eq!(
-                detection
-                    .dense_xic
-                    .slice(numpy::ndarray::s![.., offset..offset + n]),
-                plain.dense_xic
-            );
+            let context = full.context_xic.unwrap();
+            let window = ContextWindow::around(candidate.cycle_center, None, NUM_CYCLES);
+            assert_eq!(context.apex, candidate.cycle_center - window.start);
+            assert_eq!(context.dense_xic.ncols(), window.stop - window.start);
             assert_eq!(full.ms1.unwrap().dense_xic_accurate.nrows(), 2);
         }
     }
@@ -2704,7 +2688,7 @@ pub(crate) mod feature_sets {
 
         // then
         assert!(observation.ms1.is_none());
-        assert!(observation.detection.is_none());
+        assert!(observation.shadow_xic.is_none());
     }
 
     #[test]
