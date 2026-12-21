@@ -56,7 +56,7 @@ impl Candidate {
     /// The ion mobility window of the candidate: that of its scans, or `search` if it has none.
     ///
     /// Selection chooses the scans of a candidate on data with ion mobility. Their window is about one mobility peak
-    /// wide, and so holds less of the signal of co-isolated ions than the search window around the library mobility.
+    /// wide. It thus holds less signal of co-isolated ions than the search window around the library mobility.
     pub fn mobility_filter<T: DIADataTrait>(
         &self,
         dia_data: &T,

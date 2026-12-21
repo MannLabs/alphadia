@@ -450,12 +450,15 @@ fn test_best_window_score_without_bins_is_empty() {
 
 #[test]
 fn test_student_t_log_prior_is_zero_at_the_prediction_and_falls_away_from_it() {
-    // Given a prior of scale 0.02 and 4 degrees of freedom
-    // When it is evaluated at deviations of 0, 0.02 and 0.04
-    // Then it is zero at the prediction, and falls symmetrically with the deviation
-    assert_eq!(student_t_log_prior(0.0, 0.02, 4.0), 0.0);
-    let near = student_t_log_prior(0.02, 0.02, 4.0);
-    let far = student_t_log_prior(0.04, 0.02, 4.0);
+    // Given: a prior of scale 0.02 and 4 degrees of freedom
+    let prior = |deviation: f32| student_t_log_prior(deviation, 0.02, 4.0);
+
+    // When: the prior is evaluated at the prediction and at deviations of 0.02 and 0.04
+    let (at_prediction, near, near_below, far) =
+        (prior(0.0), prior(0.02), prior(-0.02), prior(0.04));
+
+    // Then: it is zero at the prediction, and falls with the deviation on both sides
+    assert_eq!(at_prediction, 0.0);
     assert!(far < near && near < 0.0);
-    assert_eq!(student_t_log_prior(-0.02, 0.02, 4.0), near);
+    assert_eq!(near_below, near);
 }
