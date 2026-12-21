@@ -69,9 +69,9 @@ impl Candidate {
 
     /// The mobility window of the candidate, see `mobility_filter`, moved to the observed mobility of `precursor`.
     ///
-    /// Selection places the window on the mobility bins, so it can cut the mobility peak. The window keeps its width,
-    /// and its centre moves `CENTRING_STEPS` times to the intensity-weighted mean mobility of the fragment peaks in
-    /// the cycles of the candidate.
+    /// Selection places the window on the mobility bins, so it can cut the mobility peak. The window keeps its width.
+    /// Its centre moves `CENTRING_STEPS` times to the intensity-weighted mean mobility of the fragment peaks in the
+    /// cycles of the candidate.
     pub fn centred_mobility_filter<T: DIADataTrait>(
         &self,
         dia_data: &T,
