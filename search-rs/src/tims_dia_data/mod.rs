@@ -172,6 +172,35 @@ impl TimsDIAData {
         let stop = self.scan_mobility.partition_point(|m| *m >= lower);
         start..stop.max(start)
     }
+
+    /// Calls `add_peak(fragment, cycle, scan, intensity)` for every peak of `fragment_mz` within `mobility` in the
+    /// cycles `cycle_start..cycle_stop`, from the observations that isolated the precursor.
+    ///
+    /// `fragment` is the index in `fragment_mz`, and `cycle` is relative to `cycle_start`.
+    #[allow(clippy::too_many_arguments)]
+    #[inline]
+    fn for_each_fragment_peak(
+        &self,
+        precursor_mz: f32,
+        mobility: MobilityFilter,
+        fragment_mz: &[f32],
+        cycle_start: usize,
+        cycle_stop: usize,
+        mass_tolerance: f32,
+        mut add_peak: impl FnMut(usize, usize, usize, f32),
+    ) {
+        for (obs_idx, scan_mask) in self.select_observations(precursor_mz, mobility) {
+            for (fragment, &mz) in fragment_mz.iter().enumerate() {
+                self.quadrupole_observations[obs_idx].for_each_peak_with_scan(
+                    &scan_mask,
+                    MZIndex::global().tolerance_range(mz, mass_tolerance),
+                    cycle_start,
+                    cycle_stop,
+                    |cycle, intensity, _, scan| add_peak(fragment, cycle, scan, intensity),
+                );
+            }
+        }
+    }
 }
 
 impl DIADataTrait for TimsDIAData {
@@ -225,20 +254,18 @@ impl DIADataTrait for TimsDIAData {
     ) -> Option<f32> {
         let mut total_intensity = 0.0f64;
         let mut weighted_mobility = 0.0f64;
-        for (obs_idx, scan_mask) in self.select_observations(precursor_mz, mobility) {
-            for &mz in fragment_mz {
-                self.quadrupole_observations[obs_idx].for_each_peak_with_scan(
-                    &scan_mask,
-                    MZIndex::global().tolerance_range(mz, mass_tolerance),
-                    cycle_start,
-                    cycle_stop,
-                    |_, intensity, _, scan| {
-                        total_intensity += intensity as f64;
-                        weighted_mobility += intensity as f64 * self.scan_mobility[scan] as f64;
-                    },
-                );
-            }
-        }
+        self.for_each_fragment_peak(
+            precursor_mz,
+            mobility,
+            fragment_mz,
+            cycle_start,
+            cycle_stop,
+            mass_tolerance,
+            |_, _, scan, intensity| {
+                total_intensity += intensity as f64;
+                weighted_mobility += intensity as f64 * self.scan_mobility[scan] as f64;
+            },
+        );
         if total_intensity > 0.0 {
             return Some((weighted_mobility / total_intensity) as f32);
         }
@@ -260,17 +287,15 @@ impl DIADataTrait for TimsDIAData {
     ) -> Option<Mobilograms> {
         let scans = self.scan_range(mobility);
         let mut fragments = Array2::zeros((fragment_mz.len(), scans.len()));
-        for (obs_idx, scan_mask) in self.select_observations(precursor_mz, mobility) {
-            for (k, &mz) in fragment_mz.iter().enumerate() {
-                self.quadrupole_observations[obs_idx].for_each_peak_with_scan(
-                    &scan_mask,
-                    MZIndex::global().tolerance_range(mz, mass_tolerance),
-                    cycle_start,
-                    cycle_stop,
-                    |_, intensity, _, scan| fragments[[k, scan - scans.start]] += intensity,
-                );
-            }
-        }
+        self.for_each_fragment_peak(
+            precursor_mz,
+            mobility,
+            fragment_mz,
+            cycle_start,
+            cycle_stop,
+            mass_tolerance,
+            |fragment, _, scan, intensity| fragments[[fragment, scan - scans.start]] += intensity,
+        );
         let mut ms1 = Vec::new();
         if let Some(ms1_data) = self.ms1.as_ref() {
             ms1 = vec![0.0; scans.len()];
@@ -315,19 +340,17 @@ impl DIADataTrait for TimsDIAData {
             })
             .collect();
         let mut xics = Array3::zeros((num_bins, fragment_mz.len(), cycle_stop - cycle_start));
-        for (obs_idx, scan_mask) in self.select_observations(precursor_mz, mobility) {
-            for (k, &mz) in fragment_mz.iter().enumerate() {
-                self.quadrupole_observations[obs_idx].for_each_peak_with_scan(
-                    &scan_mask,
-                    MZIndex::global().tolerance_range(mz, mass_tolerance),
-                    cycle_start,
-                    cycle_stop,
-                    |cycle, intensity, _, scan| {
-                        xics[[bin_of_scan[scan - scans.start], k, cycle]] += intensity
-                    },
-                );
-            }
-        }
+        self.for_each_fragment_peak(
+            precursor_mz,
+            mobility,
+            fragment_mz,
+            cycle_start,
+            cycle_stop,
+            mass_tolerance,
+            |fragment, cycle, scan, intensity| {
+                xics[[bin_of_scan[scan - scans.start], fragment, cycle]] += intensity
+            },
+        );
         Some(MobilityBinnedXics {
             xics,
             scans: bin_scans,
