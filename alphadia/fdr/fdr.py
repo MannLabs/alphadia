@@ -146,7 +146,7 @@ def _assign_q_values(  # noqa: PLR0913 # too many arguments
 
 
 @manage_torch_threads(max_threads=2)
-def perform_fdr(  # noqa: C901, PLR0912, PLR0913, PLR0915 # too complex, too many branches, too many statements, too many arguments
+def perform_fdr(  # noqa: PLR0913 # too many arguments
     classifier: Classifier,
     available_columns: list[str],
     psm_df: pd.DataFrame,
