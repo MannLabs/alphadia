@@ -1680,6 +1680,7 @@ fn test_set_cross_candidate_features_sets_the_whole_window_share_block() {
         detection: Some(Default::default()),
         apex_coincidence: None,
         scan_context: None,
+        mobility: None,
     };
     let mut features = vec![candidate(), candidate()];
     let inputs = vec![
@@ -1726,6 +1727,7 @@ fn test_set_cross_candidate_features_sets_the_whole_scan_context_block() {
         ms1_apex: None,
         apex_coincidence: None,
         scan_context: None,
+        mobility: None,
     };
     let mut features = vec![candidate(), candidate(), candidate()];
     let inputs = [(1, 5), (1, 5), (2, 5)]
@@ -1794,6 +1796,7 @@ fn test_set_cross_candidate_features_fills_the_faint_terms_from_the_evidence() {
             ..Default::default()
         }),
         scan_context: None,
+        mobility: None,
     };
     let evidence = [detection_evidence(1000.0), detection_evidence(0.0)];
     let mut features = vec![candidate(), candidate()];
@@ -2657,6 +2660,7 @@ fn test_set_cross_candidate_features_fits_noise_model_on_non_best_candidates() {
         detection: Some(Default::default()),
         apex_coincidence: None,
         scan_context: None,
+        mobility: None,
     };
     let evidence = vec![
         vec![fragment(90, true, true), fragment(0, false, false)],

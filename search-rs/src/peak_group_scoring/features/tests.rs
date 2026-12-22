@@ -1,4 +1,5 @@
 use super::*;
+use crate::peak_group_scoring::mobility::MobilityFeatures;
 use pyo3::types::PyDict;
 
 /// Core fields hold their 1-based column position, so that a column at the wrong position shows its own value.
@@ -44,6 +45,7 @@ fn numbered_calibration_feature() -> CandidateFeature {
         ms1_apex: None,
         apex_coincidence: None,
         scan_context: None,
+        mobility: None,
     }
 }
 
@@ -122,6 +124,14 @@ fn numbered_full_feature() -> CandidateFeature {
             scan_log_candidates: 69.0,
             claim_rarity: 70.0,
         }),
+        mobility: Some(MobilityFeatures {
+            mobility_corr: 71.0,
+            mobility_comobile_share: 72.0,
+            mobility_fwhm: 73.0,
+            mobility_apex_delta: 74.0,
+            mobility_apex_spread: 75.0,
+            mobility_ms1_corr: 76.0,
+        }),
     }
 }
 
@@ -192,7 +202,8 @@ fn test_full_feature_names_are_the_names_of_its_blocks_in_order() {
             Ms1Features::NAMES,
             DetectionFeatures::NAMES,
             ApexCoincidenceFeatures::NAMES,
-            ScanContextFeatures::NAMES
+            ScanContextFeatures::NAMES,
+            MobilityFeatures::NAMES
         ]
         .concat()
     );
@@ -271,13 +282,21 @@ fn test_full_appends_the_ms1_and_detection_blocks_after_the_fragment_isotope_blo
     // given / when
     let names = FeatureSet::Full.feature_names();
 
-    // then: the columns before them keep their positions, and the apex-coincidence and scan-context blocks follow them
-    let num_after = ApexCoincidenceFeatures::NAMES.len() + ScanContextFeatures::NAMES.len();
+    // then: the columns before them keep their positions, and the apex-coincidence, scan-context and mobility blocks
+    // follow them
+    let num_after = ApexCoincidenceFeatures::NAMES.len()
+        + ScanContextFeatures::NAMES.len()
+        + MobilityFeatures::NAMES.len();
     let num_before = names.len() - 13 - num_after;
     assert_eq!(names[num_before - 1], "mminus1_intensity_share");
     assert_eq!(
         names[names.len() - num_after..],
-        [ApexCoincidenceFeatures::NAMES, ScanContextFeatures::NAMES].concat()
+        [
+            ApexCoincidenceFeatures::NAMES,
+            ScanContextFeatures::NAMES,
+            MobilityFeatures::NAMES
+        ]
+        .concat()
     );
     assert_eq!(
         names[num_before..names.len() - num_after],

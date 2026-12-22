@@ -11,6 +11,7 @@ use crate::peak_group_scoring::feature_block::FeatureBlock;
 use crate::peak_group_scoring::fragment_isotope::FragmentIsotopeFeatures;
 use crate::peak_group_scoring::ion_coverage::IonCoverageFeatures;
 use crate::peak_group_scoring::library_agreement::LibraryAgreementFeatures;
+use crate::peak_group_scoring::mobility::MobilityFeatures;
 use crate::peak_group_scoring::ms1::{Ms1ApexFeatures, Ms1Features};
 use crate::peak_group_scoring::scan_context::ScanContextFeatures;
 use crate::peak_group_scoring::window_share::WindowShareFeatures;
@@ -36,6 +37,7 @@ pub enum FeatureBlockId {
     Ms1Apex,
     ApexCoincidence,
     ScanContext,
+    Mobility,
 }
 
 impl FeatureSet {
@@ -54,6 +56,7 @@ impl FeatureSet {
                 FeatureBlockId::Detection,
                 FeatureBlockId::ApexCoincidence,
                 FeatureBlockId::ScanContext,
+                FeatureBlockId::Mobility,
             ],
         }
     }
@@ -90,6 +93,7 @@ impl FeatureBlockId {
             FeatureBlockId::Ms1Apex => Ms1ApexFeatures::NAMES,
             FeatureBlockId::ApexCoincidence => ApexCoincidenceFeatures::NAMES,
             FeatureBlockId::ScanContext => ScanContextFeatures::NAMES,
+            FeatureBlockId::Mobility => MobilityFeatures::NAMES,
         }
     }
 }

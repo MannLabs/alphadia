@@ -283,6 +283,7 @@ impl DIADataTrait for TimsDIAData {
         cycle_start: usize,
         cycle_stop: usize,
         mass_tolerance: f32,
+        ms1_mass_tolerance: f32,
     ) -> Option<Mobilograms> {
         let scans = self.scan_range(mobility);
         let mut fragments = Array2::zeros((fragment_mz.len(), scans.len()));
@@ -295,9 +296,21 @@ impl DIADataTrait for TimsDIAData {
             mass_tolerance,
             |fragment, _, scan, intensity| fragments[[fragment, scan - scans.start]] += intensity,
         );
+        let mut ms1 = Vec::new();
+        if let Some(ms1_data) = self.ms1.as_ref() {
+            ms1 = vec![0.0; scans.len()];
+            ms1_data.quadrupole_observation.for_each_peak_with_scan(
+                &self.mobility_scan_mask(mobility),
+                MZIndex::global().tolerance_range(precursor_mz, ms1_mass_tolerance),
+                cycle_start,
+                cycle_stop,
+                |_, intensity, _, scan| ms1[scan - scans.start] += intensity,
+            );
+        }
         Some(Mobilograms {
             mobility: self.scan_mobility[scans].to_vec(),
             fragments,
+            ms1,
         })
     }
 

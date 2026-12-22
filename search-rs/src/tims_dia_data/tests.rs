@@ -676,6 +676,7 @@ fn test_mobilograms_hold_the_intensity_of_every_scan() {
             0,
             3,
             10.0,
+            10.0,
         )
         .unwrap();
 
@@ -744,4 +745,19 @@ fn test_candidate_mobility_filter_is_the_window_of_its_scans() {
     // Then the first is the window of its scans and the second the search window
     assert_eq!(with_scans, data.scans_mobility_filter(1..3).unwrap());
     assert_eq!(without_scans, search);
+}
+
+#[test]
+fn test_mobilograms_hold_the_ms1_peak_of_every_scan() {
+    // Given: MS1 peaks of intensity 3, 30, 300 and 3000 at the m/z of a precursor
+    let data = tims_data();
+    let precursor_mz = FRAGMENT_MZ;
+
+    // When: the mobilograms of the precursor are taken over all scans
+    let mobilograms = data
+        .mobilograms(precursor_mz, MobilityFilter::Any, &[], 0, 3, 10.0, 10.0)
+        .unwrap();
+
+    // Then: the MS1 mobilogram holds the MS1 peak of each scan
+    assert_eq!(mobilograms.ms1, vec![3.0, 30.0, 300.0, 3000.0]);
 }
