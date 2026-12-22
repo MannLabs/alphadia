@@ -528,7 +528,7 @@ fn find_peaks<T: DIADataTrait>(
     }
 
     // On data with ion mobility, the traces are extracted in mobility bins, and every cycle scores in its best
-    // window of the bins. The mobility prior weighs the windows by their distance from the library mobility.
+    // window of the bins. The mobility prior weighs the windows by their distance from the search mobility.
     let search_mobility = precursor.mobility_filter(params.mobility_tolerance);
     let binned = dia_data.mobility_binned_xics(
         precursor.mz,
