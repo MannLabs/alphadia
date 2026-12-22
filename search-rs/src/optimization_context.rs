@@ -27,7 +27,7 @@ pub struct OptimizationContext {
     /// Full width at half maximum of the retention time peak in seconds.
     #[pyo3(get)]
     pub fwhm_rt: f64,
-    /// Full width at half maximum of the ion mobility peak in 1/K0. A placeholder for data without ion mobility.
+    /// Full width at half maximum of the ion mobility peak in 1/K0. Data without ion mobility does not use it.
     #[pyo3(get)]
     pub fwhm_mobility: f64,
     /// Maximum number of peak group candidates per precursor.
@@ -43,6 +43,12 @@ pub struct OptimizationContext {
     /// None before the calibration has fitted the prior.
     #[pyo3(get)]
     pub rt_prior: Option<(f64, f64)>,
+
+    /// Prior on the ion mobility deviation of a candidate from the library value, as `(scale, df)` of a
+    /// Student's t distribution, with `scale` in 1/K0. None before the calibration has fitted it, and for
+    /// data without ion mobility.
+    #[pyo3(get)]
+    pub mobility_prior: Option<(f64, f64)>,
 }
 
 impl OptimizationContext {
@@ -57,21 +63,22 @@ impl OptimizationContext {
         num_candidates: usize,
         score_cutoff: f64,
         rt_prior: Option<(f64, f64)>,
+        mobility_prior: Option<(f64, f64)>,
     ) -> Result<Self, String> {
         for (name, value) in [
             ("rt_error", rt_error),
             ("ms1_error", ms1_error),
             ("ms2_error", ms2_error),
             ("fwhm_rt", fwhm_rt),
+            ("fwhm_mobility", fwhm_mobility),
         ] {
             if !(value.is_finite() && value > 0.0) {
                 return Err(format!("{name} must be a positive number, got {value}"));
             }
         }
-        // The mobility values are placeholders for data without ion mobility, e.g. a fwhm_mobility of -1.
+        // The mobility tolerance is a placeholder for data without ion mobility.
         for (name, value) in [
             ("mobility_error", mobility_error),
-            ("fwhm_mobility", fwhm_mobility),
             ("score_cutoff", score_cutoff),
         ] {
             if !value.is_finite() {
@@ -81,10 +88,14 @@ impl OptimizationContext {
         if num_candidates == 0 {
             return Err("num_candidates must be at least 1".to_string());
         }
-        if let Some((scale, df)) = rt_prior {
-            for (name, value) in [("rt_prior scale", scale), ("rt_prior df", df)] {
-                if !(value.is_finite() && value > 0.0) {
-                    return Err(format!("{name} must be a positive number, got {value}"));
+        for (prior, prior_name) in [(rt_prior, "rt_prior"), (mobility_prior, "mobility_prior")] {
+            if let Some((scale, df)) = prior {
+                for (name, value) in [("scale", scale), ("df", df)] {
+                    if !(value.is_finite() && value > 0.0) {
+                        return Err(format!(
+                            "{prior_name} {name} must be a positive number, got {value}"
+                        ));
+                    }
                 }
             }
         }
@@ -99,6 +110,7 @@ impl OptimizationContext {
             num_candidates,
             score_cutoff,
             rt_prior,
+            mobility_prior,
         })
     }
 }
@@ -117,6 +129,7 @@ impl OptimizationContext {
         num_candidates,
         score_cutoff,
         rt_prior = None,
+        mobility_prior = None,
     ))]
     #[allow(clippy::too_many_arguments)]
     fn new(
@@ -129,6 +142,7 @@ impl OptimizationContext {
         num_candidates: usize,
         score_cutoff: f64,
         rt_prior: Option<(f64, f64)>,
+        mobility_prior: Option<(f64, f64)>,
     ) -> PyResult<Self> {
         Self::try_new(
             rt_error,
@@ -140,6 +154,7 @@ impl OptimizationContext {
             num_candidates,
             score_cutoff,
             rt_prior,
+            mobility_prior,
         )
         .map_err(PyValueError::new_err)
     }
@@ -147,7 +162,7 @@ impl OptimizationContext {
     fn __repr__(&self) -> String {
         format!(
             "OptimizationContext(rt_error={}, ms1_error={}, ms2_error={}, mobility_error={}, fwhm_rt={}, \
-             fwhm_mobility={}, num_candidates={}, score_cutoff={}, rt_prior={:?})",
+             fwhm_mobility={}, num_candidates={}, score_cutoff={}, rt_prior={:?}, mobility_prior={:?})",
             self.rt_error,
             self.ms1_error,
             self.ms2_error,
@@ -157,6 +172,7 @@ impl OptimizationContext {
             self.num_candidates,
             self.score_cutoff,
             self.rt_prior,
+            self.mobility_prior,
         )
     }
 }
@@ -166,7 +182,7 @@ mod tests {
     use super::*;
 
     fn valid() -> OptimizationContext {
-        OptimizationContext::try_new(120.0, 30.0, 15.0, 0.1, 5.0, 0.01, 3, 0.0, None).unwrap()
+        OptimizationContext::try_new(120.0, 30.0, 15.0, 0.1, 5.0, 0.01, 3, 0.0, None, None).unwrap()
     }
 
     fn with(modify: impl FnOnce(&mut OptimizationContext)) -> Result<OptimizationContext, String> {
@@ -182,6 +198,7 @@ mod tests {
             t.num_candidates,
             t.score_cutoff,
             t.rt_prior,
+            t.mobility_prior,
         )
     }
 
@@ -256,16 +273,24 @@ mod tests {
     }
 
     #[test]
-    fn test_try_new_accepts_placeholder_mobility_values() {
-        // given: data without ion mobility, for which alphaDIA records fwhm_mobility as -1
+    fn test_try_new_accepts_a_placeholder_mobility_tolerance() {
+        // given: data without ion mobility, which does not use the mobility tolerance
         // when
-        let result = with(|t| {
-            t.mobility_error = 0.0;
-            t.fwhm_mobility = -1.0;
-        });
+        let result = with(|t| t.mobility_error = 0.0);
 
         // then
         assert!(result.is_ok());
+    }
+
+    #[test]
+    fn test_try_new_rejects_a_mobility_peak_width_that_is_not_positive() {
+        for width in [0.0, -1.0] {
+            // when
+            let error = with(|t| t.fwhm_mobility = width).expect_err("invalid width");
+
+            // then
+            assert!(error.contains("fwhm_mobility"), "{error}");
+        }
     }
 
     #[test]
@@ -290,5 +315,24 @@ mod tests {
     fn test_try_new_accepts_any_finite_score_cutoff() {
         // when / then
         assert!(with(|t| t.score_cutoff = -2.5).is_ok());
+    }
+
+    #[test]
+    fn test_mobility_prior_is_off_by_default() {
+        assert_eq!(valid().mobility_prior, None);
+    }
+
+    #[test]
+    fn test_try_new_keeps_the_mobility_prior() {
+        let context = with(|t| t.mobility_prior = Some((0.02, 4.0))).unwrap();
+        assert_eq!(context.mobility_prior, Some((0.02, 4.0)));
+    }
+
+    #[test]
+    fn test_try_new_rejects_a_mobility_prior_that_is_not_positive() {
+        for prior in [(0.0, 4.0), (-0.01, 4.0), (0.02, 0.0), (0.02, f64::NAN)] {
+            let error = with(|t| t.mobility_prior = Some(prior)).expect_err("invalid prior");
+            assert!(error.contains("mobility_prior"), "{error}");
+        }
     }
 }

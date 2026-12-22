@@ -1668,6 +1668,8 @@ fn test_set_cross_candidate_features_sets_the_whole_window_share_block() {
     let candidate = || CandidateFeature {
         precursor_idx: 0,
         rank: 0,
+        mobility_observed: f32::NAN,
+        fwhm_mobility: f32::NAN,
         core: Default::default(),
         ion_coverage: Some(IonCoverageFeatures::default()),
         library_agreement: None,
@@ -1712,6 +1714,8 @@ fn test_set_cross_candidate_features_sets_the_whole_scan_context_block() {
     let candidate = || CandidateFeature {
         precursor_idx: 0,
         rank: 0,
+        mobility_observed: f32::NAN,
+        fwhm_mobility: f32::NAN,
         core: Default::default(),
         ion_coverage: Some(IonCoverageFeatures::default()),
         library_agreement: None,
@@ -1775,6 +1779,8 @@ fn test_set_cross_candidate_features_fills_the_faint_terms_from_the_evidence() {
     let candidate = || CandidateFeature {
         precursor_idx: 0,
         rank: 0,
+        mobility_observed: f32::NAN,
+        fwhm_mobility: f32::NAN,
         core: Default::default(),
         ion_coverage: Some(Default::default()),
         library_agreement: None,
@@ -2639,6 +2645,8 @@ fn test_set_cross_candidate_features_fits_noise_model_on_non_best_candidates() {
     let candidate = |rank: usize| CandidateFeature {
         precursor_idx: 0,
         rank,
+        mobility_observed: f32::NAN,
+        fwhm_mobility: f32::NAN,
         core: Default::default(),
         ion_coverage: Some(IonCoverageFeatures::default()),
         library_agreement: None,

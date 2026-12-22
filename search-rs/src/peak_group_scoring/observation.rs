@@ -62,6 +62,8 @@ pub struct PeakGroupObservation {
     pub matched_mask: Vec<bool>,
     /// None if the observation has no isotope XICs
     pub isotope_xics: Option<IsotopeXics>,
+    /// the ion mobility window the XICs were extracted in
+    pub mobility: MobilityFilter,
     /// the quadrupole observations the XICs were extracted from: all whose isolation window contains the precursor
     /// m/z, so more than one where isolation windows overlap
     pub quadrupole_observation_indices: Vec<usize>,
@@ -104,7 +106,10 @@ impl PeakGroupObservation {
             let fwhm_cycles = fwhm_cycles(params.fwhm_rt, dia_data.rt_index().delta_t());
             ContextWindow::new(fwhm_cycles)
         });
-        let mobility = precursor.mobility_filter(params.mobility_tolerance);
+        let mobility = candidate.mobility_filter(
+            dia_data,
+            precursor.mobility_filter(params.mobility_tolerance),
+        );
         let mut observation = Self::extract(
             dia_data,
             precursor,
@@ -263,6 +268,7 @@ impl PeakGroupObservation {
             observation_intensities,
             matched_mask,
             isotope_xics,
+            mobility,
             quadrupole_observation_indices: extractor.into_obs_indices(),
             ms1: None,
             shadow_xic: None,

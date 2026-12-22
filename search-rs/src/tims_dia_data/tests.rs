@@ -122,12 +122,10 @@ fn test_precursor_outside_all_windows_has_no_observation() {
 }
 
 #[test]
-fn test_no_library_mobility_or_an_infinite_tolerance_does_not_restrict_scans() {
+fn test_no_library_mobility_does_not_restrict_scans() {
     let data = tims_data();
-    for (mobility, tolerance) in [(f32::NAN, 0.05), (1.25, f32::INFINITY)] {
-        let filter = MobilityFilter::from_library(mobility, tolerance).unwrap();
-        assert_eq!(xic(&data, 450.0, filter), vec![0.0, 111.0, 0.0]);
-    }
+    let filter = MobilityFilter::from_library(f32::NAN, 0.05).unwrap();
+    assert_eq!(xic(&data, 450.0, filter), vec![0.0, 111.0, 0.0]);
 }
 
 #[test]
@@ -637,4 +635,113 @@ mod ms1 {
         assert_eq!(slice.dense_xic.row(ISOTOPES_BELOW).to_vec(), vec![0.0; 3]);
         assert_eq!(slice.m0_closest_mz, vec![0.0; 3]);
     }
+}
+
+/// The precursor m/z that scans 0-2 of window group 0 isolate.
+const PRECURSOR_MZ: f32 = 450.0;
+
+#[test]
+fn test_observed_mobility_is_the_intensity_weighted_mean_of_the_scans() {
+    // Given peaks of intensity 1, 10 and 100 on scans of 1/K0 1.5, 1.25 and 1.0
+    let data = tims_data();
+
+    // When the observed mobility is taken over all scans
+    let observed = data
+        .observed_mobility(
+            PRECURSOR_MZ,
+            MobilityFilter::Any,
+            &[FRAGMENT_MZ],
+            0,
+            3,
+            10.0,
+        )
+        .unwrap();
+
+    // Then it is their intensity-weighted mean
+    let expected = (1.0 * 1.5 + 10.0 * 1.25 + 100.0 * 1.0) / 111.0;
+    assert!((observed - expected).abs() < 1e-6, "{observed}");
+}
+
+#[test]
+fn test_mobilograms_hold_the_intensity_of_every_scan() {
+    // Given peaks on the three scans that isolate the precursor
+    let data = tims_data();
+
+    // When the mobilograms are taken over all scans
+    let mobilograms = data
+        .mobilograms(
+            PRECURSOR_MZ,
+            MobilityFilter::Any,
+            &[FRAGMENT_MZ],
+            0,
+            3,
+            10.0,
+        )
+        .unwrap();
+
+    // Then each scan holds its peak, and the scan that does not isolate the precursor holds none
+    assert_eq!(mobilograms.mobility, vec![1.5, 1.25, 1.0, 0.75]);
+    assert_eq!(
+        mobilograms.fragments.row(0).to_vec(),
+        vec![1.0, 10.0, 100.0, 0.0]
+    );
+}
+
+#[test]
+fn test_mobility_binned_xics_put_each_scan_in_its_bin() {
+    // Given a mobility window over the scans of 1/K0 1.5, 1.25 and 1.0
+    let data = tims_data();
+    let window = MobilityFilter::Window {
+        mobility: 1.25,
+        tolerance: 0.25,
+    };
+
+    // When the XICs are binned with one scan per bin
+    let binned = data
+        .mobility_binned_xics(PRECURSOR_MZ, window, 0.25, &[FRAGMENT_MZ], 0, 3, 10.0)
+        .unwrap();
+
+    // Then every bin holds the peak of its scan in cycle 1
+    assert_eq!(binned.scans, vec![0..1, 1..2, 2..3]);
+    let in_cycle_1: Vec<f32> = (0..3).map(|bin| binned.xics[[bin, 0, 1]]).collect();
+    assert_eq!(in_cycle_1, vec![1.0, 10.0, 100.0]);
+}
+
+#[test]
+fn test_scans_mobility_filter_holds_exactly_the_scans() {
+    // Given scans 1 and 2, of 1/K0 1.25 and 1.0
+    let data = tims_data();
+
+    // When their mobility filter is taken
+    let filter = data.scans_mobility_filter(1..3).unwrap();
+
+    // Then it is centred between them, and keeps them but not their neighbours
+    assert_eq!(
+        filter,
+        MobilityFilter::Window {
+            mobility: 1.125,
+            tolerance: 0.25,
+        }
+    );
+    assert_eq!(xic(&data, PRECURSOR_MZ, filter), vec![0.0, 110.0, 0.0]);
+    assert_eq!(data.scans_mobility_filter(2..2), None);
+}
+
+#[test]
+fn test_candidate_mobility_filter_is_the_window_of_its_scans() {
+    // Given a candidate that selection gave scans 1 and 2, and one without scans
+    let data = tims_data();
+    let search = MobilityFilter::Window {
+        mobility: 1.25,
+        tolerance: 0.5,
+    };
+    let candidate = || crate::candidate::Candidate::new(0, 0, 1.0, 0, 1, 3);
+
+    // When their mobility filters are taken
+    let with_scans = candidate().with_scans(1..3).mobility_filter(&data, search);
+    let without_scans = candidate().mobility_filter(&data, search);
+
+    // Then the first is the window of its scans and the second the search window
+    assert_eq!(with_scans, data.scans_mobility_filter(1..3).unwrap());
+    assert_eq!(without_scans, search);
 }

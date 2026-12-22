@@ -32,6 +32,8 @@ fn numbered_calibration_feature() -> CandidateFeature {
     CandidateFeature {
         precursor_idx: 5,
         rank: 2,
+        mobility_observed: 0.9,
+        fwhm_mobility: 0.02,
         core: numbered_core(),
         ion_coverage: None,
         library_agreement: None,
@@ -50,6 +52,8 @@ fn numbered_full_feature() -> CandidateFeature {
     CandidateFeature {
         precursor_idx: 5,
         rank: 2,
+        mobility_observed: 0.9,
+        fwhm_mobility: 0.02,
         core: numbered_core(),
         ms1_apex: None,
         ion_coverage: Some(IonCoverageFeatures {
@@ -128,9 +132,12 @@ fn assert_unique_without_candidate_keys(names: &[&str]) {
     assert_eq!(unique.len(), names.len());
     assert!(!names.contains(&"precursor_idx"));
     assert!(!names.contains(&"rank"));
+    assert!(!names.contains(&"mobility_observed"));
+    assert!(!names.contains(&"fwhm_mobility"));
 }
 
-/// Checks that the dict of a one-feature collection holds the keys and every feature column at its position.
+/// Checks that the dict of a one-feature collection holds the keys, the observed mobility and every feature column at
+/// its position.
 fn assert_every_column_at_its_position(collection: &CandidateFeatureCollection) {
     pyo3::Python::initialize();
     Python::attach(|py| {
@@ -144,13 +151,16 @@ fn assert_every_column_at_its_position(collection: &CandidateFeatureCollection) 
             .extract()
             .unwrap();
         let rank: Vec<u64> = dict.get_item("rank").unwrap().unwrap().extract().unwrap();
+        let column =
+            |name: &str| -> Vec<f32> { dict.get_item(name).unwrap().unwrap().extract().unwrap() };
         assert_eq!(precursor_idx, vec![5]);
         assert_eq!(rank, vec![2]);
+        assert_eq!(column("mobility_observed"), vec![0.9]);
+        assert_eq!(column("fwhm_mobility"), vec![0.02]);
         let names = collection.feature_set().feature_names();
-        assert_eq!(dict.len(), names.len() + 2);
+        assert_eq!(dict.len(), names.len() + 4);
         for (position, name) in names.iter().enumerate() {
-            let column: Vec<f32> = dict.get_item(*name).unwrap().unwrap().extract().unwrap();
-            assert_eq!(column, vec![(position + 1) as f32], "{name}");
+            assert_eq!(column(name), vec![(position + 1) as f32], "{name}");
         }
     });
 }

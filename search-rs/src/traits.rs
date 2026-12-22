@@ -1,18 +1,22 @@
 use crate::dia_data::Ms1Data;
 use crate::mz_index::MZIndex;
 use crate::rt_index::RTIndex;
-use numpy::ndarray::ArrayViewMut1;
+use numpy::ndarray::{Array2, Array3, ArrayViewMut1};
 use std::ops::Range;
 
 /// Default for the `mobility_tolerance` parameter of selection, scoring and quantification.
+/// Default maximum ion mobility (1/K0) deviation from the precursor's library value.
+///
+/// As `rt_tolerance`, the search replaces it with the calibrated value once the calibration has one.
 pub const DEFAULT_MOBILITY_TOLERANCE: f32 = 0.04;
 
-/// Checks a `mobility_tolerance` parameter: not NaN and not negative (infinite means no
-/// mobility restriction).
+/// Checks a mobility window half width: finite and positive.
+///
+/// A width of zero matches no scan, and an infinite width matches every scan. Neither is a window.
 pub fn check_mobility_tolerance(tolerance: f32) -> Result<f32, String> {
-    if tolerance.is_nan() || tolerance < 0.0 {
+    if !(tolerance.is_finite() && tolerance > 0.0) {
         Err(format!(
-            "mobility_tolerance must not be NaN or negative, got {tolerance}"
+            "a mobility window half width must be finite and positive, got {tolerance}"
         ))
     } else {
         Ok(tolerance)
@@ -42,14 +46,14 @@ pub enum MobilityFilter {
 }
 
 impl MobilityFilter {
-    /// The filter for a library mobility: `Any` when the library has none (NaN) or the tolerance
-    /// is infinite, otherwise a window of `tolerance` around it.
+    /// The filter for a library mobility: a window of `tolerance` around it, `Any` only when the
+    /// library has no mobility for the precursor (NaN).
     ///
-    /// A NaN or negative tolerance, or a mobility that is infinite or not positive, is an error
+    /// A tolerance that is not a window, or a mobility that is infinite or not positive, is an error
     /// rather than a silently dropped restriction.
     pub fn from_library(mobility: f32, tolerance: f32) -> Result<Self, String> {
         check_mobility_tolerance(tolerance)?;
-        if check_mobility(mobility)?.is_nan() || tolerance == f32::INFINITY {
+        if check_mobility(mobility)?.is_nan() {
             return Ok(Self::Any);
         }
         Ok(Self::Window {
@@ -62,6 +66,24 @@ impl MobilityFilter {
 /// The scan restriction of one quadrupole observation for one precursor.
 pub type ScanFilterOf<T> =
     <<T as DIADataTrait>::QuadrupoleObservation as QuadrupoleObservationTrait>::ScanFilter;
+
+/// The intensity of a precursor's fragments on every scan of a mobility window.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Mobilograms {
+    /// 1/K0 of every scan of the window
+    pub mobility: Vec<f32>,
+    /// fragments x scans
+    pub fragments: Array2<f32>,
+}
+
+/// XICs in consecutive ion mobility bins.
+#[derive(Debug, Clone, PartialEq)]
+pub struct MobilityBinnedXics {
+    /// bins x fragments x cycles
+    pub xics: Array3<f32>,
+    /// the scans of every bin
+    pub scans: Vec<Range<usize>>,
+}
 
 /// Trait for DIA data structures that support peak group scoring
 pub trait DIADataTrait {
@@ -83,6 +105,59 @@ pub trait DIADataTrait {
         &self,
         _mobility: MobilityFilter,
     ) -> Option<(&Ms1Data<Self::QuadrupoleObservation>, ScanFilterOf<Self>)> {
+        None
+    }
+
+    /// The intensity-weighted mean ion mobility (1/K0) of the peaks of `fragment_mz` in the cycles
+    /// `cycle_start..cycle_stop`, from the observations that isolated the precursor within `mobility`.
+    /// Without peaks, the centre of the `mobility` window. None for data without ion mobility.
+    #[allow(clippy::too_many_arguments)]
+    fn observed_mobility(
+        &self,
+        _precursor_mz: f32,
+        _mobility: MobilityFilter,
+        _fragment_mz: &[f32],
+        _cycle_start: usize,
+        _cycle_stop: usize,
+        _mass_tolerance: f32,
+    ) -> Option<f32> {
+        None
+    }
+
+    /// The mobilograms of `fragment_mz`: their intensity on every scan within `mobility`, summed over the cycles
+    /// `cycle_start..cycle_stop`, from the observations that isolated the precursor. None for data without ion
+    /// mobility.
+    #[allow(clippy::too_many_arguments)]
+    fn mobilograms(
+        &self,
+        _precursor_mz: f32,
+        _mobility: MobilityFilter,
+        _fragment_mz: &[f32],
+        _cycle_start: usize,
+        _cycle_stop: usize,
+        _mass_tolerance: f32,
+    ) -> Option<Mobilograms> {
+        None
+    }
+
+    /// The XICs of `fragment_mz` in consecutive ion mobility bins of `bin_width` 1/K0 over the scans within
+    /// `mobility`, in the cycles `cycle_start..cycle_stop`. None for data without ion mobility.
+    #[allow(clippy::too_many_arguments)]
+    fn mobility_binned_xics(
+        &self,
+        _precursor_mz: f32,
+        _mobility: MobilityFilter,
+        _bin_width: f32,
+        _fragment_mz: &[f32],
+        _cycle_start: usize,
+        _cycle_stop: usize,
+        _mass_tolerance: f32,
+    ) -> Option<MobilityBinnedXics> {
+        None
+    }
+
+    /// The mobility filter of exactly the scans `scans`. None for data without ion mobility or without scans.
+    fn scans_mobility_filter(&self, _scans: Range<usize>) -> Option<MobilityFilter> {
         None
     }
 }
@@ -151,11 +226,12 @@ mod tests {
     use super::*;
 
     #[test]
-    fn test_mobility_tolerance_must_not_be_nan_or_negative() {
-        assert_eq!(check_mobility_tolerance(0.0), Ok(0.0));
-        assert_eq!(check_mobility_tolerance(f32::INFINITY), Ok(f32::INFINITY));
-        assert!(check_mobility_tolerance(-0.01).is_err());
-        assert!(check_mobility_tolerance(f32::NAN).is_err());
+    fn test_a_mobility_window_half_width_must_be_finite_and_positive() {
+        assert_eq!(check_mobility_tolerance(0.05), Ok(0.05));
+        // Zero matches no scan and infinity is no window at all.
+        for tolerance in [0.0, f32::INFINITY, -0.01, f32::NAN] {
+            assert!(check_mobility_tolerance(tolerance).is_err());
+        }
     }
 
     #[test]
@@ -184,15 +260,13 @@ mod tests {
                 tolerance: 0.05
             })
         );
-        assert!(MobilityFilter::from_library(1.0, 0.0).is_ok());
     }
 
     #[test]
-    fn test_from_library_with_an_infinite_tolerance_is_any() {
-        assert_eq!(
-            MobilityFilter::from_library(1.0, f32::INFINITY),
-            Ok(MobilityFilter::Any)
-        );
+    fn test_from_library_rejects_an_infinite_tolerance() {
+        // A run either has ion mobility, and then a window, or it has none and the library mobility
+        // is NaN. An infinite window is neither.
+        assert!(MobilityFilter::from_library(1.0, f32::INFINITY).is_err());
     }
 
     #[test]

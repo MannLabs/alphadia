@@ -90,7 +90,10 @@ pub(super) fn quantify_precursor<T: DIADataTrait>(
         dia_data,
         precursor.mz,
         precursor.charge,
-        precursor.mobility_filter(params.mobility_tolerance),
+        candidate.mobility_filter(
+            dia_data,
+            precursor.mobility_filter(params.mobility_tolerance),
+        ),
     )?;
     let rows = isolation.fragment_rows(precursor, isotope_eligible, MIN_EXPECTED_SIGNAL);
     let (xic, mz) = isolation.extract(

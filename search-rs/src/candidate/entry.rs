@@ -2,6 +2,9 @@ use numpy::{ndarray::Array1, IntoPyArray};
 use pyo3::prelude::*;
 use rayon::prelude::*;
 use std::collections::HashSet;
+use std::ops::Range;
+
+use crate::traits::{DIADataTrait, MobilityFilter};
 
 #[derive(Clone, Debug)]
 pub struct Candidate {
@@ -36,6 +39,28 @@ impl Candidate {
             cycle_center,
             cycle_stop,
         }
+    }
+
+    /// The candidate with the ion mobility window of the scans `scans`, which selection chose for it.
+    pub fn with_scans(mut self, scans: Range<usize>) -> Self {
+        self.scan_center = (scans.start + scans.end) / 2;
+        self.scan_start = scans.start;
+        self.scan_stop = scans.end;
+        self
+    }
+
+    /// The ion mobility window of the candidate: that of its scans, or `search` if it has none.
+    ///
+    /// Selection chooses the scans of a candidate on data with ion mobility. Their window is about one mobility peak
+    /// wide. It thus holds less signal of co-isolated ions than the search window around the library mobility.
+    pub fn mobility_filter<T: DIADataTrait>(
+        &self,
+        dia_data: &T,
+        search: MobilityFilter,
+    ) -> MobilityFilter {
+        dia_data
+            .scans_mobility_filter(self.scan_start..self.scan_stop)
+            .unwrap_or(search)
     }
 }
 
