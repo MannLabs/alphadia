@@ -5,9 +5,6 @@ use numpy::ndarray::{Array1, Axis};
 
 use crate::traits::Mobilograms;
 
-#[cfg(test)]
-mod tests;
-
 /// Cycles on each side of the apex that the mobilograms sum.
 pub const APEX_HALF_WIDTH: usize = 1;
 /// Standard deviation in scans of the Gaussian that smooths the mobilograms. A scan holds only a few ions.
@@ -64,3 +61,6 @@ fn smooth(values: &Array1<f32>) -> Array1<f32> {
         })
         .collect()
 }
+
+#[cfg(test)]
+mod tests;
