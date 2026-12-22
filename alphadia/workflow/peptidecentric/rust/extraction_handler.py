@@ -201,9 +201,7 @@ class RustExtractionHandler(ExtractionHandler):
         if top_k_fragments is not None:
             quant_params.update({"top_k_fragments": top_k_fragments})
         quant_params.update({"fragment_isotopes": fragment_isotopes})
-        if self._dia_data.has_mobility:
-            # timsTOF peaks are not centroided
-            quant_params.update({"tolerance_ppm": self._optimization_context.ms2_error})
+        quant_params.update({"tolerance_ppm": self._optimization_context.ms2_error})
 
         quantified_lib = PeakGroupQuantification(quant_params).quantify(
             self._dia_data, self._spectral_library.speclib, candidates
