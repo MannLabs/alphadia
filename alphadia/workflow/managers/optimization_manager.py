@@ -1,5 +1,6 @@
 import logging
 
+import numpy as np
 from alphadia_search_rs import OptimizationContext
 
 from alphadia.workflow.config import Config
@@ -24,6 +25,7 @@ class OptimizationManager(BaseManager):
     score_cutoff: float
     rt_prior: tuple[float, float] | None
     mobility_prior: tuple[float, float] | None
+    high_confidence_precursor_idx: np.ndarray
 
     def __init__(
         self,
@@ -52,6 +54,8 @@ class OptimizationManager(BaseManager):
             # No RT or mobility prior until a calibration has fitted the distribution of the true matches.
             self.rt_prior = None
             self.mobility_prior = None
+            # No high-confidence precursors until a calibration has identified some.
+            self.high_confidence_precursor_idx = np.array([], dtype=np.int64)
 
             for key in [
                 "ms1_error",
@@ -82,6 +86,7 @@ class OptimizationManager(BaseManager):
         score_cutoff: float | None = None,
         rt_prior: tuple[float, float] | None = None,
         mobility_prior: tuple[float, float] | None = None,
+        high_confidence_precursor_idx: np.ndarray | None = None,
     ):
         """Update the parameters dict with the values in update_dict."""
 
@@ -123,6 +128,13 @@ class OptimizationManager(BaseManager):
                 "mobility_prior", str(self.mobility_prior), str(mobility_prior)
             )
             self.mobility_prior = mobility_prior
+        if high_confidence_precursor_idx is not None:
+            _add_update_log(
+                "high_confidence_precursors",
+                len(self.high_confidence_precursor_idx),
+                len(high_confidence_precursor_idx),
+            )
+            self.high_confidence_precursor_idx = high_confidence_precursor_idx
 
         for log in update_logs:
             self.reporter.log_string(

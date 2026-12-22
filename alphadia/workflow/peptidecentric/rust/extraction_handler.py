@@ -9,6 +9,7 @@ from alphadia_search_rs import (
     PeakGroupScoring,
     PeakGroupSelection,
     QuantificationParameters,
+    QValueSelection,
     ScoringParameters,
     SelectionParameters,
 )
@@ -72,13 +73,17 @@ class RustExtractionHandler(ExtractionHandler):
         """The library view this handler searches, with the search values of its calibration."""
         return self._spectral_library
 
-    def select_candidates(self, *, score_cutoff: float | None) -> CandidateCollection:
+    def select_candidates(
+        self, *, q_value_selection: QValueSelection | None
+    ) -> CandidateCollection:
         """Select the candidates of the library.
 
         Parameters
         ----------
-        score_cutoff : float | None
-            If given, only the candidates with a score above it are selected. None selects all candidates.
+        q_value_selection : QValueSelection | None
+            If given, the selection fits the selection score of this run on its high-confidence precursors and keeps the
+            candidates down to its maximum q-value, see `alphadia_search_rs.QValueSelection`. None selects all
+            candidates.
         """
         self._reporter.log_string(
             f"Extracting batch of {self._spectral_library.num_precursors} precursors",
@@ -99,16 +104,23 @@ class RustExtractionHandler(ExtractionHandler):
                 "candidate_count": self._optimization_context.num_candidates,
                 "rt_prior": self._optimization_context.rt_prior,
                 "mobility_prior": self._optimization_context.mobility_prior,
-                "score_cutoff": score_cutoff,
             }
         )
 
         candidates = PeakGroupSelection(selection_params).search(
-            self._dia_data, self._spectral_library.speclib
+            self._dia_data,
+            self._spectral_library.speclib,
+            q_value_selection,
         )
+        if q_value_selection is None:
+            selected_by = ""
+        else:
+            selected_by = (
+                f" within a q-value of {q_value_selection.max_q_value} for "
+                f"{len(q_value_selection.high_confidence_precursor_idx):,} high-confidence precursors"
+            )
         self._reporter.log_string(
-            f"Selected {len(candidates):,} candidates"
-            + ("" if score_cutoff is None else f" with a score above {score_cutoff}")
+            f"Selected {len(candidates):,} candidates{selected_by}"
         )
         return candidates
 

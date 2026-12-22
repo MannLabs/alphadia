@@ -540,15 +540,17 @@ class OptimizationHandler(ABC, Generic[ExtractionHandlerT]):
     ) -> None:
         """Calibrate on the identifications of `search` and apply the parameters that the next search selects with.
 
-        These are the peak parameters of the identifications and the RT and mobility priors: the distributions of the
-        residuals of the true matches of the search, see `_true_match_distribution`. When a distribution cannot be
-        fitted, the prior of the calibration before stays. A run without ion mobility has no mobility prior.
+        These are the peak parameters of the identifications, the identified precursors and the RT and mobility priors:
+        the distributions of the residuals of the true matches of the search, see `_true_match_distribution`. When a
+        distribution cannot be fitted, the prior of the calibration before stays. A run without ion mobility has no
+        mobility prior.
         """
         parameters = recalibration_handler.recalibrate(identifications, fragments)
         self._optimization_manager.update(
             fwhm_rt=parameters.fwhm_rt,
             fwhm_mobility=parameters.fwhm_mobility,
             score_cutoff=parameters.score_cutoff,
+            high_confidence_precursor_idx=identifications["precursor_idx"].to_numpy(),
         )
         rt_distribution = self._true_match_rt_distribution(search)
         if rt_distribution is not None:
