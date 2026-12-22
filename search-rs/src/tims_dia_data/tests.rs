@@ -761,3 +761,62 @@ fn test_mobilograms_hold_the_ms1_peak_of_every_scan() {
     // Then: the MS1 mobilogram holds the MS1 peak of each scan
     assert_eq!(mobilograms.ms1, vec![3.0, 30.0, 300.0, 3000.0]);
 }
+
+/// A precursor at `PRECURSOR_MZ` with one fragment at `FRAGMENT_MZ`.
+fn precursor_with_one_fragment() -> crate::precursor::Precursor {
+    crate::precursor::Precursor {
+        mz: PRECURSOR_MZ,
+        fragment_mz: vec![FRAGMENT_MZ],
+        ..Default::default()
+    }
+}
+
+#[test]
+fn test_centred_mobility_filter_moves_the_window_to_the_observed_mobility() {
+    // Given: a candidate with the window of scans 1 and 2 (1/K0 1.25 and 1.0), whose peaks have intensity 10 and 100
+    let data = tims_data();
+    let candidate = crate::candidate::Candidate::new(0, 0, 1.0, 0, 1, 3).with_scans(1..3);
+    let window = candidate.mobility_filter(&data, MobilityFilter::Any);
+
+    // When: the window is centred on the observed mobility
+    let centred = candidate.centred_mobility_filter(
+        &data,
+        &precursor_with_one_fragment(),
+        MobilityFilter::Any,
+        10.0,
+    );
+
+    // Then: the window keeps its width, and its centre moves to the intensity-weighted mean mobility of the peaks
+    let MobilityFilter::Window { tolerance, .. } = window else {
+        panic!("a candidate with scans has a mobility window");
+    };
+    let expected_mobility = (10.0 * 1.25 + 100.0 * 1.0) / 110.0;
+    match centred {
+        MobilityFilter::Window {
+            mobility,
+            tolerance: centred_tolerance,
+        } => {
+            assert!((mobility - expected_mobility).abs() < 1e-6, "{mobility}");
+            assert_eq!(centred_tolerance, tolerance);
+        }
+        MobilityFilter::Any => panic!("the centred window is a window"),
+    }
+}
+
+#[test]
+fn test_centred_mobility_filter_without_a_window_is_the_search_filter() {
+    // Given: a candidate without scans and a search without a mobility restriction
+    let data = tims_data();
+    let candidate = crate::candidate::Candidate::new(0, 0, 1.0, 0, 1, 3);
+
+    // When: the window is centred on the observed mobility
+    let centred = candidate.centred_mobility_filter(
+        &data,
+        &precursor_with_one_fragment(),
+        MobilityFilter::Any,
+        10.0,
+    );
+
+    // Then: there is no window to move
+    assert_eq!(centred, MobilityFilter::Any);
+}

@@ -106,9 +106,11 @@ impl PeakGroupObservation {
             let fwhm_cycles = fwhm_cycles(params.fwhm_rt, dia_data.rt_index().delta_t());
             ContextWindow::new(fwhm_cycles)
         });
-        let mobility = candidate.mobility_filter(
+        let mobility = candidate.centred_mobility_filter(
             dia_data,
+            precursor,
             precursor.mobility_filter(params.mobility_tolerance),
+            params.mass_tolerance,
         );
         let mut observation = Self::extract(
             dia_data,
