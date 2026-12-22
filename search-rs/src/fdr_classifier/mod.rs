@@ -177,7 +177,7 @@ pub fn fdr_mlp_predict<'py>(
 /// The cross-fit fold (int64) of every row from its group id `groups` (int64). All rows of a
 /// group get the same fold, so rows that are too similar to count as unseen for each other
 /// belong in one group (for alphaDIA an elution group: a target, its decoy and all their
-/// candidates).
+/// candidates). A group has the same fold in every call with the same `n_folds`.
 #[pyfunction]
 pub fn fdr_cross_fit_folds<'py>(
     py: Python<'py>,
@@ -195,10 +195,12 @@ pub fn fdr_cross_fit_folds<'py>(
 /// Fits one FDR network per fold and scores every row with the network that was not fit on its
 /// fold.
 ///
-/// Returns the output logits (float32). The network of a fold is trained as by `fdr_mlp_fit` from
-/// new random weights, on the rows in `fit_mask` (bool) of the other `folds` (int64, from
-/// `fdr_cross_fit_folds`). With one fold, one network is trained on all rows in `fit_mask` and
-/// scores all rows. Raises `ValueError` if a fold has no rows, or no targets or no decoys to fit on.
+/// Returns the output logits (float32) and the parameters of the networks (float32
+/// `[n_folds, parameters]`). The network of a fold is trained as by `fdr_mlp_fit` on the rows in
+/// `fit_mask` (bool) of the other `folds` (int64, from `fdr_cross_fit_folds`). With one fold, one
+/// network is trained on all rows in `fit_mask` and scores all rows. With `params` from an earlier
+/// call, every network is trained further. Raises `ValueError` if a fold has no rows, or no targets
+/// or no decoys to fit on.
 #[pyfunction]
 #[pyo3(signature = (
     x,
@@ -212,10 +214,11 @@ pub fn fdr_cross_fit_folds<'py>(
     learning_rate = DEFAULT_LEARNING_RATE,
     weight_decay = DEFAULT_WEIGHT_DECAY,
     seed = 0,
+    params = None,
     cosine_schedule = false,
     average_last_epoch = false,
 ))]
-#[allow(clippy::too_many_arguments)]
+#[allow(clippy::too_many_arguments, clippy::type_complexity)]
 pub fn fdr_mlp_cross_fit<'py>(
     py: Python<'py>,
     x: PyReadonlyArray2<'py, f32>,
@@ -229,9 +232,10 @@ pub fn fdr_mlp_cross_fit<'py>(
     learning_rate: f32,
     weight_decay: f32,
     seed: u64,
+    params: Option<PyReadonlyArray2<'py, f32>>,
     cosine_schedule: bool,
     average_last_epoch: bool,
-) -> PyResult<Bound<'py, PyArray1<f32>>> {
+) -> PyResult<(Bound<'py, PyArray1<f32>>, Bound<'py, PyArray2<f32>>)> {
     let (values, n_rows, n_features) = matrix(&x, "x")?;
     let (labels, fit_mask) = (y.as_slice()?, fit_mask.as_slice()?);
     let folds: Vec<usize> = folds
@@ -246,6 +250,7 @@ pub fn fdr_mlp_cross_fit<'py>(
             folds.len()
         )));
     }
+    let init = params.as_ref().map(|p| p.as_slice()).transpose()?;
     let config = network::TrainConfig {
         hidden_layers,
         epochs,
@@ -256,12 +261,14 @@ pub fn fdr_mlp_cross_fit<'py>(
         cosine_schedule,
         average_last_epoch,
     };
-    let logits = py
+    let (logits, params) = py
         .detach(|| {
             cross_fit::cross_fit(
-                values, n_features, labels, &folds, n_folds, fit_mask, &config,
+                values, n_features, labels, &folds, n_folds, fit_mask, &config, init,
             )
         })
         .map_err(PyValueError::new_err)?;
-    Ok(logits.into_pyarray(py))
+    let params = Array2::from_shape_vec((n_folds, params.len() / n_folds), params)
+        .map_err(|e| PyValueError::new_err(e.to_string()))?;
+    Ok((logits.into_pyarray(py), params.into_pyarray(py)))
 }

@@ -4,7 +4,7 @@
 //! fit as a target scores better than a decoy that was fit as a decoy, so the decoys
 //! underestimate the false targets. Thus the rows are split into folds, and the rows of a fold
 //! are scored by a network fit on the other folds. With one fold there are no other folds: one
-//! network is fit on all rows and scores them.
+//! network is fit on the rows of the fit mask and scores all rows.
 //!
 //! The folds run one after the other. The training of a network is parallel already, and only
 //! one fold at a time holds a copy of its rows.
@@ -20,7 +20,9 @@ const GATHER_ROWS: usize = 8192;
 
 /// The fold of every row, from a hash of its group (the splitmix64 finalizer).
 ///
-/// The fold depends on the group and on `n_folds` only, not on the other rows or their order.
+/// The fold depends on the group and on `n_folds` only, not on the other rows. A group that comes
+/// back in a later call, with more rows around it, thus stays in its fold, and a network that is
+/// trained further never sees the rows it scores.
 pub fn folds_of_groups(groups: &[i64], n_folds: usize) -> Result<Vec<usize>, String> {
     if n_folds == 0 {
         return Err("cross-fitting needs at least one fold".to_string());
@@ -36,11 +38,14 @@ pub fn folds_of_groups(groups: &[i64], n_folds: usize) -> Result<Vec<usize>, Str
         .collect())
 }
 
-/// The logit of every row of `x [folds.len() x n_features]` from the network of its fold.
+/// The logit of every row of `x [folds.len() x n_features]` from the network of its fold, and the
+/// parameters of the networks, fold after fold.
 ///
 /// The network of a fold is fit on the rows of the other folds that are in `fit_mask`, or on all
-/// rows in `fit_mask` with one fold. Every fold uses the seed of `config`. A fold without rows, or
+/// rows in `fit_mask` with one fold. It continues from the parameters of the fold in `init`, or
+/// starts from random weights. Every fold uses the seed of `config`. A fold without rows, or
 /// without targets or decoys to fit on, is an error.
+#[allow(clippy::too_many_arguments)]
 pub fn cross_fit(
     x: &[f32],
     n_features: usize,
@@ -49,7 +54,8 @@ pub fn cross_fit(
     n_folds: usize,
     fit_mask: &[bool],
     config: &TrainConfig,
-) -> Result<Vec<f32>, String> {
+    init: Option<&[f32]>,
+) -> Result<(Vec<f32>, Vec<f32>), String> {
     let n_rows = folds.len();
     if x.len() != n_rows * n_features || y.len() != n_rows || fit_mask.len() != n_rows {
         return Err(format!(
@@ -62,8 +68,17 @@ pub fn cross_fit(
     if let Some(fold) = folds.iter().find(|&&fold| fold >= n_folds) {
         return Err(format!("fold {fold} is out of range for {n_folds} folds"));
     }
+    let n_params = network::Layout::new(n_features, &config.hidden_layers)?.size;
+    if let Some(init) = init.filter(|init| init.len() != n_folds * n_params) {
+        return Err(format!(
+            "initial parameters have {} values, {n_folds} networks need {}",
+            init.len(),
+            n_folds * n_params
+        ));
+    }
 
     let mut logits = vec![0.0f32; n_rows];
+    let mut params_of_folds = Vec::with_capacity(n_folds * n_params);
     for fold in 0..n_folds {
         let score_rows: Vec<usize> = (0..n_rows).filter(|&row| folds[row] == fold).collect();
         if score_rows.is_empty() {
@@ -79,7 +94,8 @@ pub fn cross_fit(
             ));
         }
         let x_fit = gather(x, n_features, &fit_rows);
-        let params = network::train(&x_fit, fit_rows.len(), n_features, &y_fit, config, None)?;
+        let init = init.map(|init| init[fold * n_params..(fold + 1) * n_params].to_vec());
+        let params = network::train(&x_fit, fit_rows.len(), n_features, &y_fit, config, init)?;
         drop(x_fit);
 
         for rows in score_rows.chunks(SCORE_CHUNK_ROWS) {
@@ -95,8 +111,9 @@ pub fn cross_fit(
                 logits[row] = logit;
             }
         }
+        params_of_folds.extend(params);
     }
-    Ok(logits)
+    Ok((logits, params_of_folds))
 }
 
 /// A copy of `rows` of `x [.. x n_features]`.
