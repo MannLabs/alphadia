@@ -230,14 +230,15 @@ def perform_fdr(  # noqa: C901, PLR0912, PLR0913, PLR0915 # too complex, too man
     psm_df = get_q_values(psm_df, "proba", "_decoy")
 
     if has_own_signal is not None:
+        # If no PSM is below this q-value, there is nothing to identify and all PSMs stay.
         stop_idx = psm_df["qval"].searchsorted(fdr_heuristic, side="left")
         if stop_idx > 0:
             psm_df = psm_df.iloc[:stop_idx]
-        is_kept = has_own_signal(psm_df)
-        logger.info(
-            f"Removed {(~is_kept).sum():,} of {len(psm_df):,} PSMs whose signal better PSMs explain"
-        )
-        psm_df = psm_df[is_kept]
+            is_kept = has_own_signal(psm_df)
+            logger.info(
+                f"Removed {(~is_kept).sum():,} of {len(psm_df):,} PSMs whose signal better PSMs explain"
+            )
+            psm_df = psm_df[is_kept]
 
     psm_df = keep_best(psm_df, group_columns=group_columns)
     psm_df = get_q_values(psm_df, "proba", "_decoy")

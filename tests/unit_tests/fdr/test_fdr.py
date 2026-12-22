@@ -437,6 +437,20 @@ def test_perform_fdr_removes_the_psms_without_own_signal():
     assert set(result["precursor_idx"]) == set(tested_df["precursor_idx"].iloc[::2])
 
 
+def test_perform_fdr_does_not_test_psms_when_none_is_below_the_heuristic_q_value():
+    # Given: a heuristic q-value that no PSM is below
+    psm_df = _gen_psm_df()
+
+    def has_own_signal(psm_df):
+        raise AssertionError("no PSM should be tested")
+
+    # When: perform_fdr runs
+    result = _perform_fdr(psm_df, fdr_heuristic=0.0, has_own_signal=has_own_signal)
+
+    # Then: all PSMs are left
+    assert len(result) == len(psm_df)
+
+
 def test_perform_fdr_keeps_all_psms_without_a_signal_test():
     # Given: PSMs, each of its own precursor
     psm_df = _gen_psm_df()

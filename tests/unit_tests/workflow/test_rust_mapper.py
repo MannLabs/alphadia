@@ -6,8 +6,10 @@ import numpy as np
 import pandas as pd
 
 from alphadia.workflow.peptidecentric.rust.mapper import (
+    candidates_from_quantification,
     dia_data_to_rust,
     observed_ms1_mz,
+    parse_quantification,
     to_features_df,
 )
 
@@ -50,8 +52,6 @@ def test_to_features_df_sets_the_library_mz_as_observed_mz():
 
 def test_parse_quantification_reports_the_peak_group_in_frames():
     import numpy as np
-
-    from alphadia.workflow.peptidecentric.rust.mapper import parse_quantification
 
     # Given: a quantified precursor whose peak group is cycles 2 to 6, in DIA data with 4 spectra per cycle
     quantified = MagicMock()
@@ -100,6 +100,36 @@ def test_candidates_of_selects_the_candidates_of_the_psms():
         (1, 1),
         (2, 0),
     ]
+
+
+def test_candidates_from_quantification_reverses_parse_quantification():
+    # Given: quantified precursors with their peak groups in cycles
+    columns = {
+        "precursor_idx": [7, 9],
+        "rank": [0, 1],
+        "score": [1.5, 0.5],
+        "cycle_start": [2, 3],
+        "cycle_center": [4, 5],
+        "cycle_stop": [6, 8],
+    }
+    quantified = MagicMock()
+    quantified.to_dict_arrays.return_value = (
+        {name: np.array(values) for name, values in columns.items()},
+        {},
+    )
+    precursor_df, _ = parse_quantification(quantified, MagicMock(cycle_len=4))
+
+    # When: the candidates are built from the precursor DataFrame
+    candidates = candidates_from_quantification(precursor_df, cycle_len=4)
+
+    # Then: they have the same peak groups
+    precursor_idx, rank, score, *_, center, start, stop = candidates.to_arrays()
+    assert precursor_idx.tolist() == columns["precursor_idx"]
+    assert rank.tolist() == columns["rank"]
+    assert score.tolist() == columns["score"]
+    assert center.tolist() == columns["cycle_center"]
+    assert start.tolist() == columns["cycle_start"]
+    assert stop.tolist() == columns["cycle_stop"]
 
 
 def _dia_data() -> MagicMock:

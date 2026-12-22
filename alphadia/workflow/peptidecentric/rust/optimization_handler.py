@@ -13,6 +13,7 @@ from alphadia.workflow.peptidecentric.rust.extraction_handler import (
     RustExtractionHandler,
 )
 from alphadia.workflow.peptidecentric.rust.mapper import (
+    candidates_from_quantification,
     candidates_of,
     observed_ms1_mz,
 )
@@ -71,10 +72,16 @@ class RustOptimizationHandler(OptimizationHandler[RustExtractionHandler]):
     def _perform_fdr(
         self, extraction_handler: RustExtractionHandler, batch: ExtractedBatch
     ) -> pd.DataFrame:
+        features_df = self._optlock.features_df
+        # The lock can hold several batches, while the library of `extraction_handler` has only the last one.
+        lock_library = self._spectral_library.subset(
+            features_df["precursor_idx"].unique()
+        )
         # Pruning the lock needs the q-values above the FDR threshold.
         prune_qval = self._optlock.prune_qval
-        precursor_df = extraction_handler.perform_fdr(
-            self._optlock.features_df,
+        precursor_df = self._create_extraction_handler(lock_library).perform_fdr(
+            features_df,
+            candidates_from_quantification(features_df, self._dia_data.cycle_len),
             max_qval=prune_qval,
         )
         if prune_qval is None:

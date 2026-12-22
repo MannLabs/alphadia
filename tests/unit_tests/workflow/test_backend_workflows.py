@@ -1,6 +1,6 @@
 """Unit tests for the backend-specific parts of the Python and Rust workflows."""
 
-from unittest.mock import MagicMock, patch
+from unittest.mock import MagicMock, call, patch
 
 import numpy as np
 import pandas as pd
@@ -31,6 +31,7 @@ from alphadia.workflow.peptidecentric.rust.optimization_handler import (
 from alphadia.workflow.peptidecentric.rust.workflow import RustPeptideCentricWorkflow
 
 THREAD_COUNT = 3
+CYCLE_LEN = 4
 
 OPTIMIZATION_CONFIG = {
     "search_initial": {
@@ -143,6 +144,21 @@ def test_workflow_creates_extraction_handler_of_its_backend(
     )
 
 
+def _lock_features(frame_start: list[int]) -> pd.DataFrame:
+    """Features of the precursors 1, 2, ... with one candidate each, whose peak starts at `frame_start`."""
+    return pd.DataFrame(
+        {
+            "precursor_idx": np.arange(len(frame_start)) + 1,
+            "rank": 0,
+            "score": 1.0,
+            **{f"scan_{bound}": 0 for bound in ("start", "center", "stop")},
+            "frame_start": frame_start,
+            "frame_center": np.array(frame_start) + CYCLE_LEN,
+            "frame_stop": np.array(frame_start) + 3 * CYCLE_LEN,
+        }
+    )
+
+
 @patch("alphadia.workflow.peptidecentric.optimization_handler.log_precursor_df")
 @patch(
     "alphadia.workflow.peptidecentric.rust.optimization_handler.RustOptimizationLock"
@@ -163,21 +179,22 @@ def test_process_batch_collects_extraction_before_fdr(mock_optlock_cls, _):
     precursor_fdr_df = pd.DataFrame({"precursor_idx": [1], "qval": [0.0]})
     extraction_handler.perform_fdr.return_value = precursor_fdr_df
     optlock = mock_optlock_cls.return_value
-    optlock.features_df = pd.DataFrame({"precursor_idx": [1]})
+    optlock.features_df = _lock_features([0])
     optlock.fragments_df = fragments_df
     optlock.prune_qval = None
     calls = MagicMock()
     calls.attach_mock(optlock.update_with_extraction, "update_with_extraction")
     calls.attach_mock(extraction_handler.perform_fdr, "perform_fdr")
     create_extraction_handler = MagicMock(return_value=extraction_handler)
+    spectral_library = MagicMock(name="spectral_library")
     handler = RustOptimizationHandler(
         {},
         MagicMock(),
         MagicMock(),
         MagicMock(),
         MagicMock(),
-        MagicMock(),
-        MagicMock(),
+        spectral_library,
+        MagicMock(name="dia_data", cycle_len=CYCLE_LEN),
         create_extraction_handler=create_extraction_handler,
     )
 
@@ -185,7 +202,11 @@ def test_process_batch_collects_extraction_before_fdr(mock_optlock_cls, _):
     search = handler._process_batch()
 
     # Then: the lock gets the batch before FDR runs on all batches so far, and each step uses the candidates
-    create_extraction_handler.assert_called_once_with(optlock.batch_library)
+    # The first handler extracts the batch, the second one has the library of all batches for the FDR
+    assert create_extraction_handler.call_args_list == [
+        call(optlock.batch_library),
+        call(spectral_library.subset.return_value),
+    ]
     assert [c[0] for c in calls.mock_calls] == ["update_with_extraction", "perform_fdr"]
     precursors_with_features_df = optlock.update_with_extraction.call_args.args[0]
     assert list(precursors_with_features_df.columns) == [
@@ -286,26 +307,37 @@ def test_rust_fdr_records_prune_candidates_and_returns_identifications(
     # Given: an optimization lock with a pending pruning at the prune q-value 0.1
     optlock = mock_optlock_cls.return_value
     optlock.prune_qval = 0.1
-    extraction_handler = MagicMock()
+    optlock.features_df = _lock_features([0, CYCLE_LEN, 2 * CYCLE_LEN])
+    spectral_library = MagicMock(name="spectral_library")
+    create_extraction_handler = MagicMock(name="create_extraction_handler")
     precursor_df = pd.DataFrame({"precursor_idx": [1, 2, 3], "qval": [0.0, 0.05, 0.09]})
-    extraction_handler.perform_fdr.return_value = precursor_df
+    perform_fdr = create_extraction_handler.return_value.perform_fdr
+    perform_fdr.return_value = precursor_df
     handler = RustOptimizationHandler(
         {"fdr": {"fdr": 0.01}},
         MagicMock(),
         MagicMock(),
         MagicMock(),
         MagicMock(),
-        MagicMock(),
-        MagicMock(),
-        create_extraction_handler=MagicMock(),
+        spectral_library,
+        MagicMock(name="dia_data", cycle_len=CYCLE_LEN),
+        create_extraction_handler=create_extraction_handler,
     )
 
     # When: the handler performs FDR
-    result = handler._perform_fdr(extraction_handler, MagicMock())
+    result = handler._perform_fdr(MagicMock(), MagicMock())
 
-    # Then: the FDR gives q-values up to the prune q-value to the lock and returns only the precursors up to fdr.fdr
-    call = extraction_handler.perform_fdr.call_args
-    assert call.kwargs["max_qval"] == 0.1
+    # Then: the FDR uses the library of all precursors of the lock and their candidates
+    assert spectral_library.subset.call_args.args[0].tolist() == [1, 2, 3]
+    create_extraction_handler.assert_called_once_with(
+        spectral_library.subset.return_value
+    )
+    fdr_call = perform_fdr.call_args
+    precursor_idx, *_, cycle_stop = fdr_call.args[1].to_arrays()
+    assert precursor_idx.tolist() == [1, 2, 3]
+    assert cycle_stop.tolist() == [3, 4, 5]
+    # and gives q-values up to the prune q-value to the lock and returns only the precursors up to fdr.fdr
+    assert fdr_call.kwargs["max_qval"] == 0.1
     optlock.record_prune_candidates.assert_called_once_with(precursor_df)
     assert result["precursor_idx"].tolist() == [1]
 

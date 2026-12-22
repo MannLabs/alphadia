@@ -72,6 +72,25 @@ def candidates_of(
     )
 
 
+def candidates_from_quantification(
+    precursor_df: pd.DataFrame, cycle_len: int
+) -> CandidateCollection:
+    """Return the candidates of the quantified precursors, the reverse of `parse_quantification`."""
+    candidate_columns = [
+        precursor_df[column].to_numpy(dtype=np.uint64)
+        for column in ("scan_center", "scan_start", "scan_stop")
+    ] + [
+        (precursor_df[f"frame_{bound}"].to_numpy() // cycle_len).astype(np.uint64)
+        for bound in ("center", "start", "stop")
+    ]
+    return CandidateCollection.from_arrays(
+        precursor_df["precursor_idx"].to_numpy(dtype=np.uint64),
+        precursor_df["rank"].to_numpy(dtype=np.uint64),
+        precursor_df["score"].to_numpy(dtype=np.float32),
+        *candidate_columns,
+    )
+
+
 def to_features_df(
     candidate_features: CandidateFeatureCollection,
     spectral_library: RustSpectralLibrary,

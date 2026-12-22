@@ -202,21 +202,6 @@ def test_perform_fdr_tests_the_psms_for_own_signal(mock_deconvolution):
     assert precursor_fdr_df["precursor_idx"].tolist() == [1, 3]
 
 
-def test_perform_fdr_without_candidates_keeps_all_psms():
-    # Given: features of several library batches, as in the calibration rounds
-    def fit_predict(features_df, **kwargs):
-        return features_df.assign(qval=0.0)
-
-    handler, fdr_manager = _fdr_handler(fit_predict)
-    features_df, _ = _fdr_inputs()
-
-    # When: the handler performs FDR without candidates
-    handler.perform_fdr(features_df)
-
-    # Then: the FDR step has no test for own signal
-    assert fdr_manager.fit_predict.call_args.kwargs["has_own_signal"] is None
-
-
 @pytest.mark.parametrize(
     ("final_round", "excluded"),
     [(False, ()), (True, FINAL_ROUND_EXCLUDED_FEATURES)],
@@ -227,11 +212,12 @@ def test_perform_fdr_leaves_fwhm_rt_out_of_the_final_round(final_round, excluded
         return features_df.assign(qval=0.0)
 
     handler, fdr_manager = _fdr_handler(fit_predict)
-    features_df, _ = _fdr_inputs()
+    features_df, candidates = _fdr_inputs()
 
     # When: the handler performs FDR in the final round or in a calibration round
     handler.perform_fdr(
         features_df,
+        candidates,
         final_round=final_round,
     )
 
@@ -249,11 +235,12 @@ def test_perform_fdr_passes_train_on_best_candidate(
         return features_df.assign(qval=0.0)
 
     handler, fdr_manager = _fdr_handler(fit_predict)
-    features_df, _ = _fdr_inputs()
+    features_df, candidates = _fdr_inputs()
 
     # When: the handler performs FDR with the train on best candidate setting
     handler.perform_fdr(
         features_df,
+        candidates,
         train_on_best_candidate=train_on_best_candidate,
     )
 

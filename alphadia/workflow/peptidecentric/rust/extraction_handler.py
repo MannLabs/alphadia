@@ -269,7 +269,7 @@ class RustExtractionHandler(ExtractionHandler):
     def perform_fdr(
         self,
         features_df: pd.DataFrame,
-        candidates: CandidateCollection | None = None,
+        candidates: CandidateCollection,
         *,
         final_round: bool = False,
         train_on_best_candidate: bool = False,
@@ -281,9 +281,9 @@ class RustExtractionHandler(ExtractionHandler):
         ----------
         features_df : pd.DataFrame
             DataFrame with features (scored candidates)
-        candidates : CandidateCollection, optional
-            The candidates of `features_df`. If given, the candidates whose signal better candidates explain are
-            removed, see `_has_own_signal`.
+        candidates : CandidateCollection
+            The candidates of `features_df`, to remove those whose signal better candidates explain. Their precursors
+            must be in the spectral library of this handler.
         final_round : bool, default=False
             Whether this is the FDR of the final search, which leaves `FINAL_ROUND_EXCLUDED_FEATURES` out.
         train_on_best_candidate : bool, optional
@@ -300,9 +300,7 @@ class RustExtractionHandler(ExtractionHandler):
             features_df,
             decoy_strategy="precursor",  # TODO support channel_wise, raise error for now
             competitive=self._config["fdr"]["competitive_scoring"],
-            has_own_signal=None
-            if candidates is None
-            else partial(self._has_own_signal, candidates),
+            has_own_signal=partial(self._has_own_signal, candidates),
             excluded_columns=FINAL_ROUND_EXCLUDED_FEATURES if final_round else (),
             train_on_best_candidate=train_on_best_candidate,
         )
