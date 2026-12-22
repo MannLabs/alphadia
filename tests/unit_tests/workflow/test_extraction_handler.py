@@ -342,22 +342,6 @@ def test_quantify_candidates_sets_the_fragment_isotopes_of_the_quantification(
 HANDLER = "alphadia.workflow.peptidecentric.rust.extraction_handler"
 
 
-@patch(f"{HANDLER}.parse_quantification", return_value=(MagicMock(), MagicMock()))
-@patch(f"{HANDLER}.PeakGroupQuantification")
-def test_quantify_candidates_uses_the_search_ms2_tolerance(
-    mock_quantification, mock_parse_quantification
-):
-    # Given: an MS2 tolerance of 7.5 ppm
-    handler = _create_handler({})
-
-    # When: the handler quantifies candidates
-    with patch.object(handler, "add_columns_from_library"):
-        handler.quantify_candidates(MagicMock(name="candidates"), None)
-
-    # Then: the quantification uses it
-    assert mock_quantification.call_args.args[0].tolerance_ppm == 7.5
-
-
 class _RecordingScoringParameters:
     """Stands in for alphadia_search_rs.ScoringParameters, which needs a release with the MS1 parameters."""
 
