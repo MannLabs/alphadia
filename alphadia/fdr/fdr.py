@@ -38,15 +38,19 @@ _MAX_NUM_PSMS_AT_BEST_PROBA = 500
 
 _MAX_FDR_CLASSIFIER_REINITS = 3
 
-# Cross-fitting trains on the best candidate of each of these groups.
+# With `train_on_best_candidate`, the classifier trains on the best candidate of each of these groups.
 BEST_CANDIDATE_GROUP_COLUMN = "precursor_idx"
 _BEST_CANDIDATE_MAX_ITER = 100
 
 # Cross-fitting keeps the rows of each of these groups in one fold. An elution group holds a target, its decoy and all
 # their candidates, which share the peak group and are too similar to count as unseen for each other.
 CROSS_FIT_GROUP_COLUMN = "elution_group_idx"
-# More folds give each network more rows to fit on, but every fold costs one more fit.
+# Folds of the main search. More folds give each network more rows to fit on, but every fold costs one more fit.
 CROSS_FIT_FOLDS = 5
+# Folds of the calibration rounds. With one fold, one network is fit on `1 - SINGLE_FOLD_TEST_SIZE` of the PSMs and scores
+# all of them.
+CALIBRATION_CROSS_FIT_FOLDS = 1
+SINGLE_FOLD_TEST_SIZE = 0.2
 
 
 def _best_candidate_mask(
@@ -160,7 +164,7 @@ def perform_fdr(  # noqa: PLR0913 # too many arguments
     fdr_heuristic: float = 0.1,
     random_state: int | None = None,
 ) -> pd.DataFrame:
-    """Performs FDR calculation on a dataframe of target and decoy PSMs.
+    """Performs FDR calculation on a dataframe of target and decoy PSMs. `perform_cross_fit_fdr` is for the Rust backend.
 
      Currently, it does not scale above 2 threads also for large problems, so thread number is limited to 2.
      `psm_df` is not modified: the PSMs are copied once, the targets ahead of the decoys.
@@ -292,26 +296,28 @@ def perform_cross_fit_fdr(  # noqa: PLR0913 # too many arguments
     available_columns: list[str],
     psm_df: pd.DataFrame,
     *,
+    n_folds: int,
     competitive: bool,
+    train_on_best_candidate: bool = False,
     fragment_provider: Callable[[pd.DataFrame], pd.DataFrame] | None = None,
     dia_data: DiaDataRust | None = None,
     figure_path: str | None = None,
     fdr_heuristic: float = 0.1,
     random_state: int | None = None,
 ) -> pd.DataFrame:
-    """Performs the FDR calculation of the main search: every PSM is scored by a network that was not fit on it.
+    """Performs FDR calculation of the Rust backend: every PSM is scored by a network that was not fit on it.
 
     A classifier scores the rows it was fit on in favour of their labels: a false target that was fit as a target
     scores better than a decoy that was fit as a decoy, so the decoys underestimate the false targets. Thus the elution
-    groups are split into `CROSS_FIT_FOLDS` folds, and the PSMs of a fold are scored by a network fit on the other folds.
+    groups are split into `n_folds` folds, and the PSMs of a fold are scored by a network fit on the other folds. With
+    one fold, one network is fit on a random `1 - SINGLE_FOLD_TEST_SIZE` of the PSMs and scores all of them.
 
-    The networks are fit on the most target-like candidate of each precursor, as picked by a logistic regression on all
-    PSMs. All PSMs are scored. `psm_df` is not modified: the PSMs are copied once, the targets ahead of the decoys.
+    `psm_df` is not modified: the PSMs are copied once, the targets ahead of the decoys.
 
     Parameters
     ----------
     classifier : RustMLPClassifier
-        The classifier to cross-fit.
+        The networks of the folds. A classifier that was fit before is trained further.
 
     available_columns : list[str]
         The features of the classifier.
@@ -319,8 +325,15 @@ def perform_cross_fit_fdr(  # noqa: PLR0913 # too many arguments
     psm_df : pd.DataFrame
         The PSMs, with the columns `decoy`, `precursor_idx` and `elution_group_idx`.
 
+    n_folds : int
+        The number of folds.
+
     competitive : bool
         Whether to keep only the best PSM of each elution group and channel, instead of each precursor.
+
+    train_on_best_candidate : bool, default=False
+        Fit only on the most target-like candidate of each precursor, as picked by a logistic regression on all PSMs.
+        All PSMs are still scored.
 
     fragment_provider : Callable[[pd.DataFrame], pd.DataFrame], optional
         Returns the fragments of the PSMs that enter fragment competition, see `_assign_q_values`.
@@ -335,7 +348,7 @@ def perform_cross_fit_fdr(  # noqa: PLR0913 # too many arguments
         The q-value up to which PSMs enter fragment competition.
 
     random_state : int, optional
-        The random state of the logistic regression.
+        The random state of the logistic regression and of the split with one fold.
 
     Returns
     -------
@@ -346,30 +359,43 @@ def perform_cross_fit_fdr(  # noqa: PLR0913 # too many arguments
     row_order, y = _target_decoy_order(
         psm_df, available_columns, psm_df["decoy"].to_numpy() == 1
     )
+    fit_mask = np.ones(len(y), dtype=bool)
+    if n_folds == 1:
+        try:
+            idxs_train, idxs_test = train_test_split_indices(
+                len(y), test_size=SINGLE_FOLD_TEST_SIZE, random_state=random_state
+            )
+        except TooFewPSMError:
+            logger.warning(
+                "Too few PSMs for FDR classification, assigning qval=1.0 and proba=1.0 to all PSMs."
+            )
+            return psm_df.take(row_order).assign(qval=1.0, proba=1.0)
+        # the rows to fit on come first, in the random order of the split
+        order = np.concatenate([idxs_train, idxs_test])
+        row_order, y = row_order[order], y[order]
+        fit_mask[len(idxs_train) :] = False
+
     # The full table is reordered after the classifier is fit, so it is not held together with X.
     X = psm_df[available_columns].take(row_order).to_numpy()
     folds = fdr_cross_fit_folds(
-        psm_df[CROSS_FIT_GROUP_COLUMN].to_numpy(dtype=np.int64)[row_order],
-        CROSS_FIT_FOLDS,
+        psm_df[CROSS_FIT_GROUP_COLUMN].to_numpy(dtype=np.int64)[row_order], n_folds
     )
-    # The other candidates of a precursor are mostly noise peaks whose target label is wrong.
-    fit_mask = _best_candidate_mask(
-        X, y, psm_df[BEST_CANDIDATE_GROUP_COLUMN].to_numpy()[row_order], random_state
-    )
+
+    if train_on_best_candidate:
+        # The other candidates of a precursor are mostly noise peaks whose target label is wrong.
+        groups = psm_df[BEST_CANDIDATE_GROUP_COLUMN].to_numpy()[row_order]
+        fit_mask &= _best_candidate_mask(X, y, groups, random_state)
     logger.info(
-        f"cross-fitting the FDR classifier in {CROSS_FIT_FOLDS} folds on the best candidate of each precursor: "
-        f"{fit_mask.sum():,} of {len(X):,} rows"
+        f"fitting the FDR classifier in {n_folds} fold(s) on {fit_mask.sum():,} of {len(X):,} rows"
     )
 
     for n_retry in range(_MAX_FDR_CLASSIFIER_REINITS + 1):
-        proba = classifier.cross_fit_predict_proba(
-            X, y, folds, CROSS_FIT_FOLDS, fit_mask
-        )
-        if not any(
-            _is_collapsed(proba[folds == fold]) for fold in range(CROSS_FIT_FOLDS)
-        ):
+        if n_retry > 0:
+            classifier.reset()
+        proba = classifier.cross_fit(X, y, folds, n_folds, fit_mask)
+        if not any(_is_collapsed(proba[folds == fold]) for fold in range(n_folds)):
             break
-        # A collapse is usually an unlucky set of start weights, and the next cross-fit draws new ones.
+        # A collapse is usually an unlucky set of start weights, so a new fit recovers it.
         logger.warning(
             f"FDR classifier collapsed in at least one fold (fit {n_retry + 1} of {_MAX_FDR_CLASSIFIER_REINITS + 1})."
         )
@@ -393,7 +419,17 @@ def perform_cross_fit_fdr(  # noqa: PLR0913 # too many arguments
     )
 
     if figure_path is not None:
-        plot_fdr(y, y, proba, proba, psm_df["qval"], figure_path=figure_path)
+        # with more folds, no PSM is scored by a network that was fit on it
+        is_train = fit_mask if n_folds == 1 else np.ones(len(y), dtype=bool)
+        is_test = ~fit_mask if n_folds == 1 else is_train
+        plot_fdr(
+            y[is_train],
+            y[is_test],
+            proba[is_train],
+            proba[is_test],
+            psm_df["qval"],
+            figure_path=figure_path,
+        )
 
     return psm_df
 

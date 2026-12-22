@@ -9,6 +9,7 @@ import xxhash
 
 from alphadia.fdr import fdr
 from alphadia.fdr.classifiers import Classifier
+from alphadia.fdr.rust_classifier import RustMLPClassifier
 from alphadia.workflow.config import Config
 from alphadia.workflow.managers.base import BaseManager
 
@@ -55,7 +56,7 @@ class FDRManager(BaseManager):
     def __init__(
         self,
         feature_columns: list,
-        classifier_base: Classifier,
+        classifier_base: Classifier | RustMLPClassifier,
         config: Config,
         dia_data: "DiaDataRust | None" = None,
         random_state: int | None = None,
@@ -85,7 +86,7 @@ class FDRManager(BaseManager):
         self.feature_columns = feature_columns
         self.classifier_base = classifier_base
 
-        self._classifiers: dict[str, Classifier] = {}
+        self._classifiers: dict[str, Classifier | RustMLPClassifier] = {}
 
         self._compete_for_fragments = config["search"]["compete_for_fragments"]
 
@@ -103,7 +104,7 @@ class FDRManager(BaseManager):
         df_fragments: pd.DataFrame | None = None,
         decoy_channel: int = -1,
     ):
-        """Fit the classifier and perform FDR estimation.
+        """Fit the classifier of the Python backend and perform FDR estimation.
 
         Parameters
         ----------
@@ -217,13 +218,15 @@ class FDRManager(BaseManager):
 
         return psm_df
 
-    def cross_fit_predict(
+    def cross_fit_predict(  # noqa: PLR0913 # too many arguments
         self,
         features_df: pd.DataFrame,
         *,
+        n_folds: int,
         competitive: bool,
         fragment_provider: Callable[[pd.DataFrame], pd.DataFrame],
         excluded_columns: Collection[str] = (),
+        train_on_best_candidate: bool = False,
     ) -> pd.DataFrame:
         """Cross-fit the classifier of the Rust backend and perform FDR estimation, see `fdr.perform_cross_fit_fdr`.
 
@@ -231,12 +234,16 @@ class FDRManager(BaseManager):
         ----------
         features_df: pd.DataFrame
             The scored targets and decoys.
+        n_folds: int
+            The number of cross-fit folds. All fits on the same feature columns need the same number.
         competitive: bool
             Whether competitive scoring should be used.
         fragment_provider: Callable[[pd.DataFrame], pd.DataFrame]
             Returns the fragments of the PSMs it is given, for fragment competition.
         excluded_columns: Collection[str]
-            Feature columns the classifier does not use, although `features_df` carries them.
+            Feature columns the classifier does not use in this call, although `features_df` carries them.
+        train_on_best_candidate: bool
+            Train the classifier only on the most target-like candidate of each precursor.
         """
         available_columns = list(
             set(features_df.columns)
@@ -253,7 +260,9 @@ class FDRManager(BaseManager):
             self._classifier(available_columns),
             available_columns,
             features_df,
+            n_folds=n_folds,
             competitive=competitive,
+            train_on_best_candidate=train_on_best_candidate,
             fragment_provider=fragment_provider
             if self._compete_for_fragments
             else None,
@@ -301,7 +310,9 @@ class FDRManager(BaseManager):
         ):
             raise ValueError(f"decoy_channel {decoy_channel} not found in features_df")
 
-    def _classifier(self, available_columns: list[str]) -> Classifier:
+    def _classifier(
+        self, available_columns: list[str]
+    ) -> Classifier | RustMLPClassifier:
         """Return the classifier of these feature columns, which a fit trains further in place.
 
         The first fit on a set of feature columns starts from a copy of `classifier_base`.

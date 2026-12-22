@@ -15,6 +15,7 @@ from alphadia_search_rs import (
 from alphadia_search_rs import DIAData as DiaDataRust
 
 from alphadia.constants.keys import CalibCols
+from alphadia.fdr.fdr import CALIBRATION_CROSS_FIT_FOLDS, CROSS_FIT_FOLDS
 from alphadia.raw_data.alpharaw_wrapper import DEFAULT_VALUE_NO_MOBILITY
 from alphadia.reporting.reporting import Pipeline
 from alphadia.search.python.scoring.scoring import (
@@ -285,11 +286,12 @@ class RustExtractionHandler(ExtractionHandler):
         features_df : pd.DataFrame
             DataFrame with features (scored candidates)
         fragments : pd.DataFrame | CandidateCollection
-            The quantified fragments of all candidates of `features_df`, or in the final round these candidates, of
-            which only those that enter fragment competition are quantified.
+            The quantified fragments of all candidates of `features_df`, or these candidates. For candidates, only
+            the candidates that enter fragment competition are quantified.
         final_round : bool, default=False
-            Whether this is the FDR of the final search. It is cross-fitted, see `fdr.perform_cross_fit_fdr`, and leaves
-            `FINAL_ROUND_EXCLUDED_FEATURES` out. The calibration rounds train one classifier further instead.
+            Whether this is the FDR of the final search. It leaves `FINAL_ROUND_EXCLUDED_FEATURES` out, trains only on the
+            most target-like candidate of each precursor and is cross-fitted in `CROSS_FIT_FOLDS` folds. A calibration
+            round trains on all candidates, in `CALIBRATION_CROSS_FIT_FOLDS` folds.
         max_qval : float, optional
             Keep the precursors up to this q-value instead of `fdr.fdr`.
 
@@ -299,7 +301,9 @@ class RustExtractionHandler(ExtractionHandler):
             Post-FDR precursors up to the q-value threshold. Use `candidates_of` to select their candidates.
         """
 
-        def quantified_fragments(psm_df: pd.DataFrame) -> pd.DataFrame:
+        def fragments_of(psm_df: pd.DataFrame) -> pd.DataFrame:
+            if isinstance(fragments, pd.DataFrame):
+                return fragments
             # Fragment competition needs observed fragments, which scoring does not return.
             # Quantifying only the PSMs that enter competition avoids quantifying every candidate.
             _, fragments_df = self.quantify_candidates(
@@ -307,21 +311,14 @@ class RustExtractionHandler(ExtractionHandler):
             )
             return fragments_df
 
-        competitive = self._config["fdr"]["competitive_scoring"]
-        if final_round:
-            precursor_fdr_df = self._fdr_manager.cross_fit_predict(
-                features_df,
-                competitive=competitive,
-                fragment_provider=quantified_fragments,
-                excluded_columns=FINAL_ROUND_EXCLUDED_FEATURES,
-            )
-        else:
-            precursor_fdr_df = self._fdr_manager.fit_predict(
-                features_df,
-                decoy_strategy="precursor",  # TODO support channel_wise, raise error for now
-                competitive=competitive,
-                df_fragments=fragments,
-            )
+        precursor_fdr_df = self._fdr_manager.cross_fit_predict(
+            features_df,
+            n_folds=CROSS_FIT_FOLDS if final_round else CALIBRATION_CROSS_FIT_FOLDS,
+            competitive=self._config["fdr"]["competitive_scoring"],
+            fragment_provider=fragments_of,
+            excluded_columns=FINAL_ROUND_EXCLUDED_FEATURES if final_round else (),
+            train_on_best_candidate=final_round,
+        )
         return precursor_fdr_df[
             precursor_fdr_df["qval"]
             <= (self._config["fdr"]["fdr"] if max_qval is None else max_qval)

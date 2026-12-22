@@ -6,11 +6,22 @@ import numpy as np
 import pandas as pd
 import pytest
 import torch
-from alphadia_search_rs import fdr_cross_fit_folds
+from alphadia_search_rs import (
+    fdr_cross_fit_folds,
+    fdr_mlp_fit,
+    fdr_mlp_predict,
+    fdr_quantile_fit,
+    fdr_quantile_transform,
+)
 
 from alphadia.constants.keys import FeatureTransform
 from alphadia.fdr import fdr
-from alphadia.fdr.classifiers import BinaryClassifierLegacyNewBatching, Classifier
+from alphadia.fdr.classifiers import (
+    _MIN_ROWS_FOR_QUANTILE_TRANSFORM,
+    _N_QUANTILES,
+    BinaryClassifierLegacyNewBatching,
+    Classifier,
+)
 from alphadia.fdr.rust_classifier import RustMLPClassifier
 
 
@@ -512,18 +523,19 @@ class _CrossFitRecorder:
 
     def __init__(self, n_collapses: int = 0):
         self.n_collapses = n_collapses
-        self.n_calls = 0
+        self.reset_count = 0
 
-    def cross_fit_predict_proba(self, x, y, folds, n_folds, fit_mask):  # noqa: ARG002
+    def cross_fit(self, x, y, folds, n_folds, fit_mask):
         self.x, self.y, self.folds, self.fit_mask = x.copy(), y, folds, fit_mask
-        self.n_calls += 1
         proba = 1 / (1 + np.exp(-x[:, 0]))
         # only one fold collapses
-        return (
-            np.where(folds == 0, 0.5, proba)
-            if self.n_calls <= self.n_collapses
-            else proba
-        )
+        return np.where(folds == 0, 0.5, proba) if self._collapses() else proba
+
+    def _collapses(self):
+        return self.reset_count < self.n_collapses
+
+    def reset(self):
+        self.reset_count += 1
 
 
 def _gen_candidate_df() -> pd.DataFrame:
@@ -538,23 +550,28 @@ def _gen_candidate_df() -> pd.DataFrame:
 
 
 def _run_cross_fit_fdr(classifier, psm_df, **kwargs):
+    kwargs = {"n_folds": 5, "competitive": True, "random_state": 0} | kwargs
     return fdr.perform_cross_fit_fdr(
-        classifier,
-        ["feature", "rank", "precursor_feature"],
-        psm_df,
-        competitive=True,
-        random_state=0,
-        **kwargs,
+        classifier, ["feature", "rank", "precursor_feature"], psm_df, **kwargs
     )
 
 
-def test_perform_cross_fit_fdr_keeps_elution_groups_in_a_fold_and_fits_on_the_best_candidates():
+@pytest.mark.parametrize("train_on_best_candidate", [True, False])
+@pytest.mark.parametrize("n_folds", [1, 5])
+def test_perform_cross_fit_fdr_keeps_elution_groups_in_a_fold_and_masks_the_rows_to_fit(
+    n_folds, train_on_best_candidate
+):
     # Given: a target and a decoy precursor per elution group, with two candidates each
     psm_df = _gen_candidate_df()
     classifier = _CrossFitRecorder()
 
     # When: the FDR is cross-fitted
-    result = _run_cross_fit_fdr(classifier, psm_df)
+    result = _run_cross_fit_fdr(
+        classifier,
+        psm_df,
+        n_folds=n_folds,
+        train_on_best_candidate=train_on_best_candidate,
+    )
 
     # Then: labels and folds belong to the rows of x, and all rows of an elution group are in one of the folds
     precursor_idx = classifier.x[:, 2].astype(int)
@@ -562,27 +579,34 @@ def test_perform_cross_fit_fdr_keeps_elution_groups_in_a_fold_and_fits_on_the_be
     np.testing.assert_array_equal(classifier.y, precursor_idx >= n_groups)
     folds = pd.Series(classifier.folds).groupby(precursor_idx % n_groups)
     assert (folds.nunique() == 1).all()
-    assert set(classifier.folds) == set(range(fdr.CROSS_FIT_FOLDS))
-    # and the fit gets one candidate per precursor
+    assert set(classifier.folds) == set(range(n_folds))
+    # and the fit gets all candidates or one per precursor, with one fold among 80 % of the rows
     fitted = precursor_idx[classifier.fit_mask]
-    assert sorted(fitted) == sorted(psm_df["precursor_idx"].unique())
+    if train_on_best_candidate:
+        assert len(set(fitted)) == len(fitted)
+    if n_folds > 1:
+        assert len(fitted) == len(psm_df) // (2 if train_on_best_candidate else 1)
+        assert set(fitted) == set(psm_df["precursor_idx"])
+    elif not train_on_best_candidate:
+        assert len(fitted) == int(0.8 * len(psm_df))
+
     # and the best PSM of every elution group is returned
     assert sorted(result["elution_group_idx"]) == list(range(n_groups))
 
 
 @pytest.mark.parametrize(
-    ("n_collapses", "n_calls"),
-    [(0, 1), (1, 2), (9, 1 + fdr._MAX_FDR_CLASSIFIER_REINITS)],
+    ("n_collapses", "n_resets"),
+    [(0, 0), (1, 1), (9, fdr._MAX_FDR_CLASSIFIER_REINITS)],
 )
-def test_perform_cross_fit_fdr_starts_again_if_a_fold_collapses(n_collapses, n_calls):
+def test_perform_cross_fit_fdr_starts_again_if_a_fold_collapses(n_collapses, n_resets):
     # Given: a classifier with a collapsed fold in its first cross-fits
     classifier = _CrossFitRecorder(n_collapses)
 
     # When: the FDR is cross-fitted
     _run_cross_fit_fdr(classifier, _gen_candidate_df())
 
-    # Then: it is repeated until no fold collapses, up to the maximum number of retries
-    assert classifier.n_calls == n_calls
+    # Then: it starts again from scratch until no fold collapses, up to the maximum number of retries
+    assert classifier.reset_count == n_resets
 
 
 def test_perform_cross_fit_fdr_gets_the_fragments_of_the_competing_psms():
@@ -606,37 +630,104 @@ def test_perform_cross_fit_fdr_gets_the_fragments_of_the_competing_psms():
     assert mock_compete.call_args.args[1] is provider.return_value
 
 
-@pytest.mark.parametrize("n_rows", [6000, 600])  # with and without quantile transform
-def test_rust_classifier_does_not_fit_on_the_fold_it_scores(n_rows):
-    # Given: two separable classes in 3 folds, and the same rows with the labels of fold 0 swapped
+def test_perform_cross_fit_fdr_with_one_fold_matches_perform_fdr():
+    # Given: the candidates of three calibration rounds, each with more PSMs than the last, and a network per path
+    psm_df = _gen_candidate_df()
+    columns = ["feature", "rank"]
+    by_split, by_fold = _SingleFit(random_state=1), RustMLPClassifier(random_state=1)
+
+    for n_rows in (600, 1200, len(psm_df)):
+        # When: both paths perform the FDR, training their network further
+        batch = psm_df.iloc[:n_rows]
+        kwargs = {"competitive": True, "random_state": n_rows}
+        expected = fdr.perform_fdr(
+            by_split, columns, batch, batch["decoy"].to_numpy() == 1, **kwargs
+        )
+        result = fdr.perform_cross_fit_fdr(by_fold, columns, batch, n_folds=1, **kwargs)
+
+        # Then: the PSMs, probabilities and q-values are identical
+        pd.testing.assert_frame_equal(
+            result.reset_index(drop=True), expected.reset_index(drop=True)
+        )
+
+
+class _SingleFit(RustMLPClassifier):
+    """The separate fit and prediction that `perform_fdr` calls, from the functions of a single network."""
+
+    def fit(self, x, y):
+        x = np.ascontiguousarray(x, dtype=np.float32)
+        seed = int(self._np_rng.integers(0, 2**31))
+        self._quantiles = (
+            fdr_quantile_fit(x, n_quantiles=_N_QUANTILES, seed=seed)
+            if len(x) >= _MIN_ROWS_FOR_QUANTILE_TRANSFORM
+            else None
+        )
+        self._params = fdr_mlp_fit(
+            self._transform(x),
+            np.ascontiguousarray(y, dtype=np.float32),
+            hidden_layers=self.layers,
+            epochs=self.epochs,
+            batch_size=self.batch_size,
+            learning_rate=self.learning_rate,
+            weight_decay=self.weight_decay,
+            seed=seed,
+            params=self._params,
+            cosine_schedule=False,
+            average_last_epoch=True,
+        )
+
+    def predict_proba(self, x):
+        x = self._transform(np.ascontiguousarray(x, dtype=np.float32))
+        logit = fdr_mlp_predict(x, hidden_layers=self.layers, params=self._params)
+        proba = 1 / (1 + np.exp(-logit.astype(np.float64)))
+        return np.stack([1 - proba, proba], axis=1)
+
+    def _transform(self, x):
+        if self._quantiles is None:
+            return x
+        return fdr_quantile_transform(x, self._quantiles, mid_rank_bounds=True)
+
+
+def _gen_cross_fit_rows(n_rows: int = 6000):
+    """Two separable classes with one group per pair of rows, in 3 folds."""
     x, y = gen_data_np(n_samples=n_rows // 2)
     folds = fdr_cross_fit_folds(np.arange(len(x)) // 2, 3)
+    return x, y, folds
+
+
+@pytest.mark.parametrize("n_rows", [6000, 600])  # with and without quantile transform
+def test_rust_classifier_does_not_fit_on_the_fold_it_scores(n_rows):
+    # Given: rows in 3 folds, and the same rows with the labels of fold 0 swapped
+    x, y, folds = _gen_cross_fit_rows(n_rows)
     y_swapped = np.where(folds == 0, 1 - y, y)
     fit_mask = np.ones(len(x), dtype=bool)
 
-    # When: both are cross-fitted
-    proba, proba_swapped = (
-        RustMLPClassifier(random_state=1).cross_fit_predict_proba(
-            x, labels, folds, 3, fit_mask
+    # When: both are cross-fitted twice, so that the second call trains the networks of the first further
+    first, second = (
+        [classifier.cross_fit(x, labels, folds, 3, fit_mask) for _ in range(2)]
+        for classifier, labels in (
+            (RustMLPClassifier(random_state=1), y),
+            (RustMLPClassifier(random_state=1), y_swapped),
         )
-        for labels in (y, y_swapped)
     )
 
     # Then: the probabilities of fold 0 do not depend on its labels, those of the other folds do
-    np.testing.assert_array_equal(proba[folds == 0], proba_swapped[folds == 0])
-    assert not np.array_equal(proba[folds == 1], proba_swapped[folds == 1])
+    for proba, proba_swapped in zip(first, second, strict=True):
+        np.testing.assert_array_equal(proba[folds == 0], proba_swapped[folds == 0])
+        assert not np.array_equal(proba[folds == 1], proba_swapped[folds == 1])
+    assert not np.array_equal(first[0], first[1])
 
 
-def test_rust_classifier_cross_fit_keeps_the_fitted_network():
+def test_rust_classifier_starts_from_scratch_after_a_reset():
     # Given: a fitted classifier
-    x, y = gen_data_np(n_samples=3000)
+    x, y, folds = _gen_cross_fit_rows()
+    fit_mask = np.ones(len(x), dtype=bool)
     classifier = RustMLPClassifier(random_state=1)
-    classifier.fit(x, y)
-    before = classifier.predict_proba(x)
+    classifier.cross_fit(x, y, folds, 3, fit_mask)
 
-    # When: it is cross-fitted
-    folds = fdr_cross_fit_folds(np.arange(len(x)), 3)
-    classifier.cross_fit_predict_proba(x, y, folds, 3, np.ones(len(x), dtype=bool))
+    # When: it is reset
+    classifier.reset()
 
-    # Then: its own network is unchanged
-    np.testing.assert_array_equal(classifier.predict_proba(x), before)
+    # Then: it can be fit in another number of folds
+    proba = classifier.cross_fit(x, y, np.zeros_like(folds), 1, fit_mask)
+    assert proba.shape == (len(x),)
