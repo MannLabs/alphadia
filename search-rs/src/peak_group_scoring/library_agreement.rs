@@ -44,8 +44,6 @@ feature_block! {
         pub ent_sim_corrweighted: f32,
         /// mean of |fitted - library| over all fragments, both scaled to unit sum
         pub fit_intensity_abs_diff_mean: f32,
-        /// sample standard deviation of |fitted - library| over all fragments
-        pub fit_intensity_abs_diff_std: f32,
         /// maximum of |fitted - library| over all fragments
         pub fit_intensity_abs_diff_max: f32,
         /// sample standard deviation of |fitted - library| over the y ions, scaled to unit sum over all fragments
@@ -115,11 +113,10 @@ fn fitted_spread(
         .iter()
         .map(|&t| t == FragmentType::Y)
         .collect();
-    let (mean, std, max) = intensity_abs_diff_stats(&fitted, library_intensities, None);
+    let (mean, _, max) = intensity_abs_diff_stats(&fitted, library_intensities, None);
     let (_, y_std, _) = intensity_abs_diff_stats(&fitted, library_intensities, Some(&y_mask));
     LibraryAgreementFeatures {
         fit_intensity_abs_diff_mean: finite_or_zero(mean),
-        fit_intensity_abs_diff_std: finite_or_zero(std),
         fit_intensity_abs_diff_max: finite_or_zero(max),
         fit_y_intensity_abs_diff_std: finite_or_zero(y_std),
         ..Default::default()

@@ -3,12 +3,12 @@
 //!
 //! In DIA every MS2 spectrum is chimeric, so the share alone mostly measures how crowded the window is. A real
 //! precursor still carries a large part of what its window records at its apex, while a wrong candidate that sits on
-//! another precursor's peak claims only a small part of it. The rank and z-score compare the share with the
+//! another precursor's peak claims only a small part of it. The rank compares the share with the
 //! candidates of the same window group (`crate::window_groups`) whose apex lies within WINDOW_SHARE_CYCLE_RADIUS
 //! cycles, which corrects for the crowding. Their shares have the same denominator: the signal of the same isolation
-//! windows. They need all candidates, so they are set after the per-candidate scoring. A candidate outside every
-//! isolation window (`NO_WINDOW_GROUP`) has no share and no window to be compared in: its share is 0, its rank 0.5
-//! and its z-score 0.
+//! windows. It needs all candidates, so it is set after the per-candidate scoring. A candidate outside every
+//! isolation window (`NO_WINDOW_GROUP`) has no share and no window to be compared in: its share is 0 and its
+//! rank 0.5.
 //!
 //! All values are finite, never NaN, because NaN rows are dropped before the classifier.
 
@@ -23,8 +23,8 @@ use crate::peak_group_scoring::features::CandidateFeature;
 use crate::peak_group_scoring::utils::finite_or_zero;
 use crate::quadrupole_observation::QuadrupoleObservation;
 
-/// Candidates of the same isolation window whose apex lies within this many cycles are compared for the rank and
-/// z-score of the window share.
+/// Candidates of the same isolation window whose apex lies within this many cycles are compared for the rank
+/// of the window share.
 pub const WINDOW_SHARE_CYCLE_RADIUS: u32 = 2;
 
 feature_block! {
@@ -35,9 +35,6 @@ feature_block! {
         /// rank of the share among the candidates of the window within WINDOW_SHARE_CYCLE_RADIUS apex cycles (ties
         /// count half, 0.5 if alone)
         pub apex_window_signal_frac_rank: f32,
-        /// z-score of the share against the mean and std of the other candidates of the same window and cycles
-        /// (leave-one-out), 0 with fewer than two of them or if their shares are all the same
-        pub apex_window_signal_frac_zscore: f32,
     }
 }
 
@@ -125,17 +122,10 @@ pub fn apex_window_signal_frac(xic: &Array2<f32>, apex: usize, window_intensity:
     finite_or_zero(xic.column(apex).sum() / window_intensity).clamp(0.0, 1.0)
 }
 
-/// Smallest standard deviation of the other candidates' shares for a z-score; shares lie in [0, 1], so a smaller
-/// one is rounding noise of the summed squares.
-const WINDOW_SHARE_MIN_STD: f64 = 1e-6;
-
-/// The candidates of one window group and apex cycle: their shares in `Comparison::sorted_fracs`, with their sum and
-/// sum of squares.
+/// The candidates of one window group and apex cycle: their shares in `Comparison::sorted_fracs`.
 struct Bucket {
     key: (u32, u32),
     fracs: Range<usize>,
-    sum: f64,
-    sum_sq: f64,
 }
 
 /// The shares of all candidates with a window group, sorted by window group, apex cycle and share, so that one sort
@@ -163,12 +153,9 @@ impl Comparison {
         for group in
             sorted.chunk_by(|a, b| (a.window_group, a.apex_cycle) == (b.window_group, b.apex_cycle))
         {
-            let fracs = group.iter().map(|entry| entry.frac as f64);
             buckets.push(Bucket {
                 key: (group[0].window_group, group[0].apex_cycle),
                 fracs: start..start + group.len(),
-                sum: fracs.clone().sum(),
-                sum_sq: fracs.map(|frac| frac * frac).sum(),
             });
             start += group.len();
         }
@@ -196,13 +183,10 @@ impl Comparison {
 /// The window-share features of every candidate, in the order of `entries`.
 ///
 /// Each candidate is compared to the other candidates with the same window group and
-/// `|apex_cycle - own apex_cycle| <= radius`:
-/// - rank: share of the other candidates with a lower fraction (ties count half), 0.5 if alone
-/// - z-score of its fraction against the mean and population std of the others' fractions (leave-one-out, so that it
-///   keeps the size of a difference instead of being bounded by sqrt(n - 1)), 0 with fewer than two others or if
-///   their fractions are all the same
+/// `|apex_cycle - own apex_cycle| <= radius`. Its rank is the share of the other candidates with a lower fraction
+/// (ties count half), 0.5 if alone.
 ///
-/// Candidates outside every isolation window (NO_WINDOW_GROUP) are not compared: rank 0.5, z-score 0.
+/// Candidates outside every isolation window (NO_WINDOW_GROUP) are not compared: rank 0.5.
 pub fn window_share_features(
     entries: &[WindowShareEntry],
     radius: u32,
@@ -216,11 +200,9 @@ pub fn window_share_features(
                 return WindowShareFeatures {
                     apex_window_signal_frac: frac,
                     apex_window_signal_frac_rank: 0.5,
-                    apex_window_signal_frac_zscore: 0.0,
                 };
             }
             let (mut n, mut lower, mut equal) = (0usize, 0usize, 0usize);
-            let (mut sum, mut sum_sq) = (0.0f64, 0.0f64);
             let cycles =
                 entry.apex_cycle.saturating_sub(radius)..=entry.apex_cycle.saturating_add(radius);
             for bucket in comparison.buckets(entry.window_group, cycles) {
@@ -230,8 +212,6 @@ pub fn window_share_features(
                 n += sorted.len();
                 lower += below;
                 equal += not_above - below;
-                sum += bucket.sum;
-                sum_sq += bucket.sum_sq;
             }
             // the candidate itself is one of the equal values
             let others = n.saturating_sub(1);
@@ -240,25 +220,9 @@ pub fn window_share_features(
             } else {
                 (lower as f32 + 0.5 * equal.saturating_sub(1) as f32) / others as f32
             };
-            // leave-one-out: mean and population std of the others
-            let zscore = if others >= 2 {
-                let frac = frac as f64;
-                let mean = (sum - frac) / others as f64;
-                let std = ((sum_sq - frac * frac) / others as f64 - mean * mean)
-                    .max(0.0)
-                    .sqrt();
-                if std > WINDOW_SHARE_MIN_STD {
-                    ((frac - mean) / std) as f32
-                } else {
-                    0.0
-                }
-            } else {
-                0.0
-            };
             WindowShareFeatures {
                 apex_window_signal_frac: frac,
                 apex_window_signal_frac_rank: finite_or_zero(rank),
-                apex_window_signal_frac_zscore: finite_or_zero(zscore),
             }
         })
         .collect()

@@ -71,8 +71,6 @@ feature_block! {
         pub num_over_50_y_long: f32,
         /// co-eluting doubly charged fragments
         pub num_over_50_z2: f32,
-        /// share of the library intensity in co-eluting fragments
-        pub lib_share_over_50: f32,
         /// fragment correlations averaged with the library intensity shares as weights
         pub xic_libweighted: f32,
         /// fragment correlations averaged with the observed intensity shares as weights
@@ -211,15 +209,6 @@ pub fn calculate_ion_coverage_features(
     }
     if total_intensity > 0.0 {
         features.short_ion_intensity_share = short_intensity / total_intensity;
-    }
-
-    let library_total: f32 = library_intensities.iter().sum();
-    let library_coeluting: f32 = (0..n)
-        .filter(|&i| coeluting[i])
-        .map(|i| library_intensities[i])
-        .sum();
-    if library_total > 0.0 {
-        features.lib_share_over_50 = library_coeluting / library_total;
     }
 
     let library: Vec<f64> = library_intensities.iter().map(|&x| x as f64).collect();

@@ -34,8 +34,6 @@ feature_block! {
         pub mplus1_correlation: f32,
         /// library-intensity share of the co-eluting fragments whose M+1 co-elutes
         pub mplus1_lib_share: f32,
-        /// number of co-eluting fragments whose M+1 co-elutes
-        pub mplus1_count: f32,
         /// observed-intensity weighted mean |ln(observed M+1 / M ratio / expected ratio)| over the co-eluting
         /// fragments, at most MAX_LOG_RATIO_ERROR per fragment
         pub mplus1_ratio_error: f32,
@@ -43,8 +41,6 @@ feature_block! {
         pub mminus1_correlation: f32,
         /// library-intensity share of the co-eluting fragments whose M-1 co-elutes
         pub mminus1_lib_share: f32,
-        /// number of co-eluting fragments whose M-1 co-elutes
-        pub mminus1_count: f32,
         /// M-1 intensity as a share of the M-1 and M intensity, summed over the co-eluting fragments
         pub mminus1_intensity_share: f32,
     }
@@ -142,11 +138,9 @@ pub fn calculate_fragment_isotope_features(
         mminus1_correlation_sum += observed * mminus1_correlation;
         mminus1_observed_total += mminus1_intensities[i];
         if mplus1_correlation > COELUTION_MIN_CORRELATION {
-            features.mplus1_count += 1.0;
             mplus1_library += library_intensities[i];
         }
         if mminus1_correlation > COELUTION_MIN_CORRELATION {
-            features.mminus1_count += 1.0;
             mminus1_library += library_intensities[i];
         }
     }

@@ -67,70 +67,63 @@ fn numbered_full_feature() -> CandidateFeature {
             num_over_50_y_mid: 26.0,
             num_over_50_y_long: 27.0,
             num_over_50_z2: 28.0,
-            lib_share_over_50: 29.0,
-            xic_libweighted: 30.0,
-            xic_obsweighted: 31.0,
-            ion_fisher_lib: 32.0,
+            xic_libweighted: 29.0,
+            xic_obsweighted: 30.0,
+            ion_fisher_lib: 31.0,
         }),
         library_agreement: Some(LibraryAgreementFeatures {
-            log_ratio_std: 33.0,
-            y_intensity_correlation: 34.0,
-            lib_cosine_over_50: 35.0,
-            ent_sim: 36.0,
-            ent_sim_corrweighted: 37.0,
-            fit_intensity_abs_diff_mean: 38.0,
-            fit_intensity_abs_diff_std: 39.0,
-            fit_intensity_abs_diff_max: 40.0,
-            fit_y_intensity_abs_diff_std: 41.0,
+            log_ratio_std: 32.0,
+            y_intensity_correlation: 33.0,
+            lib_cosine_over_50: 34.0,
+            ent_sim: 35.0,
+            ent_sim_corrweighted: 36.0,
+            fit_intensity_abs_diff_mean: 37.0,
+            fit_intensity_abs_diff_max: 38.0,
+            fit_y_intensity_abs_diff_std: 39.0,
         }),
         window_share: Some(WindowShareFeatures {
-            apex_window_signal_frac: 42.0,
-            apex_window_signal_frac_rank: 43.0,
-            apex_window_signal_frac_zscore: 44.0,
+            apex_window_signal_frac: 40.0,
+            apex_window_signal_frac_rank: 41.0,
         }),
         fragment_isotope: Some(FragmentIsotopeFeatures {
-            mplus1_correlation: 45.0,
-            mplus1_lib_share: 46.0,
-            mplus1_count: 47.0,
-            mplus1_ratio_error: 48.0,
-            mminus1_correlation: 49.0,
-            mminus1_lib_share: 50.0,
-            mminus1_count: 51.0,
-            mminus1_intensity_share: 52.0,
+            mplus1_correlation: 42.0,
+            mplus1_lib_share: 43.0,
+            mplus1_ratio_error: 44.0,
+            mminus1_correlation: 45.0,
+            mminus1_lib_share: 46.0,
+            mminus1_intensity_share: 47.0,
         }),
         ms1: Some(Ms1Features {
-            ms1_signal_at_apex: 53.0,
-            ms1_isotope_correlation: 54.0,
-            ms1_isotope_cosine: 55.0,
-            ms1_m_minus_1_frac: 56.0,
-            ms1_log_intensity: 57.0,
-            ms1_iso_m1_err: 58.0,
-            ms1_m0_accurate_share: 59.0,
-            ms1_m1_accurate_share: 60.0,
-            ms1_fine_shape: 61.0,
-            ms1_fine_iso_corr: 62.0,
+            ms1_signal_at_apex: 48.0,
+            ms1_isotope_correlation: 49.0,
+            ms1_isotope_cosine: 50.0,
+            ms1_m_minus_1_frac: 51.0,
+            ms1_log_intensity: 52.0,
+            ms1_iso_m1_err: 53.0,
+            ms1_m0_accurate_share: 54.0,
+            ms1_m1_accurate_share: 55.0,
+            ms1_fine_shape: 56.0,
+            ms1_fine_iso_corr: 57.0,
         }),
         detection: Some(DetectionFeatures {
-            shadow_lib_share: 63.0,
-            det_faint_hits: 64.0,
-            det_faint_miss: 65.0,
+            shadow_lib_share: 58.0,
         }),
         apex_coincidence: Some(ApexCoincidenceFeatures {
-            apex_coincidence: 66.0,
-            apex_lib_excess: 67.0,
-            flank_hit_rate: 68.0,
+            apex_coincidence: 59.0,
+            apex_lib_excess: 60.0,
+            flank_hit_rate: 61.0,
         }),
         scan_context: Some(ScanContextFeatures {
-            scan_log_candidates: 69.0,
-            claim_rarity: 70.0,
+            scan_log_candidates: 62.0,
+            claim_rarity: 63.0,
         }),
         mobility: Some(MobilityFeatures {
-            mobility_corr: 71.0,
-            mobility_comobile_share: 72.0,
-            mobility_fwhm: 73.0,
-            mobility_apex_delta: 74.0,
-            mobility_apex_spread: 75.0,
-            mobility_ms1_corr: 76.0,
+            mobility_corr: 64.0,
+            mobility_comobile_share: 65.0,
+            mobility_fwhm: 66.0,
+            mobility_apex_delta: 67.0,
+            mobility_apex_spread: 68.0,
+            mobility_ms1_corr: 69.0,
         }),
     }
 }
@@ -260,8 +253,8 @@ fn test_block_column_names_are_the_field_names() {
             .fit_y_intensity_abs_diff_std
     );
     assert_eq!(
-        value_of("apex_window_signal_frac_zscore"),
-        feature.window_share.unwrap().apex_window_signal_frac_zscore
+        value_of("apex_window_signal_frac_rank"),
+        feature.window_share.unwrap().apex_window_signal_frac_rank
     );
     assert_eq!(
         value_of("mminus1_intensity_share"),
@@ -272,8 +265,8 @@ fn test_block_column_names_are_the_field_names() {
         feature.ms1.unwrap().ms1_fine_iso_corr
     );
     assert_eq!(
-        value_of("det_faint_miss"),
-        feature.detection.unwrap().det_faint_miss
+        value_of("shadow_lib_share"),
+        feature.detection.unwrap().shadow_lib_share
     );
 }
 
@@ -287,7 +280,7 @@ fn test_full_appends_the_ms1_and_detection_blocks_after_the_fragment_isotope_blo
     let num_after = ApexCoincidenceFeatures::NAMES.len()
         + ScanContextFeatures::NAMES.len()
         + MobilityFeatures::NAMES.len();
-    let num_before = names.len() - 13 - num_after;
+    let num_before = names.len() - 11 - num_after;
     assert_eq!(names[num_before - 1], "mminus1_intensity_share");
     assert_eq!(
         names[names.len() - num_after..],
@@ -312,8 +305,6 @@ fn test_full_appends_the_ms1_and_detection_blocks_after_the_fragment_isotope_blo
             "ms1_fine_shape",
             "ms1_fine_iso_corr",
             "shadow_lib_share",
-            "det_faint_hits",
-            "det_faint_miss",
         ]
     );
 }

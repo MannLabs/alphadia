@@ -1034,7 +1034,6 @@ fn test_calculate_ion_coverage_features_ion_lengths() {
     assert_eq!(features.num_over_50_y_long, 1.0);
     // the short ions b2 and y3 carry 20 of 100
     assert!((features.short_ion_intensity_share - 0.2).abs() < 1e-6);
-    assert!((features.lib_share_over_50 - 0.75).abs() < 1e-6);
 }
 
 #[test]
@@ -1089,7 +1088,6 @@ fn test_calculate_ion_coverage_features() {
         features.num_over_50_b_long + features.num_over_50_y_short + features.num_over_50_y_mid,
         0.0
     );
-    assert!((features.lib_share_over_50 - 0.75).abs() < 1e-6);
     // neither doubly charged fragment (y5 without signal, y3 at 0.25) co-elutes
     assert_eq!(features.num_over_50_z2, 0.0);
 }
@@ -1477,11 +1475,7 @@ fn test_window_share_feature_names() {
     use super::window_share::WindowShareFeatures;
     assert_eq!(
         WindowShareFeatures::NAMES,
-        [
-            "apex_window_signal_frac",
-            "apex_window_signal_frac_rank",
-            "apex_window_signal_frac_zscore",
-        ]
+        ["apex_window_signal_frac", "apex_window_signal_frac_rank",]
     );
 }
 
@@ -1583,11 +1577,8 @@ fn test_window_share_features_compare_within_window_group_and_cycle_radius() {
     assert_close(features[0].apex_window_signal_frac_rank, 0.0);
     // second: neighbours 0.1 and 0.2, both lower
     assert_close(features[1].apex_window_signal_frac_rank, 1.0);
-    // leave-one-out: the others have mean 0.15 and std 0.05
-    assert_close(features[1].apex_window_signal_frac_zscore, 3.0);
     // alone in its window group or cycle range
     assert_close(features[3].apex_window_signal_frac_rank, 0.5);
-    assert_close(features[3].apex_window_signal_frac_zscore, 0.0);
     assert_close(features[4].apex_window_signal_frac_rank, 0.5);
 }
 
@@ -1607,32 +1598,8 @@ fn test_window_share_features_do_not_compare_candidates_outside_every_window() {
 
     for feature in &features[..3] {
         assert_close(feature.apex_window_signal_frac_rank, 0.5);
-        assert_close(feature.apex_window_signal_frac_zscore, 0.0);
     }
     assert_close(features[3].apex_window_signal_frac_rank, 0.5);
-}
-
-#[test]
-fn test_window_share_zscore_leaves_the_candidate_out() {
-    use super::window_share::window_share_features;
-    let features = window_share_features(
-        &[
-            window_share_entry(1, 5, 0.1),
-            window_share_entry(1, 5, 0.2),
-            window_share_entry(1, 5, 0.9),
-            // two candidates: one other has no spread, so no z-score
-            window_share_entry(2, 5, 0.01),
-            window_share_entry(2, 5, 0.9),
-        ],
-        0,
-    );
-
-    // others 0.1 and 0.2: mean 0.15, std 0.05; with the candidate included it would be bounded by sqrt(2)
-    assert_close(features[2].apex_window_signal_frac_zscore, 15.0);
-    assert_close(features[0].apex_window_signal_frac_zscore, -0.45 / 0.35);
-    assert_close(features[3].apex_window_signal_frac_zscore, 0.0);
-    assert_close(features[4].apex_window_signal_frac_zscore, 0.0);
-    assert_close(features[4].apex_window_signal_frac_rank, 1.0);
 }
 
 #[test]
@@ -1686,12 +1653,10 @@ fn test_set_cross_candidate_features_sets_the_whole_window_share_block() {
     let inputs = vec![
         CrossCandidateInput {
             window_share: window_share_entry(1, 5, 0.1),
-            detection: detection_evidence(0.0),
             ..Default::default()
         },
         CrossCandidateInput {
             window_share: window_share_entry(1, 5, 0.3),
-            detection: detection_evidence(0.0),
             ..Default::default()
         },
     ];
@@ -1749,80 +1714,6 @@ fn test_set_cross_candidate_features_sets_the_whole_scan_context_block() {
     assert_close(scan_log_candidates[0], 2.0f32.log10());
     assert_close(scan_log_candidates[1], 2.0f32.log10());
     assert_close(scan_log_candidates[2], 0.0);
-}
-
-#[cfg(test)]
-/// The detection evidence of a candidate with 12 fragments of falling library intensity, the first six hit at the apex
-/// with `apex_intensity` (none hit if 0), no flank hits, sampled for the background.
-fn detection_evidence(apex_intensity: f32) -> super::detection::DetectionEvidence {
-    use super::detection::{DetectionEvidence, DetectionFragment};
-    DetectionEvidence {
-        fragments: (0..12)
-            .map(|f| DetectionFragment {
-                library_intensity: 12.0 - f as f32,
-                apex_intensity: if f < 6 { apex_intensity } else { 0.0 },
-                flank_hits: 0,
-            })
-            .collect(),
-        flank_scans: 12,
-        selection_score: apex_intensity,
-        background_sample: true,
-        flank_hit_intensities: Vec::new(),
-    }
-}
-
-#[test]
-fn test_set_cross_candidate_features_fills_the_faint_terms_from_the_evidence() {
-    use super::cross_candidate::{set_cross_candidate_features, CrossCandidateInput};
-    use super::detection::{DetectionFeatures, DetectionModel};
-    use super::feature_set::FeatureSet;
-    use super::features::CandidateFeature;
-    // given: one candidate hit at the apex, one not, both with a shadow share set per candidate
-    let candidate = || CandidateFeature {
-        precursor_idx: 0,
-        rank: 0,
-        mobility_observed: f32::NAN,
-        fwhm_mobility: f32::NAN,
-        core: Default::default(),
-        ion_coverage: Some(Default::default()),
-        library_agreement: None,
-        window_share: None,
-        fragment_isotope: None,
-        ms1_apex: None,
-        ms1: None,
-        apex_coincidence: None,
-        detection: Some(DetectionFeatures {
-            shadow_lib_share: 0.25,
-            ..Default::default()
-        }),
-        scan_context: None,
-        mobility: None,
-    };
-    let evidence = [detection_evidence(1000.0), detection_evidence(0.0)];
-    let mut features = vec![candidate(), candidate()];
-    let inputs = evidence
-        .iter()
-        .map(|evidence| CrossCandidateInput {
-            window_share: window_share_entry(1, 0, 0.0),
-            detection: evidence.clone(),
-            ..Default::default()
-        })
-        .collect();
-
-    // when
-    set_cross_candidate_features(FeatureSet::Full, 12, &mut features, inputs);
-
-    // then: the faint terms are those of the model fitted on all evidence, the shadow share is kept
-    let model = DetectionModel::fit(&evidence.iter().collect::<Vec<_>>());
-    for (feature, evidence) in features.iter().zip(&evidence) {
-        let detection = feature.detection.unwrap();
-        let faint = model.faint_features(evidence);
-        assert_eq!(detection.shadow_lib_share, 0.25);
-        assert_eq!(detection.det_faint_hits, faint.det_faint_hits);
-        assert_eq!(detection.det_faint_miss, faint.det_faint_miss);
-    }
-    assert!(features[0].detection.unwrap().det_faint_hits > 0.0);
-    assert_eq!(features[1].detection.unwrap().det_faint_hits, 0.0);
 }
 
 #[test]
@@ -2076,7 +1967,7 @@ pub(crate) mod feature_sets {
         let ion_coverage = apex.ion_coverage.unwrap();
         let library_agreement = apex.library_agreement.unwrap();
         assert_eq!(apex.core.num_over_80, FRAGMENTS.len() as f32);
-        assert!(ion_coverage.lib_share_over_50 > 0.99);
+        assert!(ion_coverage.xic_libweighted > 0.99);
         assert!(ion_coverage.ion_fisher_lib > 0.0);
         assert!(library_agreement.ent_sim > 0.99);
         assert!(apex.apex_coincidence.unwrap().apex_lib_excess > 0.0);
@@ -2096,11 +1987,9 @@ pub(crate) mod feature_sets {
         // Then: the M+1 features confirm every fragment and the M-1 features flag the first fragment only
         let apex = full.iter().find(|f| f.rank == 0).unwrap();
         let fragment_isotope = apex.fragment_isotope.unwrap();
-        assert_eq!(fragment_isotope.mplus1_count, FRAGMENTS.len() as f32);
         assert!(fragment_isotope.mplus1_lib_share > 0.99);
         assert!(fragment_isotope.mplus1_correlation > 0.99);
         assert!(fragment_isotope.mplus1_ratio_error < 0.05);
-        assert_eq!(fragment_isotope.mminus1_count, 1.0);
         let first_fragment_library_share = FRAGMENTS[0].1
             / FRAGMENTS
                 .iter()
@@ -2191,8 +2080,6 @@ pub(crate) mod feature_sets {
 
         // Then: the decoy has no M+1 or M-1 evidence
         let fragment_isotope = decoy.fragment_isotope.unwrap();
-        assert_eq!(fragment_isotope.mplus1_count, 0.0);
-        assert_eq!(fragment_isotope.mminus1_count, 0.0);
         assert_eq!(fragment_isotope.mminus1_correlation, 0.0);
         assert_eq!(fragment_isotope.mminus1_intensity_share, 0.0);
     }
@@ -2354,7 +2241,6 @@ pub(crate) mod feature_sets {
         assert!((window_share.apex_window_signal_frac - 1.0).abs() < 1e-5);
         // the two candidates are more than WINDOW_SHARE_CYCLE_RADIUS cycles apart, so each is alone
         assert_eq!(window_share.apex_window_signal_frac_rank, 0.5);
-        assert_eq!(window_share.apex_window_signal_frac_zscore, 0.0);
         for value in off_apex.values(FeatureSet::Full).unwrap() {
             assert!(value.is_finite());
         }
@@ -2502,9 +2388,6 @@ pub(crate) mod feature_sets {
         let detection = apex.detection.unwrap();
         // no peaks one isotope spacing below the fragments: nothing is shadowed
         assert_eq!(detection.shadow_lib_share, 0.0);
-        // every fragment is hit at the apex scan
-        assert!(detection.det_faint_hits > 0.0);
-        assert_eq!(detection.det_faint_miss, 0.0);
         for feature in full.iter() {
             for value in feature.values(FeatureSet::Full).unwrap() {
                 assert!(value.is_finite());
@@ -2525,7 +2408,7 @@ pub(crate) mod feature_sets {
 
     #[test]
     fn test_observation_for_the_full_set_holds_the_same_candidate_xics() {
-        // given: the detection block extracts the fragment XICs over the wider context window
+        // given: the apex-coincidence block extracts the fragment XICs over the wider context window
         let dia_data = dia_data_with_ms1();
         let lib = library_with_isotopes();
         let params = ScoringParameters::new();
@@ -2673,7 +2556,6 @@ fn test_set_cross_candidate_features_fits_noise_model_on_non_best_candidates() {
         .map(|ion_evidence| CrossCandidateInput {
             ion_evidence: ion_evidence.clone(),
             window_share: window_share_entry(1, 0, 0.0),
-            detection: detection_evidence(0.0),
             ..Default::default()
         })
         .collect();

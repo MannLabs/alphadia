@@ -70,11 +70,9 @@ fn test_mplus1_at_the_expected_ratio_confirms_every_fragment() {
 
     // Then: the M+1 features confirm both fragments and the M-1 features are 0
     assert!(features.mplus1_correlation > 0.99);
-    assert_eq!(features.mplus1_count, 2.0);
     assert!((features.mplus1_lib_share - 1.0).abs() < 1e-6);
     assert!(features.mplus1_ratio_error < 0.05);
     assert_eq!(features.mminus1_correlation, 0.0);
-    assert_eq!(features.mminus1_count, 0.0);
     assert_eq!(features.mminus1_lib_share, 0.0);
     assert_eq!(features.mminus1_intensity_share, 0.0);
 }
@@ -88,7 +86,6 @@ fn test_missing_mplus1_gives_the_maximum_ratio_error() {
     let features = calculate(&empty_xic, &empty_xic, &[0.9, 0.9]);
 
     // Then: no fragment is confirmed and the ratio error is at its maximum
-    assert_eq!(features.mplus1_count, 0.0);
     assert_eq!(features.mplus1_lib_share, 0.0);
     assert_eq!(features.mplus1_ratio_error, MAX_LOG_RATIO_ERROR);
 }
@@ -102,8 +99,7 @@ fn test_coeluting_mminus1_flags_the_fragment() {
     // When: the features are calculated
     let features = calculate(&mplus1_xic, &mminus1_xic, &[0.9, 0.9]);
 
-    // Then: the M-1 features count the first fragment and its share of the intensity
-    assert_eq!(features.mminus1_count, 1.0);
+    // Then: the M-1 features hold the first fragment and its share of the intensity
     assert!((features.mminus1_lib_share - 0.5).abs() < 1e-6);
     let first_fragment_weight = OBSERVED[0] / (OBSERVED[0] + OBSERVED[1]);
     assert!((features.mminus1_correlation - first_fragment_weight).abs() < 1e-3);
@@ -152,8 +148,6 @@ fn test_fragment_isotopes_of_an_ineligible_fragment_do_not_count() {
     );
 
     // Then: only the first fragment counts, also in the library-intensity total
-    assert_eq!(features.mplus1_count, 1.0);
-    assert_eq!(features.mminus1_count, 1.0);
     assert!((features.mplus1_lib_share - 1.0).abs() < 1e-6);
     assert!((features.mminus1_intensity_share - 0.5).abs() < 1e-6);
 }
