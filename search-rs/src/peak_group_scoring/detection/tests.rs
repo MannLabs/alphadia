@@ -183,7 +183,7 @@ mod faint {
 }
 
 mod shadow {
-    use crate::isotope::ISOTOPE_SPACING;
+    use crate::isotope::{expected_mplus1_ratio, isotope_mz, ISOTOPE_SPACING, MMINUS1};
     use crate::peak_group_scoring::detection::shadow::*;
     use crate::peak_group_scoring::utils::profile_apex;
     use numpy::ndarray::Array2;
@@ -258,6 +258,28 @@ mod shadow {
         }
         assert_eq!(score(&weak), 0.0);
         assert_eq!(score(&off_peak), 0.0);
+    }
+
+    #[test]
+    fn the_shadow_threshold_uses_the_expected_mplus1_ratio() {
+        // Given: a 1+ shadow of fragment 0 just below and just above the intensity that explains half of the fragment
+        let shadow_mz = isotope_mz(mz()[0], 1, MMINUS1);
+        let threshold = 0.5 / expected_mplus1_ratio(shadow_mz, 1);
+        let shadow_of = |relative_intensity: f32| {
+            let mut shadow = Array2::zeros((2 * N, CYCLES));
+            for c in 0..CYCLES {
+                shadow[[0, c]] = PEAK[c] * 100.0 * relative_intensity;
+            }
+            shadow
+        };
+
+        // When: the shadow share is calculated
+        let below = score(&shadow_of(0.99 * threshold));
+        let above = score(&shadow_of(1.01 * threshold));
+
+        // Then: only the more intense shadow counts
+        assert_eq!(below, 0.0);
+        assert!((above - 1.0 / 2.8).abs() < 1e-5);
     }
 
     #[test]

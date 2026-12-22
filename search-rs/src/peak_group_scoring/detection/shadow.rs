@@ -13,7 +13,7 @@
 use numpy::ndarray::Array2;
 use std::cmp::Ordering;
 
-use crate::isotope::{isotope_mz, MMINUS1};
+use crate::isotope::{expected_mplus1_ratio, isotope_mz, MMINUS1};
 use crate::peak_group_scoring::utils::{
     apex_window, calculate_correlation_safe, COELUTION_MIN_CORRELATION,
 };
@@ -26,10 +26,6 @@ const SHADOW_MIN_CORRELATION: f32 = 0.5;
 const SHADOW_MIN_EXPLAINED: f32 = 0.5;
 /// Cycles on each side of the median-profile apex over which the fragment and shadow intensities are summed.
 const SHADOW_APEX_HALF_WIDTH: usize = 1;
-/// Averagine M1/M0 ratio per Dalton of ion mass, here of m/z x charge. Kept apart from
-/// `AVERAGINE_MPLUS1_RATIO_PER_DA` of the fragment isotope block (0.000_54 per Da of the neutral mass), because
-/// unifying the two changes `shadow_lib_share`.
-const AVERAGINE_M1_PER_DA: f32 = 5.6e-4;
 const EPSILON: f32 = 1e-6;
 
 /// m/z of the shadow traces: all fragments one 1+ isotope spacing below, then all fragments one 2+ spacing below.
@@ -42,11 +38,6 @@ pub fn shadow_mz(fragment_mz: &[f32]) -> Vec<f32> {
                 .map(move |&mz| isotope_mz(mz, z, MMINUS1))
         })
         .collect()
-}
-
-/// Averagine M0/M1 intensity ratio of an ion of mass `mass` (Da).
-fn m0_over_m1(mass: f32) -> f32 {
-    1.0 / (AVERAGINE_M1_PER_DA * mass).max(EPSILON)
 }
 
 /// Library-weighted share of the coherent fragments (correlation above `COELUTION_MIN_CORRELATION`) that are shadowed;
@@ -105,13 +96,13 @@ pub fn shadow_lib_share(
         let shadow_trace = shadow_xic.row(row).to_vec();
         let shadow_corr = calculate_correlation_safe(&shadow_trace, median_profile);
         let shadow_ratio = apex_sum(shadow_xic, row) / apex_sum(xic, f).max(EPSILON);
-        let shadow_mass = isotope_mz(fragment_mz[f], z, MMINUS1) * z as f32;
+        let expected_ratio = expected_mplus1_ratio(isotope_mz(fragment_mz[f], z, MMINUS1), z);
 
         let share = library_intensity[f] / total;
         let coherent = correlations[f] > COELUTION_MIN_CORRELATION;
         let shadowed = coherent
             && shadow_corr > SHADOW_MIN_CORRELATION
-            && shadow_ratio > SHADOW_MIN_EXPLAINED * m0_over_m1(shadow_mass);
+            && shadow_ratio > SHADOW_MIN_EXPLAINED / expected_ratio;
         if coherent {
             coherent_lib += share;
             if shadowed {
