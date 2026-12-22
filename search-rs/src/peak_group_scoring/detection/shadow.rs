@@ -1,14 +1,8 @@
-//! Fragment M-1 "shadow" feature of the detection block: is a matched fragment peak really the M+1 isotope of another
-//! ion?
+//! Whether a matched fragment peak is the M+1 isotope peak of another ion.
 //!
-//! A chance fragment match lands on isotope peaks about as often as they occur in the spectrum, while a real fragment
-//! sits on a monoisotopic peak. So for each coherent fragment the XIC one isotope spacing below it (for a 1+ and a 2+
-//! interfering ion) is extracted over the same observations, cycles and tolerance. A fragment is "shadowed" when it
-//! is coherent with the peak group and its shadow is coherent too and intense enough to explain the fragment as that
-//! ion's M+1. This is m/z evidence: it does not need several points across the peak.
-//!
-//! The detection block keeps `shadow_lib_share`, the library-weighted share of the coherent fragments that are
-//! shadowed. It is finite, 0 when the inputs do not fit together.
+//! A true fragment match is a monoisotopic peak. A random match can also be an isotope peak of another ion. That ion
+//! then has a peak one isotope spacing below the fragment, the "shadow". A fragment is shadowed if its shadow elutes
+//! with the peak group and is intense enough to explain the fragment as its M+1 peak.
 
 use numpy::ndarray::Array2;
 use std::cmp::Ordering;
@@ -47,13 +41,10 @@ fn m0_over_m1(mass: f32) -> f32 {
     1.0 / (AVERAGINE_M1_PER_DA * mass).max(EPSILON)
 }
 
-/// Library-weighted share of the coherent fragments (`coeluting`) that are shadowed;
-/// 0 if the inputs do not fit together.
+/// The share of the co-eluting fragments that are shadowed, weighted by library intensity. 0 if the input shapes do not
+/// match.
 ///
-/// `xic`: [fragment, cycle] over the candidate window, `shadow_xic`: [trace, cycle] over the same cycles with traces
-/// as in `shadow_mz`, `median_profile`: the median fragment profile, `apex`: the column of its apex
-/// (`utils::profile_apex`), `coeluting`: whether each fragment
-/// co-elutes, `library_intensity` and `fragment_mz`: per fragment.
+/// The rows of `shadow_xic` have the order of `shadow_mz`, and `apex` is the apex cycle of `median_profile`.
 pub fn shadow_lib_share(
     xic: &Array2<f32>,
     shadow_xic: &Array2<f32>,

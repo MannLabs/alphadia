@@ -145,7 +145,7 @@ fn ion_class(
 
 /// The ion-coverage features of one candidate and the evidence of its fragments for the noise model.
 ///
-/// `top_k_fragments` is the maximum number of scored fragments per candidate, at least the number of fragments of
+/// `top_k_fragments` is the maximum number of scored fragments per candidate. It is at least the number of fragments of
 /// `precursor`.
 pub fn calculate_ion_coverage_features(
     observation: &PeakGroupObservation,

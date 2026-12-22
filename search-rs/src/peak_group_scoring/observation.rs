@@ -46,7 +46,7 @@ pub struct PeakGroupObservation {
     /// fragment XICs: fragments x cycles. With isotope XICs, the M+1 XIC of each isotope-eligible fragment is added
     /// to its monoisotopic XIC.
     pub dense_xic: Array2<f32>,
-    /// mass error (ppm) of each fragment, None without a monoisotopic peak
+    /// mass error (ppm) of each fragment, `None` without a monoisotopic peak
     pub mass_errors: FragmentValues<Option<f32>>,
     /// median of the normalized XICs
     pub median_profile: Vec<f32>,
@@ -59,7 +59,7 @@ pub struct PeakGroupObservation {
     pub num_profiles_filtered: usize,
     /// correlation of each normalized XIC with `median_profile_filtered`
     pub correlations: Vec<f32>,
-    /// whether each fragment co-elutes with the peak (`utils::coeluting`)
+    /// whether each fragment co-elutes with the peak
     pub coeluting: FragmentValues<bool>,
     /// share of each fragment in the library intensity
     pub library_share: FragmentValues<f64>,
@@ -81,8 +81,8 @@ pub struct PeakGroupObservation {
     /// MS1 slice: only with the MS1 or the MS1 apex block in the feature set, and only with MS1 scans and library
     /// isotopes
     pub ms1: Option<Ms1Observation>,
-    /// XICs one 1+ and one 2+ isotope spacing below each fragment (`shadow_mz`) over the candidate's cycles, zero in
-    /// the rows of the fragments that do not co-elute: only with the detection block in the feature set
+    /// XICs one 1+ and one 2+ isotope spacing below each fragment (`shadow_mz`), 0 for fragments that do not co-elute:
+    /// only with the detection block in the feature set
     pub shadow_xic: Option<Array2<f32>>,
     /// fragment XICs over the context window, summed like `dense_xic`: only with the detection or the
     /// apex-coincidence block in the feature set
@@ -96,11 +96,10 @@ impl PeakGroupObservation {
     /// fragments, and the M+1 XIC of each eligible fragment adds to its fragment XIC. The M+1 peak carries a large
     /// part of a fragment's signal, so weak fragments give more signal.
     ///
-    /// With the detection or the apex-coincidence block, the extraction also covers the context window
-    /// (`ContextWindow`) for `params.fwhm_rt` around `apex_col`, and the observation holds the summed fragment XICs
-    /// over it. The other blocks see the same XICs as without it. With the detection block, the observation also holds the shadow
-    /// XICs. With the MS1 or the MS1 apex block, the observation holds the MS1 slice if the run has MS1 scans and the
-    /// precursor has isotopes. Only the MS1 block extracts the accurate-mass traces.
+    /// With the detection or the apex-coincidence block, the observation also holds the fragment XICs over the context
+    /// window (`ContextWindow`). This does not change the XICs of the other blocks. With the detection block, it holds
+    /// the shadow XICs. With the MS1 or the MS1 apex block, it holds the MS1 slice if the run has MS1 scans and the
+    /// precursor has isotopes. Only the MS1 block has the accurate-mass traces.
     pub fn for_feature_set<T: DIADataTrait>(
         dia_data: &T,
         precursor: &Precursor,
@@ -419,7 +418,7 @@ impl Ms1Observation {
     }
 }
 
-/// The shadow XICs of `PeakGroupObservation`. `coeluting` marks the fragments that get one.
+/// The shadow XICs of the fragments that `coeluting` marks. All other rows are 0.
 fn shadow_xic<T: DIADataTrait>(
     dia_data: &T,
     precursor: &Precursor,
