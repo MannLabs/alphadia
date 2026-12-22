@@ -14,8 +14,7 @@ use crate::peak_group_scoring::features::FeatureBlockId;
 use crate::peak_group_scoring::flank::{fwhm_cycles, ContextWindow, ContextXic};
 use crate::peak_group_scoring::fragment_isotope::counts_for_isotope_features;
 use crate::peak_group_scoring::library_agreement::fit_to_profile;
-use crate::peak_group_scoring::ms1::accuracy::ACCURATE_PPM;
-use crate::peak_group_scoring::ms1::{isotope_trace_mz, ISOTOPES_BELOW};
+use crate::peak_group_scoring::ms1::{isotope_trace_mz, ACCURATE_PPM, ISOTOPES_BELOW};
 use crate::peak_group_scoring::utils::{
     apex_window, coeluting, correlation_axis_0, filter_non_zero, median_axis_0, normalize_profiles,
     profile_apex, shares, FragmentValues,
