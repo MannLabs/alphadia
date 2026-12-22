@@ -36,7 +36,8 @@ feature_block! {
 
 /// The apex-coincidence features of one candidate.
 ///
-/// `library_share` holds the share of each fragment in the library intensity. The flank cycles of `context` give the chance rates.
+/// `library_share` is the share of each fragment in the library intensity. The flank cycles of `context` give the
+/// chance rates.
 pub fn calculate_apex_coincidence_features(
     context: &ContextXic,
     library_share: &[f64],
@@ -87,7 +88,7 @@ pub struct ApexHits {
 
 impl ApexHits {
     /// The apex hits of a candidate, with the arguments of `calculate_apex_coincidence_features`. None without
-    /// fragments, with the apex outside the XICs or with a library share missing.
+    /// fragments, with the apex outside the XICs or without a library share for each fragment.
     pub fn new(context: &ContextXic, library_share: &[f64]) -> Option<Self> {
         let (dense_xic, apex) = (&context.dense_xic, context.apex);
         let (n, n_cycles) = dense_xic.dim();

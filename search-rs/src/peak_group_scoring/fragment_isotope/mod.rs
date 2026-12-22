@@ -80,9 +80,7 @@ fn row_slice<'a>(xic: ArrayView2<'a, f32>, i: usize) -> Cow<'a, [f32]> {
     }
 }
 
-/// The fragment-isotope features of one candidate, from its isotope XICs, its precursor and whether each fragment
-/// co-elutes. Fragments that are not eligible do not count, also not in the library-intensity
-/// total.
+/// The fragment isotope features of one candidate. Only eligible fragments count, also in the library intensity total.
 pub fn calculate_fragment_isotope_features(
     isotopes: &IsotopeXics,
     precursor: &Precursor,

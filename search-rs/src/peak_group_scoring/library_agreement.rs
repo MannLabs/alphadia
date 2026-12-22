@@ -95,7 +95,7 @@ pub fn calculate_library_agreement_features(
     }
 }
 
-/// The fitted spread features, the other fields 0.
+/// The features of the fitted intensities. All other fields are 0.
 fn fitted_spread(
     fitted: &[f32],
     library_intensities: &[f32],
@@ -257,8 +257,8 @@ fn entropy(p: &[f64]) -> f64 {
         .sum::<f64>()
 }
 
-/// Spectral entropy similarity of the library and observed intensity shares; 0 without observed signal.
-/// A fragment without signal counts as a missing peak.
+/// The spectral entropy similarity of the library and observed intensity shares. 0 without observed signal. A fragment
+/// without signal counts as a missing peak.
 fn entropy_similarity(library_share: &[f64], observed_share: &[f64]) -> f64 {
     if observed_share.iter().sum::<f64>() <= 0.0 {
         return 0.0;

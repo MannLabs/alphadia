@@ -48,7 +48,7 @@ impl<'a, T: DIADataTrait> XicExtractor<'a, T> {
         }
     }
 
-    /// The extractor for the same quadrupole observations over other cycles.
+    /// The same extractor for other cycles.
     pub fn with_cycles(self, cycle_start_idx: usize, cycle_stop_idx: usize) -> Self {
         Self {
             cycle_start_idx,

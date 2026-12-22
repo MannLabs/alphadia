@@ -1009,8 +1009,7 @@ fn test_calculate_fwhm_rt_no_crossing_clamps_to_window() {
     assert!((fwhm - 2.0).abs() < 1e-6);
 }
 
-/// The observation of fragments with the given XICs, median profile and correlations, and with `observed` as the
-/// intensities of the fragments.
+/// An observation with the given XICs, median profile, fragment intensities and correlations.
 fn fragment_observation(
     dense_xic: &Array2<f32>,
     median_profile: &[f32],
