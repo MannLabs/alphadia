@@ -299,7 +299,6 @@ class RustExtractionHandler(ExtractionHandler):
         fragments: pd.DataFrame | CandidateCollection,
         *,
         final_round: bool = False,
-        train_on_best_candidate: bool = False,
         max_qval: float | None = None,
     ) -> pd.DataFrame:
         """Perform FDR on the scored candidates.
@@ -313,8 +312,6 @@ class RustExtractionHandler(ExtractionHandler):
             the candidates that enter fragment competition are quantified.
         final_round : bool, default=False
             Whether this is the FDR of the final search, which leaves `FINAL_ROUND_EXCLUDED_FEATURES` out.
-        train_on_best_candidate : bool, optional
-            Train the classifier only on the most target-like candidate of each precursor.
         max_qval : float, optional
             Keep the precursors up to this q-value instead of `fdr.fdr`.
 
@@ -340,7 +337,6 @@ class RustExtractionHandler(ExtractionHandler):
             df_fragments=fragments if fragments_given else None,
             fragment_provider=None if fragments_given else quantified_fragments,
             excluded_columns=FINAL_ROUND_EXCLUDED_FEATURES if final_round else (),
-            train_on_best_candidate=train_on_best_candidate,
         )
         return precursor_fdr_df[
             precursor_fdr_df["qval"]
