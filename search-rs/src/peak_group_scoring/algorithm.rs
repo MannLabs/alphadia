@@ -111,7 +111,7 @@ pub(super) fn score_generic<T: DIADataTrait + Sync>(
     let start_time = Instant::now();
     let num_candidates = candidates.len();
 
-    // the candidates of a precursor follow each other, so its library entry is read once for all of them
+    // The candidates of one precursor are adjacent, so one library entry serves all of them.
     let mut num_before = 0;
     let candidates_of_precursors: Vec<(usize, &[Candidate])> = candidates
         .as_slice()
@@ -129,7 +129,6 @@ pub(super) fn score_generic<T: DIADataTrait + Sync>(
             .par_iter()
             .flat_map_iter(|&(first_position, of_precursor)| {
                 let precursor_idx = of_precursor[0].precursor_idx;
-                // Find precursor by idx (not array position)
                 let Some(precursor) = lib.get_precursor_by_idx_filtered(
                     precursor_idx,
                     ShortIons::Keep,
