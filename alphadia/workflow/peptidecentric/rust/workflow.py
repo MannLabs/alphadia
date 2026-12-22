@@ -5,7 +5,12 @@ import time
 import numpy as np
 import pandas as pd
 from alphabase.spectral_library.flat import SpecLibFlat
-from alphadia_search_rs import CandidateCollection, FeatureSet, QValueSelection
+from alphadia_search_rs import (
+    CandidateCollection,
+    FeatureSet,
+    QValueSelection,
+    TimsDIAData,
+)
 from alphadia_search_rs import DIAData as DiaDataRust
 
 from alphadia.constants.settings import CandidateSelection
@@ -113,7 +118,10 @@ class RustPeptideCentricWorkflow(PeptideCentricWorkflow):
         """The candidates of the PSMs of `extraction`. The transfer library requantification gets exactly these PSMs."""
         return self._identified_candidates
 
-    def _fragment_competition_dia_data(self) -> DiaDataRust:
+    def _fragment_competition_dia_data(self) -> DiaDataRust | None:
+        """The DIA data for fragment competition, None for timsTOF data, which has none, as in the Python backend."""
+        if isinstance(self.dia_data, TimsDIAData):
+            return None
         return self.dia_data
 
     def _create_classifier_base(self) -> RustMLPClassifier:
@@ -161,7 +169,12 @@ class RustPeptideCentricWorkflow(PeptideCentricWorkflow):
             ),
         )
 
-    def _convert_dia_data(self, dia_data: DiaData) -> DiaDataRust:
+    def _convert_dia_data(
+        self, dia_data: DiaData | TimsDIAData
+    ) -> DiaDataRust | TimsDIAData:
+        if isinstance(dia_data, TimsDIAData):
+            return dia_data
+
         if isinstance(dia_data, TimsTOFTranspose):
             raise GenericUserError(
                 "NOT_SUPPORTED_BY_RUST",

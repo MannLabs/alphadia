@@ -24,6 +24,7 @@ class OptimizationManager(BaseManager):
     fwhm_mobility: float
     score_cutoff: float
     rt_prior: tuple[float, float] | None
+    mobility_prior: tuple[float, float] | None
     high_confidence_precursor_idx: np.ndarray
 
     def __init__(
@@ -50,8 +51,9 @@ class OptimizationManager(BaseManager):
             self.fwhm_rt = config["optimization_manager"]["fwhm_rt"]
             self.fwhm_mobility = config["optimization_manager"]["fwhm_mobility"]
             self.score_cutoff = config["optimization_manager"]["score_cutoff"]
-            # No RT prior until a calibration has fitted the distribution of the true matches.
+            # No RT or mobility prior until a calibration has fitted the distribution of the true matches.
             self.rt_prior = None
+            self.mobility_prior = None
             # No high-confidence precursors until a calibration has identified some.
             self.high_confidence_precursor_idx = np.array([], dtype=np.int64)
 
@@ -65,6 +67,7 @@ class OptimizationManager(BaseManager):
                 "fwhm_mobility",
                 "score_cutoff",
                 "rt_prior",
+                "mobility_prior",
             ]:
                 self.reporter.log_string(
                     f"initial parameter: {key} = {self.__dict__[key]}"
@@ -82,6 +85,7 @@ class OptimizationManager(BaseManager):
         fwhm_mobility: float | None = None,
         score_cutoff: float | None = None,
         rt_prior: tuple[float, float] | None = None,
+        mobility_prior: tuple[float, float] | None = None,
         high_confidence_precursor_idx: np.ndarray | None = None,
     ):
         """Update the parameters dict with the values in update_dict."""
@@ -119,6 +123,11 @@ class OptimizationManager(BaseManager):
         if rt_prior is not None:
             _add_update_log("rt_prior", str(self.rt_prior), str(rt_prior))
             self.rt_prior = rt_prior
+        if mobility_prior is not None:
+            _add_update_log(
+                "mobility_prior", str(self.mobility_prior), str(mobility_prior)
+            )
+            self.mobility_prior = mobility_prior
         if high_confidence_precursor_idx is not None:
             _add_update_log(
                 "high_confidence_precursors",
@@ -148,4 +157,5 @@ class OptimizationManager(BaseManager):
             num_candidates=self.num_candidates,
             score_cutoff=self.score_cutoff,
             rt_prior=self.rt_prior,
+            mobility_prior=self.mobility_prior,
         )
