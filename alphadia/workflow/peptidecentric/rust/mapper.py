@@ -139,8 +139,7 @@ def parse_quantification(
     """Convert the alphadia-search-rs quantified spectral library into precursor and fragments DataFrames.
 
     The quantified peak group of each candidate is in cycles. The returned precursors have the peak group in frames.
-    A frame is the cycle times the cycle length. The scan columns are constant, because the data has no scan
-    dimension.
+    A frame is the cycle times the cycle length.
     """
 
     precursor_dict, fragment_dict = quantified_speclib.to_dict_arrays()
@@ -153,9 +152,6 @@ def parse_quantification(
         precursor_df[f"frame_{bound}"] = (
             precursor_df.pop(f"cycle_{bound}").astype(np.int64) * cycle_len
         )
-    precursor_df["scan_start"] = 0
-    precursor_df["scan_stop"] = 1
-    precursor_df["scan_center"] = 0
 
     fragments_df = pd.DataFrame(fragment_dict).rename(
         columns={

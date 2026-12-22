@@ -29,6 +29,9 @@ class CalibrationLoop:
         SearchTolerance.RT_ERROR: 3.0,
         SearchTolerance.MOBILITY_ERROR: 1.2,
     }
+    # MS2 tolerance in ppm for timsTOF data. It replaces `search.target_ms2_tolerance`. timsTOF fragment peaks are not
+    # centroided, so calibration measures the peak width and sets the tolerance too small.
+    TIMSTOF_MS2_TOLERANCE = 15.0
     # The RT tolerance of the main search spans at least this number of DIA cycles, so that it covers the sampling of
     # the elution peak even when the RT prediction is near perfect, as in an MBR step.
     MIN_RT_TOLERANCE_CYCLES = 10
