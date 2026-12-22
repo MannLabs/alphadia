@@ -134,10 +134,6 @@ pub fn output_layer_logits(
 pub struct Kernels;
 
 impl crate::simd::SimdBackend for Kernels {
-    fn test_backend(&self) -> String {
-        "reference".to_string()
-    }
-
     fn name(&self) -> &'static str {
         "reference"
     }

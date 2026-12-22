@@ -100,13 +100,6 @@ pub trait DIADataTrait {
     fn rt_index(&self) -> &RTIndex;
     fn quadrupole_observations(&self) -> &[Self::QuadrupoleObservation];
 
-    // Common functionality that both implementations have
-    fn num_observations(&self) -> usize {
-        self.quadrupole_observations().len()
-    }
-
-    fn memory_footprint_bytes(&self) -> usize;
-
     /// The MS1 scans of the run and the scan filter of a precursor in `mobility`. None if the run has no MS1 scans.
     fn ms1(
         &self,
@@ -115,9 +108,6 @@ pub trait DIADataTrait {
         None
     }
 
-    fn memory_footprint_mb(&self) -> f64 {
-        self.memory_footprint_bytes() as f64 / (1024.0 * 1024.0)
-    }
     /// The intensity-weighted mean ion mobility (1/K0) of the peaks of `fragment_mz` in the cycles
     /// `cycle_start..cycle_stop`, from the observations that isolated the precursor within `mobility`.
     /// Without peaks, the centre of the `mobility` window. None for data without ion mobility.

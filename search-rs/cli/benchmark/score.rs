@@ -1,17 +1,14 @@
 use numpy::ndarray::{Array1, Array2};
 use rand::prelude::*;
 
-use alphadia_search_rs::score::scalar::{
-    axis_log_dot_product_scalar, axis_sqrt_dot_product_scalar,
-};
+use alphadia_search_rs::score::scalar::axis_log_dot_product_scalar;
 
 #[cfg(target_arch = "aarch64")]
-use alphadia_search_rs::score::neon::{axis_log_dot_product_neon, axis_sqrt_dot_product_neon};
+use alphadia_search_rs::score::neon::axis_log_dot_product_neon;
 
 use super::runner::{BenchmarkCase, ImplList, TypedBenchmarkCase};
 
 const TAG_LOG_DOT: &str = "log_dot";
-const TAG_SQRT_DOT: &str = "sqrt_dot";
 
 struct ScoreData {
     array: Array2<f32>,
@@ -51,15 +48,6 @@ fn log_dot_neon(data: &ScoreData) -> Array1<f32> {
     axis_log_dot_product_neon(&data.array, &data.weights)
 }
 
-fn sqrt_dot_scalar(data: &ScoreData) -> Array1<f32> {
-    axis_sqrt_dot_product_scalar(&data.array, &data.weights)
-}
-
-#[cfg(target_arch = "aarch64")]
-fn sqrt_dot_neon(data: &ScoreData) -> Array1<f32> {
-    axis_sqrt_dot_product_neon(&data.array, &data.weights)
-}
-
 type ScoreImpls = ImplList<ScoreData, Array1<f32>>;
 
 fn log_dot_impls() -> ScoreImpls {
@@ -67,14 +55,6 @@ fn log_dot_impls() -> ScoreImpls {
     let mut v: ScoreImpls = vec![("Scalar", log_dot_scalar)];
     #[cfg(target_arch = "aarch64")]
     v.push(("NEON", log_dot_neon));
-    v
-}
-
-fn sqrt_dot_impls() -> ScoreImpls {
-    #[allow(unused_mut)]
-    let mut v: ScoreImpls = vec![("Scalar", sqrt_dot_scalar)];
-    #[cfg(target_arch = "aarch64")]
-    v.push(("NEON", sqrt_dot_neon));
     v
 }
 
@@ -145,27 +125,6 @@ pub fn test_cases() -> Vec<Box<dyn BenchmarkCase>> {
             48,
             100000,
             log_dot_impls(),
-        )),
-        Box::new(make_score(
-            "sqrt_dot_12x1000",
-            TAG_SQRT_DOT,
-            12,
-            1000,
-            sqrt_dot_impls(),
-        )),
-        Box::new(make_score(
-            "sqrt_dot_48x1000",
-            TAG_SQRT_DOT,
-            48,
-            1000,
-            sqrt_dot_impls(),
-        )),
-        Box::new(make_score(
-            "sqrt_dot_12x10000",
-            TAG_SQRT_DOT,
-            12,
-            10000,
-            sqrt_dot_impls(),
         )),
     ]
 }

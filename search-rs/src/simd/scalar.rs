@@ -4,11 +4,6 @@ use super::{Rank, SimdBackend};
 pub struct ScalarBackend;
 
 impl SimdBackend for ScalarBackend {
-    fn test_backend(&self) -> String {
-        // Dummy function to track that scalar backend was called
-        "scalar".to_string()
-    }
-
     fn name(&self) -> &'static str {
         "scalar"
     }

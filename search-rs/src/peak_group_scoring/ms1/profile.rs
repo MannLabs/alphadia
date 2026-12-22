@@ -31,7 +31,7 @@ fn profile_scale(xic: &[f32], profile: &[f32], profile_norm: f32) -> f32 {
 /// M-1 .. M+(n-1)); leaves them unchanged if the traces do not fit.
 ///
 /// `fragment_profile` is the candidate's median fragment profile over the same cycles and `apex` its apex column
-/// (`window_share::apex_column`). Only the first `NUM_PROFILE_ISOTOPES` library abundances are used; with fewer, the
+/// (`utils::profile_apex`). Only the first `NUM_PROFILE_ISOTOPES` library abundances are used; with fewer, the
 /// cosine and the isotope correlation use those there are.
 pub fn set_profile_features(
     features: &mut Ms1Features,
