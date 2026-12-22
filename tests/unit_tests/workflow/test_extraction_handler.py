@@ -6,7 +6,6 @@ import pandas as pd
 import pytest
 from alphadia_search_rs import CandidateCollection, FeatureSet, OptimizationContext
 
-from alphadia.fdr.fdr import CROSS_FIT_FOLDS
 from alphadia.workflow.peptidecentric.rust.extraction_handler import (
     RustExtractionHandler,
 )
@@ -158,6 +157,7 @@ def _fdr_handler(fit_predict):
     config = {"fdr": {"competitive_scoring": True, "fdr": 0.01}}
     fdr_manager = MagicMock(name="fdr_manager")
     fdr_manager.fit_predict.side_effect = fit_predict
+    fdr_manager.cross_fit_predict.side_effect = fit_predict
     return _create_handler(config, fdr_manager=fdr_manager), fdr_manager
 
 
@@ -190,11 +190,13 @@ def test_perform_fdr_quantifies_only_the_competing_candidates():
     features_df, candidates = _fdr_inputs()
     fragments_df = pd.DataFrame({"precursor_idx": [1, 3], "mz_observed": [1.0, 2.0]})
 
-    # When: the handler performs FDR without given fragments
+    # When: the handler performs the FDR of the final round
     with patch.object(
         handler, "quantify_candidates", return_value=(None, fragments_df)
     ) as mock_quantify:
-        precursor_fdr_df = handler.perform_fdr(features_df, candidates)
+        precursor_fdr_df = handler.perform_fdr(
+            features_df, candidates, final_round=True
+        )
 
     # Then: the handler quantifies only the competing candidates, the FDR step gets their fragments, and the
     # precursors up to the q-value threshold are returned
@@ -204,86 +206,29 @@ def test_perform_fdr_quantifies_only_the_competing_candidates():
     assert precursor_fdr_df["precursor_idx"].tolist() == [1, 3]
 
 
-def test_perform_fdr_uses_given_fragments():
-    # Given: fragments of all candidates, as the optimization rounds have them
-    def fit_predict(features_df, **kwargs):
+def test_perform_fdr_cross_fits_only_the_final_round():
+    # Given: an FDR step that accepts all precursors
+    def fit_predict(features_df, **kwargs):  # noqa: ARG001
         return features_df.assign(qval=0.0)
 
     handler, fdr_manager = _fdr_handler(fit_predict)
-    features_df, _ = _fdr_inputs()
+    features_df, candidates = _fdr_inputs()
     fragments_df = pd.DataFrame({"precursor_idx": [1], "mz_observed": [1.0]})
 
-    # When: the handler performs FDR with these fragments
+    # When: the handler performs the FDR of a calibration round
     handler.perform_fdr(features_df, fragments_df)
 
-    # Then: the FDR step gets them directly and no provider
-    kwargs = fdr_manager.fit_predict.call_args.kwargs
-    assert kwargs["df_fragments"] is fragments_df
-    assert kwargs["fragment_provider"] is None
+    # Then: one classifier is trained further, and gets the fragments directly
+    fdr_manager.cross_fit_predict.assert_not_called()
+    assert fdr_manager.fit_predict.call_args.kwargs["df_fragments"] is fragments_df
 
+    # When: the handler performs the FDR of the final round
+    handler.perform_fdr(features_df, candidates, final_round=True)
 
-@pytest.mark.parametrize(
-    ("final_round", "excluded"),
-    [(False, ()), (True, FINAL_ROUND_EXCLUDED_FEATURES)],
-)
-def test_perform_fdr_leaves_fwhm_rt_out_of_the_final_round(final_round, excluded):
-    # Given: an FDR step that accepts all precursors
-    def fit_predict(features_df, **kwargs):
-        return features_df.assign(qval=0.0)
-
-    handler, fdr_manager = _fdr_handler(fit_predict)
-    features_df, _ = _fdr_inputs()
-
-    # When: the handler performs FDR in the final round or in a calibration round
-    handler.perform_fdr(
-        features_df,
-        pd.DataFrame(),
-        final_round=final_round,
-    )
-
-    # Then: only the final round excludes the final round features
-    kwargs = fdr_manager.fit_predict.call_args.kwargs
-    assert kwargs["excluded_columns"] == excluded
-
-
-@pytest.mark.parametrize("train_on_best_candidate", [True, False])
-def test_perform_fdr_passes_train_on_best_candidate(
-    train_on_best_candidate,
-):
-    # Given: an FDR step that accepts all precursors
-    def fit_predict(features_df, **kwargs):
-        return features_df.assign(qval=0.0)
-
-    handler, fdr_manager = _fdr_handler(fit_predict)
-    features_df, _ = _fdr_inputs()
-
-    # When: the handler performs FDR with the train on best candidate setting
-    handler.perform_fdr(
-        features_df,
-        pd.DataFrame(),
-        train_on_best_candidate=train_on_best_candidate,
-    )
-
-    # Then: the FDR step gets the setting
-    kwargs = fdr_manager.fit_predict.call_args.kwargs
-    assert kwargs["train_on_best_candidate"] is train_on_best_candidate
-
-
-@pytest.mark.parametrize("final_round", [True, False])
-def test_perform_fdr_cross_fits_only_the_final_round(final_round):
-    # Given: an FDR step that accepts all precursors
-    def fit_predict(features_df, **kwargs):
-        return features_df.assign(qval=0.0)
-
-    handler, fdr_manager = _fdr_handler(fit_predict)
-    features_df, _ = _fdr_inputs()
-
-    # When: the handler performs FDR
-    handler.perform_fdr(features_df, pd.DataFrame(), final_round=final_round)
-
-    # Then: only the final round is cross-fitted, in the folds of the config
-    kwargs = fdr_manager.fit_predict.call_args.kwargs
-    assert kwargs["cross_fit_folds"] == (CROSS_FIT_FOLDS if final_round else 0)
+    # Then: the classifier is cross-fitted without the features that the final round excludes
+    fdr_manager.fit_predict.assert_called_once()
+    kwargs = fdr_manager.cross_fit_predict.call_args.kwargs
+    assert kwargs["excluded_columns"] == FINAL_ROUND_EXCLUDED_FEATURES
 
 
 @pytest.mark.parametrize("fragment_isotopes", [False, True])

@@ -102,10 +102,6 @@ class FDRManager(BaseManager):
         competitive: bool,
         df_fragments: pd.DataFrame | None = None,
         decoy_channel: int = -1,
-        fragment_provider: Callable[[pd.DataFrame], pd.DataFrame] | None = None,
-        excluded_columns: Collection[str] = (),
-        train_on_best_candidate: bool = False,
-        cross_fit_folds: int = 0,
     ):
         """Fit the classifier and perform FDR estimation.
 
@@ -121,22 +117,9 @@ class FDRManager(BaseManager):
             Dataframe containing the fragments to use for the classifier. If None, no fragments are used.
         decoy_channel: int
             Channel to use for decoy competition if decoy_strategy is "channel". Defaults to -1, which means no decoy channel is used.
-        fragment_provider: None | Callable[[pd.DataFrame], pd.DataFrame]
-            Returns the fragments of the PSMs it is given, for fragment competition when `df_fragments` is not
-            available up front. Only used with decoy_strategy "precursor".
-        excluded_columns: Collection[str]
-            Feature columns the classifier does not use in this call, although `features_df` carries them.
-        train_on_best_candidate: bool
-            Train the classifier only on the most target-like candidate of each precursor. Only used with
-            decoy_strategy "precursor".
-        cross_fit_folds: int
-            With 2 or more folds, score every PSM with a classifier that was not fit on its elution group, see
-            `fdr.perform_fdr`. The classifier of the manager is then not fit. Only used with decoy_strategy "precursor".
         """
         available_columns = list(
-            set(features_df.columns)
-            .intersection(set(self.feature_columns))
-            .difference(excluded_columns)
+            set(features_df.columns).intersection(set(self.feature_columns))
         )
 
         self._check_valid_input(
@@ -159,9 +142,7 @@ class FDRManager(BaseManager):
         self.reporter.log_string(f"competitive: {competitive}")
 
         classifier = self._classifier(available_columns)
-        random_state = (
-            None if self._np_rng is None else self._np_rng.integers(0, 1_000_000)
-        )
+        random_state = self._next_random_state()
 
         if decoy_strategy == "precursor":
             decoy = features_df["decoy"].to_numpy()
@@ -179,12 +160,7 @@ class FDRManager(BaseManager):
                 group_channels=True,
                 # TODO move this logic to perform_fdr():
                 df_fragments=df_fragments if self._compete_for_fragments else None,
-                fragment_provider=fragment_provider
-                if self._compete_for_fragments
-                else None,
                 dia_data=self._dia_data,
-                train_on_best_candidate=train_on_best_candidate,
-                cross_fit_folds=cross_fit_folds,
                 figure_path=self.figure_path,
                 random_state=random_state,
             )
@@ -240,6 +216,54 @@ class FDRManager(BaseManager):
             raise ValueError(f"Invalid decoy_strategy: {decoy_strategy}")
 
         return psm_df
+
+    def cross_fit_predict(
+        self,
+        features_df: pd.DataFrame,
+        *,
+        competitive: bool,
+        fragment_provider: Callable[[pd.DataFrame], pd.DataFrame],
+        excluded_columns: Collection[str] = (),
+    ) -> pd.DataFrame:
+        """Cross-fit the classifier of the Rust backend and perform FDR estimation, see `fdr.perform_cross_fit_fdr`.
+
+        Parameters
+        ----------
+        features_df: pd.DataFrame
+            The scored targets and decoys.
+        competitive: bool
+            Whether competitive scoring should be used.
+        fragment_provider: Callable[[pd.DataFrame], pd.DataFrame]
+            Returns the fragments of the PSMs it is given, for fragment competition.
+        excluded_columns: Collection[str]
+            Feature columns the classifier does not use, although `features_df` carries them.
+        """
+        available_columns = list(
+            set(features_df.columns)
+            .intersection(set(self.feature_columns))
+            .difference(excluded_columns)
+        )
+        self._check_valid_input(available_columns, -1, "precursor", features_df)
+        self.reporter.log_string(
+            f"performing precursor FDR with {len(available_columns)} features"
+        )
+        self.reporter.log_string(f"competitive: {competitive}")
+
+        return fdr.perform_cross_fit_fdr(
+            self._classifier(available_columns),
+            available_columns,
+            features_df,
+            competitive=competitive,
+            fragment_provider=fragment_provider
+            if self._compete_for_fragments
+            else None,
+            dia_data=self._dia_data,
+            figure_path=self.figure_path,
+            random_state=self._next_random_state(),
+        )
+
+    def _next_random_state(self) -> int | None:
+        return None if self._np_rng is None else self._np_rng.integers(0, 1_000_000)
 
     def _check_valid_input(
         self,

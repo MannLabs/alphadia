@@ -183,7 +183,6 @@ class RustPeptideCentricWorkflow(PeptideCentricWorkflow):
             precursor_w_features_df,
             candidates,
             final_round=True,
-            train_on_best_candidate=True,
         )
 
         self._identified_candidates = candidates_of(candidates, precursor_fdr_df)

@@ -357,22 +357,24 @@ def _create_fdr_manager() -> FDRManager:
     )
 
 
-@patch("alphadia.workflow.managers.fdr_manager.fdr.perform_fdr")
-def test_fdr_manager_fit_predict_leaves_out_excluded_columns(perform_fdr):
+@patch("alphadia.workflow.managers.fdr_manager.fdr.perform_cross_fit_fdr")
+def test_fdr_manager_cross_fit_predict_leaves_out_excluded_columns(
+    perform_cross_fit_fdr,
+):
     """Test that the classifier does not see the excluded feature columns."""
     # Given: an FDR manager for two feature columns
     fdr_manager = _create_fdr_manager()
 
-    # When: the manager fits without feature_b
-    fdr_manager.fit_predict(
+    # When: the manager cross-fits without feature_b
+    fdr_manager.cross_fit_predict(
         fdr_testdata(FDR_TEST_FEATURES),
-        decoy_strategy="precursor",
         competitive=False,
+        fragment_provider=MagicMock(),
         excluded_columns=["feature_b"],
     )
 
     # Then: the classifier uses feature_a only
-    assert perform_fdr.call_args.args[1] == ["feature_a"]
+    assert perform_cross_fit_fdr.call_args.args[1] == ["feature_a"]
 
 
 @patch("alphadia.workflow.managers.fdr_manager.fdr.perform_fdr")
@@ -384,13 +386,8 @@ def test_fdr_manager_continues_one_classifier_per_feature_columns(perform_fdr):
     features_df = fdr_testdata(FDR_TEST_FEATURES)
 
     # When: the manager fits twice on both columns and once without feature_b
-    for excluded_columns in [(), (), ("feature_b",)]:
-        fdr_manager.fit_predict(
-            features_df,
-            decoy_strategy="precursor",
-            competitive=False,
-            excluded_columns=excluded_columns,
-        )
+    for df in [features_df, features_df, features_df.drop(columns="feature_b")]:
+        fdr_manager.fit_predict(df, decoy_strategy="precursor", competitive=False)
 
     # Then: the two fits on both columns share a classifier, the third has its own copy of the base classifier
     first, second, third = (call.args[0] for call in perform_fdr.call_args_list)
