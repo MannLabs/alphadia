@@ -11,8 +11,6 @@
 //! The features need all scored candidates, so they are set after the per-candidate scoring. They count targets and
 //! decoys alike and use no labels.
 
-use std::collections::HashMap;
-
 use rayon::prelude::*;
 
 use crate::peak_group_scoring::cross_candidate::CrossCandidateInput;
@@ -61,32 +59,53 @@ fn apex_scan(entry: &WindowShareEntry) -> Option<(u32, u32)> {
     (entry.window_group != NO_WINDOW_GROUP).then_some((entry.window_group, entry.apex_cycle))
 }
 
-/// The scan-context features of each candidate, in the order of `inputs`.
+/// The scan-context features of each candidate, in the order of `inputs`. All peaks of a candidate are in its apex
+/// cycle, so the candidates of one cycle are compared with each other only.
 pub fn scan_context_features(inputs: &[CrossCandidateInput]) -> Vec<ScanContextFeatures> {
-    let mut candidates_per_scan: HashMap<(u32, u32), u32> = HashMap::new();
-    let mut candidates_per_peak: HashMap<Peak, u32> = HashMap::new();
-    for input in inputs {
-        if let Some(scan) = apex_scan(&input.window_share) {
-            *candidates_per_scan.entry(scan).or_insert(0) += 1;
-        }
-        for &peak in &input.matched_peaks {
-            *candidates_per_peak.entry(peak).or_insert(0) += 1;
-        }
-    }
-    inputs
-        .par_iter()
-        .map(|input| match apex_scan(&input.window_share) {
-            None => ScanContextFeatures::default(),
-            Some(scan) => ScanContextFeatures {
-                scan_log_candidates: (candidates_per_scan[&scan] as f32).log10(),
-                claim_rarity: input
-                    .matched_peaks
-                    .iter()
-                    .map(|peak| 1.0 / candidates_per_peak[peak] as f32)
-                    .sum(),
-            },
+    let apex_cycle = |i: &usize| inputs[*i].window_share.apex_cycle;
+    let mut by_cycle: Vec<usize> = (0..inputs.len()).collect();
+    by_cycle.par_sort_unstable_by_key(apex_cycle);
+
+    let of_cycles: Vec<Vec<ScanContextFeatures>> = by_cycle
+        .par_chunk_by(|a, b| apex_cycle(a) == apex_cycle(b))
+        .map(|members| {
+            let members = || members.iter().map(|&i| &inputs[i]);
+            let mut scans: Vec<_> = members()
+                .filter_map(|c| apex_scan(&c.window_share))
+                .collect();
+            if scans.is_empty() {
+                return vec![ScanContextFeatures::default(); members().count()];
+            }
+            let mut peaks: Vec<Peak> = members()
+                .flat_map(|c| c.matched_peaks.iter().copied())
+                .collect();
+            scans.sort_unstable();
+            peaks.sort_unstable();
+            members()
+                .map(|candidate| match apex_scan(&candidate.window_share) {
+                    None => ScanContextFeatures::default(),
+                    Some(scan) => ScanContextFeatures {
+                        scan_log_candidates: (count_sorted(&scans, &scan) as f32).log10(),
+                        claim_rarity: (candidate.matched_peaks.iter())
+                            .map(|peak| 1.0 / count_sorted(&peaks, peak) as f32)
+                            .sum(),
+                    },
+                })
+                .collect()
         })
-        .collect()
+        .collect();
+
+    let mut features = vec![ScanContextFeatures::default(); inputs.len()];
+    for (&i, block) in by_cycle.iter().zip(of_cycles.into_iter().flatten()) {
+        features[i] = block;
+    }
+    features
+}
+
+/// How often `value` occurs in the sorted `values`.
+fn count_sorted<T: Ord>(values: &[T], value: &T) -> usize {
+    let first = values.partition_point(|v| v < value);
+    values[first..].partition_point(|v| v <= value)
 }
 
 /// The cross-candidate step of the block: counts the candidates of each apex scan and peak, and sets the whole block.

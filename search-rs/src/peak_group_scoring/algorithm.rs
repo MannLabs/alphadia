@@ -111,29 +111,46 @@ pub(super) fn score_generic<T: DIADataTrait + Sync>(
     let start_time = Instant::now();
     let num_candidates = candidates.len();
 
-    let sums_isotopes = params.feature_set.sums_fragment_isotopes();
+    // the candidates of a precursor follow each other, so its library entry is read once for all of them
+    let mut num_before = 0;
+    let candidates_of_precursors: Vec<(usize, &[Candidate])> = candidates
+        .as_slice()
+        .chunk_by(|a, b| a.precursor_idx == b.precursor_idx)
+        .map(|of_precursor| {
+            let first_position = num_before;
+            num_before += of_precursor.len();
+            (first_position, of_precursor)
+        })
+        .collect();
 
-    // Parallel iteration over candidates to score each one
     // each candidate's feature, with the cross-candidate fields at 0, and the input to fill them
     let feature_input_pairs =
-        candidates
+        candidates_of_precursors
             .par_iter()
-            .enumerate()
-            .filter_map(|(position, candidate)| {
+            .flat_map_iter(|&(first_position, of_precursor)| {
+                let precursor_idx = of_precursor[0].precursor_idx;
                 // Find precursor by idx (not array position)
-                match lib.get_precursor_by_idx_filtered(
-                    candidate.precursor_idx,
+                let Some(precursor) = lib.get_precursor_by_idx_filtered(
+                    precursor_idx,
                     ShortIons::Keep,
                     params.top_k_fragments,
-                ) {
-                    Some(precursor) => {
-                        let isotope_eligible = sums_isotopes.then(|| {
-                            isotope_eligible_fragments(
-                                &precursor,
-                                lib.elution_group_members(precursor.precursor_idx),
-                                params.mass_tolerance,
-                            )
-                        });
+                ) else {
+                    eprintln!(
+                        "Warning: Candidate precursor_idx {precursor_idx} not found in library. Skipping."
+                    );
+                    return Vec::new();
+                };
+                let isotope_eligible = params.feature_set.sums_fragment_isotopes().then(|| {
+                    isotope_eligible_fragments(
+                        &precursor,
+                        lib.elution_group_members(precursor_idx),
+                        params.mass_tolerance,
+                    )
+                });
+                of_precursor
+                    .iter()
+                    .zip(first_position..)
+                    .filter_map(|(candidate, position)| {
                         score_candidate_generic(
                             params,
                             dia_data,
@@ -143,15 +160,8 @@ pub(super) fn score_generic<T: DIADataTrait + Sync>(
                             run,
                             is_background_sample(position, num_candidates),
                         )
-                    }
-                    None => {
-                        eprintln!(
-                            "Warning: Candidate precursor_idx {} not found in library. Skipping.",
-                            candidate.precursor_idx
-                        );
-                        None
-                    }
-                }
+                    })
+                    .collect()
             });
 
     let scored_candidates: Vec<CandidateFeature> = if has_cross_candidate_blocks(params.feature_set)
