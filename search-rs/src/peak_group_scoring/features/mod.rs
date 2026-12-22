@@ -22,11 +22,11 @@ use crate::peak_group_scoring::window_share::WindowShareFeatures;
 #[cfg(test)]
 mod tests;
 
-/// Defines the blocks of a candidate from one list: `FeatureBlockId`, its column names, and `CandidateFeature`. To add
-/// a block, add it here and to the feature sets that score it (`FeatureSet::blocks`).
+/// Defines the feature blocks of a candidate from one list. A new block needs an entry here and in the feature sets
+/// that score it (`FeatureSet::blocks`).
 macro_rules! candidate_blocks {
     ($($id:ident => $field:ident: $block:ty,)*) => {
-        /// Identifies one `FeatureBlock` struct.
+        /// The feature blocks of a candidate.
         #[derive(Clone, Copy, Debug, PartialEq, Eq)]
         pub enum FeatureBlockId {
             Core,
@@ -42,24 +42,21 @@ macro_rules! candidate_blocks {
             }
         }
 
-        /// The features of one candidate: one field per block, `None` unless the feature set has the block. Every
-        /// feature set has the core block.
+        /// The features of one candidate. A block is `None` if the feature set does not have it.
         #[derive(Debug, Clone, Default, PartialEq)]
         pub struct CandidateFeature {
             pub precursor_idx: usize,
             pub rank: usize,
-            /// intensity-weighted mean ion mobility (1/K0) of the fragment peaks in the window of the candidate. NaN
-            /// for data without ion mobility.
+            /// intensity-weighted mean ion mobility (1/K0) of the fragment peaks, NaN without ion mobility
             pub mobility_observed: f32,
-            /// FWHM in 1/K0 of the fragment mobility peak at the apex. NaN for data without ion mobility or without
-            /// signal.
+            /// FWHM (1/K0) of the fragment mobility peak at the apex, NaN without ion mobility or without signal
             pub fwhm_mobility: f32,
             pub core: CoreFeatures,
             $(pub $field: Option<$block>,)*
         }
 
         impl CandidateFeature {
-            /// Appends the values of `block` to `values`, or returns `None` if the candidate misses the block.
+            /// Appends the values of `block` to `values`. None if the candidate does not have the block.
             fn append_block(&self, block: FeatureBlockId, values: &mut Vec<f32>) -> Option<()> {
                 match block {
                     FeatureBlockId::Core => self.core.append_to(values),

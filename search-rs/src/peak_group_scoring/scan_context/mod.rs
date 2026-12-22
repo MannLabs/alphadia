@@ -59,8 +59,9 @@ fn apex_scan(entry: &WindowShareEntry) -> Option<(u32, u32)> {
     (entry.window_group != NO_WINDOW_GROUP).then_some((entry.window_group, entry.apex_cycle))
 }
 
-/// The scan-context features of each candidate, in the order of `inputs`. All peaks of a candidate are in its apex
-/// cycle, so the candidates of one cycle are compared with each other only.
+/// The scan-context features of each candidate, in the order of `inputs`.
+///
+/// All peaks of a candidate are in its apex cycle, so only candidates with the same apex cycle can share a peak.
 pub fn scan_context_features(inputs: &[CrossCandidateInput]) -> Vec<ScanContextFeatures> {
     let apex_cycle = |i: &usize| inputs[*i].window_share.apex_cycle;
     let mut by_cycle: Vec<usize> = (0..inputs.len()).collect();
@@ -102,7 +103,7 @@ pub fn scan_context_features(inputs: &[CrossCandidateInput]) -> Vec<ScanContextF
     features
 }
 
-/// How often `value` occurs in the sorted `values`.
+/// The number of times that `value` occurs in the sorted `values`.
 fn count_sorted<T: Ord>(values: &[T], value: &T) -> usize {
     let first = values.partition_point(|v| v < value);
     values[first..].partition_point(|v| v <= value)
