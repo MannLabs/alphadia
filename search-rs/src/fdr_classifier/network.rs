@@ -323,25 +323,6 @@ pub fn predict(
     hidden_layers: &[usize],
     params: &[f32],
 ) -> Result<Vec<f32>, String> {
-    predict_with_backend(
-        crate::simd::get_backend(),
-        x,
-        n_rows,
-        n_features,
-        hidden_layers,
-        params,
-    )
-}
-
-/// `predict` with the kernels of `backend` instead of the selected SIMD backend.
-pub(crate) fn predict_with_backend(
-    backend: &dyn SimdBackend,
-    x: &[f32],
-    n_rows: usize,
-    n_features: usize,
-    hidden_layers: &[usize],
-    params: &[f32],
-) -> Result<Vec<f32>, String> {
     let layout = Layout::new(n_features, hidden_layers)?;
     if params.len() != layout.size {
         return Err(format!(
@@ -358,6 +339,6 @@ pub(crate) fn predict_with_backend(
     }
     let net = Network::new(&layout.dims, params);
     let mut logits = vec![0.0f32; n_rows];
-    net.logits(backend, x, &mut logits);
+    net.logits(crate::simd::get_backend(), x, &mut logits);
     Ok(logits)
 }

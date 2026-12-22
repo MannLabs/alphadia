@@ -15,7 +15,6 @@ mod sklearn_fixture;
 mod tests;
 
 use crate::utils::require_c_contiguous;
-use cross_fit::QuantileConfig;
 use numpy::ndarray::Array2;
 use numpy::{
     IntoPyArray, PyArray1, PyArray2, PyReadonlyArray1, PyReadonlyArray2, PyUntypedArrayMethods,
@@ -175,55 +174,38 @@ pub fn fdr_mlp_predict<'py>(
     Ok(logits.into_pyarray(py))
 }
 
-/// Non-negative indices (rows, folds) from Python as `usize`.
-fn indices(values: &PyReadonlyArray1<'_, i64>, name: &str) -> PyResult<Vec<usize>> {
-    values
-        .as_slice()?
-        .iter()
-        .map(|&v| {
-            usize::try_from(v)
-                .map_err(|_| PyValueError::new_err(format!("{name} must not be negative, got {v}")))
-        })
-        .collect()
-}
-
 /// The cross-fit fold (int64) of every row from its group id `groups` (int64). All rows of a
 /// group get the same fold, so rows that are too similar to count as unseen for each other
 /// belong in one group (for alphaDIA an elution group: a target, its decoy and all their
 /// candidates).
-///
-/// The groups are spread at random (`seed`) and evenly over `n_folds` folds. Raises `ValueError`
-/// for fewer than 2 folds or fewer groups than folds.
 #[pyfunction]
-#[pyo3(signature = (groups, n_folds, seed = 0))]
 pub fn fdr_cross_fit_folds<'py>(
     py: Python<'py>,
     groups: PyReadonlyArray1<'py, i64>,
     n_folds: usize,
-    seed: u64,
 ) -> PyResult<Bound<'py, PyArray1<i64>>> {
     let groups = groups.as_slice()?;
     let folds = py
-        .detach(|| cross_fit::assign_folds(groups, n_folds, seed))
+        .detach(|| cross_fit::folds_of_groups(groups, n_folds))
         .map_err(PyValueError::new_err)?;
     let folds: Vec<i64> = folds.into_iter().map(|fold| fold as i64).collect();
     Ok(folds.into_pyarray(py))
 }
 
-/// Cross-fits the FDR network: returns for every row of `x` the output logit (float32) of a
-/// network that was trained without the fold of the row (`folds`, int64, e.g. from
-/// `fdr_cross_fit_folds`).
+/// Fits one FDR network per fold and scores every row with the network that was not fit on its
+/// fold.
 ///
-/// One network per fold is trained from scratch as by `fdr_mlp_fit`, every fold with the same
-/// `seed`, and the folds are trained in parallel. A fold is trained on the rows `fit_rows[fold]`
-/// (int64, rows of other folds only), or on all rows of the other folds without `fit_rows`. With
-/// `n_quantiles`, every fold maps the features to normal scores as `fdr_quantile_fit` on its
-/// training rows and `fdr_quantile_transform` with `mid_rank_bounds` do.
+/// Returns the output logits (float32). The network of a fold is trained as by `fdr_mlp_fit` from
+/// new random weights, on the rows in `fit_mask` (bool) of the other `folds` (int64, from
+/// `fdr_cross_fit_folds`). With one fold, one network is trained on all rows in `fit_mask` and
+/// scores all rows. Raises `ValueError` if a fold has no rows, or no targets or no decoys to fit on.
 #[pyfunction]
 #[pyo3(signature = (
     x,
     y,
     folds,
+    n_folds,
+    fit_mask,
     hidden_layers,
     epochs = DEFAULT_EPOCHS,
     batch_size = DEFAULT_BATCH_SIZE,
@@ -232,9 +214,6 @@ pub fn fdr_cross_fit_folds<'py>(
     seed = 0,
     cosine_schedule = false,
     average_last_epoch = false,
-    fit_rows = None,
-    n_quantiles = None,
-    mid_rank_bounds = false,
 ))]
 #[allow(clippy::too_many_arguments)]
 pub fn fdr_mlp_cross_fit<'py>(
@@ -242,6 +221,8 @@ pub fn fdr_mlp_cross_fit<'py>(
     x: PyReadonlyArray2<'py, f32>,
     y: PyReadonlyArray1<'py, f32>,
     folds: PyReadonlyArray1<'py, i64>,
+    n_folds: usize,
+    fit_mask: PyReadonlyArray1<'py, bool>,
     hidden_layers: Vec<usize>,
     epochs: usize,
     batch_size: usize,
@@ -250,31 +231,21 @@ pub fn fdr_mlp_cross_fit<'py>(
     seed: u64,
     cosine_schedule: bool,
     average_last_epoch: bool,
-    fit_rows: Option<Vec<PyReadonlyArray1<'py, i64>>>,
-    n_quantiles: Option<usize>,
-    mid_rank_bounds: bool,
 ) -> PyResult<Bound<'py, PyArray1<f32>>> {
     let (values, n_rows, n_features) = matrix(&x, "x")?;
-    let labels = y.as_slice()?;
-    let folds = indices(&folds, "folds")?;
+    let (labels, fit_mask) = (y.as_slice()?, fit_mask.as_slice()?);
+    let folds: Vec<usize> = folds
+        .as_slice()?
+        .iter()
+        .map(|&fold| usize::try_from(fold))
+        .collect::<Result<_, _>>()
+        .map_err(|_| PyValueError::new_err("folds must not be negative"))?;
     if folds.len() != n_rows {
         return Err(PyValueError::new_err(format!(
             "folds are given for {} rows, x has {n_rows}",
             folds.len()
         )));
     }
-    let fit_rows = fit_rows
-        .map(|fit_rows| {
-            fit_rows
-                .iter()
-                .map(|rows| indices(rows, "fit_rows"))
-                .collect::<PyResult<Vec<_>>>()
-        })
-        .transpose()?;
-    let quantiles = n_quantiles.map(|n_quantiles| QuantileConfig {
-        n_quantiles,
-        mid_rank_bounds,
-    });
     let config = network::TrainConfig {
         hidden_layers,
         epochs,
@@ -288,13 +259,7 @@ pub fn fdr_mlp_cross_fit<'py>(
     let logits = py
         .detach(|| {
             cross_fit::cross_fit(
-                values,
-                n_features,
-                labels,
-                &folds,
-                fit_rows.as_deref(),
-                quantiles.as_ref(),
-                &config,
+                values, n_features, labels, &folds, n_folds, fit_mask, &config,
             )
         })
         .map_err(PyValueError::new_err)?;
