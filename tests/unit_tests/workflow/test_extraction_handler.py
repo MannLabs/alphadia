@@ -353,17 +353,17 @@ HANDLER = "alphadia.workflow.peptidecentric.rust.extraction_handler"
 )
 @patch(f"{HANDLER}.parse_quantification", return_value=(MagicMock(), MagicMock()))
 @patch(f"{HANDLER}.PeakGroupQuantification")
-def test_quantify_candidates_uses_the_search_tolerances_for_timstof_data(
+def test_quantify_candidates_uses_the_search_ms2_tolerance_for_timstof_data(
     mock_quantification,
     mock_parse_quantification,
     has_mobility,
     quantification_tolerance,
 ):
-    # Given: a search with an MS2 tolerance of 15 ppm and a mobility tolerance of 0.1
+    # Given: a search with an MS2 tolerance of 15 ppm
     handler = _create_handler(
         {},
         optimization_context=OptimizationContext(
-            **{**OPTIMIZATION_CONTEXT_PARAMS, "ms2_error": 15.0, "mobility_error": 0.1}
+            **{**OPTIMIZATION_CONTEXT_PARAMS, "ms2_error": 15.0}
         ),
     )
     handler._dia_data.has_mobility = has_mobility
@@ -375,7 +375,6 @@ def test_quantify_candidates_uses_the_search_tolerances_for_timstof_data(
     # Then: only timsTOF data is quantified with the MS2 tolerance of the search
     quant_params = mock_quantification.call_args.args[0]
     assert quant_params.tolerance_ppm == quantification_tolerance
-    assert quant_params.mobility_tolerance == pytest.approx(0.1)
 
 
 class _RecordingScoringParameters:

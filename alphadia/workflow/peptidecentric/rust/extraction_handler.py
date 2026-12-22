@@ -201,9 +201,6 @@ class RustExtractionHandler(ExtractionHandler):
         if top_k_fragments is not None:
             quant_params.update({"top_k_fragments": top_k_fragments})
         quant_params.update({"fragment_isotopes": fragment_isotopes})
-        quant_params.update(
-            {"mobility_tolerance": self._optimization_context.mobility_error}
-        )
         if self._dia_data.has_mobility:
             # timsTOF fragment peaks are not centroided, so the narrow default tolerance cuts them.
             quant_params.update({"tolerance_ppm": self._optimization_context.ms2_error})
