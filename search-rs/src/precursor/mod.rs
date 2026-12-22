@@ -8,7 +8,7 @@ pub struct Precursor {
     pub mz_library: f32,
     pub rt: f32,
     pub rt_library: f32,
-    /// Ion mobility (1/K0), NaN when the library has none.
+    /// Search ion mobility (1/K0): the library or the calibrated mobility, NaN when the library has none.
     pub mobility: f32,
     pub naa: u8,
     /// precursor charge, at least 1
@@ -31,11 +31,11 @@ pub struct Precursor {
 
 impl Precursor {
     /// The mobility restriction for this precursor's XICs: a window of `tolerance` around its
-    /// library mobility, or `Any` when it has none. Selection, scoring and quantification all
+    /// search mobility, or `Any` when it has none. Selection, scoring and quantification all
     /// take it from here, so they read the same peaks.
     pub fn mobility_filter(&self, tolerance: f32) -> MobilityFilter {
         MobilityFilter::from_library(self.mobility, tolerance)
-            .expect("LibraryColumns and the mobility_tolerance setters validate both")
+            .expect("the library, its calibration and the mobility_tolerance setters validate both")
     }
 }
 

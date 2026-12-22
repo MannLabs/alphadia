@@ -1,30 +1,11 @@
 mod flanks {
     use crate::peak_group_scoring::detection::*;
+    use crate::peak_group_scoring::flank::ContextXic;
     use numpy::ndarray::Array2;
 
     /// 12 fragments over 19 cycles with the apex in column 9.
     fn empty() -> Array2<f32> {
-        Array2::zeros((12, 2 * FLANK_MAX + 1))
-    }
-
-    #[test]
-    fn window_is_clamped_to_the_run() {
-        assert_eq!(window(3, 100), (0, 13));
-        assert_eq!(window(50, 100), (41, 60));
-        assert_eq!(window(95, 100), (86, 100));
-    }
-
-    #[test]
-    fn flank_counts_skip_the_peak_region() {
-        let mut xic = empty();
-        xic[[0, 9]] = 5.0; // apex
-        xic[[0, 11]] = 5.0; // too close
-        xic[[0, 13]] = 5.0; // flank (distance 4)
-        xic[[0, 0]] = 5.0; // flank (distance 9)
-        let (hits, scans) = flank_counts(&xic, 9);
-        assert_eq!(scans, 12);
-        assert_eq!(hits[0], 2);
-        assert_eq!(hits[1], 0);
+        Array2::zeros((12, 19))
     }
 
     #[test]
@@ -33,8 +14,8 @@ mod flanks {
         for c in [0, 1, 2, 3, 4, 5, 13, 14, 15, 16, 17, 18] {
             xic[[0, c]] = 5.0;
         }
-        let (hits, scans) = flank_counts(&xic, 9);
-        let rates = background_rates(&hits, scans, 0.1);
+        let context = ContextXic::new(xic, 9, 4);
+        let rates = background_rates(&context.flank_hits, context.flank_cycles(), 0.1);
         // 12 of 12 flank scans hit: (12 + 2 x 0.1) / 14; no flank hit: 2 x 0.1 / 14
         assert!((rates[0] - 12.2 / 14.0).abs() < 1e-5);
         assert!((rates[1] - 0.2 / 14.0).abs() < 1e-5);
@@ -204,11 +185,13 @@ mod faint {
 mod shadow {
     use crate::isotope::ISOTOPE_SPACING;
     use crate::peak_group_scoring::detection::shadow::*;
+    use crate::peak_group_scoring::utils::profile_apex;
     use numpy::ndarray::Array2;
 
     const N: usize = 4;
     const CYCLES: usize = 7;
     const PEAK: [f32; CYCLES] = [0.0, 1.0, 4.0, 10.0, 4.0, 1.0, 0.0];
+    const PEAK_APEX: usize = 3;
 
     fn fragments() -> Array2<f32> {
         let mut xic = Array2::zeros((N, CYCLES));
@@ -229,7 +212,15 @@ mod shadow {
     }
 
     fn score(shadow: &Array2<f32>) -> f32 {
-        shadow_lib_share(&fragments(), shadow, &PEAK, &[0.99; N], &library(), &mz())
+        shadow_lib_share(
+            &fragments(),
+            shadow,
+            &PEAK,
+            PEAK_APEX,
+            &[0.99; N],
+            &library(),
+            &mz(),
+        )
     }
 
     #[test]
@@ -290,6 +281,7 @@ mod shadow {
             &fragments(),
             &shadow,
             &PEAK,
+            PEAK_APEX,
             &[0.1, 0.99, 0.99, 0.99],
             &library(),
             &mz(),
@@ -305,6 +297,7 @@ mod shadow {
                 &fragments(),
                 &Array2::zeros((2 * N, CYCLES)),
                 &PEAK[..3],
+                profile_apex(&PEAK[..3], 0),
                 &[0.99; N],
                 &library(),
                 &mz(),
