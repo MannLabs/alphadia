@@ -359,7 +359,7 @@ def test_quantify_candidates_uses_the_search_ms2_tolerance_for_timstof_data(
     has_mobility,
     quantification_tolerance,
 ):
-    # Given: a search with an MS2 tolerance of 15 ppm
+    # Given: an MS2 tolerance of 15 ppm
     handler = _create_handler(
         {},
         optimization_context=OptimizationContext(
@@ -372,7 +372,7 @@ def test_quantify_candidates_uses_the_search_ms2_tolerance_for_timstof_data(
     with patch.object(handler, "add_columns_from_library"):
         handler.quantify_candidates(MagicMock(name="candidates"), None)
 
-    # Then: only timsTOF data is quantified with the MS2 tolerance of the search
+    # Then: only timsTOF data uses it
     quant_params = mock_quantification.call_args.args[0]
     assert quant_params.tolerance_ppm == quantification_tolerance
 

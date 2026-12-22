@@ -202,7 +202,7 @@ class RustExtractionHandler(ExtractionHandler):
             quant_params.update({"top_k_fragments": top_k_fragments})
         quant_params.update({"fragment_isotopes": fragment_isotopes})
         if self._dia_data.has_mobility:
-            # timsTOF fragment peaks are not centroided, so the narrow default tolerance cuts them.
+            # timsTOF peaks are not centroided
             quant_params.update({"tolerance_ppm": self._optimization_context.ms2_error})
 
         quantified_lib = PeakGroupQuantification(quant_params).quantify(
