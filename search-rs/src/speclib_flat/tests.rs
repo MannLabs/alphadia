@@ -967,6 +967,51 @@ mod mobility {
     }
 
     #[test]
+    fn test_the_search_reads_the_calibrated_mobility() {
+        // Given: a library in which precursor 30 has no mobility, and an estimator fitted on a shift of 0.03
+        let library = library(vec![0.0, 1.1, 1.2]).unwrap();
+        let input: Vec<f32> = (0..200).map(|i| 0.6 + i as f32 * 0.005).collect();
+        let target: Vec<f32> = input.iter().map(|&x| x + 0.03).collect();
+        let estimator = crate::calibration::CalibrationEstimator::fitted(2, &input, &target);
+
+        // When: the mobility is calibrated, and the search fills each precursor
+        let calibrated = library
+            .with_calibration(None, None, None, Some(&estimator))
+            .unwrap();
+        let mut precursor = calibrated.get_precursor(0);
+        let filled: Vec<f32> = (0..3)
+            .map(|index| {
+                calibrated.fill_precursor_filtered(index, ShortIons::Keep, 6, &mut precursor);
+                precursor.mobility
+            })
+            .collect();
+
+        // Then: the search gets the calibrated mobility, and a precursor without a mobility stays without one
+        assert_relative_eq!(filled[0], 1.13, epsilon = 0.005);
+        assert_relative_eq!(filled[1], 1.23, epsilon = 0.005);
+        assert!(filled[2].is_nan());
+        assert_eq!(
+            mobility_by_precursor_idx(&calibrated)[..2],
+            calibrated.precursor_mobility[..2]
+        );
+    }
+
+    #[test]
+    fn test_a_calibrated_mobility_that_is_not_positive_is_an_error() {
+        // Given: an estimator fitted on a shift of -2
+        let library = library(vec![1.3, 1.1, 1.2]).unwrap();
+        let input: Vec<f32> = (0..200).map(|i| 0.6 + i as f32 * 0.005).collect();
+        let target: Vec<f32> = input.iter().map(|&x| x - 2.0).collect();
+        let estimator = crate::calibration::CalibrationEstimator::fitted(2, &input, &target);
+
+        // When: the mobility is calibrated
+        let result = library.with_calibration(None, None, None, Some(&estimator));
+
+        // Then: it is an error, because the search cannot make a mobility window from it
+        assert!(result.is_err());
+    }
+
+    #[test]
     fn test_invalid_mobility_is_an_error() {
         // Given / When / Then: a negative or infinite mobility, or a column of another length
         for mobility in [

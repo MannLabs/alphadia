@@ -471,22 +471,12 @@ fn percentile_of_sorted(sorted: &[f32], q: f32) -> f32 {
     sorted[lo] + frac * (sorted[hi] - sorted[lo])
 }
 
-/// Linear-interpolated percentile (matches `numpy.percentile` default method).
-pub fn percentile(a: &[f32], q: f32) -> f32 {
-    percentile_of_sorted(&sorted_copy(a), q)
-}
-
 /// Several percentiles of the same data, sorting once instead of once per call.
 pub fn percentiles(a: &[f32], qs: &[f32]) -> Vec<f32> {
     let sorted = sorted_copy(a);
     qs.iter()
         .map(|&q| percentile_of_sorted(&sorted, q))
         .collect()
-}
-
-/// Median via the 50th percentile.
-pub fn median(a: &[f32]) -> f32 {
-    percentile(a, 50.0)
 }
 
 /// Median of the absolute values, in a single allocation.

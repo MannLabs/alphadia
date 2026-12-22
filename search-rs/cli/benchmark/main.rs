@@ -121,7 +121,7 @@ fn main() {
             "No test cases matched tag filter '{}'",
             tag_filter.unwrap_or_default()
         );
-        eprintln!("Available tags: log_dot, sqrt_dot, conv");
+        eprintln!("Available tags: log_dot, conv");
         std::process::exit(1);
     }
 

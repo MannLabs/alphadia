@@ -4,9 +4,7 @@ use std::time::Instant;
 use crate::candidate::{Candidate, CandidateCollection};
 use crate::dia_data::DIAData;
 use crate::isotope::isotope_eligible_fragments;
-use crate::peak_group_scoring::apex_coincidence::{
-    calculate_apex_coincidence_features, flank_min_distance, fwhm_cycles,
-};
+use crate::peak_group_scoring::apex_coincidence::calculate_apex_coincidence_features;
 use crate::peak_group_scoring::core::calculate_core_features;
 use crate::peak_group_scoring::cross_candidate::{
     has_cross_candidate_blocks, set_cross_candidate_features, CrossCandidateInput,
@@ -69,7 +67,7 @@ impl RunInputs {
     pub fn for_tims(dia_data: &TimsDIAData, params: &ScoringParameters) -> Self {
         let observation_positions = if params.feature_set.has_block(FeatureBlockId::Ms1) {
             let num_slots = dia_data.cycle_len() as f32;
-            (0..dia_data.num_observations())
+            (0..dia_data.quadrupole_observations.len())
                 .map(|group| (group + 1) as f32 / num_slots)
                 .collect()
         } else {
@@ -218,11 +216,13 @@ fn score_candidate_generic<T: DIADataTrait + Sync>(
         isotope_eligible,
     );
 
+    let cycle_rt =
+        || &rt_slice(&dia_data.rt_index().rt)[candidate.cycle_start..candidate.cycle_stop];
     // read by the core and the MS1 block, so computed once before the blocks
     let fwhm_rt = calculate_fwhm_rt(
         &observation.median_profile_filtered,
-        candidate.cycle_start,
-        &dia_data.rt_index().rt,
+        observation.apex_col,
+        cycle_rt(),
     );
     let core = calculate_core_features(
         &observation,
@@ -257,6 +257,7 @@ fn score_candidate_generic<T: DIADataTrait + Sync>(
             calculate_library_agreement_features(
                 &observation.dense_xic,
                 &observation.median_profile_filtered,
+                observation.apex_col,
                 &precursor.fragment_intensity,
                 &observation.observation_intensities,
                 &observation.correlations,
@@ -271,9 +272,8 @@ fn score_candidate_generic<T: DIADataTrait + Sync>(
     if let Some(window_share_run) = &run.window_share {
         cross_candidate_input.window_share = window_share_entry(
             &observation.dense_xic,
-            &observation.median_profile_filtered,
+            observation.apex_col,
             candidate.cycle_start,
-            candidate.cycle_center,
             &observation.quadrupole_observation_indices,
             &window_share_run.cycle_intensities,
             window_share_run.window_groups.group_of(precursor.mz),
@@ -289,22 +289,17 @@ fn score_candidate_generic<T: DIADataTrait + Sync>(
         );
     }
 
-    let apex_coincidence = observation.context_xic.as_ref().map(|context| {
-        calculate_apex_coincidence_features(
-            &context.dense_xic,
-            candidate.cycle_center - context.cycle_start,
-            &precursor.fragment_intensity,
-            flank_min_distance(fwhm_cycles(params.fwhm_rt, dia_data.rt_index().delta_t())),
-        )
-    });
+    let apex_coincidence = observation
+        .context_xic
+        .as_ref()
+        .filter(|_| feature_set.has_block(FeatureBlockId::ApexCoincidence))
+        .map(|context| calculate_apex_coincidence_features(context, &precursor.fragment_intensity));
 
     // the MS1 slice with the precursor's isotopes, read by the MS1 and the MS1 apex block; None without MS1 data
     let ms1_slice = observation
         .ms1
         .as_ref()
         .zip(precursor.isotope_abundance.as_ref());
-    let cycle_rt =
-        || &rt_slice(&dia_data.rt_index().rt)[candidate.cycle_start..candidate.cycle_stop];
     let ms1 = feature_set.has_block(FeatureBlockId::Ms1).then(|| {
         ms1_slice.map_or_else(Ms1Features::default, |(slice, abundance)| {
             calculate_ms1_features(
@@ -315,7 +310,7 @@ fn score_candidate_generic<T: DIADataTrait + Sync>(
                 cycle_rt(),
                 abundance,
                 &observation.median_profile_filtered,
-                candidate.cycle_center.saturating_sub(candidate.cycle_start),
+                observation.apex_col,
                 fragment_position(
                     &observation.quadrupole_observation_indices,
                     &run.observation_positions,
@@ -334,27 +329,17 @@ fn score_candidate_generic<T: DIADataTrait + Sync>(
                 cycle_rt(),
                 precursor.mz,
                 abundance,
-                &observation.median_profile_filtered,
+                observation.apex_col,
             )
         })
     });
 
-    let detection = observation.detection.as_ref().map(|detection| {
-        let (features, evidence) = calculate_detection_features(
-            &detection.dense_xic,
-            detection.apex_col,
-            &detection.shadow_xic,
-            &observation.dense_xic,
-            &observation.median_profile_filtered,
-            &observation.correlations,
-            &precursor.fragment_intensity,
-            &precursor.fragment_mz,
-            candidate.score,
-            background_sample,
-        );
-        cross_candidate_input.detection = evidence;
-        features
-    });
+    let detection =
+        calculate_detection_features(&observation, precursor, candidate.score, background_sample)
+            .map(|(features, evidence)| {
+                cross_candidate_input.detection = evidence;
+                features
+            });
 
     let mobilograms = apex_mobilograms(params, dia_data, precursor, candidate);
     let mobility = feature_set.has_block(FeatureBlockId::Mobility).then(|| {

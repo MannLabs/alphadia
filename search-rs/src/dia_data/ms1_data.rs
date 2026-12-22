@@ -35,11 +35,6 @@ impl Ms1Data {
             rt_values,
         })
     }
-
-    pub fn memory_footprint_bytes(&self) -> usize {
-        self.quadrupole_observation.memory_footprint_bytes()
-            + self.rt_values.len() * std::mem::size_of::<f32>()
-    }
 }
 
 impl<O> Ms1Data<O> {

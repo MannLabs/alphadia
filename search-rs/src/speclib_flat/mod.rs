@@ -635,7 +635,7 @@ impl SpecLibFlat {
     /// value. For each estimator that is `None`, the search value is the library value. The input of
     /// the RT estimator is the library RT of this view. Thus this view must come from `for_run`.
     ///
-    /// Raises `ValueError` if an estimator is not fitted.
+    /// Raises `ValueError` if an estimator is not fitted, or if a calibrated mobility is not finite and positive.
     #[pyo3(signature = (rt, precursor_mz, fragment_mz, mobility = None))]
     fn calibrated(
         &self,
@@ -1208,7 +1208,7 @@ impl SpecLibFlat {
 
     /// Returns a view with the search values of a calibration, see `calibrated`.
     ///
-    /// Returns `Err` if an estimator is not fitted.
+    /// Returns `Err` if an estimator is not fitted, or if a calibrated mobility is not finite and positive.
     fn with_calibration(
         &self,
         rt: Option<&CalibrationEstimator>,
@@ -1232,8 +1232,18 @@ impl SpecLibFlat {
                 predicted
                     .iter()
                     .zip(&mobility_library)
-                    .map(|(&p, &l)| if l.is_nan() { f32::NAN } else { p })
-                    .collect()
+                    .map(|(&p, &l)| {
+                        if l.is_nan() {
+                            Ok(f32::NAN)
+                        } else if p.is_finite() && p > 0.0 {
+                            Ok(p)
+                        } else {
+                            Err(format!(
+                                "the calibrated mobility must be finite and positive, got {p} for the library mobility {l}"
+                            ))
+                        }
+                    })
+                    .collect::<Result<_, _>>()?
             }
             None => mobility_library,
         };
@@ -1344,7 +1354,7 @@ impl SpecLibFlat {
             mz_library: data.precursor_mz_library[row],
             rt: self.precursor_rt[index],
             rt_library: self.precursor_rt_library[index],
-            mobility: self.mobility_at(row),
+            mobility: self.precursor_mobility[index],
             naa: data.precursor_naa[row],
             charge: data.precursor_charge[row],
             fragment_mz: self.fragment_mz_of(index).to_vec(),
@@ -1393,7 +1403,7 @@ impl SpecLibFlat {
         precursor.mz_library = data.precursor_mz_library[row];
         precursor.rt = self.precursor_rt[index];
         precursor.rt_library = self.precursor_rt_library[index];
-        precursor.mobility = self.mobility_at(row);
+        precursor.mobility = self.precursor_mobility[index];
         precursor.naa = data.precursor_naa[row];
         precursor.charge = data.precursor_charge[row];
         gather_into(&selected, fragment_mz, &mut precursor.fragment_mz);
