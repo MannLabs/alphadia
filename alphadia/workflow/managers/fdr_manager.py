@@ -96,6 +96,7 @@ class FDRManager(BaseManager):
         has_own_signal: Callable[[pd.DataFrame], np.ndarray] | None = None,
         excluded_columns: Collection[str] = (),
         train_on_best_candidate: bool = False,
+        cross_fit_folds: int = 0,
     ):
         """Fit the classifier and perform FDR estimation.
 
@@ -118,6 +119,9 @@ class FDRManager(BaseManager):
         train_on_best_candidate: bool
             Train the classifier only on the most target-like candidate of each precursor. Only used with
             decoy_strategy "precursor".
+        cross_fit_folds: int
+            With 2 or more folds, score every PSM with a classifier that was not fit on its elution group, see
+            `fdr.perform_fdr`. The classifier of the manager is then not fit. Only used with decoy_strategy "precursor".
         """
         available_columns = list(
             set(features_df.columns)
@@ -165,6 +169,7 @@ class FDRManager(BaseManager):
                 group_channels=True,
                 has_own_signal=has_own_signal if self._compete_for_fragments else None,
                 train_on_best_candidate=train_on_best_candidate,
+                cross_fit_folds=cross_fit_folds,
                 figure_path=self.figure_path,
                 random_state=random_state,
             )

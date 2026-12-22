@@ -19,6 +19,7 @@ from alphadia_search_rs import (
 from alphadia_search_rs import DIAData as DiaDataRust
 
 from alphadia.constants.keys import CalibCols
+from alphadia.fdr.fdr import CROSS_FIT_FOLDS
 from alphadia.raw_data.alpharaw_wrapper import DEFAULT_VALUE_NO_MOBILITY
 from alphadia.reporting.reporting import Pipeline
 from alphadia.search.python.scoring.scoring import (
@@ -285,7 +286,8 @@ class RustExtractionHandler(ExtractionHandler):
             The candidates of `features_df`, to remove those whose signal better candidates explain. Their precursors
             must be in the spectral library of this handler.
         final_round : bool, default=False
-            Whether this is the FDR of the final search, which leaves `FINAL_ROUND_EXCLUDED_FEATURES` out.
+            Whether this is the FDR of the final search, which leaves `FINAL_ROUND_EXCLUDED_FEATURES` out and
+            cross-fits the scores in `fdr.CROSS_FIT_FOLDS` folds, see `fdr.perform_fdr`.
         train_on_best_candidate : bool, optional
             Train the classifier only on the most target-like candidate of each precursor.
         max_qval : float, optional
@@ -303,6 +305,9 @@ class RustExtractionHandler(ExtractionHandler):
             has_own_signal=partial(self._has_own_signal, candidates),
             excluded_columns=FINAL_ROUND_EXCLUDED_FEATURES if final_round else (),
             train_on_best_candidate=train_on_best_candidate,
+            # Only the final round starts from a new classifier, so that no fold has seen the PSMs it scores. The
+            # calibration rounds train one classifier further on overlapping batches.
+            cross_fit_folds=CROSS_FIT_FOLDS if final_round else 0,
         )
         return precursor_fdr_df[
             precursor_fdr_df["qval"]
