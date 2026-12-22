@@ -326,6 +326,39 @@ fn test_new_with_a_repeated_precursor_idx_is_an_error() {
 }
 
 #[test]
+fn test_new_with_a_precursor_without_charge_is_an_error() {
+    // Given: columns in which the second precursor has charge 0
+    let columns = LibraryColumns {
+        precursor_charge: vec![3, 0, 2],
+        ..three_precursor_columns()
+    };
+
+    // When: the library is built
+    let result = SpecLibFlat::new(columns);
+
+    // Then: the result is an error that names the precursor
+    assert_eq!(
+        result.unwrap_err(),
+        "precursor charge must be at least 1, found 0 at precursor 1"
+    );
+}
+
+#[test]
+fn test_charge_stays_with_its_precursor_when_the_columns_are_sorted() {
+    // Given: columns in the order 30, 10, 20 with the charges 3, 1 and 2
+    // When: the library is built, which sorts the precursors by precursor_idx
+    let library = three_precursor_library();
+
+    // Then: each precursor has its own charge, also when a filtered read reuses one precursor
+    let mut filtered = Precursor::default();
+    for (index, charge) in [(0, 1), (1, 2), (2, 3)] {
+        assert_eq!(library.get_precursor(index).charge, charge);
+        library.fill_precursor_filtered(index, ShortIons::Keep, 10, &mut filtered);
+        assert_eq!(filtered.charge, charge);
+    }
+}
+
+#[test]
 fn test_new_with_a_fragment_range_outside_the_fragments_is_an_error() {
     // Given: a precursor whose fragments stop after the last fragment
     let columns = LibraryColumns {
@@ -506,7 +539,7 @@ fn test_with_calibration_without_estimators_gives_the_library_values() {
     };
 
     // When: the view is calibrated without estimators
-    let calibrated = view.with_calibration(None, None, None).unwrap();
+    let calibrated = view.with_calibration(None, None, None, None).unwrap();
 
     // Then: the search values are the library values
     assert_eq!(calibrated.precursor_rt, vec![0.0, 0.5, 1.0]);
@@ -525,7 +558,7 @@ fn test_with_calibration_applies_the_estimators_to_the_library_values() {
 
     // When: the view is calibrated with the estimator for all search values
     let calibrated = view
-        .with_calibration(Some(&estimator), Some(&estimator), Some(&estimator))
+        .with_calibration(Some(&estimator), Some(&estimator), Some(&estimator), None)
         .unwrap();
 
     // Then: each search value is the prediction for its library value
@@ -558,14 +591,15 @@ fn test_isotopes_stay_with_their_precursor_when_the_columns_are_sorted() {
     // When: the library is built, which sorts the precursors by precursor_idx
     let library = three_precursor_library_with_isotopes();
 
-    // Then: each precursor has its own abundances and charge
+    // Then: each precursor has its own abundances
     assert!(library.has_isotopes());
-    let isotopes = library.get_precursor(0).isotopes.unwrap();
-    assert_eq!(isotopes.abundance, vec![0.1, 0.01]);
-    assert_eq!(isotopes.charge, 1);
     assert_eq!(
-        library.get_precursor(2).isotopes.unwrap().abundance,
-        vec![0.3, 0.03]
+        library.get_precursor(0).isotope_abundance,
+        Some(vec![0.1, 0.01])
+    );
+    assert_eq!(
+        library.get_precursor(2).isotope_abundance,
+        Some(vec![0.3, 0.03])
     );
 }
 
@@ -574,7 +608,7 @@ fn test_without_isotope_columns_the_precursors_have_no_isotopes() {
     let library = three_precursor_library();
 
     assert!(!library.has_isotopes());
-    assert!(library.get_precursor(0).isotopes.is_none());
+    assert!(library.get_precursor(0).isotope_abundance.is_none());
 }
 
 #[test]
@@ -596,12 +630,14 @@ fn test_isotopes_are_extracted_at_the_calibrated_precursor_mz() {
     let view = three_precursor_library_with_isotopes();
 
     // When: the precursor m/z is calibrated
-    let calibrated = view.with_calibration(None, Some(&estimator), None).unwrap();
+    let calibrated = view
+        .with_calibration(None, Some(&estimator), None, None)
+        .unwrap();
 
     // Then: the precursor m/z, at which the MS1 isotopes are extracted, is the search m/z
     let ms1_mz = |library: &SpecLibFlat, index: usize| {
         let precursor = library.get_precursor(index);
-        assert!(precursor.isotopes.is_some());
+        assert!(precursor.isotope_abundance.is_some());
         precursor.mz
     };
     assert_eq!(ms1_mz(&view, 1), view.precursor_mz[1]);
@@ -928,6 +964,51 @@ mod mobility {
         assert!(mobility[0].is_nan());
         assert_eq!(mobility[1], 1.2);
         assert!(mobility[2].is_nan());
+    }
+
+    #[test]
+    fn test_the_search_reads_the_calibrated_mobility() {
+        // Given: a library in which precursor 30 has no mobility, and an estimator fitted on a shift of 0.03
+        let library = library(vec![0.0, 1.1, 1.2]).unwrap();
+        let input: Vec<f32> = (0..200).map(|i| 0.6 + i as f32 * 0.005).collect();
+        let target: Vec<f32> = input.iter().map(|&x| x + 0.03).collect();
+        let estimator = crate::calibration::CalibrationEstimator::fitted(2, &input, &target);
+
+        // When: the mobility is calibrated, and the search fills each precursor
+        let calibrated = library
+            .with_calibration(None, None, None, Some(&estimator))
+            .unwrap();
+        let mut precursor = calibrated.get_precursor(0);
+        let filled: Vec<f32> = (0..3)
+            .map(|index| {
+                calibrated.fill_precursor_filtered(index, ShortIons::Keep, 6, &mut precursor);
+                precursor.mobility
+            })
+            .collect();
+
+        // Then: the search gets the calibrated mobility, and a precursor without a mobility stays without one
+        assert_relative_eq!(filled[0], 1.13, epsilon = 0.005);
+        assert_relative_eq!(filled[1], 1.23, epsilon = 0.005);
+        assert!(filled[2].is_nan());
+        assert_eq!(
+            mobility_by_precursor_idx(&calibrated)[..2],
+            calibrated.precursor_mobility[..2]
+        );
+    }
+
+    #[test]
+    fn test_a_calibrated_mobility_that_is_not_positive_is_an_error() {
+        // Given: an estimator fitted on a shift of -2
+        let library = library(vec![1.3, 1.1, 1.2]).unwrap();
+        let input: Vec<f32> = (0..200).map(|i| 0.6 + i as f32 * 0.005).collect();
+        let target: Vec<f32> = input.iter().map(|&x| x - 2.0).collect();
+        let estimator = crate::calibration::CalibrationEstimator::fitted(2, &input, &target);
+
+        // When: the mobility is calibrated
+        let result = library.with_calibration(None, None, None, Some(&estimator));
+
+        // Then: it is an error, because the search cannot make a mobility window from it
+        assert!(result.is_err());
     }
 
     #[test]

@@ -56,14 +56,40 @@ impl TimsQuadrupoleObservation {
         any.then_some(mask)
     }
 
-    pub fn num_peaks(&self) -> usize {
-        self.intensities.len()
-    }
-
-    pub fn memory_footprint_bytes(&self) -> usize {
-        self.slice_starts.len() * std::mem::size_of::<u32>()
-            + self.num_peaks() * (std::mem::size_of::<u16>() * 2 + std::mem::size_of::<f32>())
-            + self.scan_windows.len() * std::mem::size_of::<Option<[f32; 2]>>()
+    /// Like `for_each_peak`, but `add_peak` also gets the scan of the peak.
+    ///
+    /// The ion mobility of a peak is the mobility of its scan, so every mobility quantity needs the scan.
+    #[inline]
+    pub(crate) fn for_each_peak_with_scan(
+        &self,
+        scan_filter: &[bool],
+        mz_indices: Range<usize>,
+        cycle_start_idx: usize,
+        cycle_stop_idx: usize,
+        mut add_peak: impl FnMut(usize, f32, usize, usize),
+    ) {
+        for mz_idx in mz_indices {
+            let start = self.slice_starts[mz_idx] as usize;
+            let stop = self.slice_starts[mz_idx + 1] as usize;
+            let cycle_indices = &self.cycle_indices[start..stop];
+            let first = cycle_indices.partition_point(|c| (*c as usize) < cycle_start_idx);
+            for i in first..cycle_indices.len() {
+                let cycle_idx = cycle_indices[i] as usize;
+                if cycle_idx >= cycle_stop_idx {
+                    break;
+                }
+                let peak = start + i;
+                let scan = self.scan_indices[peak] as usize;
+                if scan_filter[scan] {
+                    add_peak(
+                        cycle_idx - cycle_start_idx,
+                        self.intensities[peak],
+                        mz_idx,
+                        scan,
+                    );
+                }
+            }
+        }
     }
 }
 
@@ -108,21 +134,12 @@ impl QuadrupoleObservationTrait for TimsQuadrupoleObservation {
         cycle_stop_idx: usize,
         mut add_peak: impl FnMut(usize, f32, usize),
     ) {
-        for mz_idx in mz_indices {
-            let start = self.slice_starts[mz_idx] as usize;
-            let stop = self.slice_starts[mz_idx + 1] as usize;
-            let cycle_indices = &self.cycle_indices[start..stop];
-            let first = cycle_indices.partition_point(|c| (*c as usize) < cycle_start_idx);
-            for i in first..cycle_indices.len() {
-                let cycle_idx = cycle_indices[i] as usize;
-                if cycle_idx >= cycle_stop_idx {
-                    break;
-                }
-                let peak = start + i;
-                if scan_filter[self.scan_indices[peak] as usize] {
-                    add_peak(cycle_idx - cycle_start_idx, self.intensities[peak], mz_idx);
-                }
-            }
-        }
+        self.for_each_peak_with_scan(
+            scan_filter,
+            mz_indices,
+            cycle_start_idx,
+            cycle_stop_idx,
+            |cycle, intensity, mz_idx, _| add_peak(cycle, intensity, mz_idx),
+        );
     }
 }

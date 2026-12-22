@@ -89,49 +89,6 @@ impl DIAData {
     }
 
     #[getter]
-    pub fn num_observations(&self) -> usize {
-        self.quadrupole_observations.len()
-    }
-
-    pub fn get_valid_observations(&self, precursor_mz: f32) -> Vec<usize> {
-        let mut valid_observations = Vec::new();
-        for (i, obs) in self.quadrupole_observations.iter().enumerate() {
-            if obs.isolation_window[0] <= precursor_mz && obs.isolation_window[1] > precursor_mz {
-                valid_observations.push(i);
-            }
-        }
-        valid_observations
-    }
-
-    /// Returns the memory footprint of the optimized DIAData structure in bytes.
-    pub fn memory_footprint_bytes(&self) -> usize {
-        let mut total_size = 0;
-
-        // Size of RTIndex (MZIndex is global and not owned by this struct)
-        total_size += self.rt_index.rt.len() * std::mem::size_of::<f32>();
-
-        // Size of quadrupole_observations Vec overhead
-        total_size += std::mem::size_of::<Vec<QuadrupoleObservation>>();
-
-        // Size of each optimized QuadrupoleObservation
-        for obs in &self.quadrupole_observations {
-            total_size += obs.memory_footprint_bytes();
-        }
-
-        total_size += self
-            .ms1
-            .as_ref()
-            .map_or(0, |ms1| ms1.memory_footprint_bytes());
-
-        total_size
-    }
-
-    /// Returns the memory footprint in megabytes for easier reading.
-    pub fn memory_footprint_mb(&self) -> f64 {
-        self.memory_footprint_bytes() as f64 / (1024.0 * 1024.0)
-    }
-
-    #[getter]
     pub fn has_mobility(&self) -> bool {
         false
     }
@@ -186,6 +143,17 @@ impl DIAData {
 }
 
 impl DIAData {
+    /// The quadrupole observations whose isolation window `[lower, upper)` holds `precursor_mz`.
+    pub fn get_valid_observations(&self, precursor_mz: f32) -> Vec<usize> {
+        let mut valid_observations = Vec::new();
+        for (i, obs) in self.quadrupole_observations.iter().enumerate() {
+            if obs.isolation_window[0] <= precursor_mz && obs.isolation_window[1] > precursor_mz {
+                valid_observations.push(i);
+            }
+        }
+        valid_observations
+    }
+
     /// Builds the DIA data from MS2 spectra in acquisition order, without MS1 data.
     ///
     /// `cycle` has the shape `(1, cycle_len, n, 2)`: the MS2 isolation window `[lower, upper)` of
@@ -549,10 +517,6 @@ impl crate::traits::DIADataTrait for DIAData {
 
     fn quadrupole_observations(&self) -> &[Self::QuadrupoleObservation] {
         &self.quadrupole_observations
-    }
-
-    fn memory_footprint_bytes(&self) -> usize {
-        self.memory_footprint_bytes()
     }
 
     fn ms1(&self, _mobility: MobilityFilter) -> Option<(&Ms1Data, ())> {
