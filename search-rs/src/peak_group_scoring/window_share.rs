@@ -1,14 +1,11 @@
 //! How much of its isolation window's MS2 signal a candidate carries at its apex, and how that compares with the
 //! other candidates of the same window.
 //!
-//! In DIA every MS2 spectrum is chimeric, so the share alone mostly measures how crowded the window is. A real
-//! precursor still carries a large part of what its window records at its apex, while a wrong candidate that sits on
-//! another precursor's peak claims only a small part of it. The rank compares the share with the
-//! candidates of the same window group (`crate::window_groups`) whose apex lies within WINDOW_SHARE_CYCLE_RADIUS
-//! cycles, which corrects for the crowding. Their shares have the same denominator: the signal of the same isolation
-//! windows. It needs all candidates, so it is set after the per-candidate scoring. A candidate outside every
-//! isolation window (`NO_WINDOW_GROUP`) has no share and no window to be compared in: its share is 0 and its
-//! rank 0.5.
+//! In DIA, every MS2 spectrum is chimeric, so the share alone mostly measures how crowded the window is. A real
+//! precursor still has a large part of the signal in its window at its apex. A wrong candidate on the peak of another
+//! precursor has only a small part. The rank corrects for the crowding. It compares the share with the candidates of
+//! the same window group (`crate::window_groups`) whose apex is within `WINDOW_SHARE_CYCLE_RADIUS` cycles. These shares
+//! have the same denominator. A candidate outside all isolation windows gets a share of 0 and a rank of 0.5.
 //!
 //! All values are finite, never NaN, because NaN rows are dropped before the classifier.
 
@@ -23,8 +20,7 @@ use crate::peak_group_scoring::features::CandidateFeature;
 use crate::peak_group_scoring::utils::finite_or_zero;
 use crate::quadrupole_observation::QuadrupoleObservation;
 
-/// Candidates of the same isolation window whose apex lies within this many cycles are compared for the rank
-/// of the window share.
+/// The maximum apex distance in cycles between two candidates that the rank compares.
 pub const WINDOW_SHARE_CYCLE_RADIUS: u32 = 2;
 
 feature_block! {
@@ -122,7 +118,7 @@ pub fn apex_window_signal_frac(xic: &Array2<f32>, apex: usize, window_intensity:
     finite_or_zero(xic.column(apex).sum() / window_intensity).clamp(0.0, 1.0)
 }
 
-/// The candidates of one window group and apex cycle: their shares in `Comparison::sorted_fracs`.
+/// The candidates of one window group and apex cycle, with the range of their shares in `Comparison::sorted_fracs`.
 struct Bucket {
     key: (u32, u32),
     fracs: Range<usize>,
@@ -180,13 +176,11 @@ impl Comparison {
     }
 }
 
-/// The window-share features of every candidate, in the order of `entries`.
+/// The window-share features of each candidate, in the order of `entries`.
 ///
-/// Each candidate is compared to the other candidates with the same window group and
-/// `|apex_cycle - own apex_cycle| <= radius`. Its rank is the share of the other candidates with a lower fraction
-/// (ties count half), 0.5 if alone.
-///
-/// Candidates outside every isolation window (NO_WINDOW_GROUP) are not compared: rank 0.5.
+/// The rank compares a candidate with the other candidates of its window group whose apex is at most `radius` cycles
+/// away. It is the share of these candidates with a lower signal fraction, and a tie counts half. The rank is 0.5 for a
+/// candidate without others to compare with or outside all isolation windows.
 pub fn window_share_features(
     entries: &[WindowShareEntry],
     radius: u32,

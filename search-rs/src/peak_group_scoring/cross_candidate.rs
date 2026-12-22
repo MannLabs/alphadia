@@ -1,6 +1,6 @@
-//! Cross-candidate features: fields of a feature block that compare a candidate with the other candidates of the
-//! run, so they can only be computed once every candidate is scored. Example: `ion_fisher_lib` scores a candidate's
-//! fragments against an ion-class noise model fitted on all non-best candidates.
+//! Cross-candidate features: fields of a feature block that compare a candidate with the other candidates of the run.
+//! They need the scores of all candidates. For example, `ion_fisher_lib` compares the fragments of a candidate with a
+//! noise model fitted on all non-best candidates.
 //!
 //! Every such block follows one pattern:
 //! 1. `score_candidate_generic` computes the block's per-candidate fields, leaves the cross-candidate fields at 0,

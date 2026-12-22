@@ -73,7 +73,7 @@ pub struct PeakGroupObservation {
     /// XICs one 1+ and one 2+ isotope spacing below each fragment (`shadow_mz`) over the candidate's cycles: only
     /// with the detection block in the feature set
     pub shadow_xic: Option<Array2<f32>>,
-    /// fragment XICs over the context window, summed like `dense_xic`: only with the apex-coincidence
+    /// fragment XICs over the context window, with the same isotope sum as `dense_xic`: only with the apex-coincidence
     /// block in the feature set
     pub context_xic: Option<ContextXic>,
 }
@@ -85,11 +85,10 @@ impl PeakGroupObservation {
     /// fragments, and the M+1 XIC of each eligible fragment adds to its fragment XIC. The M+1 peak carries a large
     /// part of a fragment's signal, so weak fragments give more signal.
     ///
-    /// With the apex-coincidence block, the extraction also covers the context window (`ContextWindow`)
-    /// for `params.fwhm_rt` around `apex_col`, and the observation holds the summed fragment XICs over it. The other
-    /// blocks see the same XICs as without it. With the detection block, the observation also holds the shadow
-    /// XICs. With the MS1 or the MS1 apex block, the observation holds the MS1 slice if the run has MS1 scans and the
-    /// precursor has isotopes. Only the MS1 block extracts the accurate-mass traces.
+    /// With the apex-coincidence block, the observation also holds the fragment XICs over the context window
+    /// (`ContextWindow`). This does not change the XICs of the other blocks. With the detection block, it holds the
+    /// shadow XICs. With the MS1 or the MS1 apex block, it holds the MS1 slice if the run has MS1 scans and the
+    /// precursor has isotopes. Only the MS1 block has the accurate-mass traces.
     pub fn for_feature_set<T: DIADataTrait>(
         dia_data: &T,
         precursor: &Precursor,

@@ -115,7 +115,6 @@ pub(super) fn score_generic<T: DIADataTrait + Sync>(
     // Parallel iteration over candidates to score each one
     // each candidate's feature, with the cross-candidate fields at 0, and the input to fill them
     let feature_input_pairs = candidates.par_iter().filter_map(|candidate| {
-        // Find precursor by idx (not array position)
         match lib.get_precursor_by_idx_filtered(
             candidate.precursor_idx,
             ShortIons::Keep,
@@ -186,10 +185,10 @@ fn rt_slice(rt: &numpy::ndarray::Array1<f32>) -> &[f32] {
     rt.as_slice().expect("an owned Array1 is contiguous")
 }
 
-/// Scores one candidate with the blocks of the feature set, all from one `PeakGroupObservation`. The cross-candidate
-/// fields stay 0; the returned input holds what `set_cross_candidate_features` needs to fill them. `isotope_eligible`
-/// holds one value per fragment (see `isotope_eligible_fragments`) if the feature set sums fragment isotopes. `run`
-/// holds the whole-run inputs (`run.window_share` also with the scan-context block alone).
+/// Score one candidate with the blocks of the feature set. The cross-candidate fields stay 0. The returned input holds
+/// what `set_cross_candidate_features` needs to fill them.
+///
+/// `isotope_eligible` has one value per fragment if the feature set sums fragment isotopes.
 fn score_candidate_generic<T: DIADataTrait + Sync>(
     params: &ScoringParameters,
     dia_data: &T,

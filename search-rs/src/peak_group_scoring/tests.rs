@@ -2408,7 +2408,7 @@ pub(crate) mod feature_sets {
 
     #[test]
     fn test_observation_for_the_full_set_holds_the_same_candidate_xics() {
-        // given: the apex-coincidence block extracts the fragment XICs over the wider context window
+        // Given: the apex-coincidence block extracts the fragment XICs over the wider context window
         let dia_data = dia_data_with_ms1();
         let lib = library_with_isotopes();
         let params = ScoringParameters::new();
@@ -2424,7 +2424,7 @@ pub(crate) mod feature_sets {
                 )
                 .unwrap();
 
-            // when: the candidate's cycles only, and the full set
+            // When: the candidate's cycles only, and the full set
             let plain = PeakGroupObservation::for_feature_set(
                 &dia_data,
                 &precursor,

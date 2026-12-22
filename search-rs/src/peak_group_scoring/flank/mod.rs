@@ -1,8 +1,8 @@
 //! The context window of a candidate and its flank cycles.
 //!
-//! The apex-coincidence block compares the signal at the apex with the signal away from the peak. It reads the
-//! fragment XICs over one context window around the apex. The cycles of the window at least the flank distance from
-//! the apex are flank cycles. They are outside the peak and give the background hit rate of each fragment.
+//! The apex-coincidence block compares the signal at the apex with the signal away from the peak. It uses the fragment
+//! XICs in one context window around the apex. The flank cycles are the cycles of this window that are at least the
+//! flank distance from the apex. They give the background hit rate of each fragment.
 //!
 //! With the calibrated peak width of the run, the widths follow the peaks of the run, so short and long gradients get
 //! the same share of their peaks as flank.

@@ -1,8 +1,7 @@
-//! Fragment detection block for sparsely sampled, ion-counting MS2 data (final feature set only).
+//! Fragment detection block for MS2 data with few points per peak (final feature set only).
 //!
-//! At low input on Astral a peptide's peak is about one MS2 scan wide. Correlations over the candidate window then
-//! compare one spike with noise. The block holds evidence that does not need several points across the peak:
-//! `shadow_lib_share` (`shadow`), the share of coherent fragments that are the M+1 isotope of another ion.
+//! At low input on Astral, the peak of a peptide is about one MS2 scan wide. A correlation over the candidate window
+//! then compares one spike with noise. The features of this block do not need several points across the peak.
 
 use crate::peak_group_scoring::feature_block::feature_block;
 use crate::peak_group_scoring::observation::PeakGroupObservation;
@@ -20,7 +19,7 @@ feature_block! {
     }
 }
 
-/// The detection block of one candidate. None without the shadow XIC of the observation.
+/// The detection block of one candidate. None if the observation has no shadow XIC.
 pub fn calculate_detection_features(
     observation: &PeakGroupObservation,
     precursor: &Precursor,
