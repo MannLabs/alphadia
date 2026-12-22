@@ -245,16 +245,8 @@ fn score_candidate_generic<T: DIADataTrait + Sync>(
     let mut cross_candidate_input = CrossCandidateInput::default();
 
     let ion_coverage = if feature_set.has_block(FeatureBlockId::IonCoverage) {
-        let (ion_coverage, ion_evidence) = calculate_ion_coverage_features(
-            &precursor.fragment_intensity,
-            &observation.observation_intensities,
-            &observation.correlations,
-            &precursor.fragment_type,
-            &precursor.fragment_number,
-            &precursor.fragment_charge,
-            precursor.naa,
-            params.top_k_fragments,
-        );
+        let (ion_coverage, ion_evidence) =
+            calculate_ion_coverage_features(&observation, precursor, params.top_k_fragments);
         cross_candidate_input.ion_evidence = ion_evidence;
         Some(ion_coverage)
     } else {
@@ -263,20 +255,10 @@ fn score_candidate_generic<T: DIADataTrait + Sync>(
 
     let library_agreement = feature_set
         .has_block(FeatureBlockId::LibraryAgreement)
-        .then(|| {
-            calculate_library_agreement_features(
-                &observation.dense_xic,
-                &observation.median_profile_filtered,
-                observation.apex_col,
-                &precursor.fragment_intensity,
-                &observation.observation_intensities,
-                &observation.correlations,
-                &precursor.fragment_type,
-            )
-        });
+        .then(|| calculate_library_agreement_features(&observation, precursor));
 
     let fragment_isotope = observation.isotope_xics.as_ref().map(|isotopes| {
-        calculate_fragment_isotope_features(isotopes, precursor, &observation.correlations)
+        calculate_fragment_isotope_features(isotopes, precursor, &observation.coeluting)
     });
 
     if let Some(window_share_run) = &run.window_share {
@@ -303,7 +285,7 @@ fn score_candidate_generic<T: DIADataTrait + Sync>(
         .context_xic
         .as_ref()
         .filter(|_| feature_set.has_block(FeatureBlockId::ApexCoincidence))
-        .map(|context| calculate_apex_coincidence_features(context, &precursor.fragment_intensity));
+        .map(|context| calculate_apex_coincidence_features(context, &observation.library_share));
 
     // the MS1 slice with the precursor's isotopes, read by the MS1 and the MS1 apex block; None without MS1 data
     let ms1_slice = observation

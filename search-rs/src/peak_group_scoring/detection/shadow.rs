@@ -2,7 +2,7 @@
 //! ion?
 //!
 //! A chance fragment match lands on isotope peaks about as often as they occur in the spectrum, while a real fragment
-//! sits on a monoisotopic peak. So for each fragment the XIC one isotope spacing below it (for a 1+ and a 2+
+//! sits on a monoisotopic peak. So for each coherent fragment the XIC one isotope spacing below it (for a 1+ and a 2+
 //! interfering ion) is extracted over the same observations, cycles and tolerance. A fragment is "shadowed" when it
 //! is coherent with the peak group and its shadow is coherent too and intense enough to explain the fragment as that
 //! ion's M+1. This is m/z evidence: it does not need several points across the peak.
@@ -14,9 +14,7 @@ use numpy::ndarray::Array2;
 use std::cmp::Ordering;
 
 use crate::isotope::{isotope_mz, MMINUS1};
-use crate::peak_group_scoring::utils::{
-    apex_window, calculate_correlation_safe, COELUTION_MIN_CORRELATION,
-};
+use crate::peak_group_scoring::utils::{apex_window, calculate_correlation_safe};
 
 /// Charges of the interfering ion whose M+1 could sit on the fragment.
 pub const SHADOW_CHARGES: [u8; 2] = [1, 2];
@@ -49,19 +47,19 @@ fn m0_over_m1(mass: f32) -> f32 {
     1.0 / (AVERAGINE_M1_PER_DA * mass).max(EPSILON)
 }
 
-/// Library-weighted share of the coherent fragments (correlation above `COELUTION_MIN_CORRELATION`) that are shadowed;
+/// Library-weighted share of the coherent fragments (`coeluting`) that are shadowed;
 /// 0 if the inputs do not fit together.
 ///
 /// `xic`: [fragment, cycle] over the candidate window, `shadow_xic`: [trace, cycle] over the same cycles with traces
 /// as in `shadow_mz`, `median_profile`: the median fragment profile, `apex`: the column of its apex
-/// (`utils::profile_apex`), `correlations`: each fragment's correlation with
-/// it, `library_intensity` and `fragment_mz`: per fragment.
+/// (`utils::profile_apex`), `coeluting`: whether each fragment
+/// co-elutes, `library_intensity` and `fragment_mz`: per fragment.
 pub fn shadow_lib_share(
     xic: &Array2<f32>,
     shadow_xic: &Array2<f32>,
     median_profile: &[f32],
     apex: usize,
-    correlations: &[f32],
+    coeluting: &[bool],
     library_intensity: &[f32],
     fragment_mz: &[f32],
 ) -> f32 {
@@ -70,7 +68,7 @@ pub fn shadow_lib_share(
         || n_cycles == 0
         || shadow_xic.dim() != (SHADOW_CHARGES.len() * n_fragments, n_cycles)
         || median_profile.len() != n_cycles
-        || correlations.len() != n_fragments
+        || coeluting.len() != n_fragments
         || library_intensity.len() != n_fragments
         || fragment_mz.len() != n_fragments
     {
@@ -87,7 +85,7 @@ pub fn shadow_lib_share(
 
     let mut shadowed_lib = 0.0f32;
     let mut coherent_lib = 0.0f32;
-    for f in 0..n_fragments {
+    for f in (0..n_fragments).filter(|&f| coeluting[f]) {
         // the shadow trace with the most apex signal; on a tie the later charge, as `Iterator::max_by`
         let (row, z) = SHADOW_CHARGES
             .iter()
@@ -108,15 +106,11 @@ pub fn shadow_lib_share(
         let shadow_mass = isotope_mz(fragment_mz[f], z, MMINUS1) * z as f32;
 
         let share = library_intensity[f] / total;
-        let coherent = correlations[f] > COELUTION_MIN_CORRELATION;
-        let shadowed = coherent
-            && shadow_corr > SHADOW_MIN_CORRELATION
+        let shadowed = shadow_corr > SHADOW_MIN_CORRELATION
             && shadow_ratio > SHADOW_MIN_EXPLAINED * m0_over_m1(shadow_mass);
-        if coherent {
-            coherent_lib += share;
-            if shadowed {
-                shadowed_lib += share;
-            }
+        coherent_lib += share;
+        if shadowed {
+            shadowed_lib += share;
         }
     }
 

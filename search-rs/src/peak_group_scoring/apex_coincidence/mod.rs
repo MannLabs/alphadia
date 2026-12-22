@@ -13,7 +13,7 @@
 
 use crate::peak_group_scoring::feature_block::feature_block;
 use crate::peak_group_scoring::flank::ContextXic;
-use crate::peak_group_scoring::utils::{shares, FragmentValues};
+use crate::peak_group_scoring::utils::FragmentValues;
 
 /// Added to the flank hits of a fragment, so that its chance rate is neither 0 nor 1
 const CHANCE_PSEUDO_HITS: f64 = 0.5;
@@ -36,12 +36,12 @@ feature_block! {
 
 /// The apex-coincidence features of one candidate.
 ///
-/// `library_intensities` holds one value per fragment. The flank cycles of `context` give the chance rates.
+/// `library_share` holds the share of each fragment in the library intensity. The flank cycles of `context` give the chance rates.
 pub fn calculate_apex_coincidence_features(
     context: &ContextXic,
-    library_intensities: &[f32],
+    library_share: &[f64],
 ) -> ApexCoincidenceFeatures {
-    ApexHits::new(context, library_intensities)
+    ApexHits::new(context, library_share)
         .map_or_else(ApexCoincidenceFeatures::default, |hits| hits.features())
 }
 
@@ -87,11 +87,11 @@ pub struct ApexHits {
 
 impl ApexHits {
     /// The apex hits of a candidate, with the arguments of `calculate_apex_coincidence_features`. None without
-    /// fragments, with the apex outside the XICs or with a library intensity missing.
-    pub fn new(context: &ContextXic, library_intensities: &[f32]) -> Option<Self> {
+    /// fragments, with the apex outside the XICs or with a library share missing.
+    pub fn new(context: &ContextXic, library_share: &[f64]) -> Option<Self> {
         let (dense_xic, apex) = (&context.dense_xic, context.apex);
         let (n, n_cycles) = dense_xic.dim();
-        if n == 0 || apex >= n_cycles || library_intensities.len() != n {
+        if n == 0 || apex >= n_cycles || library_share.len() != n {
             return None;
         }
         let hit = |fragment: usize, cycle: usize| dense_xic[[fragment, cycle]] > 0.0;
@@ -105,12 +105,11 @@ impl ApexHits {
         let next_to_apex = (0..n)
             .map(|i| (apex > 0 && hit(i, apex - 1)) || (apex + 1 < n_cycles && hit(i, apex + 1)))
             .collect();
-        let library: FragmentValues<f64> = library_intensities.iter().map(|&x| x as f64).collect();
         Some(Self {
             chance,
             at_apex,
             next_to_apex,
-            library_share: shares(&library),
+            library_share: FragmentValues::from_slice(library_share),
         })
     }
 

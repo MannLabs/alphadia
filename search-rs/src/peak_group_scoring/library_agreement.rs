@@ -15,10 +15,11 @@ use smallvec::smallvec;
 
 use crate::constants::FragmentType;
 use crate::peak_group_scoring::feature_block::feature_block;
+use crate::peak_group_scoring::observation::PeakGroupObservation;
 use crate::peak_group_scoring::utils::{
     apex_window, calculate_correlation_safe, finite_or_zero, shares, FragmentValues,
-    COELUTION_MIN_CORRELATION,
 };
+use crate::precursor::Precursor;
 use crate::utils::calculate_std;
 
 /// Minimum number of y ions for the y-ion intensity correlation
@@ -54,69 +55,58 @@ feature_block! {
 }
 
 /// The library-agreement features of one candidate.
-///
-/// `dense_xic` holds the fragment XICs (fragments x cycles), `median_profile` their median profile and `apex` the
-/// column of its apex (`utils::profile_apex`). The slices
-/// hold one value per scored fragment: library intensity, observed intensity (summed over the candidate's cycles),
-/// correlation with the median profile and ion type.
 pub fn calculate_library_agreement_features(
-    dense_xic: &Array2<f32>,
-    median_profile: &[f32],
-    apex: usize,
-    library_intensities: &[f32],
-    observation_intensities: &[f32],
-    correlations: &[f32],
-    fragment_types: &[u8],
+    observation: &PeakGroupObservation,
+    precursor: &Precursor,
 ) -> LibraryAgreementFeatures {
-    let n = library_intensities.len();
-    if n == 0
-        || observation_intensities.len() != n
-        || correlations.len() != n
-        || fragment_types.len() != n
-    {
+    let library_intensities = &precursor.fragment_intensity;
+    if library_intensities.is_empty() {
         return LibraryAgreementFeatures::default();
     }
-    let library: FragmentValues<f64> = library_intensities.iter().map(|&x| x as f64).collect();
-    let observed: FragmentValues<f64> = observation_intensities.iter().map(|&x| x as f64).collect();
-    let observed_corrweighted: FragmentValues<f64> = (0..n)
-        .map(|i| observed[i] * (correlations[i] as f64).max(0.0))
+    let observation_intensities = &observation.observation_intensities;
+    let corrweighted_intensities: FragmentValues<f64> = observation_intensities
+        .iter()
+        .zip(&observation.correlations)
+        .map(|(&intensity, &correlation)| intensity as f64 * (correlation as f64).max(0.0))
         .collect();
     LibraryAgreementFeatures {
         log_ratio_std: log_ratio_std(library_intensities, observation_intensities),
         y_intensity_correlation: y_intensity_correlation(
-            fragment_types,
+            &precursor.fragment_type,
             library_intensities,
             observation_intensities,
         ),
-        lib_cosine_over_50: lib_cosine_over_50(dense_xic, apex, correlations, library_intensities),
-        ent_sim: entropy_similarity(&library, &observed) as f32,
-        ent_sim_corrweighted: entropy_similarity(&library, &observed_corrweighted) as f32,
-        ..fitted_spread(
-            dense_xic,
-            median_profile,
+        lib_cosine_over_50: lib_cosine_over_50(
+            &observation.dense_xic,
+            observation.apex_col,
+            &observation.coeluting,
             library_intensities,
-            fragment_types,
+        ),
+        ent_sim: entropy_similarity(&observation.library_share, &observation.observed_share) as f32,
+        ent_sim_corrweighted: entropy_similarity(
+            &observation.library_share,
+            &shares(&corrweighted_intensities),
+        ) as f32,
+        ..fitted_spread(
+            &observation.fitted_intensities,
+            library_intensities,
+            &precursor.fragment_type,
         )
     }
 }
 
-/// The fitted spread features, the other fields 0; all 0 if the XIC rows do not match the fragments.
+/// The fitted spread features, the other fields 0.
 fn fitted_spread(
-    dense_xic: &Array2<f32>,
-    median_profile: &[f32],
+    fitted: &[f32],
     library_intensities: &[f32],
     fragment_types: &[u8],
 ) -> LibraryAgreementFeatures {
-    if dense_xic.nrows() != library_intensities.len() {
-        return LibraryAgreementFeatures::default();
-    }
-    let fitted = fit_to_profile(dense_xic, median_profile);
     let y_mask: FragmentValues<bool> = fragment_types
         .iter()
         .map(|&t| t == FragmentType::Y)
         .collect();
-    let (mean, std, max) = intensity_abs_diff_stats(&fitted, library_intensities, None);
-    let (_, y_std, _) = intensity_abs_diff_stats(&fitted, library_intensities, Some(&y_mask));
+    let (mean, std, max) = intensity_abs_diff_stats(fitted, library_intensities, None);
+    let (_, y_std, _) = intensity_abs_diff_stats(fitted, library_intensities, Some(&y_mask));
     LibraryAgreementFeatures {
         fit_intensity_abs_diff_mean: finite_or_zero(mean),
         fit_intensity_abs_diff_std: finite_or_zero(std),
@@ -227,21 +217,19 @@ fn y_intensity_correlation(
 fn lib_cosine_over_50(
     dense_xic: &Array2<f32>,
     apex: usize,
-    correlations: &[f32],
+    coeluting: &[bool],
     library_intensities: &[f32],
 ) -> f32 {
     let (n_fragments, n_cycles) = dense_xic.dim();
     if apex >= n_cycles
-        || correlations.len() != n_fragments
+        || coeluting.len() != n_fragments
         || library_intensities.len() != n_fragments
     {
         return 0.0;
     }
     let (start, stop) = apex_window(apex, LIB_COSINE_APEX_HALF_WIDTH, n_cycles);
 
-    let coeluting: FragmentValues<usize> = (0..n_fragments)
-        .filter(|&i| correlations[i] > COELUTION_MIN_CORRELATION)
-        .collect();
+    let coeluting: FragmentValues<usize> = (0..n_fragments).filter(|&i| coeluting[i]).collect();
     if coeluting.len() < LIB_COSINE_MIN_FRAGMENTS {
         return 0.0;
     }
@@ -269,14 +257,13 @@ fn entropy(p: &[f64]) -> f64 {
         .sum::<f64>()
 }
 
-/// Spectral entropy similarity of the library and observed intensities; 0 without observed signal.
+/// Spectral entropy similarity of the library and observed intensity shares; 0 without observed signal.
 /// A fragment without signal counts as a missing peak.
-fn entropy_similarity(library: &[f64], observed: &[f64]) -> f64 {
-    if observed.iter().sum::<f64>() <= 0.0 {
+fn entropy_similarity(library_share: &[f64], observed_share: &[f64]) -> f64 {
+    if observed_share.iter().sum::<f64>() <= 0.0 {
         return 0.0;
     }
-    let p = shares(library);
-    let q = shares(observed);
-    let mixed: FragmentValues<f64> = p.iter().zip(&q).map(|(a, b)| (a + b) / 2.0).collect();
-    1.0 - (2.0 * entropy(&mixed) - entropy(&p) - entropy(&q)) / 4f64.ln()
+    let (p, q) = (library_share, observed_share);
+    let mixed: FragmentValues<f64> = p.iter().zip(q).map(|(a, b)| (a + b) / 2.0).collect();
+    1.0 - (2.0 * entropy(&mixed) - entropy(p) - entropy(q)) / 4f64.ln()
 }

@@ -9,12 +9,12 @@ use crate::peak_group_scoring::feature_block::feature_block;
 use crate::peak_group_scoring::observation::PeakGroupObservation;
 use crate::peak_group_scoring::utils::{
     calculate_hyperscore, calculate_hyperscore_inverse_mass_error, calculate_longest_ion_series,
-    intensity_ion_series,
+    intensity_ion_series, FragmentValues,
 };
 use crate::precursor::Precursor;
 use crate::utils::{
-    calculate_fragment_mz_and_errors, calculate_median, calculate_std,
-    calculate_weighted_mean_absolute_error, count_values_above, create_ranked_mask,
+    calculate_median, calculate_std, calculate_weighted_mean_absolute_error, count_values_above,
+    create_ranked_mask,
 };
 
 /// Added to the b and y series intensities before the log10, so that a series without signal stays finite
@@ -82,12 +82,16 @@ pub fn calculate_core_features(
         matched_mask,
     );
 
-    let (fragment_mz_observed, fragment_mass_errors) = calculate_fragment_mz_and_errors(
-        &observation.dense_mz,
-        observation.monoisotopic_xic(),
-        &precursor.fragment_mz,
-    );
-    let has_mass_error: Vec<bool> = fragment_mz_observed.iter().map(|&mz| mz > 0.0).collect();
+    let has_mass_error: FragmentValues<bool> = observation
+        .mass_errors
+        .iter()
+        .map(Option::is_some)
+        .collect();
+    let mass_errors: FragmentValues<f32> = observation
+        .mass_errors
+        .iter()
+        .map(|error| error.unwrap_or(0.0))
+        .collect();
 
     let rt_observed = rt[candidate.cycle_center];
 
@@ -122,7 +126,7 @@ pub fn calculate_core_features(
             &precursor.fragment_type,
             observation_intensities,
             &has_mass_error,
-            &fragment_mass_errors,
+            &mass_errors,
         ),
         rt_observed,
         delta_rt: rt_observed - precursor.rt,
@@ -130,7 +134,7 @@ pub fn calculate_core_features(
         longest_y_series: longest_y_series as f32,
         naa: precursor.naa as f32,
         weighted_mass_error: calculate_weighted_mean_absolute_error(
-            &fragment_mass_errors,
+            &mass_errors,
             library_intensities,
         ),
         log10_b_ion_intensity: log10_ion_intensity(FragmentType::B),

@@ -5,24 +5,26 @@
 use numpy::ndarray::{s, Array1, Array2, Axis};
 
 use crate::candidate::Candidate;
-use crate::dense_xic_observation::{DenseXICObservation, XicExtractor};
+use crate::dense_xic_observation::XicExtractor;
 use crate::dia_data::Ms1Data;
 use crate::isotope::{isotope_mz, IsotopeOffset, MMINUS1, MPLUS1};
 use crate::mz_index::MZIndex;
-use crate::peak_group_scoring::detection::shadow::shadow_mz;
+use crate::peak_group_scoring::detection::shadow::{shadow_mz, SHADOW_CHARGES};
 use crate::peak_group_scoring::features::FeatureBlockId;
 use crate::peak_group_scoring::flank::{fwhm_cycles, ContextWindow, ContextXic};
 use crate::peak_group_scoring::fragment_isotope::counts_for_isotope_features;
+use crate::peak_group_scoring::library_agreement::fit_to_profile;
 use crate::peak_group_scoring::ms1::accuracy::ACCURATE_PPM;
 use crate::peak_group_scoring::ms1::{isotope_trace_mz, ISOTOPES_BELOW};
 use crate::peak_group_scoring::utils::{
-    apex_window, correlation_axis_0, filter_non_zero, median_axis_0, normalize_profiles,
-    profile_apex,
+    apex_window, coeluting, correlation_axis_0, filter_non_zero, median_axis_0, normalize_profiles,
+    profile_apex, shares, FragmentValues,
 };
 use crate::peak_group_scoring::ScoringParameters;
 use crate::precursor::Precursor;
 use crate::quadrupole_observation::add_peak_with_mz;
 use crate::traits::{DIADataTrait, MobilityFilter, QuadrupoleObservationTrait};
+use crate::utils::calculate_fragment_mz_and_errors;
 
 /// The isotope XICs of a candidate's fragments: fragments x cycles each.
 pub struct IsotopeXics {
@@ -39,12 +41,13 @@ pub struct IsotopeXics {
     pub monoisotopic_intensities: Vec<f32>,
 }
 
+#[derive(Default)]
 pub struct PeakGroupObservation {
     /// fragment XICs: fragments x cycles. With isotope XICs, the M+1 XIC of each isotope-eligible fragment is added
     /// to its monoisotopic XIC.
     pub dense_xic: Array2<f32>,
-    /// observed m/z of the monoisotopic fragment XICs: fragments x cycles
-    pub dense_mz: Array2<f32>,
+    /// mass error (ppm) of each fragment, None without a monoisotopic peak
+    pub mass_errors: FragmentValues<Option<f32>>,
     /// median of the normalized XICs
     pub median_profile: Vec<f32>,
     /// median of the normalized XICs with signal
@@ -56,6 +59,14 @@ pub struct PeakGroupObservation {
     pub num_profiles_filtered: usize,
     /// correlation of each normalized XIC with `median_profile_filtered`
     pub correlations: Vec<f32>,
+    /// whether each fragment co-elutes with the peak (`utils::coeluting`)
+    pub coeluting: FragmentValues<bool>,
+    /// share of each fragment in the library intensity
+    pub library_share: FragmentValues<f64>,
+    /// share of each fragment in the observed intensity
+    pub observed_share: FragmentValues<f64>,
+    /// intensity of each fragment that fits `median_profile_filtered` (`fit_to_profile`)
+    pub fitted_intensities: FragmentValues<f32>,
     /// observed intensity per fragment, summed over the candidate's cycles
     pub observation_intensities: Vec<f32>,
     /// observed intensity > 0 per fragment
@@ -70,8 +81,8 @@ pub struct PeakGroupObservation {
     /// MS1 slice: only with the MS1 or the MS1 apex block in the feature set, and only with MS1 scans and library
     /// isotopes
     pub ms1: Option<Ms1Observation>,
-    /// XICs one 1+ and one 2+ isotope spacing below each fragment (`shadow_mz`) over the candidate's cycles: only
-    /// with the detection block in the feature set
+    /// XICs one 1+ and one 2+ isotope spacing below each fragment (`shadow_mz`) over the candidate's cycles, zero in
+    /// the rows of the fragments that do not co-elute: only with the detection block in the feature set
     pub shadow_xic: Option<Array2<f32>>,
     /// fragment XICs over the context window, summed like `dense_xic`: only with the detection or the
     /// apex-coincidence block in the feature set
@@ -87,8 +98,7 @@ impl PeakGroupObservation {
     ///
     /// With the detection or the apex-coincidence block, the extraction also covers the context window
     /// (`ContextWindow`) for `params.fwhm_rt` around `apex_col`, and the observation holds the summed fragment XICs
-    /// over it. The
-    /// other blocks see the same XICs as without it. With the detection block, the observation also holds the shadow
+    /// over it. The other blocks see the same XICs as without it. With the detection block, the observation also holds the shadow
     /// XICs. With the MS1 or the MS1 apex block, the observation holds the MS1 slice if the run has MS1 scans and the
     /// precursor has isotopes. Only the MS1 block extracts the accurate-mass traces.
     pub fn for_feature_set<T: DIADataTrait>(
@@ -128,6 +138,7 @@ impl PeakGroupObservation {
                 candidate,
                 params.mass_tolerance,
                 mobility,
+                &observation.coeluting,
             ));
         }
 
@@ -236,20 +247,34 @@ impl PeakGroupObservation {
         let observation_intensities = dense_xic.sum_axis(Axis(1)).to_vec();
         let matched_mask = observation_intensities.iter().map(|&x| x > 0.0).collect();
 
+        let (fragment_mz_observed, errors) = calculate_fragment_mz_and_errors(
+            &dense_mz,
+            isotopes
+                .as_ref()
+                .map_or(&dense_xic, |(monoisotopic, ..)| monoisotopic),
+            &precursor.fragment_mz,
+        );
+        let mass_errors = fragment_mz_observed
+            .iter()
+            .zip(errors)
+            .map(|(&mz, error)| (mz > 0.0).then_some(error))
+            .collect();
+
+        let coeluting = coeluting(&correlations);
+        let extractor = extractor.with_cycles(candidate.cycle_start, candidate.cycle_stop);
         let isotope_xics = isotopes.map(|(monoisotopic, mplus1, eligible)| {
             let monoisotopic_intensities = monoisotopic.sum_axis(Axis(1)).to_vec();
             let counting: Vec<bool> = (0..eligible.len())
                 .map(|i| {
                     counts_for_isotope_features(
                         eligible[i],
-                        correlations[i],
+                        coeluting[i],
                         monoisotopic_intensities[i],
                     )
                 })
                 .collect();
-            let mut mminus1 = Array2::zeros(window_shape);
+            let mut mminus1 = Array2::zeros(monoisotopic.dim());
             extractor.fill_rows(&mut mminus1, isotope_rows(precursor, &counting, MMINUS1));
-            let mminus1 = candidate_cycles(&mminus1);
             IsotopeXics {
                 eligible,
                 mplus1,
@@ -260,8 +285,12 @@ impl PeakGroupObservation {
         });
 
         Self {
+            fitted_intensities: fit_to_profile(&dense_xic, &median_profile_filtered),
+            library_share: shares(&precursor.fragment_intensity),
+            observed_share: shares(&observation_intensities),
+            coeluting,
+            mass_errors,
             dense_xic,
-            dense_mz,
             median_profile,
             median_profile_filtered,
             apex_col,
@@ -276,13 +305,6 @@ impl PeakGroupObservation {
             shadow_xic: None,
             context_xic,
         }
-    }
-
-    /// The monoisotopic fragment XICs, which `dense_mz` belongs to.
-    pub fn monoisotopic_xic(&self) -> &Array2<f32> {
-        self.isotope_xics
-            .as_ref()
-            .map_or(&self.dense_xic, |isotopes| &isotopes.monoisotopic)
     }
 }
 
@@ -397,24 +419,33 @@ impl Ms1Observation {
     }
 }
 
-/// The shadow XICs of `PeakGroupObservation`.
+/// The shadow XICs of `PeakGroupObservation`. `coeluting` marks the fragments that get one.
 fn shadow_xic<T: DIADataTrait>(
     dia_data: &T,
     precursor: &Precursor,
     candidate: &Candidate,
     mass_tolerance: f32,
     mobility: MobilityFilter,
+    coeluting: &[bool],
 ) -> Array2<f32> {
-    DenseXICObservation::new(
+    let extractor = XicExtractor::new(
         dia_data,
         precursor.mz,
         mobility,
         candidate.cycle_start,
         candidate.cycle_stop,
         mass_tolerance,
-        &shadow_mz(&precursor.fragment_mz),
-    )
-    .dense_xic
+    );
+    let num_fragments = coeluting.len();
+    let mut xic = Array2::zeros((SHADOW_CHARGES.len() * num_fragments, extractor.num_cycles()));
+    extractor.fill_rows(
+        &mut xic,
+        shadow_mz(&precursor.fragment_mz)
+            .into_iter()
+            .enumerate()
+            .filter(|(row, _)| coeluting[row % num_fragments]),
+    );
+    xic
 }
 
 /// The (row, m/z) pairs of the isotope peak `offset` of the fragments that `rows` marks.
