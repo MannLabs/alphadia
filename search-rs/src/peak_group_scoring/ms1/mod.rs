@@ -1,27 +1,18 @@
-//! MS1 precursor-isotope features of a candidate peak group: the MS1 block of the final feature set, and the MS1 apex
-//! block, which alphaDIA's MS1 calibration scores with `FeatureSet::Ms1Calibration`.
+//! MS1 features of a candidate: the MS1 block of the final feature set, and the MS1 apex block for the MS1 calibration
+//! of alphaDIA (`FeatureSet::Ms1Calibration`).
 //!
-//! The isotope XICs M-1 .. M+(n-1) are extracted from the MS1 survey scans over the candidate's cycles at the search
-//! m/z of the precursor (alphaDIA: shifted by its MS1 calibration), at the calibrated MS1 tolerance. The MS1 block
-//! combines four views on them:
-//! - the whole candidate window against the median fragment profile (`set_profile_features`). The intensity of an
-//!   isotope is the least-squares scale of that profile,
-//! - the isotope ratio M+1/M0 at the fragment apex (`ms1_iso_m1_err`, from the apex isotope sums that the MS1 apex
-//!   block also reads),
-//! - the share of apex scans with an M0 / M+1 peak close to the calibrated m/z (`set_accuracy_features`),
-//! - the M0 / M+1 points of each MS1 scan at its own time within the cycle (`set_fine_features`). A cycle can hold
-//!   several MS1 scans (Astral: ~3 per 1.5 s cycle of 300 windows), so the per-scan points sample a narrow peak better
-//!   than one sum per cycle.
+//! The features compare the isotope XICs of the precursor with its fragments and with the library isotope distribution.
+//! The XICs come from the MS1 scans in the cycles of the candidate. The MS1 block has four views on them:
+//! - The whole candidate window: the isotope XICs against the median fragment profile.
+//! - The apex: the M+1 / M0 ratio against the library ratio.
+//! - The accurate mass: the share of apex scans with an M0 or M+1 peak close to the calibrated m/z.
+//! - The single MS1 scans: M0 and M+1 at the time of each scan. A cycle can hold several MS1 scans (Astral: about 3 per
+//!   1.5 s cycle of 300 windows). Single scans then sample a narrow peak better than one sum per cycle.
 //!
-//! The ten features of the MS1 block are the ones a feature selection kept from a larger pool of MS1 features on HeLa
-//! 2-12 min gradients, plasma and ProteoBench.
+//! A feature selection on HeLa 2-12 min gradients, plasma and ProteoBench chose the features of the MS1 block.
 //!
-//! The XICs are extracted once per candidate, with its fragment XICs, into `PeakGroupObservation::ms1`
-//! (`Ms1Observation`), only when the feature set has the MS1 or the MS1 apex block; the blocks read that observation
-//! only.
-//!
-//! A candidate without library isotopes (no `i_0`, `i_1`, ... columns in the library) or a run without MS1 scans gets 0
-//! in every feature. All values are finite, never NaN, because NaN rows are dropped before the classifier.
+//! All features are 0 without MS1 scans or without library isotopes. No value is NaN, because the classifier input
+//! leaves out rows with NaN.
 
 use numpy::ndarray::{Array1, Array2};
 
@@ -35,16 +26,18 @@ pub const ISOTOPES_BELOW: usize = 1;
 pub const APEX_HALF_WIDTH: usize = 1;
 /// Added before logarithms so that an empty trace stays finite.
 const LOG_EPSILON: f32 = 1.0;
-/// Isotopes M0, M+1, M+2 compared with the library isotope distribution.
+/// Number of isotopes, from M0, that the features compare with the library isotope distribution.
 const NUM_PROFILE_ISOTOPES: usize = 3;
-/// Tolerance (ppm) of the accurate-mass traces, about 1.7 residual sd of the calibrated MS1 error at 5 ng Astral
-/// (0.9 ppm). The extraction tolerance (4 sd) admits a chance peak at a random peptide m/z in ~40 % of the apex
-/// windows, anywhere in the window; a real precursor's M0 sits close to the calibrated m/z, so the share of apex scans
-/// with a peak this close separates the two better than presence and co-elution.
+/// Tolerance (ppm) of the accurate-mass traces.
+///
+/// This is about 1.7 standard deviations of the calibrated MS1 error (0.9 ppm at 5 ng on Astral). The extraction
+/// tolerance is 4 standard deviations. It admits a random peak in about 40 % of the apex windows. The M0 peak of a real
+/// precursor is close to the calibrated m/z, so the narrow tolerance separates the two better.
 pub const ACCURATE_PPM: f32 = 1.5;
-/// FWHM to Gaussian standard deviation.
+/// Converts a FWHM to the standard deviation of a Gaussian.
 const FWHM_TO_SIGMA: f32 = 1.0 / 2.354_82;
-/// The expected MS1 peak is never narrower than this many cycles: the fragment FWHM of a 2-4 point peak is coarse.
+/// Minimum standard deviation of the expected MS1 peak in cycles. The fragment FWHM of a peak with 2-4 points is not
+/// precise.
 const MIN_SIGMA_CYCLES: f32 = 0.5;
 
 feature_block! {
@@ -258,20 +251,15 @@ pub fn calculate_ms1_apex_features(
     }
 }
 
-/// The MS1 block of one candidate from its MS1 observation's arrays, all over the MS1 scans at `scan_rt`.
+/// The MS1 block of one candidate. All features are 0 without MS1 scans.
 ///
-/// * `dense_xic`, `dense_mz` - isotope XICs M-1 .. M+(n-1) at the MS1 mass tolerance: [isotope, scan]
-/// * `dense_xic_accurate` - M0 and M+1 at ACCURATE_PPM: [2, scan], or empty
-/// * `cycle_rt` - RT of the candidate's cycles; each scan belongs to the last cycle that starts at or before it
-/// * `isotope_intensity` - the precursor's library isotope abundances M0..
-/// * `fragment_profile` - the median fragment profile over the candidate's cycles, `apex` the column of its apex
-/// * `fragment_position` - position of the precursor's MS2 windows within the cycle (fraction of the cycle)
-/// * `fwhm_rt` - FWHM of the fragment profile in RT
-///
-/// The isotope XICs summed over the scans of each cycle are compared with the whole fragment profile and
-/// at its apex (`ms1_iso_m1_err`); the accurate-mass traces count the apex scans with M0 / M+1 close to the MS1
-/// m/z; M0 / M+1 of each scan are compared with the fragment peak at the scans' own times. Without
-/// MS1 scans the features are 0.
+/// - `dense_xic`, `dense_mz`: isotope XICs M-1 .. M+(n-1) at the MS1 mass tolerance, [isotope, scan]
+/// - `dense_xic_accurate`: M0 and M+1 at `ACCURATE_PPM`, [2, scan], or empty
+/// - `scan_rt`, `cycle_rt`: RT of the MS1 scans and of the cycles of the candidate
+/// - `isotope_intensity`: library isotope abundances from M0
+/// - `fragment_profile`, `apex`: median fragment profile over the cycles, and the column of its apex
+/// - `fragment_position`: position of the MS2 windows of the precursor in the cycle, as a fraction of the cycle
+/// - `fwhm_rt`: FWHM of the fragment profile in RT
 #[allow(clippy::too_many_arguments)]
 pub fn calculate_ms1_features(
     dense_xic: &Array2<f32>,
@@ -318,7 +306,7 @@ pub fn calculate_ms1_features(
     features
 }
 
-/// Least-squares scale `a >= 0` of `profile` that fits `xic` (`xic ~ a * profile`).
+/// The least-squares scale of `profile` that fits `xic`, at least 0.
 fn profile_scale(xic: &[f32], profile: &[f32], profile_norm: f32) -> f32 {
     if profile_norm <= 0.0 {
         return 0.0;
@@ -327,13 +315,10 @@ fn profile_scale(xic: &[f32], profile: &[f32], profile_norm: f32) -> f32 {
     (dot / profile_norm).max(0.0)
 }
 
-/// Sets the elution-profile features (`ms1_signal_at_apex`, `ms1_isotope_correlation`, `ms1_isotope_cosine`,
-/// `ms1_m_minus_1_frac`, `ms1_log_intensity`) from the isotope XICs (`dense_xic`: [trace, cycle], traces
-/// M-1 .. M+(n-1)); leaves them unchanged if the traces do not fit.
+/// Sets the features that compare the isotope XICs with the median fragment profile over the whole candidate window.
+/// They do not change if the input shapes do not match.
 ///
-/// `fragment_profile` is the candidate's median fragment profile over the same cycles and `apex` its apex column
-/// (`utils::profile_apex`). Only the first `NUM_PROFILE_ISOTOPES` library abundances are used; with fewer, the
-/// cosine and the isotope correlation use those there are.
+/// `dense_xic` is [trace, cycle] with the traces M-1 .. M+(n-1).
 fn set_profile_features(
     features: &mut Ms1Features,
     dense_xic: &Array2<f32>,
@@ -351,7 +336,6 @@ fn set_profile_features(
         return;
     }
 
-    // trace of isotope k (M-1 is k = -1)
     let trace =
         |k: i32| -> Vec<f32> { dense_xic.row((k + ISOTOPES_BELOW as i32) as usize).to_vec() };
     let mono = trace(0);
@@ -399,13 +383,11 @@ fn set_profile_features(
     features.ms1_log_intensity = finite_or_zero((1.0 + scale_mono * profile_max).log10());
 }
 
-/// Sets `ms1_m0_accurate_share` and `ms1_m1_accurate_share`: the shares of the apex points (MS1 scans in the apex
-/// cycles, at most APEX_HALF_WIDTH from the apex `apex` of the fragment profile) with M0 and with M+1 signal in the
-/// accurate-mass traces. Leaves them unchanged without accurate traces or apex points.
+/// Sets the shares of the MS1 scans near the apex that have an M0 or an M+1 peak in the accurate-mass traces. They do
+/// not change without accurate-mass traces or without scans near the apex.
 ///
-/// `dense_xic_accurate` is [2, scan] (rows M0, M+1, extracted at ACCURATE_PPM) and `scan_cycle` the cycle of each scan
-/// among the candidate's cycles; the scans are kept apart because a cycle sum would count a peak once per cycle however
-/// many scans carry it.
+/// `dense_xic_accurate` is [2, scan] with the rows M0 and M+1. `scan_cycle` is the cycle of each scan. The features
+/// count single scans, because a sum per cycle hides how many scans have the peak.
 fn set_accuracy_features(
     features: &mut Ms1Features,
     dense_xic_accurate: &Array2<f32>,
@@ -435,8 +417,8 @@ fn set_accuracy_features(
     features.ms1_m1_accurate_share = hits[1] as f32 / points as f32;
 }
 
-/// Apex time of `values` sampled at the evenly spaced `times` (spacing `step`), refined by a parabola through the
-/// apex `apex` and its neighbours. None if the apex has no signal.
+/// The apex time of `values`, refined by a parabola through the apex and its neighbours. None if the apex has no
+/// signal. `times` has the constant spacing `step`.
 fn refined_apex(times: &[f32], values: &[f32], apex: usize, step: f32) -> Option<f32> {
     let top = *values.get(apex)?;
     if top <= 0.0 {
@@ -455,12 +437,13 @@ fn refined_apex(times: &[f32], values: &[f32], apex: usize, step: f32) -> Option
     Some(times[apex] + offset * step)
 }
 
-/// Sets `ms1_fine_shape` and `ms1_fine_iso_corr` from the per-scan M0 / M+1 XICs; leaves them unchanged if the inputs
-/// do not fit or the fragment profile has no signal.
+/// Sets the features that compare M0 and M+1 at the time of each MS1 scan. They do not change if the input shapes do
+/// not match or the fragment profile has no signal.
 ///
-/// `m0`, `m1`: one point per MS1 scan at `scan_rt`; `cycle_rt`: RT of the candidate's cycles; `fragment_position`: the
-/// position of the precursor's MS2 windows within the cycle (fraction); `fragment_profile`: the median fragment profile
-/// over the same cycles; `apex`: the column of its apex; `fwhm`: its FWHM in RT units.
+/// - `m0`, `m1`: one point per MS1 scan at `scan_rt`
+/// - `fragment_position`: position of the MS2 windows of the precursor in the cycle, as a fraction of the cycle
+/// - `fragment_profile`, `apex`: median fragment profile over the cycles at `cycle_rt`, and the column of its apex
+/// - `fwhm`: FWHM of the fragment profile in RT
 #[allow(clippy::too_many_arguments)]
 fn set_fine_features(
     features: &mut Ms1Features,
