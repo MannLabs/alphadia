@@ -85,7 +85,6 @@ class PythonPeptideCentricWorkflow(PeptideCentricWorkflow):
             precursor_quantified_w_features_df,
             decoy_strategy=get_decoy_strategy(self._config),
             competitive=self._config["fdr"]["competitive_scoring"],
-            df_fragments=fragments_df,
         )
 
         precursor_df = precursor_df[precursor_df["qval"] <= self.config["fdr"]["fdr"]]

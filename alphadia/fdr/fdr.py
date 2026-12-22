@@ -14,14 +14,9 @@ from sklearn.preprocessing import StandardScaler
 from alphadia.exceptions import TooFewPSMError
 from alphadia.fdr.plotting import plot_fdr
 from alphadia.fdr.utils import manage_torch_threads, train_test_split_indices
-from alphadia.fragcomp.fragcomp import (
-    DEFAULT_RT_TOLERANCE_SECONDS,
-    compete_for_fragments,
-)
 
 if TYPE_CHECKING:
     import pandas as pd
-    from alphadia_search_rs import DIAData as DiaDataRust
 
     from alphadia.fdr.classifiers import Classifier
 
@@ -80,10 +75,7 @@ def perform_fdr(  # noqa: C901, PLR0912, PLR0913, PLR0915 # too complex, too man
     competitive: bool = False,
     group_channels: bool = True,
     figure_path: str | None = None,
-    df_fragments: pd.DataFrame | None = None,
-    fragment_provider: Callable[[pd.DataFrame], pd.DataFrame] | None = None,
-    dia_data: DiaDataRust | None = None,
-    fragment_competition_rt_tol_seconds: float = DEFAULT_RT_TOLERANCE_SECONDS,
+    has_own_signal: Callable[[pd.DataFrame], np.ndarray] | None = None,
     train_on_best_candidate: bool = False,
     fdr_heuristic: float = 0.1,
     random_state: int | None = None,
@@ -116,26 +108,17 @@ def perform_fdr(  # noqa: C901, PLR0912, PLR0913, PLR0915 # too complex, too man
     figure_path : str, default=None
         The path to save the FDR plot to
 
-    df_fragments : pd.DataFrame, default=None
-        The fragment dataframe.
-
-    fragment_provider : Callable[[pd.DataFrame], pd.DataFrame], default=None
-        Returns the fragment dataframe of the PSMs it is given. Used instead of
-        `df_fragments` when the fragments are only quantified on demand; it is called
-        with the PSMs that enter fragment competition.
-
-    dia_data : DiaDataRust, default=None
-        The DIA data of the run. Without it, there is no fragment competition.
-
-    fragment_competition_rt_tol_seconds : float
-        The RT tolerance of fragment competition in seconds; the competition uses at least 1.5 DIA cycles.
+    has_own_signal : Callable[[pd.DataFrame], np.ndarray], default=None
+        Returns for each of the PSMs it is given whether it has fragment signal of its own next to the PSMs with a
+        lower `proba`. The PSMs without own signal are removed. None keeps all PSMs.
 
     train_on_best_candidate : bool, default=False
         Train the classifier only on the most target-like candidate of each precursor, as picked by a logistic
         regression on all training rows. All rows are still scored.
 
     fdr_heuristic : float, default=0.1
-        The FDR heuristic to use for the initial selection of PSMs before fragment competition
+        Only the PSMs up to this q-value are tested with `has_own_signal` and kept. The test of a PSM depends only on
+        the PSMs with a lower `proba`, so this value limits the run time and does not change the tests.
 
     random_state : int, optional
         The random state for train-test split reproducibility.
@@ -246,24 +229,15 @@ def perform_fdr(  # noqa: C901, PLR0912, PLR0913, PLR0915 # too complex, too man
 
     psm_df = get_q_values(psm_df, "proba", "_decoy")
 
-    if dia_data is not None:
-        # use a FDR of 10% as starting point
-        # if there are no PSMs with a FDR < 10% use all PSMs
-        start_idx = psm_df["qval"].searchsorted(fdr_heuristic, side="left")
-        if start_idx == 0:
-            start_idx = len(psm_df)
-
-        if df_fragments is None and fragment_provider is not None:
-            df_fragments = fragment_provider(psm_df.iloc[:start_idx])
-
-        # make sure fragments are not reused
-        if df_fragments is not None:
-            psm_df = compete_for_fragments(
-                psm_df.iloc[:start_idx],
-                df_fragments,
-                dia_data,
-                rt_tol_seconds=fragment_competition_rt_tol_seconds,
-            )
+    if has_own_signal is not None:
+        stop_idx = psm_df["qval"].searchsorted(fdr_heuristic, side="left")
+        if stop_idx > 0:
+            psm_df = psm_df.iloc[:stop_idx]
+        is_kept = has_own_signal(psm_df)
+        logger.info(
+            f"Removed {(~is_kept).sum():,} of {len(psm_df):,} PSMs whose signal better PSMs explain"
+        )
+        psm_df = psm_df[is_kept]
 
     psm_df = keep_best(psm_df, group_columns=group_columns)
     psm_df = get_q_values(psm_df, "proba", "_decoy")

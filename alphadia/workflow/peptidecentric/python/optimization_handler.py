@@ -33,7 +33,6 @@ class PythonOptimizationHandler(OptimizationHandler[PythonExtractionHandler]):
             self._optlock.features_df,
             decoy_strategy=get_decoy_strategy(self._config),
             competitive=self._config["fdr"]["competitive_scoring"],
-            df_fragments=self._optlock.fragments_df,
         )
         self._optlock.record_prune_candidates(precursor_df)
         return precursor_df

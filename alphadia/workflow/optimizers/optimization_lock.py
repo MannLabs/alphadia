@@ -11,8 +11,7 @@ from alphadia.workflow.managers.calibration_manager import CalibrationGroups
 # When the calibration first reaches `optimization_lock_target` and resizes the lock, only the elution groups with a
 # candidate below this q-value stay in the lock for the later calibration rounds. They hold the identifications, so the
 # later rounds calibrate on the same precursors and search a much smaller lock. Pruning affects only the calibration;
-# the main search scores the whole library. With fragment competition (search.compete_for_fragments), the calibration
-# rounds keep candidates up to a q-value of 0.1, so a higher value prunes like 0.1.
+# the main search scores the whole library.
 PRUNE_QVAL = 0.1
 
 

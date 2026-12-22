@@ -30,7 +30,6 @@ from alphadia.workflow.peptidecentric.utils import (
 
 if TYPE_CHECKING:
     from alphadia_search_rs import CandidateCollection
-    from alphadia_search_rs import DIAData as DiaDataRust
 
 
 def _get_classifier_base(
@@ -123,7 +122,6 @@ class PeptideCentricWorkflow(base.WorkflowBase, ABC):
         self._fdr_manager = FDRManager(
             feature_columns=self._classifier_feature_columns(),
             classifier_base=self._create_classifier_base(),
-            dia_data=self._fragment_competition_dia_data(),
             config=self.config,
             figure_path=self._figure_path,
             random_state=self._random_state_fdr_manager,
@@ -151,10 +149,6 @@ class PeptideCentricWorkflow(base.WorkflowBase, ABC):
 
     def _requantification_candidates(self) -> "CandidateCollection | None":
         """The candidates of the PSMs of `extraction` for the transfer library requantification. None quantifies the PSMs themselves."""
-        return None
-
-    def _fragment_competition_dia_data(self) -> "DiaDataRust | None":
-        """DIA data for fragment competition in the FDR. None, because only the Rust backend competes for fragments."""
         return None
 
     @abstractmethod

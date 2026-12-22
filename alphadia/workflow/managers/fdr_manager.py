@@ -1,7 +1,7 @@
 import logging
 from collections.abc import Callable, Collection
 from copy import deepcopy
-from typing import TYPE_CHECKING, Literal
+from typing import Literal
 
 import numpy as np
 import pandas as pd
@@ -9,12 +9,8 @@ import xxhash
 
 from alphadia.fdr import fdr
 from alphadia.fdr.classifiers import Classifier
-from alphadia.fragcomp.fragcomp import DEFAULT_RT_TOLERANCE_SECONDS
 from alphadia.workflow.config import Config
 from alphadia.workflow.managers.base import BaseManager
-
-if TYPE_CHECKING:
-    from alphadia_search_rs import DIAData as DiaDataRust
 
 logger = logging.getLogger()
 
@@ -58,7 +54,6 @@ class FDRManager(BaseManager):
         feature_columns: list,
         classifier_base: Classifier,
         config: Config,
-        dia_data: "DiaDataRust | None" = None,
         random_state: int | None = None,
         **kwargs,
     ):
@@ -76,8 +71,6 @@ class FDRManager(BaseManager):
             Base classifier object to use for the FDR estimation
         config: Config
             The workflow configuration object
-        dia_data: DiaDataRust | None
-            The DIA data of the run, for fragment competition. If None, there is no fragment competition.
         random_state: int, optional
             Random state for reproducibility.
         """
@@ -90,8 +83,6 @@ class FDRManager(BaseManager):
 
         self._compete_for_fragments = config["search"]["compete_for_fragments"]
 
-        self._dia_data = dia_data
-
         self._np_rng = (
             None if random_state is None else np.random.default_rng(random_state)
         )
@@ -101,12 +92,10 @@ class FDRManager(BaseManager):
         features_df: pd.DataFrame,
         decoy_strategy: Literal["precursor", "precursor_channel_wise", "channel"],
         competitive: bool,
-        df_fragments: pd.DataFrame | None = None,
         decoy_channel: int = -1,
-        fragment_provider: Callable[[pd.DataFrame], pd.DataFrame] | None = None,
+        has_own_signal: Callable[[pd.DataFrame], np.ndarray] | None = None,
         excluded_columns: Collection[str] = (),
         train_on_best_candidate: bool = False,
-        fragment_competition_rt_tol_seconds: float = DEFAULT_RT_TOLERANCE_SECONDS,
     ):
         """Fit the classifier and perform FDR estimation.
 
@@ -118,20 +107,17 @@ class FDRManager(BaseManager):
             The decoy strategy.
         competitive: bool
             Whether competitive scoring should be used.
-        df_fragments: None | pd.DataFrame
-            Dataframe containing the fragments to use for the classifier. If None, no fragments are used.
         decoy_channel: int
             Channel to use for decoy competition if decoy_strategy is "channel". Defaults to -1, which means no decoy channel is used.
-        fragment_provider: None | Callable[[pd.DataFrame], pd.DataFrame]
-            Returns the fragments of the PSMs it is given, for fragment competition when `df_fragments` is not
-            available up front. Only used with decoy_strategy "precursor".
+        has_own_signal: None | Callable[[pd.DataFrame], np.ndarray]
+            Tells the PSMs with own fragment signal from the PSMs whose signal better PSMs explain, see
+            `fdr.perform_fdr`. Not used if `search.compete_for_fragments` is off. Only used with decoy_strategy
+            "precursor".
         excluded_columns: Collection[str]
             Feature columns the classifier does not use in this call, although `features_df` carries them.
         train_on_best_candidate: bool
             Train the classifier only on the most target-like candidate of each precursor. Only used with
             decoy_strategy "precursor".
-        fragment_competition_rt_tol_seconds: float
-            The RT tolerance of fragment competition in seconds. Only used with decoy_strategy "precursor".
         """
         available_columns = list(
             set(features_df.columns)
@@ -177,13 +163,7 @@ class FDRManager(BaseManager):
                 decoy == 1,
                 competitive=competitive,
                 group_channels=True,
-                # TODO move this logic to perform_fdr():
-                df_fragments=df_fragments if self._compete_for_fragments else None,
-                fragment_provider=fragment_provider
-                if self._compete_for_fragments
-                else None,
-                dia_data=self._dia_data,
-                fragment_competition_rt_tol_seconds=fragment_competition_rt_tol_seconds,
+                has_own_signal=has_own_signal if self._compete_for_fragments else None,
                 train_on_best_candidate=train_on_best_candidate,
                 figure_path=self.figure_path,
                 random_state=random_state,
@@ -205,10 +185,6 @@ class FDRManager(BaseManager):
                         channel_df["decoy"].to_numpy() == 1,
                         competitive=competitive,
                         group_channels=True,
-                        df_fragments=df_fragments
-                        if self._compete_for_fragments
-                        else None,
-                        dia_data=self._dia_data,
                         figure_path=self.figure_path,
                         random_state=random_state,
                     )

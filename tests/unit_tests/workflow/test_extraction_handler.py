@@ -169,56 +169,52 @@ def _fdr_inputs():
     return features_df, candidates
 
 
-def _keys(candidates: CandidateCollection) -> list[tuple[int, int]]:
-    precursor_idx, rank, *_ = candidates.to_arrays()
-    return list(zip(precursor_idx.tolist(), rank.tolist(), strict=True))
-
-
-def test_perform_fdr_quantifies_only_the_competing_candidates():
-    # Given: an FDR step that asks for the fragments of precursors 1 and 3 only
+@patch("alphadia.workflow.peptidecentric.rust.extraction_handler.SignalDeconvolution")
+def test_perform_fdr_tests_the_psms_for_own_signal(mock_deconvolution):
+    # Given: an FDR step that tests two PSMs, which are not in the order of the candidates
     received = {}
+    tested = pd.DataFrame(
+        {"precursor_idx": [3, 1], "rank": [1, 0], "proba": [0.1, 0.2]}
+    )
 
     def fit_predict(features_df, **kwargs):
-        received["features_df"] = features_df.copy()
-        received["fragments"] = kwargs["fragment_provider"](
-            features_df[features_df["precursor_idx"] != 2]
-        )
+        received["mask"] = kwargs["has_own_signal"](tested)
         return features_df.assign(qval=[0.0, 0.5, 0.0])
 
     handler, _ = _fdr_handler(fit_predict)
     features_df, candidates = _fdr_inputs()
-    fragments_df = pd.DataFrame({"precursor_idx": [1, 3], "mz_observed": [1.0, 2.0]})
 
-    # When: the handler performs FDR without given fragments
-    with patch.object(
-        handler, "quantify_candidates", return_value=(None, fragments_df)
-    ) as mock_quantify:
-        precursor_fdr_df = handler.perform_fdr(features_df, candidates)
+    # When: the handler performs FDR with the candidates
+    precursor_fdr_df = handler.perform_fdr(features_df, candidates)
 
-    # Then: the handler quantifies only the competing candidates, the FDR step gets their fragments, and the
-    # precursors up to the q-value threshold are returned
-    assert _keys(mock_quantify.call_args.args[0]) == [(1, 0), (3, 1)]
-    assert mock_quantify.call_args.args[1] is None
-    assert received["fragments"] is fragments_df
+    # Then: the test uses the tolerance and the peak width of the run, and gets the PSMs in the order of the FDR step
+    mock_deconvolution.assert_called_once_with(
+        OPTIMIZATION_CONTEXT.ms2_error, OPTIMIZATION_CONTEXT.fwhm_rt
+    )
+    has_own_signal = mock_deconvolution.return_value.has_own_signal
+    _, _, given_candidates, precursor_idx, rank, proba = has_own_signal.call_args.args
+    assert given_candidates is candidates
+    assert precursor_idx.tolist() == [3, 1]
+    assert rank.tolist() == [1, 0]
+    assert proba.tolist() == [0.1, 0.2]
+    assert received["mask"] is has_own_signal.return_value
+    # and the precursors up to the q-value threshold are returned
     assert precursor_fdr_df["precursor_idx"].tolist() == [1, 3]
 
 
-def test_perform_fdr_uses_given_fragments():
-    # Given: fragments of all candidates, as the optimization rounds have them
+def test_perform_fdr_without_candidates_keeps_all_psms():
+    # Given: features of several library batches, as in the calibration rounds
     def fit_predict(features_df, **kwargs):
         return features_df.assign(qval=0.0)
 
     handler, fdr_manager = _fdr_handler(fit_predict)
     features_df, _ = _fdr_inputs()
-    fragments_df = pd.DataFrame({"precursor_idx": [1], "mz_observed": [1.0]})
 
-    # When: the handler performs FDR with these fragments
-    handler.perform_fdr(features_df, fragments_df)
+    # When: the handler performs FDR without candidates
+    handler.perform_fdr(features_df)
 
-    # Then: the FDR step gets them directly and no provider
-    kwargs = fdr_manager.fit_predict.call_args.kwargs
-    assert kwargs["df_fragments"] is fragments_df
-    assert kwargs["fragment_provider"] is None
+    # Then: the FDR step has no test for own signal
+    assert fdr_manager.fit_predict.call_args.kwargs["has_own_signal"] is None
 
 
 @pytest.mark.parametrize(
@@ -236,7 +232,6 @@ def test_perform_fdr_leaves_fwhm_rt_out_of_the_final_round(final_round, excluded
     # When: the handler performs FDR in the final round or in a calibration round
     handler.perform_fdr(
         features_df,
-        pd.DataFrame(),
         final_round=final_round,
     )
 
@@ -259,7 +254,6 @@ def test_perform_fdr_passes_train_on_best_candidate(
     # When: the handler performs FDR with the train on best candidate setting
     handler.perform_fdr(
         features_df,
-        pd.DataFrame(),
         train_on_best_candidate=train_on_best_candidate,
     )
 

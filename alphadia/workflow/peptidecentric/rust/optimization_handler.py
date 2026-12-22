@@ -75,7 +75,6 @@ class RustOptimizationHandler(OptimizationHandler[RustExtractionHandler]):
         prune_qval = self._optlock.prune_qval
         precursor_df = extraction_handler.perform_fdr(
             self._optlock.features_df,
-            self._optlock.fragments_df,
             max_qval=prune_qval,
         )
         if prune_qval is None:

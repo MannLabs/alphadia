@@ -1,5 +1,8 @@
 """Extraction handler of the Rust (alphadia-search-rs) backend."""
 
+from functools import partial
+
+import numpy as np
 import pandas as pd
 from alphadia_search_rs import (
     CandidateCollection,
@@ -11,11 +14,11 @@ from alphadia_search_rs import (
     QuantificationParameters,
     ScoringParameters,
     SelectionParameters,
+    SignalDeconvolution,
 )
 from alphadia_search_rs import DIAData as DiaDataRust
 
 from alphadia.constants.keys import CalibCols
-from alphadia.fragcomp.fragcomp import RT_TOLERANCE_FWHM
 from alphadia.raw_data.alpharaw_wrapper import DEFAULT_VALUE_NO_MOBILITY
 from alphadia.reporting.reporting import Pipeline
 from alphadia.search.python.scoring.scoring import (
@@ -29,7 +32,6 @@ from alphadia.workflow.peptidecentric.extraction_handler import ExtractionHandle
 from alphadia.workflow.peptidecentric.rust.library import RustSpectralLibrary
 from alphadia.workflow.peptidecentric.rust.mapper import (
     FINAL_ROUND_EXCLUDED_FEATURES,
-    candidates_of,
     parse_quantification,
     to_features_df,
 )
@@ -267,7 +269,7 @@ class RustExtractionHandler(ExtractionHandler):
     def perform_fdr(
         self,
         features_df: pd.DataFrame,
-        fragments: pd.DataFrame | CandidateCollection,
+        candidates: CandidateCollection | None = None,
         *,
         final_round: bool = False,
         train_on_best_candidate: bool = False,
@@ -279,9 +281,9 @@ class RustExtractionHandler(ExtractionHandler):
         ----------
         features_df : pd.DataFrame
             DataFrame with features (scored candidates)
-        fragments : pd.DataFrame | CandidateCollection
-            The quantified fragments of all candidates of `features_df`, or these candidates. For candidates, only
-            the candidates that enter fragment competition are quantified.
+        candidates : CandidateCollection, optional
+            The candidates of `features_df`. If given, the candidates whose signal better candidates explain are
+            removed, see `_has_own_signal`.
         final_round : bool, default=False
             Whether this is the FDR of the final search, which leaves `FINAL_ROUND_EXCLUDED_FEATURES` out.
         train_on_best_candidate : bool, optional
@@ -294,28 +296,35 @@ class RustExtractionHandler(ExtractionHandler):
         pd.DataFrame
             Post-FDR precursors up to the q-value threshold. Use `candidates_of` to select their candidates.
         """
-
-        def quantified_fragments(psm_df: pd.DataFrame) -> pd.DataFrame:
-            # Fragment competition needs observed fragments, which scoring does not return.
-            # Quantifying only the PSMs that enter competition avoids quantifying every candidate.
-            _, fragments_df = self.quantify_candidates(
-                candidates_of(fragments, psm_df), None
-            )
-            return fragments_df
-
-        fragments_given = isinstance(fragments, pd.DataFrame)
         precursor_fdr_df = self._fdr_manager.fit_predict(
             features_df,
             decoy_strategy="precursor",  # TODO support channel_wise, raise error for now
             competitive=self._config["fdr"]["competitive_scoring"],
-            df_fragments=fragments if fragments_given else None,
-            fragment_provider=None if fragments_given else quantified_fragments,
+            has_own_signal=None
+            if candidates is None
+            else partial(self._has_own_signal, candidates),
             excluded_columns=FINAL_ROUND_EXCLUDED_FEATURES if final_round else (),
             train_on_best_candidate=train_on_best_candidate,
-            fragment_competition_rt_tol_seconds=RT_TOLERANCE_FWHM
-            * self._optimization_context.fwhm_rt,
         )
         return precursor_fdr_df[
             precursor_fdr_df["qval"]
             <= (self._config["fdr"]["fdr"] if max_qval is None else max_qval)
         ]
+
+    def _has_own_signal(
+        self, candidates: CandidateCollection, psm_df: pd.DataFrame
+    ) -> np.ndarray:
+        """Whether each PSM of `psm_df` has fragment signal of its own next to the PSMs with a lower `proba`.
+
+        `candidates` holds at least the candidates of the PSMs.
+        """
+        return SignalDeconvolution(
+            self._optimization_context.ms2_error, self._optimization_context.fwhm_rt
+        ).has_own_signal(
+            self._dia_data,
+            self._spectral_library.speclib,
+            candidates,
+            psm_df["precursor_idx"].to_numpy(dtype=np.uint64),
+            psm_df["rank"].to_numpy(dtype=np.uint64),
+            psm_df["proba"].to_numpy(dtype=np.float64),
+        )

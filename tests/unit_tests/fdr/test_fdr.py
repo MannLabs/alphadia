@@ -1,6 +1,5 @@
 import os
 import tempfile
-from unittest.mock import MagicMock, patch
 
 import numpy as np
 import pandas as pd
@@ -409,74 +408,44 @@ def test_quantile_transform_state_dict_round_trip():
     assert np.array_equal(new_classifier.predict_proba(x), classifier.predict_proba(x))
 
 
-# fragment competition runs only with DIA data; the mock below never reads it
-_DIA_DATA = MagicMock(name="dia_data")
+def _perform_fdr(psm_df, **kwargs):
+    return fdr.perform_fdr(
+        _CollapsingClassifier(n_collapses=0),
+        ["feature"],
+        psm_df,
+        psm_df["decoy"].to_numpy() == 1,
+        **kwargs,
+    )
 
 
-def _run_perform_fdr_with_mocked_competition(**fragment_kwargs):
-    """Run perform_fdr with compete_for_fragments replaced by a pass-through mock.
+def test_perform_fdr_removes_the_psms_without_own_signal():
+    # Given: a test that finds no own signal for every second PSM
+    tested = []
 
-    The competition itself is tested in alphadia-search-rs; this only checks which
-    fragments perform_fdr hands to it.
-    """
+    def has_own_signal(psm_df):
+        tested.append(psm_df.copy())
+        return np.arange(len(psm_df)) % 2 == 0
+
+    # When: perform_fdr runs with it
+    result = _perform_fdr(_gen_psm_df(), has_own_signal=has_own_signal)
+
+    # Then: only the PSMs below the heuristic q-value are tested, best first
+    (tested_df,) = tested
+    assert tested_df["qval"].max() < 0.1
+    assert tested_df["proba"].is_monotonic_increasing
+    # and the PSMs with own signal are left
+    assert set(result["precursor_idx"]) == set(tested_df["precursor_idx"].iloc[::2])
+
+
+def test_perform_fdr_keeps_all_psms_without_a_signal_test():
+    # Given: PSMs, each of its own precursor
     psm_df = _gen_psm_df()
-    with patch.object(
-        fdr, "compete_for_fragments", side_effect=lambda psm_df, *_, **__: psm_df
-    ) as mock_compete:
-        fdr.perform_fdr(
-            _CollapsingClassifier(n_collapses=0),
-            ["feature"],
-            psm_df,
-            psm_df["decoy"].to_numpy() == 1,
-            dia_data=_DIA_DATA,
-            **fragment_kwargs,
-        )
-    return mock_compete
 
+    # When: perform_fdr runs without a test for own signal
+    result = _perform_fdr(psm_df)
 
-def test_perform_fdr_quantifies_fragments_on_demand_for_the_competing_psms():
-    # Given: a provider instead of fragments
-    provider = MagicMock(name="provider")
-
-    # When: perform_fdr runs
-    mock_compete = _run_perform_fdr_with_mocked_competition(fragment_provider=provider)
-
-    # Then: the provider is asked once, only for the PSMs below the heuristic q-value
-    provider.assert_called_once()
-    requested_psms = provider.call_args.args[0]
-    assert len(requested_psms) > 0
-    assert requested_psms["qval"].max() < 0.1
-    # and its fragments go to the competition
-    assert mock_compete.call_args.args[1] is provider.return_value
-
-
-def test_perform_fdr_prefers_given_fragments_over_the_provider():
-    # Given: fragments up front, and a provider
-    df_fragments = pd.DataFrame()
-    provider = MagicMock(name="provider")
-
-    # When: perform_fdr runs with both
-    mock_compete = _run_perform_fdr_with_mocked_competition(
-        df_fragments=df_fragments, fragment_provider=provider
-    )
-
-    # Then: the given fragments go to the competition, and the provider is not asked
-    provider.assert_not_called()
-    assert mock_compete.call_args.args[1] is df_fragments
-
-
-def test_perform_fdr_passes_the_rt_tolerance_to_the_competition():
-    # Given: fragments and an RT tolerance in seconds
-    rt_tol_seconds = 7.5
-
-    # When: perform_fdr runs with them
-    mock_compete = _run_perform_fdr_with_mocked_competition(
-        df_fragments=pd.DataFrame(),
-        fragment_competition_rt_tol_seconds=rt_tol_seconds,
-    )
-
-    # Then: the competition gets the tolerance
-    assert mock_compete.call_args.kwargs["rt_tol_seconds"] == rt_tol_seconds
+    # Then: all PSMs are left
+    assert set(result["precursor_idx"]) == set(psm_df["precursor_idx"])
 
 
 def test_best_candidate_positions_picks_the_most_target_like_row_of_each_group():

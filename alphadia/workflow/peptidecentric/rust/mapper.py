@@ -91,15 +91,13 @@ def to_features_df(
                 "channel",
                 "proteins",
                 CalibCols.MZ_LIBRARY,
-                # fragment competition places the isotopes in the isolation windows
                 "charge",
             ],
         ),
         on="precursor_idx",
         how="left",
     )
-    # As in the quantified precursors: fragment competition assigns each PSM to its
-    # isolation window by this m/z, so scored and quantified PSMs must use the same one.
+    # As in the quantified precursors, so that scored and quantified PSMs have the same m/z.
     # TODO change logic together with RustExtractionHandler.add_columns_from_library:
     # https://github.com/MannLabs/alphadia/blob/d12dd6b918f450e6e55447e1dd40335aedd31d6b/alphadia/workflow/peptidecentric/extraction_handler.py#L669-L671
     features_df[CalibCols.MZ_OBSERVED] = features_df[CalibCols.MZ_LIBRARY]

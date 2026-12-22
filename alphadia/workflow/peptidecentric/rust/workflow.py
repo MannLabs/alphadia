@@ -92,9 +92,6 @@ class RustPeptideCentricWorkflow(PeptideCentricWorkflow):
         """The candidates of the PSMs of `extraction`. The transfer library requantification gets exactly these PSMs."""
         return self._identified_candidates
 
-    def _fragment_competition_dia_data(self) -> DiaDataRust:
-        return self.dia_data
-
     def _create_classifier_base(self) -> RustMLPClassifier:
         return RustMLPClassifier(
             hyperparameter_tuning=self.config["fdr"]["enable_nn_hyperparameter_tuning"],
