@@ -16,6 +16,9 @@ from alphadia.constants.keys import (
     SearchPlanFiles,
     StatSearchCols,
 )
+from alphadia.outputtransform.grouping import (
+    count_library_peptides_per_annotation,
+)
 from alphadia.outputtransform.quantification.quant_builder import (
     INTENSITY_LIBRARY_COLUMN,
 )
@@ -135,7 +138,13 @@ def test_search_plan_output_integration(normalization_method, tmp_path):
             timing_manager.save()
 
     # when
-    SearchPlanOutput(config, temp_folder).build(raw_folders, None)
+    SearchPlanOutput(config, temp_folder).build(
+        raw_folders,
+        None,
+        annotation_count_df=count_library_peptides_per_annotation(
+            psm_base_df, "proteins"
+        ),
+    )
 
     # then
     psm_df = pd.read_parquet(
@@ -274,6 +283,64 @@ def test_build_precursor_table_takes_the_protein_q_values_of_an_mbr_library(tmp_
     np.testing.assert_array_equal(
         psm_df["pg_qval"].to_numpy(), psm_df["pg"].map(library_pg_qval).to_numpy()
     )
+
+
+def _protein_fdr_config(group_level: str) -> dict:
+    return {
+        "general": {"thread_count": 1, "save_figures": False},
+        "fdr": {
+            "fdr": 0.01,
+            "inference_strategy": InferenceStrategy.LIBRARY,
+            "group_level": group_level,
+            "keep_decoys": False,
+        },
+    }
+
+
+@patch("alphadia.outputtransform.search_plan_output.perform_protein_fdr")
+def test_build_precursor_table_gives_the_protein_fdr_the_library_peptides_of_the_group_level(
+    mock_perform_protein_fdr, tmp_path
+):
+    """Test without an MBR library the protein FDR gets the library peptides of each group at the group level."""
+    # given: two precursors of the gene AGENE, which has three target peptides in the library
+    raw_folder = tmp_path / "run_0"
+    raw_folder.mkdir()
+    psm_df = mock_precursor_df(n_precursor=2).assign(
+        run="run_0", genes="AGENE", proteins="APROT", decoy=0
+    )
+    psm_df.to_parquet(raw_folder / "psm.parquet", index=False)
+    mock_perform_protein_fdr.side_effect = lambda psm_df, _: psm_df.assign(pg_qval=0.0)
+    annotation_count_df = pd.DataFrame(
+        {"annotation": ["AGENE", "BGENE"], "library_peptides": [3, 1]}
+    )
+
+    # when
+    SearchPlanOutput(
+        _protein_fdr_config("genes"), str(tmp_path)
+    )._build_precursor_table([str(raw_folder)], None, annotation_count_df)
+
+    # then
+    pd.testing.assert_frame_equal(
+        mock_perform_protein_fdr.call_args.args[1],
+        pd.DataFrame(
+            {"pg": ["AGENE", "BGENE"], "library_peptides": [3, 1], "decoy": [0, 0]}
+        ),
+    )
+
+
+def test_build_precursor_table_raises_if_the_protein_fdr_has_no_library(tmp_path):
+    # given
+    raw_folder = tmp_path / "run_0"
+    raw_folder.mkdir()
+    mock_precursor_df(n_precursor=100).assign(run="run_0").to_parquet(
+        raw_folder / "psm.parquet", index=False
+    )
+
+    # when / then
+    with pytest.raises(ValueError, match="needs the peptide counts"):
+        SearchPlanOutput(
+            _protein_fdr_config("proteins"), str(tmp_path)
+        )._build_precursor_table([str(raw_folder)], None)
 
 
 def test_build_loads_the_base_library_only_for_the_mbr_library(tmp_path):

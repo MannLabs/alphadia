@@ -41,6 +41,9 @@ from alphadia.libtransform.harmonize import (
 )
 from alphadia.libtransform.loader import DynamicLoader
 from alphadia.libtransform.multiplex import MultiplexLibrary
+from alphadia.outputtransform.grouping import (
+    count_library_peptides_per_annotation,
+)
 from alphadia.outputtransform.search_plan_output import SearchPlanOutput
 from alphadia.reporting.reporting import init_logging, move_existing_file
 from alphadia.utils import expand_path, release_memory
@@ -664,6 +667,7 @@ class SearchStep:
         is not in memory together with the base library and the quantification tables.
         """
         library_precursor_df = self._library_precursor_df()
+        annotation_count_df = self._annotation_count_df()
         self.spectral_library = None
         release_memory()
 
@@ -675,6 +679,7 @@ class SearchStep:
             if self.config["general"]["save_mbr_library"]
             else None,
             library_precursor_df,
+            annotation_count_df,
         )
 
     def _load_base_spec_lib(self) -> SpecLibBase:
@@ -700,6 +705,24 @@ class SearchStep:
                 columns=["proteins", "decoy", "pg_qval"]
             )
         return self.spectral_library.precursor_df
+
+    def _annotation_count_df(self) -> pd.DataFrame | None:
+        """Count the library peptides of each protein annotation for the protein FDR.
+
+        An MBR library has protein q-values, so there is no protein FDR and the result is None.
+        """
+        group_level = self.config["fdr"]["group_level"]
+        if isinstance(self.spectral_library, RustSpectralLibrary):
+            if "pg_qval" in self.spectral_library.columns:
+                return None
+            precursor_df = self.spectral_library.get_precursor_df(
+                columns=["decoy", "sequence", group_level]
+            )
+        else:
+            precursor_df = self.spectral_library.precursor_df
+            if "pg_qval" in precursor_df.columns:
+                return None
+        return count_library_peptides_per_annotation(precursor_df, group_level)
 
     def _process_raw_file(
         self,
