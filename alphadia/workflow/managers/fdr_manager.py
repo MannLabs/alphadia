@@ -93,7 +93,8 @@ class FDRManager(BaseManager):
         decoy_strategy: Literal["precursor", "precursor_channel_wise", "channel"],
         competitive: bool,
         decoy_channel: int = -1,
-        has_own_signal: Callable[[pd.DataFrame], np.ndarray] | None = None,
+        own_evidence: Callable[[pd.DataFrame], np.ndarray] | None = None,
+        evidence_weight: float = 0.0,
         excluded_columns: Collection[str] = (),
         train_on_best_candidate: bool = False,
         cross_fit_folds: int = 0,
@@ -110,10 +111,12 @@ class FDRManager(BaseManager):
             Whether competitive scoring should be used.
         decoy_channel: int
             Channel to use for decoy competition if decoy_strategy is "channel". Defaults to -1, which means no decoy channel is used.
-        has_own_signal: None | Callable[[pd.DataFrame], np.ndarray]
-            Tells the PSMs with own fragment signal from the PSMs whose signal better PSMs explain, see
+        own_evidence: None | Callable[[pd.DataFrame], np.ndarray]
+            Gives the share of the fragment evidence of each PSM that better PSMs do not explain, see
             `fdr.perform_fdr`. Not used if `search.compete_for_fragments` is off. Only used with decoy_strategy
             "precursor".
+        evidence_weight: float
+            Weight of this share in the score, see `fdr.perform_fdr`.
         excluded_columns: Collection[str]
             Feature columns the classifier does not use in this call, although `features_df` carries them.
         train_on_best_candidate: bool
@@ -167,7 +170,8 @@ class FDRManager(BaseManager):
                 decoy == 1,
                 competitive=competitive,
                 group_channels=True,
-                has_own_signal=has_own_signal if self._compete_for_fragments else None,
+                own_evidence=own_evidence if self._compete_for_fragments else None,
+                evidence_weight=evidence_weight,
                 train_on_best_candidate=train_on_best_candidate,
                 cross_fit_folds=cross_fit_folds,
                 figure_path=self.figure_path,

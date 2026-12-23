@@ -424,12 +424,12 @@ def test_perform_fdr_removes_the_psms_without_own_signal():
     # Given: a test that finds no own signal for every second PSM
     tested = []
 
-    def has_own_signal(psm_df):
+    def own_evidence(psm_df):
         tested.append(psm_df.copy())
-        return np.arange(len(psm_df)) % 2 == 0
+        return np.where(np.arange(len(psm_df)) % 2 == 0, 1.0, 0.5)
 
     # When: perform_fdr runs with it
-    result = _perform_fdr(_gen_psm_df(), has_own_signal=has_own_signal)
+    result = _perform_fdr(_gen_psm_df(), own_evidence=own_evidence)
 
     # Then: only the PSMs below the heuristic q-value are tested, best first
     (tested_df,) = tested
@@ -439,15 +439,48 @@ def test_perform_fdr_removes_the_psms_without_own_signal():
     assert set(result["precursor_idx"]) == set(tested_df["precursor_idx"].iloc[::2])
 
 
+def test_perform_fdr_ranks_psms_with_shared_signal_lower():
+    # Given: PSMs, of which the second best shares almost half of its evidence with better ones
+    def own_evidence(psm_df):
+        return np.where(np.arange(len(psm_df)) == 1, 0.51, 1.0)
+
+    # When: perform_fdr runs without and with a weight for this share
+    unweighted = _perform_fdr(_gen_psm_df(), own_evidence=own_evidence)
+    weighted = _perform_fdr(
+        _gen_psm_df(), own_evidence=own_evidence, evidence_weight=20.0
+    )
+
+    # Then: the PSM falls behind the others, and all other PSMs keep their probability
+    shared = unweighted["precursor_idx"].iloc[1]
+    assert weighted["precursor_idx"].iloc[1] != shared
+    assert weighted["proba"].is_monotonic_increasing
+    others = unweighted[unweighted["precursor_idx"] != shared].set_index(
+        "precursor_idx"
+    )
+    weighted_proba = weighted.set_index("precursor_idx")["proba"]
+    np.testing.assert_allclose(weighted_proba[others.index], others["proba"])
+
+
+def test_penalize_shared_signal_adds_to_the_log_odds():
+    # Given: probabilities, one of them with half of its evidence shared, and a share just above 1
+    proba, share = np.array([0.2, 0.2, 0.0, 1.0]), np.array([0.5, 1.001, 0.6, 0.6])
+
+    # When: the shared signal counts with weight 2
+    penalized = fdr._penalize_shared_signal(proba, share, 2.0)
+
+    # Then: the odds 1 / 4 rise fourfold, no share leaves them, and 0 and 1 stay
+    np.testing.assert_allclose(penalized, [0.5, 0.2, 0.0, 1.0])
+
+
 def test_perform_fdr_does_not_test_psms_when_none_is_below_the_heuristic_q_value():
     # Given: a heuristic q-value that no PSM is below
     psm_df = _gen_psm_df()
 
-    def has_own_signal(psm_df):
+    def own_evidence(psm_df):
         raise AssertionError("no PSM should be tested")
 
     # When: perform_fdr runs
-    result = _perform_fdr(psm_df, fdr_heuristic=0.0, has_own_signal=has_own_signal)
+    result = _perform_fdr(psm_df, fdr_heuristic=0.0, own_evidence=own_evidence)
 
     # Then: all PSMs are left
     assert len(result) == len(psm_df)

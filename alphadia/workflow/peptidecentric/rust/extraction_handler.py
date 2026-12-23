@@ -37,6 +37,9 @@ from alphadia.workflow.peptidecentric.rust.mapper import (
     to_features_df,
 )
 
+# How much the share of the evidence that better PSMs explain counts in the final score.
+FINAL_ROUND_EVIDENCE_WEIGHT = 2.0
+
 
 class RustExtractionHandler(ExtractionHandler):
     """Extraction handler using the Rust (alphadia-search-rs) backend.
@@ -302,7 +305,9 @@ class RustExtractionHandler(ExtractionHandler):
             features_df,
             decoy_strategy="precursor",  # TODO support channel_wise, raise error for now
             competitive=self._config["fdr"]["competitive_scoring"],
-            has_own_signal=partial(self._has_own_signal, candidates),
+            own_evidence=partial(self._own_evidence, candidates),
+            # The calibration rounds only need confident peptides, not their order.
+            evidence_weight=FINAL_ROUND_EVIDENCE_WEIGHT if final_round else 0.0,
             excluded_columns=FINAL_ROUND_EXCLUDED_FEATURES if final_round else (),
             train_on_best_candidate=train_on_best_candidate,
             # Only the final round starts from a new classifier, so that no fold has seen the PSMs it scores. The
@@ -314,16 +319,16 @@ class RustExtractionHandler(ExtractionHandler):
             <= (self._config["fdr"]["fdr"] if max_qval is None else max_qval)
         ]
 
-    def _has_own_signal(
+    def _own_evidence(
         self, candidates: CandidateCollection, psm_df: pd.DataFrame
     ) -> np.ndarray:
-        """Whether each PSM of `psm_df` has fragment signal of its own next to the PSMs with a lower `proba`.
+        """The share of the fragment evidence of each PSM of `psm_df` that remains next to the PSMs with a lower `proba`.
 
         `candidates` holds at least the candidates of the PSMs.
         """
         return SignalDeconvolution(
             self._optimization_context.ms2_error, self._optimization_context.fwhm_rt
-        ).has_own_signal(
+        ).own_evidence(
             self._dia_data,
             self._spectral_library.speclib,
             candidates,

@@ -52,6 +52,9 @@ CROSS_FIT_GROUP_COLUMN = "elution_group_idx"
 CROSS_FIT_FOLDS = 5
 _MIN_CROSS_FIT_FOLDS = 2
 
+# A PSM needs more than this share of its evidence next to the better PSMs to keep its signal.
+MIN_OWN_EVIDENCE = 0.5
+
 
 def _fit_best_candidate_model(
     x: np.ndarray, y: np.ndarray, random_state: int | None
@@ -161,6 +164,14 @@ def _assign_folds(
     )
 
 
+def _penalize_shared_signal(
+    proba: np.ndarray, share: np.ndarray, weight: float
+) -> np.ndarray:
+    """The decoy probabilities with `weight * -log(share)` added to their log odds; `share` can be a bit above 1."""
+    odds_factor = np.minimum(share, 1.0) ** -weight
+    return proba * odds_factor / (1 - proba + proba * odds_factor)
+
+
 def _cross_fit_folds(
     groups: np.ndarray | None,
     y: np.ndarray,
@@ -253,7 +264,8 @@ def perform_fdr(  # noqa: C901, PLR0912, PLR0913, PLR0915 # too complex, too man
     competitive: bool = False,
     group_channels: bool = True,
     figure_path: str | None = None,
-    has_own_signal: Callable[[pd.DataFrame], np.ndarray] | None = None,
+    own_evidence: Callable[[pd.DataFrame], np.ndarray] | None = None,
+    evidence_weight: float = 0.0,
     train_on_best_candidate: bool = False,
     fdr_heuristic: float = 0.1,
     random_state: int | None = None,
@@ -287,9 +299,13 @@ def perform_fdr(  # noqa: C901, PLR0912, PLR0913, PLR0915 # too complex, too man
     figure_path : str, default=None
         The path to save the FDR plot to
 
-    has_own_signal : Callable[[pd.DataFrame], np.ndarray], default=None
-        Returns for each of the PSMs it is given whether it has fragment signal of its own next to the PSMs with a
-        lower `proba`. The PSMs without own signal are removed. None keeps all PSMs.
+    own_evidence : Callable[[pd.DataFrame], np.ndarray], default=None
+        Returns for each of the PSMs it is given the share of its fragment evidence that remains next to the PSMs with
+        a lower `proba`. The PSMs with a share of at most `MIN_OWN_EVIDENCE` are removed. None keeps all PSMs.
+
+    evidence_weight : float, default=0
+        The log odds of the remaining PSMs fall by this weight times the logarithm of their share, so a PSM that shares
+        part of its signal needs a better score. 0 leaves `proba` as it is.
 
     train_on_best_candidate : bool, default=False
         Train the classifier only on the most target-like candidate of each precursor, as picked by a logistic
@@ -297,7 +313,7 @@ def perform_fdr(  # noqa: C901, PLR0912, PLR0913, PLR0915 # too complex, too man
         `_BEST_CANDIDATE_MAX_FIT_ROWS` random training rows of the fold. All rows are still scored.
 
     fdr_heuristic : float, default=0.1
-        Only the PSMs up to this q-value are tested with `has_own_signal` and kept. The test of a PSM depends only on
+        Only the PSMs up to this q-value are tested with `own_evidence` and kept. The test of a PSM depends only on
         the PSMs with a lower `proba`, so this value limits the run time and does not change the tests.
 
     random_state : int, optional
@@ -433,16 +449,24 @@ def perform_fdr(  # noqa: C901, PLR0912, PLR0913, PLR0915 # too complex, too man
 
     psm_df = get_q_values(psm_df, "proba", "_decoy")
 
-    if has_own_signal is not None:
+    if own_evidence is not None:
         # If no PSM is below this q-value, there is nothing to identify and all PSMs stay.
         stop_idx = psm_df["qval"].searchsorted(fdr_heuristic, side="left")
         if stop_idx > 0:
             psm_df = psm_df.iloc[:stop_idx]
-            is_kept = has_own_signal(psm_df)
+            share = own_evidence(psm_df)
+            is_kept = share > MIN_OWN_EVIDENCE
             logger.info(
                 f"Removed {(~is_kept).sum():,} of {len(psm_df):,} PSMs whose signal better PSMs explain"
             )
             psm_df = psm_df[is_kept]
+            if evidence_weight > 0:
+                proba = _penalize_shared_signal(
+                    psm_df["proba"].to_numpy(), share[is_kept], evidence_weight
+                )
+                psm_df = psm_df.assign(proba=proba).sort_values(
+                    ["proba", "precursor_idx"]
+                )
 
     psm_df = keep_best(psm_df, group_columns=group_columns)
     psm_df = get_q_values(psm_df, "proba", "_decoy")
