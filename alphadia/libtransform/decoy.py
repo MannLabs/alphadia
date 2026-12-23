@@ -1,13 +1,31 @@
 import logging
 
 import numpy as np
+import pandas as pd
 from alphabase.spectral_library.base import SpecLibBase
-from alphabase.spectral_library.decoy import decoy_lib_provider
+from alphadia_search_rs import decoy_sequences as decoy_sequences_rust
 
 from alphadia.constants.keys import DecoyType
 from alphadia.libtransform.base import ProcessingStep
 
 logger = logging.getLogger()
+
+
+def sequence_matrix(sequences: pd.Series) -> np.ndarray:
+    """Return the ASCII codes of `sequences`, one row per sequence, padded with zeros."""
+    values = sequences.to_numpy().astype("S")
+    return values.view(np.uint8).reshape(len(values), values.dtype.itemsize)
+
+
+def decoy_sequences(
+    sequences: pd.Series, decoy_type: str
+) -> tuple[np.ndarray, np.ndarray]:
+    """Return the decoy of each target sequence, and whether it is kept: a decoy that is a target is removed."""
+    matrix = sequence_matrix(sequences)
+    decoys, keep = decoy_sequences_rust(
+        matrix, sequences.str.len().to_numpy(dtype=np.uint8), decoy_type
+    )
+    return decoys.view(f"S{matrix.shape[1]}").ravel().astype("U").astype(object), keep
 
 
 class DecoyGenerator(ProcessingStep):
@@ -20,7 +38,7 @@ class DecoyGenerator(ProcessingStep):
         Parameters
         ----------
         decoy_type : str, optional
-            Type of decoys to generate. Currently only `pseudo_reverse` and `diann` are supported. Default is `diann`.
+            Type of decoys to generate, a value of `DecoyType`. Default is `diann`.
 
         """
         super().__init__()
@@ -45,10 +63,13 @@ class DecoyGenerator(ProcessingStep):
             logger.info("Decoys already present, skipping decoy generation")
             return input
 
-        decoy_lib = decoy_lib_provider.get_decoy_lib(self.decoy_type, input.copy())
-
-        decoy_lib.charged_frag_types = input.charged_frag_types
-        decoy_lib.decoy_sequence(mp_process_num=self.mp_process_num)
+        decoy_lib = input.copy()
+        sequences, keep = decoy_sequences(
+            decoy_lib.precursor_df["sequence"], self.decoy_type
+        )
+        decoy_lib._precursor_df = decoy_lib.precursor_df.assign(sequence=sequences)[
+            keep
+        ]
         decoy_lib.calc_precursor_mz()
         decoy_lib.remove_unused_fragments()
         decoy_lib.calc_fragment_mz_df()

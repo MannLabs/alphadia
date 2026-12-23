@@ -7,10 +7,10 @@ from alphabase.constants.atom import MASS_H2O, MASS_PROTON
 from alphabase.constants.modification import MOD_MASS
 from alphabase.peptide.fragment import FRAGMENT_TYPES, parse_charged_frag_type
 from alphabase.spectral_library.base import SpecLibBase
-from alphabase.spectral_library.decoy import decoy_lib_provider
 from alphadia_search_rs import SpecLibFlat as SpecLibFlatRust
 from alphadia_search_rs import decoy_precursors
 
+from alphadia.libtransform.decoy import decoy_sequences, sequence_matrix
 from alphadia.libtransform.flatten import init_flat_precursor_columns
 from alphadia.workflow.peptidecentric.rust.library import (
     RustSpectralLibrary,
@@ -57,7 +57,7 @@ def build_rust_library(
     target_df = library.precursor_df
     modification, modifications = _modification_patterns(target_df)
     targets = {
-        "sequence": _sequence_matrix(target_df["sequence"]),
+        "sequence": sequence_matrix(target_df["sequence"]),
         "nAA": target_df["nAA"].to_numpy(dtype=np.uint8),
         "charge": target_df["charge"].to_numpy(dtype=np.uint8),
         "modification": modification,
@@ -102,9 +102,11 @@ def _with_decoys(
     target_df = target_df.drop(columns=["frag_start_idx", "frag_stop_idx"]).assign(
         source=np.arange(len(target_df), dtype=np.uint32)
     )
+    # all targets are given, because a decoy type may use their composition
+    sequences, _ = decoy_sequences(target_df["sequence"], decoy_type)
     decoy_df = target_df[has_decoy]
     decoy_df = decoy_df.assign(
-        sequence=decoy_lib_provider.decoy_dict[decoy_type]()(decoy_df["sequence"]),
+        sequence=sequences[has_decoy],
         precursor_mz=decoy_mz[has_decoy],
         decoy=1,
     )
@@ -116,12 +118,6 @@ def _with_decoys(
     precursor_df[["flat_frag_start_idx", "flat_frag_stop_idx"]] = 0
     init_flat_precursor_columns(precursor_df)
     return precursor_df, source
-
-
-def _sequence_matrix(sequences: pd.Series) -> np.ndarray:
-    """Return the ASCII codes of `sequences`, one row per sequence, padded with zeros."""
-    values = sequences.to_numpy().astype("S")
-    return values.view(np.uint8).reshape(len(values), values.dtype.itemsize)
 
 
 def _modification_patterns(

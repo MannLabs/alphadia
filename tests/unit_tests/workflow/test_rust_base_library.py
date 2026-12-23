@@ -75,7 +75,13 @@ def _alphabase_library(decoy_type: str, top_k: int) -> RustSpectralLibrary:
 
 @pytest.mark.parametrize(
     ("decoy_type", "top_k"),
-    [("diann", 12), ("diann", 5), ("pseudo_reverse", 12), ("diann_inner", 12)],
+    [
+        ("diann", 12),
+        ("diann", 5),
+        ("pseudo_reverse", 12),
+        ("diann_inner", 12),
+        ("proteome_inner_keep_krh_by_length", 12),
+    ],
 )
 def test_build_rust_library_is_the_library_of_the_alphabase_steps(decoy_type, top_k):
     # Given: the library that the alphabase steps build from the base library
