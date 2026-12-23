@@ -37,6 +37,13 @@ from alphadia.workflow.peptidecentric.rust.mapper import (
     to_features_df,
 )
 
+# The columns that identify a candidate.
+_CANDIDATE_KEY = ["precursor_idx", "rank"]
+# The peptides up to this q-value are known when the other candidates are scored without their signal.
+KNOWN_PEPTIDE_QVAL = 0.01
+# Multiple of the fitted signal of the known peptides that is taken away.
+KNOWN_SIGNAL_MARGIN = 1.0
+
 
 class RustExtractionHandler(ExtractionHandler):
     """Extraction handler using the Rust (alphadia-search-rs) backend.
@@ -134,7 +141,59 @@ class RustExtractionHandler(ExtractionHandler):
         """
         if feature_set == FeatureSet.Full:
             self._log_missing_ms1()
+        return self._score(self._dia_data, candidates, feature_set)
 
+    def score_without_known_signal(
+        self,
+        candidates: CandidateCollection,
+        features_df: pd.DataFrame,
+        known_df: pd.DataFrame,
+    ) -> pd.DataFrame:
+        """Score the candidates on the run without the fragment signal of the known peptides.
+
+        A candidate that borrows its fragments from a known peptide loses them, whether it is a target or a decoy. A
+        peptide that elutes under a known one gets features without this interference.
+
+        Parameters
+        ----------
+        candidates : CandidateCollection
+            All selected candidates
+        features_df : pd.DataFrame
+            The features of `candidates` from `score_candidates`
+        known_df : pd.DataFrame
+            The PSMs of the known peptides, targets and decoys. They keep their features.
+
+        Returns
+        -------
+        pd.DataFrame
+            The features of all candidates, in the order of `features_df`
+        """
+        residual_run = SignalDeconvolution(
+            self._optimization_context.ms2_error, self._optimization_context.fwhm_rt
+        ).residual_run(
+            self._dia_data,
+            self._spectral_library.speclib,
+            candidates,
+            known_df["precursor_idx"].to_numpy(dtype=np.uint64),
+            known_df["rank"].to_numpy(dtype=np.uint64),
+            KNOWN_SIGNAL_MARGIN,
+        )
+        self._reporter.log_string(
+            f"Scoring again without the signal of {len(known_df):,} known peptides",
+            verbosity="progress",
+        )
+        known = pd.MultiIndex.from_frame(known_df[_CANDIDATE_KEY])
+        is_known = pd.MultiIndex.from_frame(features_df[_CANDIDATE_KEY]).isin(known)
+        residual_df = self._score(residual_run, candidates, FeatureSet.Full)
+        residual_df.loc[is_known] = features_df.loc[is_known]
+        return residual_df
+
+    def _score(
+        self,
+        dia_data: DiaDataRust,
+        candidates: CandidateCollection,
+        feature_set: FeatureSet,
+    ) -> pd.DataFrame:
         scoring_params = ScoringParameters()
         scoring_params.update(
             {
@@ -145,7 +204,7 @@ class RustExtractionHandler(ExtractionHandler):
             }
         )
         candidate_features = PeakGroupScoring(scoring_params).score(
-            self._dia_data, self._spectral_library.speclib, candidates
+            dia_data, self._spectral_library.speclib, candidates
         )
 
         return to_features_df(candidate_features, self._spectral_library)

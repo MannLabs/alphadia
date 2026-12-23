@@ -14,6 +14,7 @@ from alphadia.raw_data.bruker import TimsTOFTranspose
 from alphadia.workflow.config import MULTIPLEXING_CHANNELS_DELIM
 from alphadia.workflow.peptidecentric.peptidecentric import PeptideCentricWorkflow
 from alphadia.workflow.peptidecentric.rust.extraction_handler import (
+    KNOWN_PEPTIDE_QVAL,
     RustExtractionHandler,
 )
 from alphadia.workflow.peptidecentric.rust.library import RustSpectralLibrary
@@ -176,6 +177,16 @@ class RustPeptideCentricWorkflow(PeptideCentricWorkflow):
         # The calibration rounds train on `FeatureSet.Calibration`, the main search on `FeatureSet.Full` without
         # `FINAL_ROUND_EXCLUDED_FEATURES`. The FDR manager stores classifiers per feature columns, so no calibration
         # classifier fits the main search and its FDR starts from the base classifier.
+        known_df = extraction_handler.perform_fdr(
+            precursor_w_features_df,
+            candidates,
+            final_round=True,
+            train_on_best_candidate=True,
+            max_qval=KNOWN_PEPTIDE_QVAL,
+        )
+        precursor_w_features_df = extraction_handler.score_without_known_signal(
+            candidates, precursor_w_features_df, known_df
+        )
         precursor_fdr_df = extraction_handler.perform_fdr(
             precursor_w_features_df,
             candidates,
