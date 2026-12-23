@@ -89,6 +89,7 @@ class SearchPlanOutput:
         folder_list: list[str],
         base_spec_lib: base.SpecLibBase | Callable[[], base.SpecLibBase] | None,
         library_precursor_df: pd.DataFrame | None = None,
+        annotation_count_df: pd.DataFrame | None = None,
     ):
         """Build output from a list of search outputs.
 
@@ -112,14 +113,19 @@ class SearchPlanOutput:
 
         library_precursor_df: pd.DataFrame, optional
             Precursor table of the searched library. If it has the column `pg_qval` (an MBR library), the protein
-            groups take their q-values from it instead of from a protein FDR. Else the protein FDR takes the library
-            peptides of each protein from it, and it must be given.
+            groups take their q-values from it instead of from a protein FDR.
+
+        annotation_count_df: pd.DataFrame, optional
+            Library peptides of each protein annotation, from `count_library_peptides_per_annotation`. The protein FDR
+            needs it.
 
         """
         logger.progress("Processing search outputs")
         # the decoys stay in until the precursor table is written: the MBR library takes the first search's accepted
         # decoys whether the outputs keep decoys or not
-        psm_df = self._build_precursor_table(folder_list, library_precursor_df)
+        psm_df = self._build_precursor_table(
+            folder_list, library_precursor_df, annotation_count_df
+        )
 
         # every output is written as soon as it is built, so a later failure does not
         # discard the outputs already on disk
@@ -316,6 +322,7 @@ class SearchPlanOutput:
         self,
         folder_list: list[str],
         library_precursor_df: pd.DataFrame | None = None,
+        annotation_count_df: pd.DataFrame | None = None,
     ) -> pd.DataFrame:
         """Build precursor table from a list of search outputs
 
@@ -327,8 +334,11 @@ class SearchPlanOutput:
 
         library_precursor_df: pd.DataFrame, optional
             Precursor table of the searched library. If it has the column `pg_qval` (an MBR library), the protein
-            groups take their q-values from it instead of from a protein FDR. Else the protein FDR takes the library
-            peptides of each protein from it, and it must be given.
+            groups take their q-values from it instead of from a protein FDR.
+
+        annotation_count_df: pd.DataFrame, optional
+            Library peptides of each protein annotation, from `count_library_peptides_per_annotation`. The protein FDR
+            needs it.
 
         Returns
         -------
@@ -373,16 +383,13 @@ class SearchPlanOutput:
             )
         else:
             logger.info("Performing protein FDR")
-            if library_precursor_df is None:
+            if annotation_count_df is None:
                 raise ValueError(
-                    "The protein FDR needs the precursor table of the searched library."
+                    "The protein FDR needs the peptide counts of the searched library."
                 )
-            group_level = self.config["fdr"]["group_level"]
             group_size_df = count_library_peptides_per_group(
                 psm_df,
-                library_precursor_df[[group_level, "decoy", "sequence"]].rename(
-                    columns={group_level: "pg"}
-                ),
+                annotation_count_df,
                 self.config["fdr"]["inference_strategy"],
             )
             psm_df = perform_protein_fdr(psm_df, group_size_df)

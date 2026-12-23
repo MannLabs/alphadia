@@ -16,6 +16,9 @@ from alphadia.constants.keys import (
     SearchPlanFiles,
     StatSearchCols,
 )
+from alphadia.outputtransform.grouping import (
+    count_library_peptides_per_annotation,
+)
 from alphadia.outputtransform.quantification.quant_builder import (
     INTENSITY_LIBRARY_COLUMN,
 )
@@ -136,7 +139,11 @@ def test_search_plan_output_integration(normalization_method, tmp_path):
 
     # when
     SearchPlanOutput(config, temp_folder).build(
-        raw_folders, None, psm_base_df[["proteins", "decoy", "sequence"]]
+        raw_folders,
+        None,
+        annotation_count_df=count_library_peptides_per_annotation(
+            psm_base_df, "proteins"
+        ),
     )
 
     # then
@@ -303,24 +310,21 @@ def test_build_precursor_table_gives_the_protein_fdr_the_library_peptides_of_the
     )
     psm_df.to_parquet(raw_folder / "psm.parquet", index=False)
     mock_perform_protein_fdr.side_effect = lambda psm_df, _: psm_df.assign(pg_qval=0.0)
-    library_precursor_df = pd.DataFrame(
-        {
-            "proteins": ["APROT", "APROT", "APROT", "BPROT"],
-            "genes": ["AGENE", "AGENE", "AGENE", "BGENE"],
-            "decoy": [0, 0, 0, 0],
-            "sequence": ["PEPTIDEA", "PEPTIDEB", "PEPTIDEC", "PEPTIDED"],
-        }
+    annotation_count_df = pd.DataFrame(
+        {"annotation": ["AGENE", "BGENE"], "library_peptides": [3, 1]}
     )
 
     # when
     SearchPlanOutput(
         _protein_fdr_config("genes"), str(tmp_path)
-    )._build_precursor_table([str(raw_folder)], library_precursor_df)
+    )._build_precursor_table([str(raw_folder)], None, annotation_count_df)
 
     # then
     pd.testing.assert_frame_equal(
         mock_perform_protein_fdr.call_args.args[1],
-        pd.DataFrame({"pg": ["AGENE"], "decoy": [0], "library_peptides": [3]}),
+        pd.DataFrame(
+            {"pg": ["AGENE", "BGENE"], "library_peptides": [3, 1], "decoy": [0, 0]}
+        ),
     )
 
 
@@ -333,7 +337,7 @@ def test_build_precursor_table_raises_if_the_protein_fdr_has_no_library(tmp_path
     )
 
     # when / then
-    with pytest.raises(ValueError, match="needs the precursor table"):
+    with pytest.raises(ValueError, match="needs the peptide counts"):
         SearchPlanOutput(
             _protein_fdr_config("proteins"), str(tmp_path)
         )._build_precursor_table([str(raw_folder)], None)

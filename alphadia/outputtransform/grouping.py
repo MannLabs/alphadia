@@ -101,6 +101,13 @@ def _group_and_parsimony(
     return ids, groups
 
 
+def _restrict_to_masters(annotation: str, masters: set[str]) -> str:
+    """Drop the proteins of a protein annotation that are no master protein."""
+    return PROTEIN_DELIMITER.join(
+        sorted(set(annotation.split(PROTEIN_DELIMITER)) & masters)
+    )
+
+
 def _group_decoy_class(
     unique_psm_df: pd.DataFrame,
     genes_or_proteins: str,
@@ -118,18 +125,10 @@ def _group_decoy_class(
     # heuristic grouping: from each initial precursor's protein ID set, filter out proteins that
     # are never master proteins within this decoy class
     if group:
-        # select all master protein groups, which are the first in the semicolon separated list
-        allowed_pg = grouped_df["pg"].str.split(";", expand=True)[0].unique()
-        allowed_set_pg = set(allowed_pg)
-
-        def filter_allowed_pg(pg):
-            pg_set = set(pg.split(";")) & allowed_set_pg
-            pg_list = list(pg_set)
-            pg_list.sort()
-
-            return ";".join(pg_list)
-
-        grouped_df["pg"] = grouped_df[genes_or_proteins].apply(filter_allowed_pg)
+        masters = set(grouped_df["pg_master"])
+        grouped_df["pg"] = grouped_df[genes_or_proteins].apply(
+            _restrict_to_masters, masters=masters
+        )
 
     return grouped_df[["precursor_idx", "pg_master", "pg"]]
 
@@ -206,23 +205,39 @@ def perform_grouping(
     return psm_df.merge(unique_psm_df, on="precursor_idx", how="left")
 
 
-def _groups_of_library_annotation(
-    annotation: str, inference_strategy: str, master_proteins: set[str]
-) -> list[str]:
-    """The protein groups that a library peptide with the protein annotation `annotation` can belong to."""
-    if inference_strategy == InferenceStrategy.LIBRARY:
-        return [annotation]
-    proteins = annotation.split(PROTEIN_DELIMITER)
-    if inference_strategy == InferenceStrategy.MAXIMUM_PARSIMONY:
-        # every group is one master protein, and a shared peptide goes to one of its proteins
-        return proteins
-    # heuristic: same rule as `_group_decoy_class`
-    return [PROTEIN_DELIMITER.join(sorted(set(proteins) & master_proteins))]
+def count_library_peptides_per_annotation(
+    library_precursor_df: pd.DataFrame, group_level: str
+) -> pd.DataFrame:
+    """Count the target peptides of the library for each protein annotation.
+
+    The protein FDR needs only these counts, so the library does not stay in memory during the output.
+
+    Parameters
+    ----------
+    library_precursor_df : pd.DataFrame
+        Library precursors with the columns `decoy`, `sequence` and `group_level`.
+    group_level : str
+        Column of the protein annotation, `proteins` or `genes`.
+
+    Returns
+    -------
+    pd.DataFrame
+        One row per annotation, with the columns `annotation` and `library_peptides`.
+    """
+    return (
+        library_precursor_df[library_precursor_df["decoy"] == 0]
+        .groupby(group_level, observed=True)["sequence"]
+        .nunique()
+        .rename_axis("annotation")
+        .rename("library_peptides")
+        .reset_index()
+        .astype({"annotation": str})
+    )
 
 
 def count_library_peptides_per_group(
     psm_df: pd.DataFrame,
-    library_peptide_df: pd.DataFrame,
+    annotation_count_df: pd.DataFrame,
     inference_strategy: str,
 ) -> pd.DataFrame:
     """Count for each protein group of `psm_df` the target peptides of the library that can belong to it.
@@ -242,50 +257,35 @@ def count_library_peptides_per_group(
     ----------
     psm_df : pd.DataFrame
         Precursors after `apply_protein_inference`, with the columns `pg`, `pg_master` and `decoy`.
-    library_peptide_df : pd.DataFrame
-        Library precursors with the columns `pg` (protein annotation at the group level), `decoy` and `sequence`.
+    annotation_count_df : pd.DataFrame
+        Result of `count_library_peptides_per_annotation`.
     inference_strategy : str
         The `InferenceStrategy` that formed the groups of `psm_df`.
 
     Returns
     -------
     pd.DataFrame
-        One row per group of `psm_df` that has library peptides, with the columns `pg`, `decoy` and
-        `library_peptides`.
+        The columns `pg`, `decoy` and `library_peptides`. It can hold groups that are not in `psm_df`.
     """
-    targets = library_peptide_df.loc[
-        library_peptide_df["decoy"] == 0, ["pg", "sequence"]
-    ].drop_duplicates()
-    targets = targets.assign(pg=targets["pg"].astype(str))
-    annotations = targets["pg"].unique()
-
     counts = []
     for decoy, class_df in psm_df.groupby("decoy"):
-        master_proteins = set(class_df["pg_master"].astype(str).unique())
-        group_of_annotation = pd.DataFrame(
-            {
-                "annotation": annotations,
-                "pg": [
-                    _groups_of_library_annotation(
-                        annotation, inference_strategy, master_proteins
-                    )
-                    for annotation in annotations
-                ],
-            }
-        ).explode("pg")
-        group_of_annotation = group_of_annotation[
-            group_of_annotation["pg"].isin(class_df["pg"].unique())
-        ]
-        library_peptides = (
-            targets.rename(columns={"pg": "annotation"})
-            .merge(group_of_annotation, on="annotation")
-            .groupby("pg")["sequence"]
-            .nunique()
-            .rename("library_peptides")
+        members = annotation_count_df  # library strategy: the annotation is the group
+        if inference_strategy == InferenceStrategy.HEURISTIC:
+            members = members.assign(
+                annotation=members["annotation"].apply(
+                    _restrict_to_masters, masters=set(class_df["pg_master"])
+                )
+            )
+        elif inference_strategy == InferenceStrategy.MAXIMUM_PARSIMONY:
+            # a gene annotation repeats the gene of two isoforms, which counts once
+            members = members.assign(
+                annotation=members["annotation"].str.split(PROTEIN_DELIMITER).map(set)
+            ).explode("annotation")
+        counts.append(
+            members.groupby("annotation")["library_peptides"]
+            .sum()
+            .rename_axis("pg")
             .reset_index()
+            .assign(decoy=decoy)
         )
-        counts.append(library_peptides.assign(decoy=decoy))
-
-    if not counts:
-        return pd.DataFrame(columns=["pg", "decoy", "library_peptides"])
-    return pd.concat(counts, ignore_index=True)[["pg", "decoy", "library_peptides"]]
+    return pd.concat(counts, ignore_index=True)

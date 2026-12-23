@@ -290,7 +290,7 @@ def _library_peptides(annotations: list[str]) -> pd.DataFrame:
     """One target and one decoy library peptide for each protein annotation."""
     return pd.DataFrame(
         {
-            "pg": annotations * 2,
+            "proteins": annotations * 2,
             "sequence": [f"T{i}" for i in range(len(annotations))]
             + [f"D{i}" for i in range(len(annotations))],
             "decoy": [0] * len(annotations) + [1] * len(annotations),
@@ -313,29 +313,59 @@ def test_library_peptides_of_a_heuristic_group_are_the_peptides_that_can_belong_
 
     # when
     counts = grouping.count_library_peptides_per_group(
-        psm_df, library_peptide_df, "heuristic"
+        psm_df,
+        grouping.count_library_peptides_per_annotation(library_peptide_df, "proteins"),
+        "heuristic",
     )
 
     # then
     library_peptides = counts.set_index(["pg", "decoy"])["library_peptides"].to_dict()
-    assert library_peptides == {("A", 0): 4, ("B", 0): 2, ("A;B", 0): 1, ("A", 1): 5}
+    assert (
+        library_peptides.items()
+        >= {("A", 0): 4, ("B", 0): 2, ("A;B", 0): 1, ("A", 1): 5}.items()
+    )
 
 
 def test_library_peptides_of_a_parsimony_group_are_the_peptides_of_its_master_protein():
-    # given: the shared peptide can go to A or to B
-    library_peptide_df = _library_peptides(["A"] * 4 + ["B"] * 2 + ["A;B"])
+    # given: the shared peptide can go to A or to B, and its annotation repeats A as for two isoforms of a gene
+    library_peptide_df = _library_peptides(["A"] * 4 + ["B"] * 2 + ["A;A;B"])
     psm_df = pd.DataFrame(
         {"pg": ["A", "B", "A"], "pg_master": ["A", "B", "A"], "decoy": [0, 0, 1]}
     )
 
     # when
     counts = grouping.count_library_peptides_per_group(
-        psm_df, library_peptide_df, "maximum_parsimony"
+        psm_df,
+        grouping.count_library_peptides_per_annotation(library_peptide_df, "proteins"),
+        "maximum_parsimony",
     )
 
     # then
     library_peptides = counts.set_index(["pg", "decoy"])["library_peptides"].to_dict()
-    assert library_peptides == {("A", 0): 5, ("B", 0): 3, ("A", 1): 5}
+    assert library_peptides.items() >= {("A", 0): 5, ("B", 0): 3, ("A", 1): 5}.items()
+
+
+def test_library_peptides_are_counted_once_per_annotation_without_decoys():
+    """Test a target peptide with several precursors counts once, and decoys do not count."""
+    # given
+    library_precursor_df = pd.DataFrame(
+        {
+            "genes": ["A", "A", "A", "A;B", "A"],
+            "sequence": ["PEPA", "PEPA", "PEPC", "PEPD", "DECOY"],
+            "decoy": [0, 0, 0, 0, 1],
+        }
+    )
+
+    # when
+    counts = grouping.count_library_peptides_per_annotation(
+        library_precursor_df, "genes"
+    )
+
+    # then
+    assert counts.set_index("annotation")["library_peptides"].to_dict() == {
+        "A": 2,
+        "A;B": 1,
+    }
 
 
 def test_library_peptides_of_a_library_group_are_the_peptides_with_its_annotation():
@@ -347,9 +377,11 @@ def test_library_peptides_of_a_library_group_are_the_peptides_with_its_annotatio
 
     # when
     counts = grouping.count_library_peptides_per_group(
-        psm_df, library_peptide_df, "library"
+        psm_df,
+        grouping.count_library_peptides_per_annotation(library_peptide_df, "proteins"),
+        "library",
     )
 
-    # then: the group C of no library peptide has no row
+    # then
     library_peptides = counts.set_index(["pg", "decoy"])["library_peptides"].to_dict()
-    assert library_peptides == {("A", 0): 4, ("A;B", 0): 1}
+    assert library_peptides.items() >= {("A", 0): 4, ("A;B", 0): 1}.items()

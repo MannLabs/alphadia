@@ -4,6 +4,7 @@ from copy import deepcopy
 from pathlib import Path
 from unittest.mock import MagicMock, call, patch
 
+import pandas as pd
 import pytest
 from alphabase.constants.modification import MOD_DF
 
@@ -500,9 +501,11 @@ def test_run_creates_no_workflow_for_reused_folder(mock_output_cls, tmp_path):
                 "reuse_quant_from": [str(tmp_path / "previous_run/quant")],
                 "save_mbr_library": False,
             },
+            "fdr": {"group_level": "proteins"},
         },
     )
     step.spectral_library = library = MagicMock()
+    library.precursor_df = pd.DataFrame(columns=["proteins", "decoy", "pg_qval"])
 
     with (
         patch.object(step, "_process_raw_file"),
@@ -520,6 +523,7 @@ def test_run_creates_no_workflow_for_reused_folder(mock_output_cls, tmp_path):
         [str(reused_folder), mock_workflow_cls.return_value.path],
         None,
         library.precursor_df,
+        None,
     )
 
 
@@ -639,25 +643,34 @@ def test_run_passes_the_rust_library_to_the_rust_workflow(mock_output_cls, tmp_p
 
 @patch("alphadia.search_step.SearchPlanOutput")
 def test_build_search_output_releases_the_library(mock_output_cls, tmp_path):
-    # Given: a step with a Rust library
+    # Given: a step with a Rust library without protein q-values
     step = SearchStep(
         str(tmp_path / "output"),
         config={
             "search": {"extraction_backend": "rust"},
-            "fdr": {"group_level": "proteins"},
             "general": {"save_mbr_library": False},
+            "fdr": {"group_level": "genes"},
         },
     )
     step.spectral_library = library = MagicMock(spec=RustSpectralLibrary)
-    library.columns = ["proteins", "decoy"]
+    library.columns = ["genes", "proteins", "decoy", "sequence"]
+    library.get_precursor_df.return_value = pd.DataFrame(
+        {"genes": ["A", "A", "B"], "sequence": ["P1", "P2", "P3"], "decoy": [0, 0, 1]}
+    )
 
     # When: the step builds the search output
     step._build_search_output(["/quant/raw1"])
 
-    # Then: the output gets the library table, and the step does not keep the library
-    mock_output_cls.return_value.build.assert_called_once_with(
-        ["/quant/raw1"], None, library.get_precursor_df.return_value
+    # Then: the output gets only the peptide counts of the library, and the step does not keep the library
+    library.get_precursor_df.assert_called_once_with(
+        columns=["decoy", "sequence", "genes"]
     )
+    *args, annotation_count_df = mock_output_cls.return_value.build.call_args.args
+    assert args == [["/quant/raw1"], None, None]
+    assert annotation_count_df.to_dict("list") == {
+        "annotation": ["A"],
+        "library_peptides": [2],
+    }
     assert step.spectral_library is None
 
 
@@ -670,12 +683,12 @@ def test_build_search_output_lets_the_output_load_the_base_library(
         str(tmp_path / "output"),
         config={
             "search": {"extraction_backend": "rust"},
-            "fdr": {"group_level": "proteins"},
             "general": {"save_mbr_library": True},
+            "fdr": {"group_level": "proteins"},
         },
     )
     step.spectral_library = library = MagicMock(spec=RustSpectralLibrary)
-    library.columns = ["proteins", "decoy"]
+    library.columns = ["proteins", "decoy", "pg_qval"]
 
     # When: the step builds the search output
     step._build_search_output(["/quant/raw1"])
@@ -685,35 +698,8 @@ def test_build_search_output_lets_the_output_load_the_base_library(
         ["/quant/raw1"],
         step._load_base_spec_lib,
         library.get_precursor_df.return_value,
+        None,
     )
-
-
-@pytest.mark.parametrize(
-    ("group_level", "expected_columns"),
-    [
-        ("proteins", ["proteins", "decoy", "sequence"]),
-        ("genes", ["proteins", "decoy", "sequence", "genes"]),
-    ],
-)
-def test_library_precursor_df_has_the_columns_for_the_protein_fdr(
-    group_level, expected_columns, tmp_path
-):
-    """Test a Rust library without protein q-values gives the output the columns that the protein FDR reads."""
-    # given
-    step = SearchStep(
-        str(tmp_path / "output"), config={"fdr": {"group_level": group_level}}
-    )
-    step.spectral_library = MagicMock(spec=RustSpectralLibrary)
-    step.spectral_library.columns = ["proteins", "genes", "decoy", "sequence"]
-
-    # when
-    library_precursor_df = step._library_precursor_df()
-
-    # then
-    step.spectral_library.get_precursor_df.assert_called_once_with(
-        columns=expected_columns
-    )
-    assert library_precursor_df is step.spectral_library.get_precursor_df.return_value
 
 
 @pytest.mark.parametrize("backend", ["rust", "python"])
