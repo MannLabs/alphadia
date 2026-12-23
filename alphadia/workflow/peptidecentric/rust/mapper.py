@@ -79,23 +79,30 @@ def to_features_df(
     """Convert alphadia-search-rs candidate features into a DataFrame."""
 
     features_dict = candidate_features.to_dict_arrays()
-
-    features_df = pd.DataFrame(features_dict)
-
-    features_df = features_df.merge(
-        spectral_library.get_precursor_df(
-            features_df["precursor_idx"].to_numpy(),
-            columns=[
-                "decoy",
-                "elution_group_idx",
-                "channel",
-                "proteins",
-                CalibCols.MZ_LIBRARY,
-            ],
-        ),
-        on="precursor_idx",
-        how="left",
+    precursor_idx = np.asarray(features_dict["precursor_idx"])
+    library_df = spectral_library.get_precursor_df(
+        precursor_idx,
+        columns=[
+            "decoy",
+            "elution_group_idx",
+            "channel",
+            "proteins",
+            CalibCols.MZ_LIBRARY,
+        ],
     )
+    library_columns = library_df.columns.drop("precursor_idx")
+    positions = pd.Index(library_df["precursor_idx"]).get_indexer(precursor_idx)
+
+    if library_columns.isin(list(features_dict)).any() or (positions < 0).any():
+        features_df = pd.DataFrame(features_dict).merge(
+            library_df, on="precursor_idx", how="left"
+        )
+    else:
+        # the same table as a left merge on `precursor_idx`, without the two copies of the features of a merge
+        for column in library_columns:
+            features_dict[column] = library_df[column].to_numpy()[positions]
+        features_df = pd.DataFrame(features_dict, copy=False)
+    del features_dict
     # As in the quantified precursors: fragment competition assigns each PSM to its
     # isolation window by this m/z, so scored and quantified PSMs must use the same one.
     # TODO change logic together with RustExtractionHandler.add_columns_from_library:
@@ -132,8 +139,7 @@ def parse_quantification(
     """Convert the alphadia-search-rs quantified spectral library into precursor and fragments DataFrames.
 
     The quantified peak group of each candidate is in cycles. The returned precursors have the peak group in frames.
-    A frame is the cycle times the cycle length. The scan columns are constant, because the data has no scan
-    dimension.
+    A frame is the cycle times the cycle length.
     """
 
     precursor_dict, fragment_dict = quantified_speclib.to_dict_arrays()
@@ -146,9 +152,6 @@ def parse_quantification(
         precursor_df[f"frame_{bound}"] = (
             precursor_df.pop(f"cycle_{bound}").astype(np.int64) * cycle_len
         )
-    precursor_df["scan_start"] = 0
-    precursor_df["scan_stop"] = 1
-    precursor_df["scan_center"] = 0
 
     fragments_df = pd.DataFrame(fragment_dict).rename(
         columns={

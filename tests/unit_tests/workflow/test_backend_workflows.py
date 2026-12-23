@@ -194,7 +194,7 @@ def test_process_batch_collects_extraction_before_fdr(mock_optlock_cls, _):
         "intensity",
         "feature",
     ]
-    extraction_handler.select_candidates.assert_called_once_with(score_cutoff=None)
+    extraction_handler.select_candidates.assert_called_once_with(q_value_selection=None)
     assert extraction_handler.score_candidates.call_args.args[0] is candidates
     assert extraction_handler.quantify_candidates.call_args.args[0] is candidates
     assert search.batch.candidates is candidates

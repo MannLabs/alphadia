@@ -55,7 +55,7 @@ def posterior_error_probability(score: np.ndarray, is_decoy: np.ndarray) -> np.n
     return np.clip(p_decoy / np.maximum(1 - p_decoy, 1e-12), 0, 1)
 
 
-def _minimise(
+def _minimize_negative_log_likelihood(
     negative_log_likelihood: Callable[[np.ndarray], float], start: Sequence[float]
 ) -> optimize.OptimizeResult:
     """Minimise a likelihood of the true matches with Nelder-Mead, see `MAX_FIT_EVALUATIONS`.
@@ -146,7 +146,7 @@ class TrueMatchDistribution:
                 INITIAL_DEGREES_OF_FREEDOM,
             ]
         )
-        fit = _minimise(negative_log_likelihood, start)
+        fit = _minimize_negative_log_likelihood(negative_log_likelihood, start)
         if not fit.success:
             return None
         scale, df = np.exp(fit.x)
@@ -200,7 +200,9 @@ class TrueMatchDistribution:
         start_scale = max(
             float(np.median(residuals)), window * MIN_INITIAL_SCALE_SHARE_OF_WINDOW
         )
-        fit = _minimise(negative_log_likelihood, [np.log(start_scale), 0.0])
+        fit = _minimize_negative_log_likelihood(
+            negative_log_likelihood, [np.log(start_scale), 0.0]
+        )
         if not fit.success:
             return None
         return (

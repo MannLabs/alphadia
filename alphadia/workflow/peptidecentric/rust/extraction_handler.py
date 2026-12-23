@@ -9,6 +9,7 @@ from alphadia_search_rs import (
     PeakGroupScoring,
     PeakGroupSelection,
     QuantificationParameters,
+    QValueSelection,
     ScoringParameters,
     SelectionParameters,
 )
@@ -21,6 +22,7 @@ from alphadia.search.python.scoring.scoring import (
     DEFAULT_PRECURSOR_COLUMNS,
     CandidateScoring,
 )
+from alphadia.utils import release_memory, trim_heap
 from alphadia.workflow.config import Config
 from alphadia.workflow.managers.fdr_manager import FDRManager
 from alphadia.workflow.peptidecentric.column_name_handler import ColumnNameHandler
@@ -66,13 +68,22 @@ class RustExtractionHandler(ExtractionHandler):
         )
         self._spectral_library: RustSpectralLibrary = spectral_library
 
-    def select_candidates(self, *, score_cutoff: float | None) -> CandidateCollection:
+    @property
+    def spectral_library(self) -> RustSpectralLibrary:
+        """The library view this handler searches, with the search values of its calibration."""
+        return self._spectral_library
+
+    def select_candidates(
+        self, *, q_value_selection: QValueSelection | None
+    ) -> CandidateCollection:
         """Select the candidates of the library.
 
         Parameters
         ----------
-        score_cutoff : float | None
-            If given, only the candidates with a score above it are selected. None selects all candidates.
+        q_value_selection : QValueSelection | None
+            If given, the selection fits the selection score of this run on its high-confidence precursors and keeps the
+            candidates down to its maximum q-value, see `alphadia_search_rs.QValueSelection`. None selects all
+            candidates.
         """
         self._reporter.log_string(
             f"Extracting batch of {self._spectral_library.num_precursors} precursors",
@@ -84,22 +95,32 @@ class RustExtractionHandler(ExtractionHandler):
         selection_params.update(
             {
                 "fwhm_rt": self._optimization_context.fwhm_rt,
+                "fwhm_mobility": self._optimization_context.fwhm_mobility,
                 "top_k_fragments": self._config["search"]["top_k_fragments_selection"],
                 "peak_length": self._config["search"]["quant_window"],
                 "mass_tolerance": self._optimization_context.ms2_error,
                 "rt_tolerance": self._optimization_context.rt_error,
+                "mobility_tolerance": self._optimization_context.mobility_error,
                 "candidate_count": self._optimization_context.num_candidates,
                 "rt_prior": self._optimization_context.rt_prior,
-                "score_cutoff": score_cutoff,
+                "mobility_prior": self._optimization_context.mobility_prior,
             }
         )
 
         candidates = PeakGroupSelection(selection_params).search(
-            self._dia_data, self._spectral_library.speclib
+            self._dia_data,
+            self._spectral_library.speclib,
+            q_value_selection,
         )
+        if q_value_selection is None:
+            selected_by = ""
+        else:
+            selected_by = (
+                f" within a q-value of {q_value_selection.max_q_value} for "
+                f"{len(q_value_selection.high_confidence_precursor_idx):,} high-confidence precursors"
+            )
         self._reporter.log_string(
-            f"Selected {len(candidates):,} candidates"
-            + ("" if score_cutoff is None else f" with a score above {score_cutoff}")
+            f"Selected {len(candidates):,} candidates{selected_by}"
         )
         return candidates
 
@@ -131,6 +152,7 @@ class RustExtractionHandler(ExtractionHandler):
             {
                 "top_k_fragments": self._config["search"]["top_k_fragments_scoring"],
                 "mass_tolerance": self._optimization_context.ms2_error,
+                "mobility_tolerance": self._optimization_context.mobility_error,
                 "ms1_mass_tolerance": self._optimization_context.ms1_error,
                 "feature_set": feature_set,
             }
@@ -138,8 +160,14 @@ class RustExtractionHandler(ExtractionHandler):
         candidate_features = PeakGroupScoring(scoring_params).score(
             self._dia_data, self._spectral_library.speclib, candidates
         )
-
-        return to_features_df(candidate_features, self._spectral_library)
+        if feature_set == FeatureSet.Full:
+            # the scoring threads leave free memory in the heap, which the next steps would otherwise add to
+            trim_heap()
+        features_df = to_features_df(candidate_features, self._spectral_library)
+        del candidate_features
+        if feature_set == FeatureSet.Full:
+            release_memory()
+        return features_df
 
     def _log_missing_ms1(self) -> None:
         """Log why the MS1 features are 0, if the raw file has no MS1 scans or the library no isotope abundances."""
@@ -185,6 +213,7 @@ class RustExtractionHandler(ExtractionHandler):
         if top_k_fragments is not None:
             quant_params.update({"top_k_fragments": top_k_fragments})
         quant_params.update({"fragment_isotopes": fragment_isotopes})
+        quant_params.update({"tolerance_ppm": self._optimization_context.ms2_error})
 
         quantified_lib = PeakGroupQuantification(quant_params).quantify(
             self._dia_data, self._spectral_library.speclib, candidates
@@ -196,10 +225,15 @@ class RustExtractionHandler(ExtractionHandler):
         precursor_df = self.add_columns_from_library(precursor_df)
 
         if precursor_fdr_df is not None:
-            # fwhm_rt is a scoring feature (not produced by quantification), so it is
+            # The peak widths and the observed mobility come from scoring, not from quantification, so they are
             # carried over from the post-FDR precursors into the quantified output.
+            scoring_columns = ["fwhm_rt"]
+            if self._dia_data.has_mobility:
+                scoring_columns += ["fwhm_mobility", CalibCols.MOBILITY_OBSERVED]
             precursor_df = precursor_df.merge(
-                precursor_fdr_df[["precursor_idx", "rank", "qval", "proba", "fwhm_rt"]],
+                precursor_fdr_df[
+                    ["precursor_idx", "rank", "qval", "proba", *scoring_columns]
+                ],
                 on=["precursor_idx", "rank"],
                 how="left",
             )
@@ -223,7 +257,7 @@ class RustExtractionHandler(ExtractionHandler):
         """
         library = self._spectral_library
         rt_column = library.rt_column
-        mobility_column = self._column_name_handler.get_mobility_column()
+        mobility_column = library.mobility_column
         precursor_mz_column = library.precursor_mz_column
         precursor_df_columns = DEFAULT_PRECURSOR_COLUMNS + ["elution_group_idx"]
         isotope_columns = [c for c in library.columns if c.startswith("i_")]
@@ -250,11 +284,13 @@ class RustExtractionHandler(ExtractionHandler):
             CalibCols.MZ_LIBRARY
         ]  # required for transfer library building
 
-        # dummy values required to satisfy some downstream calculations
-        features_or_precursor_df["fwhm_mobility"] = -1
-        features_or_precursor_df[CalibCols.MOBILITY_OBSERVED] = (
-            DEFAULT_VALUE_NO_MOBILITY
-        )
+        if not self._dia_data.has_mobility:
+            # Data without ion mobility has no mobility peak. Later steps need these columns, so they get placeholder
+            # values.
+            features_or_precursor_df["fwhm_mobility"] = -1
+            features_or_precursor_df[CalibCols.MOBILITY_OBSERVED] = (
+                DEFAULT_VALUE_NO_MOBILITY
+            )
 
         return features_or_precursor_df
 

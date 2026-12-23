@@ -315,3 +315,53 @@ def test_from_speclib_and_from_hdf_take_the_isotope_abundances(tmp_path):
     assert RustSpectralLibrary.from_speclib(with_isotopes).has_isotopes
     assert RustSpectralLibrary.from_hdf(path).has_isotopes
     assert not RustSpectralLibrary.from_speclib(_flat_library()).has_isotopes
+
+
+def test_calibrated_mobility_is_the_python_calibration_of_the_library_mobility():
+    # Given: a library with ion mobility and a mobility estimator fitted on simulated deviations
+    rng = np.random.default_rng(2)
+    speclib = _flat_library(n_precursors=200)
+    speclib._precursor_df[CalibCols.MOBILITY_LIBRARY] = rng.uniform(
+        0.7, 1.3, len(speclib.precursor_df)
+    )
+    library = RustSpectralLibrary.from_speclib(speclib)
+    estimator = CalibrationEstimator(
+        "mobility",
+        2,
+        None,
+        CalibCols.MOBILITY_LIBRARY,
+        "observed",
+        CalibCols.MOBILITY_CALIBRATED,
+    )
+    mobility = speclib.precursor_df[CalibCols.MOBILITY_LIBRARY].to_numpy()
+    estimator.fit(
+        pd.DataFrame(
+            {
+                CalibCols.MOBILITY_LIBRARY: mobility,
+                "observed": mobility + 0.02 + rng.normal(0, 0.005, len(mobility)),
+            }
+        ),
+        plot=False,
+    )
+    column_name_handler = MagicMock()
+    column_name_handler.get_rt_column.return_value = CalibCols.RT_LIBRARY
+    column_name_handler.get_precursor_mz_column.return_value = CalibCols.MZ_LIBRARY
+    column_name_handler.get_fragment_mz_column.return_value = CalibCols.MZ_LIBRARY
+    column_name_handler.get_mobility_column.return_value = CalibCols.MOBILITY_CALIBRATED
+    calibration_manager = MagicMock()
+    calibration_manager.get_estimator.return_value = estimator
+
+    # When: the library mobility is calibrated
+    calibrated = library.calibrated(calibration_manager, column_name_handler)
+
+    # Then: the search mobility is the value that the calibration manager writes to the Python library
+    assert library.mobility_column == CalibCols.MOBILITY_LIBRARY
+    assert calibrated.mobility_column == CalibCols.MOBILITY_CALIBRATED
+    precursor_df = calibrated.get_precursor_df(columns=[CalibCols.MOBILITY_CALIBRATED])
+    expected_df = speclib.precursor_df.sort_values("precursor_idx").copy()
+    estimator.predict(expected_df)
+    np.testing.assert_allclose(
+        precursor_df[CalibCols.MOBILITY_CALIBRATED],
+        expected_df[CalibCols.MOBILITY_CALIBRATED],
+        rtol=1e-5,
+    )

@@ -12,6 +12,7 @@ from alphadia.calibration.tolerance import TrueMatchDistribution
 from alphadia.constants.keys import SearchTolerance
 from alphadia.constants.settings import CalibrationLoop
 from alphadia.exceptions import NoOptimizationLockTargetError
+from alphadia.workflow.managers.calibration_manager import CalibrationEstimators
 from alphadia.workflow.managers.optimization_manager import OptimizationManager
 from alphadia.workflow.peptidecentric.optimization_handler import (
     CalibrationCheckpoint,
@@ -121,6 +122,7 @@ def _lock_search(handler, precursor_df: pd.DataFrame) -> LockSearch:
         batch=MagicMock(),
         precursor_df=precursor_df,
         rt_tolerance=handler._optimization_manager.rt_error,
+        mobility_tolerance=handler._optimization_manager.mobility_error,
     )
 
 
@@ -325,11 +327,13 @@ def test_calibration_refits_the_classifier_until_identifications_stop_increasing
     ) as recalibration_handler:
         result = handler.search_parameter_optimization()
 
-    # Then: the third refit stops the refits and the last calibration uses the 50 identifications of the second
+    # Then: the third refit stops the refits and the last calibration uses the 50 identifications of the second. The
+    # main search gets them as its identified precursors.
     assert handler._process_batch.call_count == 3
     assert handler._refit_classifier.call_count == 3
     last_call = recalibration_handler.return_value.recalibrate.call_args_list[-1]
     assert len(last_call.args[0]) == 50
+    assert list(optimization_manager.high_confidence_precursor_idx) == list(range(50))
     assert result.tolerances[SearchTolerance.RT_ERROR] == pytest.approx(
         RT_TOLERANCE_FACTOR * 70.0
     )
@@ -407,6 +411,36 @@ def test_searches_after_a_calibration_use_the_rt_prior_of_the_true_matches():
     # Then: only the first search is without the prior, and the main search keeps it
     assert priors == [None, (20.0, 5.0), (20.0, 5.0)]
     assert optimization_manager.rt_prior == (20.0, 5.0)
+
+
+@pytest.mark.parametrize("has_mobility", [True, False])
+def test_calibration_sets_the_mobility_prior_of_the_true_matches_of_a_run_with_ion_mobility(
+    has_mobility,
+):
+    """Test that a calibration fits the mobility residuals of the true matches in the searched mobility tolerance,
+    and sets the mobility prior from them, on a run with ion mobility only."""
+    # Given: a search whose true matches can be fitted in mobility, on a run with or without ion mobility
+    handler, optimization_manager = _create_calibration_loop_handler(
+        identifications_per_round=[], rt_residual_intervals=[]
+    )
+    handler._dia_data.has_mobility = has_mobility
+    handler._true_match_distribution = MagicMock(
+        return_value=TrueMatchDistribution(scale=0.01, df=4.0, window=0.04)
+    )
+    search = _lock_search(handler, _identifications(20))
+
+    # When: the handler calibrates on the search
+    handler._calibrate(MagicMock(), search, MagicMock(), MagicMock())
+
+    # Then: with ion mobility, the mobility residuals are fitted within the searched tolerance and give the prior
+    if has_mobility:
+        handler._true_match_distribution.assert_called_once_with(
+            search, CalibrationEstimators.MOBILITY, search.mobility_tolerance
+        )
+        assert optimization_manager.mobility_prior == (0.01, 4.0)
+    else:
+        handler._true_match_distribution.assert_not_called()
+        assert optimization_manager.mobility_prior is None
 
 
 def test_main_search_takes_the_true_match_interval_of_an_automatic_rt_tolerance():
@@ -708,6 +742,85 @@ def test_warm_up_calibrates_and_grows_the_lock():
     )
 
 
+def _create_handler_on_run(*, has_mobility: bool, target_ms2: float):
+    """A handler for a run with or without ion mobility and the MS2 target `target_ms2`."""
+    config = {
+        "search": {
+            "target_ms2_tolerance": target_ms2,
+            "target_rt_tolerance": 0.0,
+            "target_ms1_tolerance": 5.0,
+            "target_mobility_tolerance": 0.0,
+        },
+    }
+    with patch(
+        "alphadia.workflow.peptidecentric.rust.optimization_handler.RustOptimizationLock"
+    ):
+        return RustOptimizationHandler(
+            config,
+            _create_optimization_manager(30.0, 800.0),
+            MagicMock(),
+            MagicMock(),
+            MagicMock(),
+            MagicMock(),
+            MagicMock(has_ms1=True, has_mobility=has_mobility),
+            create_extraction_handler=MagicMock(),
+        )
+
+
+def _warnings(handler) -> list[str]:
+    return [
+        call.args[0]
+        for call in handler._reporter.log_string.call_args_list
+        if call.kwargs.get("verbosity") == "warning"
+    ]
+
+
+@pytest.mark.parametrize("configured_target", [10.0, -1.0])
+def test_timstof_ms2_tolerance_is_fixed_and_a_different_setting_warns(
+    configured_target,
+):
+    # Given: timsTOF data with an MS2 target other than 15 ppm
+    handler = _create_handler_on_run(has_mobility=True, target_ms2=configured_target)
+
+    # When: calibration starts
+    handler._warn_of_timstof_ms2_tolerance()
+    target = handler._target_tolerance(SearchTolerance.MS2_ERROR)
+
+    # Then: the MS2 target is 15 ppm, and one warning names the setting
+    assert target == CalibrationLoop.TIMSTOF_MS2_TOLERANCE
+    warnings = _warnings(handler)
+    assert len(warnings) == 1
+    assert "target_ms2_tolerance" in warnings[0]
+
+
+def test_timstof_ms2_tolerance_of_the_same_setting_does_not_warn():
+    # Given: timsTOF data with an MS2 target of 15 ppm
+    handler = _create_handler_on_run(
+        has_mobility=True, target_ms2=CalibrationLoop.TIMSTOF_MS2_TOLERANCE
+    )
+
+    # When: calibration starts
+    handler._warn_of_timstof_ms2_tolerance()
+    target = handler._target_tolerance(SearchTolerance.MS2_ERROR)
+
+    # Then: the MS2 target is 15 ppm, and there is no warning
+    assert target == CalibrationLoop.TIMSTOF_MS2_TOLERANCE
+    assert _warnings(handler) == []
+
+
+def test_ms2_tolerance_without_ion_mobility_follows_the_setting():
+    # Given: data without ion mobility and an MS2 target of 10 ppm
+    handler = _create_handler_on_run(has_mobility=False, target_ms2=10.0)
+
+    # When: calibration starts
+    handler._warn_of_timstof_ms2_tolerance()
+    target = handler._target_tolerance(SearchTolerance.MS2_ERROR)
+
+    # Then: the MS2 target is 10 ppm, and there is no warning
+    assert target == 10.0
+    assert _warnings(handler) == []
+
+
 def test_targeted_tolerance_reaches_its_target_after_warm_up():
     """Test that the loop does not converge before the main search tolerance of a targeted parameter is its target.
 
@@ -835,6 +948,7 @@ def test_true_match_rt_distribution_fits_the_targets_of_the_search():
         batch=MagicMock(),
         precursor_df=precursor_df,
         rt_tolerance=120.0,
+        mobility_tolerance=0.04,
     )
     estimator = handler._calibration_manager.get_estimator.return_value
     estimator.is_fitted = True
@@ -1002,7 +1116,7 @@ def test_rust_ms1_scoring_scores_the_extracted_identifications(
     features_df = RustOptimizationHandler._score_ms1(handler, search, identifications)
 
     # Then: a handler on these precursors scores their candidates with the MS1 calibration features, which get the
-    # observed MS1 m/z of the search m/z of these precursors
+    # observed MS1 m/z of the m/z that the handler searched, not of the uncalibrated subset
     subset_idx = handler._spectral_library.subset.call_args.args[0]
     assert subset_idx.tolist() == [1, 2]
     selected_idx, selected_rank = search.batch.candidates.select.call_args.args
@@ -1016,7 +1130,8 @@ def test_rust_ms1_scoring_scores_the_extracted_identifications(
         search.batch.candidates.select.return_value, FeatureSet.Ms1Calibration
     )
     mock_observed_ms1_mz.assert_called_once_with(
-        score_candidates.return_value, handler._spectral_library.subset.return_value
+        score_candidates.return_value,
+        handler._create_extraction_handler.return_value.spectral_library,
     )
     assert features_df is score_candidates.return_value
     score_candidates.return_value.__setitem__.assert_called_once_with(
