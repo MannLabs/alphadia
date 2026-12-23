@@ -227,6 +227,7 @@ class FDRManager(BaseManager):
         fragment_provider: Callable[[pd.DataFrame], pd.DataFrame],
         excluded_columns: Collection[str] = (),
         train_on_best_candidate: bool = False,
+        resolve_shared_signal: Callable[[pd.DataFrame], pd.DataFrame] | None = None,
     ) -> pd.DataFrame:
         """Cross-fit the classifier of the Rust backend and perform FDR estimation, see `fdr.perform_cross_fit_fdr`.
 
@@ -244,6 +245,8 @@ class FDRManager(BaseManager):
             Feature columns the classifier does not use in this call, although `features_df` carries them.
         train_on_best_candidate: bool
             Train the classifier only on the most target-like candidate of each precursor.
+        resolve_shared_signal: Callable[[pd.DataFrame], pd.DataFrame], optional
+            Takes the place of the fragment competition, see `fdr.perform_cross_fit_fdr`.
         """
         available_columns = list(
             set(features_df.columns)
@@ -264,6 +267,9 @@ class FDRManager(BaseManager):
             competitive=competitive,
             train_on_best_candidate=train_on_best_candidate,
             fragment_provider=fragment_provider
+            if self._compete_for_fragments
+            else None,
+            resolve_shared_signal=resolve_shared_signal
             if self._compete_for_fragments
             else None,
             dia_data=self._dia_data,

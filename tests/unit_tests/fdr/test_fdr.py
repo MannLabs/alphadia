@@ -630,6 +630,33 @@ def test_perform_cross_fit_fdr_gets_the_fragments_of_the_competing_psms():
     assert mock_compete.call_args.args[1] is provider.return_value
 
 
+def test_perform_cross_fit_fdr_keeps_the_psms_with_own_signal():
+    # Given: a test for own signal that keeps every second PSM
+    tested = []
+
+    def resolve_shared_signal(psm_df):
+        tested.append(psm_df)
+        return psm_df.iloc[::2]
+
+    # When: the FDR is cross-fitted with it, and with the inputs of the fragment competition
+    with patch.object(fdr, "compete_for_fragments") as mock_compete:
+        result = _run_cross_fit_fdr(
+            _CrossFitRecorder(),
+            _gen_candidate_df(),
+            fragment_provider=MagicMock(),
+            dia_data=_DIA_DATA,
+            resolve_shared_signal=resolve_shared_signal,
+            fdr_heuristic=np.inf,
+        )
+
+    # Then: it takes the place of the competition, gets the PSMs best first, and only the PSMs it returns are left
+    mock_compete.assert_not_called()
+    (tested_df,) = tested
+    assert tested_df["proba"].is_monotonic_increasing
+    kept = set(tested_df.iloc[::2]["precursor_idx"])
+    assert set(result["precursor_idx"]) <= kept
+
+
 def test_perform_cross_fit_fdr_with_one_fold_matches_perform_fdr():
     # Given: the candidates of three calibration rounds, each with more PSMs than the last, and a network per path
     psm_df = _gen_candidate_df()

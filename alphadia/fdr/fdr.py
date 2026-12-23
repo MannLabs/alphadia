@@ -120,11 +120,13 @@ def _assign_q_values(  # noqa: PLR0913 # too many arguments
     fragment_provider: Callable[[pd.DataFrame], pd.DataFrame] | None,
     dia_data: DiaDataRust | None,
     fdr_heuristic: float,
+    resolve_shared_signal: Callable[[pd.DataFrame], pd.DataFrame] | None = None,
 ) -> pd.DataFrame:
     """Compete the scored PSMs for fragments, keep the best PSM of each group and add the columns `proba` and `qval`.
 
     `fragment_provider` returns the fragments of the PSMs that enter fragment competition, those below `fdr_heuristic`.
-    Without it or without `dia_data`, there is no fragment competition.
+    Without it or without `dia_data`, there is no fragment competition. `resolve_shared_signal` takes its place if given:
+    it gets the PSMs below `fdr_heuristic`, best first, and returns those with signal of their own.
     """
     psm_df["_decoy"] = y
     psm_df["proba"] = proba
@@ -134,7 +136,12 @@ def _assign_q_values(  # noqa: PLR0913 # too many arguments
 
     psm_df = get_q_values(psm_df, "proba", "_decoy")
 
-    if dia_data is not None and fragment_provider is not None:
+    if resolve_shared_signal is not None:
+        # If no PSM is below this q-value, there is nothing to identify and all PSMs stay.
+        stop_idx = psm_df["qval"].searchsorted(fdr_heuristic, side="left")
+        if stop_idx > 0:
+            psm_df = resolve_shared_signal(psm_df.iloc[:stop_idx])
+    elif dia_data is not None and fragment_provider is not None:
         # use a FDR of 10% as starting point
         # if there are no PSMs with a FDR < 10% use all PSMs
         start_idx = psm_df["qval"].searchsorted(fdr_heuristic, side="left")
@@ -301,6 +308,7 @@ def perform_cross_fit_fdr(  # noqa: PLR0913 # too many arguments
     train_on_best_candidate: bool = False,
     fragment_provider: Callable[[pd.DataFrame], pd.DataFrame] | None = None,
     dia_data: DiaDataRust | None = None,
+    resolve_shared_signal: Callable[[pd.DataFrame], pd.DataFrame] | None = None,
     figure_path: str | None = None,
     fdr_heuristic: float = 0.1,
     random_state: int | None = None,
@@ -340,6 +348,9 @@ def perform_cross_fit_fdr(  # noqa: PLR0913 # too many arguments
 
     dia_data : DiaDataRust, optional
         The DIA data of the run. Without it, there is no fragment competition.
+
+    resolve_shared_signal : Callable[[pd.DataFrame], pd.DataFrame], optional
+        Takes the place of the fragment competition, see `_assign_q_values`.
 
     figure_path : str, optional
         The path to save the FDR plot to.
@@ -416,6 +427,7 @@ def perform_cross_fit_fdr(  # noqa: PLR0913 # too many arguments
         fragment_provider=fragment_provider,
         dia_data=dia_data,
         fdr_heuristic=fdr_heuristic,
+        resolve_shared_signal=resolve_shared_signal,
     )
 
     if figure_path is not None:

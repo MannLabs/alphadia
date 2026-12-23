@@ -1,5 +1,8 @@
 """Extraction handler of the Rust (alphadia-search-rs) backend."""
 
+from functools import partial
+
+import numpy as np
 import pandas as pd
 from alphadia_search_rs import (
     CandidateCollection,
@@ -12,6 +15,7 @@ from alphadia_search_rs import (
     QValueSelection,
     ScoringParameters,
     SelectionParameters,
+    SignalDeconvolution,
 )
 from alphadia_search_rs import DIAData as DiaDataRust
 
@@ -35,6 +39,9 @@ from alphadia.workflow.peptidecentric.rust.mapper import (
     parse_quantification,
     to_features_df,
 )
+
+# A PSM of the main search needs more than this share of its fragment evidence next to the better PSMs.
+MIN_OWN_EVIDENCE = 0.5
 
 
 class RustExtractionHandler(ExtractionHandler):
@@ -311,7 +318,7 @@ class RustExtractionHandler(ExtractionHandler):
             DataFrame with features (scored candidates)
         fragments : pd.DataFrame | CandidateCollection
             The quantified fragments of all candidates of `features_df`, or these candidates. For candidates, only
-            the candidates that enter fragment competition are quantified.
+            the candidates that enter fragment competition are quantified. The main search needs the candidates.
         final_round : bool, default=False
             Whether this is the FDR of the final search. It leaves `FINAL_ROUND_EXCLUDED_FEATURES` out, trains only on the
             most target-like candidate of each precursor and is cross-fitted in `CROSS_FIT_FOLDS` folds. A calibration
@@ -342,8 +349,35 @@ class RustExtractionHandler(ExtractionHandler):
             fragment_provider=fragments_of,
             excluded_columns=FINAL_ROUND_EXCLUDED_FEATURES if final_round else (),
             train_on_best_candidate=final_round,
+            # The PSMs of a calibration round come from several batches, whose candidates no handler has together.
+            resolve_shared_signal=partial(self._resolve_shared_signal, fragments)
+            if final_round
+            else None,
         )
         return precursor_fdr_df[
             precursor_fdr_df["qval"]
             <= (self._config["fdr"]["fdr"] if max_qval is None else max_qval)
         ]
+
+    def _resolve_shared_signal(
+        self, candidates: CandidateCollection, psm_df: pd.DataFrame
+    ) -> pd.DataFrame:
+        """Keep the PSMs with fragment signal of their own next to the PSMs with a lower `proba`.
+
+        `candidates` holds at least the candidates of the PSMs. See `alphadia_search_rs.SignalDeconvolution`.
+        """
+        share = SignalDeconvolution(
+            self._optimization_context.ms2_error, self._optimization_context.fwhm_rt
+        ).own_evidence(
+            self._dia_data,
+            self._spectral_library.speclib,
+            candidates,
+            psm_df["precursor_idx"].to_numpy(dtype=np.uint64),
+            psm_df["rank"].to_numpy(dtype=np.uint64),
+            psm_df["proba"].to_numpy(dtype=np.float64),
+        )
+        is_kept = share > MIN_OWN_EVIDENCE
+        self._reporter.log_string(
+            f"Removed {(~is_kept).sum():,} of {len(psm_df):,} PSMs whose signal better PSMs explain"
+        )
+        return psm_df[is_kept]

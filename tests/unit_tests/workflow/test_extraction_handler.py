@@ -297,6 +297,37 @@ def test_perform_fdr_quantifies_only_the_competing_candidates():
     assert precursor_fdr_df["precursor_idx"].tolist() == [1, 3]
 
 
+@patch("alphadia.workflow.peptidecentric.rust.extraction_handler.SignalDeconvolution")
+def test_perform_fdr_keeps_the_psms_with_own_evidence_in_the_final_round(
+    mock_deconvolution,
+):
+    # Given: a main search with two PSMs, of which the first one has no evidence of its own
+    own_evidence = mock_deconvolution.return_value.own_evidence
+    own_evidence.return_value = np.array([0.5, 0.9])
+    tested = pd.DataFrame(
+        {"precursor_idx": [3, 1], "rank": [1, 0], "proba": [0.1, 0.2]}
+    )
+    received = {}
+
+    def fit_predict(features_df, **kwargs):
+        received["kept"] = kwargs["resolve_shared_signal"](tested)
+        return features_df.assign(qval=0.0)
+
+    handler, _ = _fdr_handler(fit_predict)
+    features_df, candidates = _fdr_inputs()
+
+    # When: the handler performs the FDR of the final round
+    handler.perform_fdr(features_df, candidates, final_round=True)
+
+    # Then: the test gets the PSMs in the order of the FDR step, and only the PSM with own evidence is kept
+    _, _, given_candidates, precursor_idx, rank, proba = own_evidence.call_args.args
+    assert given_candidates is candidates
+    assert precursor_idx.tolist() == [3, 1]
+    assert rank.tolist() == [1, 0]
+    assert proba.tolist() == [0.1, 0.2]
+    assert received["kept"]["precursor_idx"].tolist() == [1]
+
+
 def test_perform_fdr_uses_given_fragments():
     # Given: fragments of all candidates, as the optimization rounds have them
     def fit_predict(features_df, **kwargs):
