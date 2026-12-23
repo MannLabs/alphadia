@@ -266,6 +266,18 @@ def test_optimization_manager_optimization_context_is_a_snapshot():
     assert optimization_manager.get_optimization_context().ms2_error == 3.0
 
 
+def test_optimization_manager_gets_its_high_confidence_precursors_from_a_calibration():
+    # Given: an optimization manager with the test configuration, which has no high-confidence precursors
+    optimization_manager = OptimizationManager(TEST_OPTIMIZATION_CONFIG)
+    assert len(optimization_manager.high_confidence_precursor_idx) == 0
+
+    # When: a calibration gives its identified precursors as high-confidence precursors
+    optimization_manager.update(high_confidence_precursor_idx=np.array([7, 11]))
+
+    # Then: the manager holds them
+    assert list(optimization_manager.high_confidence_precursor_idx) == [7, 11]
+
+
 def test_optimization_manager_rt_proportion():
     TEST_OPTIMIZATION_CONFIG_PROPORTION = deepcopy(TEST_OPTIMIZATION_CONFIG)
     TEST_OPTIMIZATION_CONFIG_PROPORTION["search_initial"]["rt_tolerance"] = 0.5

@@ -1,5 +1,6 @@
 import logging
 import os
+from collections.abc import Callable
 from typing import TYPE_CHECKING
 
 import pandas as pd
@@ -86,7 +87,7 @@ class SearchPlanOutput:
     def build(
         self,
         folder_list: list[str],
-        base_spec_lib: base.SpecLibBase | None,
+        base_spec_lib: base.SpecLibBase | Callable[[], base.SpecLibBase] | None,
         library_precursor_df: pd.DataFrame | None = None,
     ):
         """Build output from a list of search outputs.
@@ -105,8 +106,9 @@ class SearchPlanOutput:
         folder_list: List[str]
             List of folders containing the search outputs
 
-        base_spec_lib: base.SpecLibBase, optional
-            Base spectral library
+        base_spec_lib: base.SpecLibBase | Callable[[], base.SpecLibBase], optional
+            Base spectral library, or a function that loads it. A loaded library is released after the MBR library is
+            built, so that it is not in memory during the label-free quantification.
 
         library_precursor_df: pd.DataFrame, optional
             Precursor table of the searched library. If it has the column `pg_qval` (an MBR library), the protein
@@ -133,9 +135,14 @@ class SearchPlanOutput:
                 raise ValueError(
                     "Passing base spectral library is required for MBR library building."
                 )
+            if callable(base_spec_lib):
+                base_spec_lib = base_spec_lib()
             mbr_spec_lib = self._build_mbr_library(base_spec_lib, psm_df)
             if mbr_spec_lib is not None:
                 self._write_library(mbr_spec_lib, SearchPlanFiles.MBR_LIBRARY_FILE_NAME)
+            del mbr_spec_lib
+        base_spec_lib = None
+        utils.release_memory()
 
         if self.config["transfer_library"]["enabled"]:
             self._write_library(

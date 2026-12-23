@@ -36,8 +36,8 @@ class RustOptimizationHandler(OptimizationHandler[RustExtractionHandler]):
     def _extract_batch(
         self, extraction_handler: RustExtractionHandler
     ) -> ExtractedBatch:
-        # The calibration rounds use all candidates. Only the main search applies the score cutoff.
-        candidates = extraction_handler.select_candidates(score_cutoff=None)
+        # The calibration rounds use all candidates. Only the main search keeps them down to a q-value.
+        candidates = extraction_handler.select_candidates(q_value_selection=None)
 
         precursor_w_features_df = extraction_handler.score_candidates(
             candidates, FeatureSet.Calibration
@@ -95,13 +95,14 @@ class RustOptimizationHandler(OptimizationHandler[RustExtractionHandler]):
         spectral_library = self._spectral_library.subset(
             identifications["precursor_idx"].to_numpy()
         )
-        features_df = self._create_extraction_handler(
-            spectral_library
-        ).score_candidates(
+        extraction_handler = self._create_extraction_handler(spectral_library)
+        features_df = extraction_handler.score_candidates(
             candidates_of(search.batch.candidates, identifications),
             FeatureSet.Ms1Calibration,
         )
+        # `ms1_ppm_signed` is relative to the m/z that was searched, which is calibrated from the second round on.
+        # Shifting the uncalibrated library m/z by it would leave only the residual error for the next fit.
         features_df[CalibCols.MZ_OBSERVED] = observed_ms1_mz(
-            features_df, spectral_library
+            features_df, extraction_handler.spectral_library
         )
         return features_df

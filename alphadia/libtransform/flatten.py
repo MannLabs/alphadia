@@ -1,5 +1,7 @@
 import logging
 
+import numpy as np
+import pandas as pd
 from alphabase.peptide import fragment
 from alphabase.spectral_library.base import SpecLibBase
 from alphabase.spectral_library.flat import SpecLibFlat
@@ -38,6 +40,7 @@ class FlattenLibrary(ProcessingStep):
 
     def forward(self, input: SpecLibBase) -> SpecLibFlat:
         """Convert a `SpecLibBase` object into a `SpecLibFlat` object."""
+        store_rows_contiguously(input, ["_fragment_mz_df", "_fragment_intensity_df"])
         input._fragment_cardinality_df = fragment.calc_fragment_cardinality(  # type: ignore[attr-defined]
             input.precursor_df, input._fragment_mz_df
         )
@@ -51,6 +54,31 @@ class FlattenLibrary(ProcessingStep):
         )
 
         return output
+
+
+def store_rows_contiguously(library: SpecLibBase, table_names: list[str]) -> None:
+    """Store the dense fragment tables `table_names` of `library` row by row, one table at a time.
+
+    `alphabase.peptide.fragment.flatten_fragments` reads each dense table as one flat array. For a table that is
+    stored column by column, for example after `pd.concat` in the decoy step, this array is a copy of the whole table,
+    and the copies of all tables are in memory at the same time. A table that is stored row by row gives the array
+    without a copy. The values, the columns and the index of the tables do not change.
+    """
+    for name in table_names:
+        table = getattr(library, name)
+        if table.dtypes.nunique() != 1 or table.to_numpy().flags.c_contiguous:
+            continue
+        setattr(
+            library,
+            name,
+            pd.DataFrame(
+                np.ascontiguousarray(table.to_numpy()),
+                columns=table.columns,
+                index=table.index,
+                copy=False,
+            ),
+        )
+        del table
 
 
 class InitFlatColumns(ProcessingStep):

@@ -164,8 +164,9 @@ def perform_fdr(  # noqa: C901, PLR0912, PLR0913, PLR0915 # too complex, too man
     if random_state is not None:
         logger.info(f"Using random state {random_state} for FDR calculation")
 
-    psm_df = psm_df.take(np.concatenate([target_rows, decoy_rows]))
-    X = psm_df[available_columns].to_numpy()
+    # The full table is reordered after the classifier is fit, so it is not held together with X.
+    row_order = np.concatenate([target_rows, decoy_rows])
+    X = psm_df[available_columns].take(row_order).to_numpy()
     y = np.concatenate([np.zeros(n_target), np.ones(n_decoy)])
 
     try:
@@ -176,6 +177,7 @@ def perform_fdr(  # noqa: C901, PLR0912, PLR0913, PLR0915 # too complex, too man
         logger.warning(
             "Too few PSMs for FDR classification, assigning qval=1.0 and proba=1.0 to all PSMs."
         )
+        psm_df = psm_df.take(row_order)
         psm_df["qval"] = 1.0
         psm_df["proba"] = 1.0
         return psm_df
@@ -188,7 +190,7 @@ def perform_fdr(  # noqa: C901, PLR0912, PLR0913, PLR0915 # too complex, too man
             _best_candidate_positions(
                 X[idxs_train],
                 y_train,
-                psm_df[BEST_CANDIDATE_GROUP_COLUMN].to_numpy()[idxs_train],
+                psm_df[BEST_CANDIDATE_GROUP_COLUMN].to_numpy()[row_order][idxs_train],
                 random_state,
             )
         ]
@@ -196,8 +198,6 @@ def perform_fdr(  # noqa: C901, PLR0912, PLR0913, PLR0915 # too complex, too man
             f"training on the best candidate of each precursor: {len(idxs_fit):,} of {len(idxs_train):,} rows"
         )
     classifier.fit(X[idxs_fit], y[idxs_fit])
-
-    psm_df["_decoy"] = y
 
     if competitive:
         group_columns = (
@@ -225,6 +225,8 @@ def perform_fdr(  # noqa: C901, PLR0912, PLR0913, PLR0915 # too complex, too man
         classifier.fit(X[idxs_fit], y[idxs_fit])
         predicted_proba = classifier.predict_proba(X)[:, 1]
     del X
+    psm_df = psm_df.take(row_order)
+    psm_df["_decoy"] = y
 
     if _is_collapsed(predicted_proba):
         logger.warning(
