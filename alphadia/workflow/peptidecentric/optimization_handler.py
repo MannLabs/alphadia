@@ -688,19 +688,8 @@ class OptimizationHandler(ABC, Generic[ExtractionHandlerT]):
             if (target := self._target_tolerance(name)) is not None
         }
         if self._target_tolerance(SearchTolerance.RT_ERROR) is None:
-            rt_distribution = self._true_match_rt_distribution(search)
-            interval = (
-                None
-                if rt_distribution is None
-                else rt_distribution.core_interval(CalibrationLoop.RT_TOLERANCE_SCALES)
-            )
-            if interval is not None:
-                self._reporter.log_string(
-                    f"RT interval of the true matches, {CalibrationLoop.RT_TOLERANCE_SCALES:g} times their scale: {interval:.2f} (searched {rt_distribution.window:.2f}).",
-                    verbosity="progress",
-                )
             tolerances[SearchTolerance.RT_ERROR] = main_search_rt_tolerance(
-                interval,
+                self._true_match_rt_distribution(search),
                 tolerances[SearchTolerance.RT_ERROR],
                 self._cycle_duration(),
             )

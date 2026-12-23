@@ -274,13 +274,11 @@ def _create_calibration_loop_handler(
 RT_TOLERANCE_FACTOR = CalibrationLoop.TOLERANCE_FACTOR[SearchTolerance.RT_ERROR]
 
 
-def _rt_distribution(interval: float) -> MagicMock:
-    """Make a fitted RT distribution of the true matches whose central interval is `interval`."""
-    distribution = MagicMock(
-        spec=TrueMatchDistribution, scale=20.0, df=5.0, window=200.0
+def _rt_distribution(tolerance: float) -> TrueMatchDistribution:
+    """Make a fitted RT distribution of the true matches that gives the main search the RT tolerance `tolerance`."""
+    return TrueMatchDistribution(
+        scale=tolerance / CalibrationLoop.RT_TOLERANCE_SCALES, df=5.0, window=200.0
     )
-    distribution.core_interval.return_value = interval
-    return distribution
 
 
 @pytest.fixture(autouse=True)
@@ -409,8 +407,8 @@ def test_searches_after_a_calibration_use_the_rt_prior_of_the_true_matches():
         handler.search_parameter_optimization()
 
     # Then: only the first search is without the prior, and the main search keeps it
-    assert priors == [None, (20.0, 5.0), (20.0, 5.0)]
-    assert optimization_manager.rt_prior == (20.0, 5.0)
+    assert priors == [None, (11.0, 5.0), (11.0, 5.0)]
+    assert optimization_manager.rt_prior == (11.0, 5.0)
 
 
 @pytest.mark.parametrize("has_mobility", [True, False])
@@ -445,13 +443,12 @@ def test_calibration_sets_the_mobility_prior_of_the_true_matches_of_a_run_with_i
 
 def test_main_search_takes_the_true_match_interval_of_an_automatic_rt_tolerance():
     """Test that an automatic RT tolerance is set from the true matches of the last calibration round."""
-    # Given: tolerances that settle on the third round, and true matches whose 99% RT interval is 55 s
+    # Given: tolerances that settle on the third round, and true matches that give an RT tolerance of 55 s
     handler, optimization_manager = _create_calibration_loop_handler(
         identifications_per_round=[20, 40, 41],
         rt_residual_intervals=[100.0, 70.0, 68.0],
     )
-    distribution = _rt_distribution(55.0)
-    handler._true_match_rt_distribution.return_value = distribution
+    handler._true_match_rt_distribution.return_value = _rt_distribution(55.0)
 
     # When: the handler runs the calibration loop
     with patch(
@@ -459,17 +456,14 @@ def test_main_search_takes_the_true_match_interval_of_an_automatic_rt_tolerance(
     ):
         result = handler.search_parameter_optimization()
 
-    # Then: the main search uses the true match interval for RT and the target for the targeted ms2 tolerance
-    distribution.core_interval.assert_called_once_with(
-        CalibrationLoop.RT_TOLERANCE_SCALES
-    )
+    # Then: the main search uses the RT tolerance of the true matches and the target for the targeted ms2 tolerance
     assert result.tolerances[SearchTolerance.RT_ERROR] == 55.0
     assert result.tolerances[SearchTolerance.MS2_ERROR] == 10.0
 
 
 def test_main_search_rt_tolerance_is_at_least_ten_cycles():
     """Test that the RT tolerance of the main search does not fall below the minimum number of DIA cycles."""
-    # Given: true matches with a 99% RT interval of 5 s, and the handler's DIA cycle of 4 spectra 0.5 s apart (2 s)
+    # Given: true matches that give an RT tolerance of 5 s, and the handler's DIA cycle of 4 spectra 0.5 s apart (2 s)
     handler, optimization_manager = _create_calibration_loop_handler(
         identifications_per_round=[20, 40, 41],
         rt_residual_intervals=[100.0, 70.0, 68.0],
@@ -509,15 +503,14 @@ def test_main_search_keeps_the_rt_tolerance_without_a_true_match_interval():
 
 
 def test_main_search_keeps_a_targeted_rt_tolerance():
-    """Test that a targeted RT tolerance is not replaced by the true match interval."""
+    """Test that a targeted RT tolerance is not replaced by that of the true matches."""
     # Given: an RT target of 150 s
     handler, optimization_manager = _create_calibration_loop_handler(
         identifications_per_round=[20, 40],
         rt_residual_intervals=[100.0, 70.0],
     )
     handler._config["search"]["target_rt_tolerance"] = 150.0
-    distribution = _rt_distribution(55.0)
-    handler._true_match_rt_distribution.return_value = distribution
+    handler._true_match_rt_distribution.return_value = _rt_distribution(55.0)
 
     # When: the handler runs the calibration loop
     with patch(
@@ -526,7 +519,6 @@ def test_main_search_keeps_a_targeted_rt_tolerance():
         result = handler.search_parameter_optimization()
 
     # Then: the main search uses the target
-    distribution.core_interval.assert_not_called()
     assert result.tolerances[SearchTolerance.RT_ERROR] == 150.0
 
 

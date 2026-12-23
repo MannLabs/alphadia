@@ -29,11 +29,9 @@ class CalibrationLoop:
         SearchTolerance.RT_ERROR: 3.0,
         SearchTolerance.MOBILITY_ERROR: 1.2,
     }
-    # The RT tolerance of the main search is this multiple of the scale of the RT distribution of the true matches, see
-    # `TrueMatchDistribution.core_interval`. The scale is stable between replicates. A quantile of the fitted
-    # distribution is not, because it follows the fitted degrees of freedom. The median ratio of the 99% interval to
-    # the scale was 3.1 on the benchmark sets, but 3.1 lost about 2% of the identifications on 22 min gradients, whose
-    # tail holds true matches, and 4 still lost about 1% on the runs with the heaviest tails.
+    # The RT tolerance of the main search is this multiple of the scale of the RT distribution of the true matches. The
+    # scale is stable between replicates. A quantile of the distribution is not, because it follows the fitted degrees
+    # of freedom. 4 lost about 1% of the identifications on the runs with the heaviest tails.
     RT_TOLERANCE_SCALES = 5.0
     # MS2 tolerance in ppm for timsTOF data. It replaces `search.target_ms2_tolerance`. timsTOF fragment peaks are not
     # centroided, so calibration measures the peak width and sets the tolerance too small.
