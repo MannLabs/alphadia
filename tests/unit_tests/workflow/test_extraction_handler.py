@@ -179,7 +179,7 @@ def test_perform_fdr_tests_the_psms_for_own_signal(mock_deconvolution):
     )
 
     def fit_predict(features_df, **kwargs):
-        received["mask"] = kwargs["has_own_signal"](tested)
+        received["mask"] = kwargs["own_evidence"](tested)
         return features_df.assign(qval=[0.0, 0.5, 0.0])
 
     handler, _ = _fdr_handler(fit_predict)
@@ -192,13 +192,13 @@ def test_perform_fdr_tests_the_psms_for_own_signal(mock_deconvolution):
     mock_deconvolution.assert_called_once_with(
         OPTIMIZATION_CONTEXT.ms2_error, OPTIMIZATION_CONTEXT.fwhm_rt
     )
-    has_own_signal = mock_deconvolution.return_value.has_own_signal
-    _, _, given_candidates, precursor_idx, rank, proba = has_own_signal.call_args.args
+    own_evidence = mock_deconvolution.return_value.own_evidence
+    _, _, given_candidates, precursor_idx, rank, proba = own_evidence.call_args.args
     assert given_candidates is candidates
     assert precursor_idx.tolist() == [3, 1]
     assert rank.tolist() == [1, 0]
     assert proba.tolist() == [0.1, 0.2]
-    assert received["mask"] is has_own_signal.return_value
+    assert received["mask"] is own_evidence.return_value
     # and the precursors up to the q-value threshold are returned
     assert precursor_fdr_df["precursor_idx"].tolist() == [1, 3]
 
