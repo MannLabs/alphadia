@@ -42,6 +42,8 @@ from alphadia.workflow.peptidecentric.rust.mapper import (
 
 # A PSM of the main search needs more than this share of its fragment evidence next to the better PSMs.
 MIN_OWN_EVIDENCE = 0.5
+# The log odds of a PSM fall by this weight times the logarithm of its share, so shared signal needs a better score.
+OWN_EVIDENCE_WEIGHT = 2.0
 
 
 class RustExtractionHandler(ExtractionHandler):
@@ -362,7 +364,8 @@ class RustExtractionHandler(ExtractionHandler):
     def _resolve_shared_signal(
         self, candidates: CandidateCollection, psm_df: pd.DataFrame
     ) -> pd.DataFrame:
-        """Keep the PSMs with fragment signal of their own next to the PSMs with a lower `proba`.
+        """Keep the PSMs with fragment signal of their own next to the PSMs with a lower `proba`, and raise the `proba`
+        of those that share part of it.
 
         `candidates` holds at least the candidates of the PSMs. See `alphadia_search_rs.SignalDeconvolution`.
         """
@@ -380,4 +383,7 @@ class RustExtractionHandler(ExtractionHandler):
         self._reporter.log_string(
             f"Removed {(~is_kept).sum():,} of {len(psm_df):,} PSMs whose signal better PSMs explain"
         )
-        return psm_df[is_kept]
+        proba = psm_df["proba"].to_numpy()
+        odds_factor = np.minimum(share, 1.0)[is_kept] ** -OWN_EVIDENCE_WEIGHT
+        proba = proba[is_kept] * odds_factor / (1 - proba[is_kept] * (1 - odds_factor))
+        return psm_df[is_kept].assign(proba=proba)

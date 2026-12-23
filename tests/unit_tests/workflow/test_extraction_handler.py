@@ -301,11 +301,11 @@ def test_perform_fdr_quantifies_only_the_competing_candidates():
 def test_perform_fdr_keeps_the_psms_with_own_evidence_in_the_final_round(
     mock_deconvolution,
 ):
-    # Given: a main search with two PSMs, of which the first one has no evidence of its own
+    # Given: a main search with three PSMs: without evidence of its own, with all of it, and with 80 % of it
     own_evidence = mock_deconvolution.return_value.own_evidence
-    own_evidence.return_value = np.array([0.5, 0.9])
+    own_evidence.return_value = np.array([0.5, 1.001, 0.8])
     tested = pd.DataFrame(
-        {"precursor_idx": [3, 1], "rank": [1, 0], "proba": [0.1, 0.2]}
+        {"precursor_idx": [3, 1, 2], "rank": [1, 0, 0], "proba": [0.1, 0.2, 0.2]}
     )
     received = {}
 
@@ -319,13 +319,16 @@ def test_perform_fdr_keeps_the_psms_with_own_evidence_in_the_final_round(
     # When: the handler performs the FDR of the final round
     handler.perform_fdr(features_df, candidates, final_round=True)
 
-    # Then: the test gets the PSMs in the order of the FDR step, and only the PSM with own evidence is kept
+    # Then: the test gets the PSMs in the order of the FDR step
     _, _, given_candidates, precursor_idx, rank, proba = own_evidence.call_args.args
     assert given_candidates is candidates
-    assert precursor_idx.tolist() == [3, 1]
-    assert rank.tolist() == [1, 0]
-    assert proba.tolist() == [0.1, 0.2]
-    assert received["kept"]["precursor_idx"].tolist() == [1]
+    assert precursor_idx.tolist() == [3, 1, 2]
+    assert rank.tolist() == [1, 0, 0]
+    assert proba.tolist() == [0.1, 0.2, 0.2]
+    # and the first PSM is removed, the second keeps its odds of 1 / 4, and those of the third rise by 1 / 0.8^2
+    assert received["kept"]["precursor_idx"].tolist() == [1, 2]
+    odds = 0.25 / 0.8**2
+    np.testing.assert_allclose(received["kept"]["proba"], [0.2, odds / (1 + odds)])
 
 
 def test_perform_fdr_uses_given_fragments():
