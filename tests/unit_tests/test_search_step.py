@@ -879,3 +879,45 @@ def test_load_library_releases_the_base_library_before_the_flat_library_is_prepa
     # Then: the base library with its dense fragment tables is released before the flat library is prepared
     assert base_library_alive_during_preparation == [False]
     assert step.spectral_library is flat_library
+
+
+@pytest.mark.parametrize("decoy_rt_prediction", [True, False])
+@patch("alphadia.search_step.set_thread_count")
+@patch("alphadia.search_step.build_rust_library")
+@patch("alphadia.search_step.can_build_rust_library", return_value=True)
+@patch("alphadia.search_step.ProcessingPipeline")
+@patch("alphadia.search_step.DecoyRTPrediction")
+@patch("alphadia.search_step.DynamicLoader")
+def test_load_library_predicts_the_decoy_rt_before_it_saves_the_library(  # noqa: PLR0913 # the patched classes
+    _,
+    mock_decoy_rt_cls,
+    mock_pipeline_cls,
+    mock_can_build,
+    mock_build_rust_library,
+    mock_set_thread_count,
+    decoy_rt_prediction,
+    tmp_path,
+):
+    # Given: a step that saves the base library for the MBR library
+    step = SearchStep(
+        str(tmp_path / "output"),
+        config={
+            "library_path": "/libraries/speclib.hdf",
+            "general": {"input_library_type": "base", "save_mbr_library": True},
+            "fdr": {"decoy_rt_prediction": decoy_rt_prediction},
+        },
+    )
+    harmonized = mock_pipeline_cls.return_value.return_value
+    predicted = mock_decoy_rt_cls.return_value.return_value
+
+    # When: the step loads the library
+    step.load_library()
+
+    # Then: the saved library has the decoy retention times if they are predicted
+    if decoy_rt_prediction:
+        mock_decoy_rt_cls.assert_called_once_with(step.config["fdr"]["decoy_type"])
+        predicted.save_hdf.assert_called_once()
+        harmonized.save_hdf.assert_not_called()
+    else:
+        mock_decoy_rt_cls.assert_not_called()
+        harmonized.save_hdf.assert_called_once()

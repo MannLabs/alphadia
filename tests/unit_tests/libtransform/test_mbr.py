@@ -333,3 +333,39 @@ class TestMbrLibraryBuilder:
         np.testing.assert_array_equal(
             result.precursor_df["elution_group_idx"].values, [0]
         )
+
+    def test_decoys_are_moved_by_their_predicted_distance_to_the_target(
+        self, base_library, psm_df
+    ):
+        """Test a decoy that was not identified gets the RT of its target plus its predicted distance to it."""
+        # given: 1 unit of the library RT is 100 s, only the target of elution group 1 is identified
+        base_library._precursor_df["rt_pred"] = [0.1, 0.2, 0.3]
+        base_library._precursor_df["decoy_rt_diann"] = [0.1, 0.15, 0.3]
+        psm_df = psm_df[psm_df["decoy"] == 0].assign(qval=0.001)
+
+        # when
+        result = MbrLibraryBuilder(fdr=0.01, keep_decoys=True)(psm_df, base_library)
+
+        # then
+        df = result.precursor_df.sort_values(["elution_group_idx", "decoy"])
+        np.testing.assert_allclose(
+            df["rt"].values, [10.0, 10.0, 20.0, 15.0, 30.0, 30.0]
+        )
+        assert "decoy_rt_diann" not in df.columns
+
+    @pytest.mark.parametrize("keep_decoys", [True, False])
+    def test_predicted_decoy_rts_of_another_decoy_type_are_not_used(
+        self, base_library, psm_df, keep_decoys
+    ):
+        """Test the columns of `DecoyRTPrediction` for other decoys change nothing and are removed."""
+        # given
+        builder = MbrLibraryBuilder(fdr=0.01, keep_decoys=keep_decoys)
+        base_library._precursor_df["rt_pred"] = [0.1, 0.2, 0.3]
+        expected = builder(psm_df, base_library).precursor_df
+
+        # when
+        base_library._precursor_df["decoy_rt_pseudo_reverse"] = [0.5, 0.6, 0.7]
+        result = builder(psm_df, base_library).precursor_df
+
+        # then
+        pd.testing.assert_frame_equal(result, expected)

@@ -1,4 +1,5 @@
 import logging
+from collections.abc import Callable
 
 import numpy as np
 import pandas as pd
@@ -6,7 +7,12 @@ from alphabase.spectral_library.base import SpecLibBase, hash_precursor_df
 
 from alphadia.constants.keys import CalibCols, DecoyType
 from alphadia.libtransform.base import ProcessingStep
-from alphadia.libtransform.decoy import DecoyGenerator
+from alphadia.libtransform.decoy import (
+    DECOY_RT_PREFIX,
+    DecoyGenerator,
+    library_rt_column,
+    pop_decoy_rt,
+)
 
 logger = logging.getLogger()
 
@@ -17,6 +23,77 @@ def _passing_fdr(psm_df: pd.DataFrame, fdr: float) -> pd.DataFrame:
     # above 1 %. Protein groups that only passed at that looser level would enter the MBR library, where the MBR
     # step cannot reject them any more.
     return psm_df[(psm_df["qval"] <= fdr) & (psm_df["pg_qval"] <= fdr)]
+
+
+# number of points per bin of the map from predicted to observed retention time, and the most bins
+_RT_MAP_POINTS_PER_BIN = 20
+_RT_MAP_MAX_BINS = 100
+
+
+def _predicted_to_observed_rt(
+    predicted: np.ndarray, observed: np.ndarray
+) -> Callable[[np.ndarray], np.ndarray]:
+    """Map from the library's predicted retention time to the observed one.
+
+    The medians of both in quantile bins of the predicted retention time, interpolated linearly (and held constant
+    beyond the outer bins), so that a nonlinear relation of the two scales is followed; a line fit with fewer than two
+    bins.
+    """
+    n_bins = min(_RT_MAP_MAX_BINS, len(predicted) // _RT_MAP_POINTS_PER_BIN)
+    if n_bins < 2:
+        slope, intercept = np.polyfit(predicted, observed, 1)
+        return lambda x: slope * np.asarray(x) + intercept
+    bins = pd.qcut(predicted, n_bins, labels=False, duplicates="drop")
+    medians = (
+        pd.DataFrame({"bin": bins, "predicted": predicted, "observed": observed})
+        .groupby("bin")[["predicted", "observed"]]
+        .median()
+    )
+    return lambda x: np.interp(x, medians["predicted"], medians["observed"])
+
+
+def _shift_decoys_by_predicted_rt(
+    precursor_df: pd.DataFrame, predicted_rt: np.ndarray, identified: np.ndarray
+) -> None:
+    """Move each decoy that the first search did not identify by its predicted distance to its target.
+
+    Such a decoy has the observed retention time of its elution group, i.e. of its target. At this time, a decoy is
+    matched where the signal of its target is, unlike a target that is transferred to a run without it. The predicted
+    distance is converted to the observed scale with the identified targets.
+
+    Parameters
+    ----------
+    precursor_df : pd.DataFrame
+        MBR library precursors with the observed `rt`, which is changed in place.
+    predicted_rt : np.ndarray
+        The library retention time of each precursor.
+    identified : np.ndarray
+        Whether the first search identified the precursor itself, which then has its own observed retention time.
+
+    """
+    is_decoy = precursor_df["decoy"].to_numpy() == 1
+    reference = ~is_decoy & identified & np.isfinite(predicted_rt)
+    if reference.sum() < 2:  # noqa: PLR2004
+        return
+    rt = precursor_df["rt"].to_numpy()
+    to_observed = _predicted_to_observed_rt(predicted_rt[reference], rt[reference])
+
+    target_predicted_rt = pd.Series(
+        predicted_rt[~is_decoy], index=precursor_df["elution_group_idx"][~is_decoy]
+    )
+    target_predicted_rt = target_predicted_rt.groupby(level=0).mean()
+    distance = to_observed(predicted_rt) - to_observed(
+        precursor_df["elution_group_idx"].map(target_predicted_rt).to_numpy()
+    )
+    moved = is_decoy & ~identified & np.isfinite(distance)
+    precursor_df.loc[moved, "rt"] = np.clip(
+        rt[moved] + distance[moved], rt[reference].min(), rt[reference].max()
+    )
+    if moved.any():
+        logger.info(
+            f"Moved {moved.sum():,} decoys of the MBR library by their predicted distance to the target, median "
+            f"{np.median(np.abs(distance[moved])):.1f} s"
+        )
 
 
 class IndexBuilder:
@@ -190,6 +267,8 @@ class MbrLibraryBuilder(ProcessingStep):
         RT and protein group assignment strategy:
         - If a precursor's mod_seq_charge_hash was identified in PSM, use its specific RT/pg
         - Otherwise, fall back to the mean RT / first pg of its elution group
+        - If the library has predicted decoy RTs (`DecoyRTPrediction`), a decoy that falls back is moved by its
+          predicted distance to its target
 
         This ensures identified precursors get their observed values while unidentified
         precursors (e.g., decoys after rehashing) inherit sensible defaults from their
@@ -209,11 +288,17 @@ class MbrLibraryBuilder(ProcessingStep):
         ].copy()
         mbr_speclib.remove_unused_fragments()
 
+        has_decoy_rt = (
+            self.keep_decoys
+            and DECOY_RT_PREFIX + self.decoy_type in base_library.precursor_df.columns
+        )
         if self.keep_decoys:
             decoy_generator = DecoyGenerator(decoy_type=self.decoy_type)
             mbr_speclib = decoy_generator(mbr_speclib)
             # Decoys inherit target hashes from DecoyGenerator, rehash to get unique hashes
             mbr_speclib._precursor_df = hash_precursor_df(mbr_speclib._precursor_df)
+        else:
+            pop_decoy_rt(mbr_speclib._precursor_df, self.decoy_type)
 
         # The mean over the runs, not the median: the median of an odd number of runs is the RT of one of them, which
         # that run would find again with no RT error at all.
@@ -226,11 +311,22 @@ class MbrLibraryBuilder(ProcessingStep):
             pg=pd.NamedAgg(column="pg", aggfunc="first"),
         )
 
+        precursor_df = mbr_speclib._precursor_df
+        if has_decoy_rt:
+            predicted_rt = precursor_df[library_rt_column(precursor_df)].to_numpy(
+                dtype=float, copy=True
+            )
         self._assign_rt_and_protein_groups(mbr_speclib, agg_by_eg, agg_by_hash)
+        if has_decoy_rt:
+            identified = precursor_df["mod_seq_charge_hash"].isin(
+                agg_by_hash["mod_seq_charge_hash"]
+            )
+            _shift_decoys_by_predicted_rt(
+                precursor_df, predicted_rt, identified.to_numpy()
+            )
 
         # a decoy group carries the protein names of its target group, so the groups are told apart by `decoy`
         pg_qval = psm_df.groupby(["pg", "decoy"])["pg_qval"].max()
-        precursor_df = mbr_speclib._precursor_df
         precursor_df["pg_qval"] = pg_qval.reindex(
             pd.MultiIndex.from_arrays([precursor_df["proteins"], precursor_df["decoy"]])
         ).to_numpy()

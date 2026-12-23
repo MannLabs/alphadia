@@ -67,26 +67,34 @@ def _base_library() -> SpecLibBase:
     return library
 
 
-def _alphabase_library(decoy_type: str, top_k: int) -> RustSpectralLibrary:
-    library = DecoyGenerator(decoy_type=decoy_type, mp_process_num=1)(_base_library())
+def _alphabase_library(
+    decoy_type: str, top_k: int, base_library: SpecLibBase
+) -> RustSpectralLibrary:
+    library = DecoyGenerator(decoy_type=decoy_type, mp_process_num=1)(base_library)
     flat = InitFlatColumns()(FlattenLibrary(top_k, 0.01)(library))
     return RustSpectralLibrary.from_speclib(flat)
 
 
 @pytest.mark.parametrize(
-    ("decoy_type", "top_k"),
+    ("decoy_type", "top_k", "has_decoy_rt"),
     [
-        ("diann", 12),
-        ("diann", 5),
-        ("pseudo_reverse", 12),
-        ("diann_inner", 12),
-        ("proteome_inner_keep_krh_by_length", 12),
+        ("diann", 12, False),
+        ("diann", 5, False),
+        ("pseudo_reverse", 12, False),
+        ("diann_inner", 12, False),
+        ("proteome_inner_keep_krh_by_length", 12, False),
+        ("proteome_inner_keep_krh_by_length", 12, True),
     ],
 )
-def test_build_rust_library_is_the_library_of_the_alphabase_steps(decoy_type, top_k):
+def test_build_rust_library_is_the_library_of_the_alphabase_steps(
+    decoy_type, top_k, has_decoy_rt
+):
     # Given: the library that the alphabase steps build from the base library
-    expected = _alphabase_library(decoy_type, top_k)
     library = _base_library()
+    if has_decoy_rt:
+        decoy_rt = np.linspace(0, 1, len(library.precursor_df), dtype=np.float32)
+        library._precursor_df[f"decoy_rt_{decoy_type}"] = decoy_rt
+    expected = _alphabase_library(decoy_type, top_k, library.copy())
     assert can_build_rust_library(library)
 
     # When: alphadia-search-rs builds it from the same base library

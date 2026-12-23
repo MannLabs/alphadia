@@ -9,6 +9,7 @@ from alphabase.spectral_library.flat import SpecLibFlat
 from alphadia import utils
 from alphadia.constants.keys import CalibCols
 from alphadia.libtransform.base import ProcessingStep
+from alphadia.libtransform.decoy import LIBRARY_RT_COLUMNS
 from alphadia.validation.schemas import fragments_flat_schema, precursors_flat_schema
 
 logger = logging.getLogger()
@@ -96,14 +97,7 @@ def init_flat_precursor_columns(precursor_df: pd.DataFrame) -> None:
         precursor_df,
         {
             CalibCols.MZ_LIBRARY: ["mz_library", "mz", "precursor_mz"],
-            CalibCols.RT_LIBRARY: [
-                "rt_library",
-                "rt",
-                "rt_norm",
-                "rt_pred",
-                "rt_norm_pred",
-                "irt",
-            ],
+            CalibCols.RT_LIBRARY: LIBRARY_RT_COLUMNS,
             CalibCols.MOBILITY_LIBRARY: [
                 "mobility_library",
                 "mobility",

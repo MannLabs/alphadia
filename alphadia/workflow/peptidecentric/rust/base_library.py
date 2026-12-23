@@ -10,7 +10,12 @@ from alphabase.spectral_library.base import SpecLibBase
 from alphadia_search_rs import SpecLibFlat as SpecLibFlatRust
 from alphadia_search_rs import decoy_precursors
 
-from alphadia.libtransform.decoy import decoy_sequences, sequence_matrix
+from alphadia.libtransform.decoy import (
+    decoy_sequences,
+    library_rt_column,
+    pop_decoy_rt,
+    sequence_matrix,
+)
 from alphadia.libtransform.flatten import init_flat_precursor_columns
 from alphadia.workflow.peptidecentric.rust.library import (
     RustSpectralLibrary,
@@ -102,7 +107,7 @@ def _with_decoys(
     target_df = target_df.drop(columns=["frag_start_idx", "frag_stop_idx"]).assign(
         source=np.arange(len(target_df), dtype=np.uint32)
     )
-    # all targets are given, because a decoy type may use their composition
+    decoy_rt = pop_decoy_rt(target_df, decoy_type)
     sequences, _ = decoy_sequences(target_df["sequence"], decoy_type)
     decoy_df = target_df[has_decoy]
     decoy_df = decoy_df.assign(
@@ -110,6 +115,8 @@ def _with_decoys(
         precursor_mz=decoy_mz[has_decoy],
         decoy=1,
     )
+    if decoy_rt is not None:
+        decoy_df[library_rt_column(decoy_df)] = decoy_rt[has_decoy]
     precursor_df = pd.concat([target_df, decoy_df], ignore_index=True)
     precursor_df = precursor_df.sort_values("elution_group_idx", ignore_index=True)
     source = precursor_df.pop("source").to_numpy()

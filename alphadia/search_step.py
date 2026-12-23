@@ -26,7 +26,7 @@ from alphadia.exceptions import (
     NoLibraryAvailableError,
 )
 from alphadia.libtransform.base import ProcessingPipeline
-from alphadia.libtransform.decoy import DecoyGenerator
+from alphadia.libtransform.decoy import DecoyGenerator, DecoyRTPrediction
 from alphadia.libtransform.fasta_digest import FastaDigest
 from alphadia.libtransform.flatten import (
     FlattenLibrary,
@@ -387,6 +387,13 @@ class SearchStep:
                 input_channel=multiplexing_config["input_channel"],
             )
             spectral_library = multiplexing(spectral_library)
+
+        if self.config["fdr"]["decoy_rt_prediction"]:
+            logger.progress("Predicting decoy retention times")
+            # the model starts the thread pool of alphadia-search-rs, which keeps its first thread count
+            set_thread_count(thread_count)
+            decoy_type = self.config["fdr"]["decoy_type"]
+            spectral_library = DecoyRTPrediction(decoy_type)(spectral_library)
 
         if general_config["save_library"] or general_config["save_mbr_library"]:
             library_path = os.path.join(self.output_folder, SPECLIB_FILE_NAME)
