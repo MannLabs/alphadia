@@ -1,12 +1,10 @@
 """FDR classifier computed in alphadia-search-rs."""
 
 import logging
-import warnings
 
 import numpy as np
 from alphadia_search_rs import (
-    fdr_mlp_fit,
-    fdr_mlp_predict,
+    fdr_mlp_cross_fit,
     fdr_quantile_fit,
     fdr_quantile_transform,
 )
@@ -15,19 +13,18 @@ from alphadia.fdr.classifiers import (
     _MIN_ROWS_FOR_QUANTILE_TRANSFORM,
     _N_QUANTILES,
     BATCH_SIZE_WITHOUT_HYPERPARAMETER_TUNING,
-    Classifier,
     _get_scaled_training_params,
 )
 
 logger = logging.getLogger()
 
 
-class RustMLPClassifier(Classifier):
-    """Binary classifier for FDR estimation, computed in alphadia-search-rs.
+class RustMLPClassifier:
+    """Cross-fitted binary classifier for FDR estimation, computed in alphadia-search-rs.
 
-    The network has the same layers, loss and optimizer as `BinaryClassifierLegacyNewBatching`.
+    It has one network per fold, with the same layers, loss and optimizer as `BinaryClassifierLegacyNewBatching`.
     Every feature is mapped to a standard normal score before training.
-    A second `fit` continues from the current parameters, as in the torch classifier.
+    A second `cross_fit` continues from the current parameters, as in the torch classifier.
     """
 
     def __init__(  # noqa: PLR0913 # Too many arguments
@@ -74,137 +71,94 @@ class RustMLPClassifier(Classifier):
         self.weight_decay = weight_decay
         self.hyperparameter_tuning = hyperparameter_tuning
 
-        self.input_dim: int | None = None
         self._params: np.ndarray | None = None
-        self._quantiles: np.ndarray | None = None
         self._np_rng = np.random.default_rng(seed=random_state)
 
-    @property
-    def fitted(self) -> bool:
-        """Return whether the classifier has been fitted."""
-        return self._params is not None
+    def cross_fit(
+        self,
+        x: np.ndarray,
+        y: np.ndarray,
+        folds: np.ndarray,
+        n_folds: int,
+        fit_mask: np.ndarray,
+    ) -> np.ndarray:
+        """Fit one network per fold on the rows of the other folds, and return the decoy probability of every row.
 
-    def fit(self, x: np.ndarray, y: np.ndarray) -> None:
-        """Fit the classifier to the data.
+        The probability of a row comes from the network of its fold. With one fold, one network is fit on the rows of
+        `fit_mask` and scores all rows.
+        The rows must keep their folds from call to call, because the networks are trained further.
 
         Parameters
         ----------
         x : np.ndarray, dtype=float
-            Training data of shape (n_samples, n_features).
+            Data of shape (n_samples, n_features).
 
         y : np.ndarray, dtype=int
-            Target values of shape (n_samples,) or (n_samples, n_classes).
+            Target values of shape (n_samples,).
+
+        folds : np.ndarray, dtype=int
+            The fold of every row, from `alphadia_search_rs.fdr_cross_fit_folds`.
+
+        n_folds : int
+            The number of folds.
+
+        fit_mask : np.ndarray, dtype=bool
+            The rows to fit on.
+
+        Returns
+        -------
+        proba : np.ndarray, dtype=float
+            Decoy probabilities of shape (n_samples,).
 
         """
         x = np.ascontiguousarray(x, dtype=np.float32)
-        if y.ndim == 2:  # noqa: PLR2004
-            y = y[:, 1]
-        y = np.ascontiguousarray(y, dtype=np.float32)
         seed = int(self._np_rng.integers(0, 2**31))
-
-        quantiles = self._fit_quantiles(x, seed)
-        x = self._transform_features(x, quantiles)
+        x = self._transform_features(x, fit_mask, seed)
 
         batch_size, learning_rate = self.batch_size, self.learning_rate
         if self.hyperparameter_tuning:
-            batch_size, learning_rate = _get_scaled_training_params(x)
-
-        params = self._params
-        if params is not None and self.input_dim != x.shape[1]:
-            warnings.warn(
-                "Input dimension of network has changed. Network has been reinitialized."
+            share_to_fit = 1 if n_folds == 1 else 1 - 1 / n_folds
+            batch_size, learning_rate = _get_scaled_training_params(
+                x[: int(fit_mask.sum() * share_to_fit)]
             )
-            params = None
 
-        params = fdr_mlp_fit(
+        logit, self._params = fdr_mlp_cross_fit(
             x,
-            y,
+            np.ascontiguousarray(y, dtype=np.float32),
+            folds,
+            n_folds,
+            fit_mask,
             hidden_layers=self.layers,
             epochs=self.epochs,
             batch_size=int(batch_size),
             learning_rate=float(learning_rate),
             weight_decay=self.weight_decay,
             seed=seed,
-            params=params,
+            params=self._params,
             cosine_schedule=False,
             average_last_epoch=True,
         )
-        # the transform and the network change together, so a failed fit leaves the classifier unchanged
-        self._quantiles, self._params, self.input_dim = quantiles, params, x.shape[1]
+        # in float64, the sigmoid keeps the ranking of logits far beyond the point where float32 rounds to 1
+        return 1 / (1 + np.exp(-logit.astype(np.float64)))
 
     def reset(self) -> None:
         """Set the classifier back to an unfitted state. The next fit starts from new random weights."""
         self._params = None
-        self._quantiles = None
-
-    def predict(self, x: np.ndarray) -> np.ndarray:
-        """Predict the class of the data.
-
-        Parameters
-        ----------
-        x : np.ndarray, dtype=float
-            Data of shape (n_samples, n_features).
-
-        Returns
-        -------
-        y : np.ndarray, dtype=int
-            Predicted class of shape (n_samples,).
-
-        """
-        return (self._predict_logit(x) > 0).astype(int)
-
-    def predict_proba(self, x: np.ndarray) -> np.ndarray:
-        """Predict the class probabilities of the data.
-
-        Parameters
-        ----------
-        x : np.ndarray, dtype=float
-            Data of shape (n_samples, n_features).
-
-        Returns
-        -------
-        y : np.ndarray, dtype=float
-            Predicted class probabilities of shape (n_samples, n_classes).
-
-        """
-        logit = self._predict_logit(x).astype(np.float64)
-        # in float64, the sigmoid keeps the ranking of logits far beyond the point where float32 rounds to 1
-        proba = 1 / (1 + np.exp(-logit))
-        return np.stack([1 - proba, proba], axis=1)
-
-    def to_state_dict(self) -> dict:
-        """Raise NotImplementedError. RustMLPClassifier has no state dict."""
-        raise NotImplementedError("RustMLPClassifier does not support state dicts.")
-
-    def from_state_dict(self, state_dict: dict) -> None:
-        """Raise NotImplementedError. RustMLPClassifier has no state dict."""
-        raise NotImplementedError("RustMLPClassifier does not support state dicts.")
-
-    def _fit_quantiles(self, x: np.ndarray, seed: int) -> np.ndarray | None:
-        """Fit the quantiles of the feature transform, or return None to use the raw features."""
-        if len(x) < _MIN_ROWS_FOR_QUANTILE_TRANSFORM:
-            logger.warning(
-                f"Only {len(x):,} rows available for the quantile feature transform "
-                f"(minimum {_MIN_ROWS_FOR_QUANTILE_TRANSFORM:,}), using the raw features instead."
-            )
-            return None
-        return fdr_quantile_fit(x, n_quantiles=_N_QUANTILES, seed=seed)
 
     @staticmethod
-    def _transform_features(x: np.ndarray, quantiles: np.ndarray | None) -> np.ndarray:
-        """Map every feature to a standard normal score with `quantiles`, or return x if `quantiles` is None."""
-        if quantiles is None:
-            return x
-        return fdr_quantile_transform(x, quantiles, mid_rank_bounds=True)
+    def _transform_features(
+        x: np.ndarray, fit_mask: np.ndarray, seed: int
+    ) -> np.ndarray:
+        """Map every feature to a standard normal score, by its quantiles in the rows to fit on.
 
-    def _predict_logit(self, x: np.ndarray) -> np.ndarray:
-        if not self.fitted:
-            raise ValueError("Classifier has not been fitted yet.")
-        if x.ndim != 2 or x.shape[1] != self.input_dim:  # noqa: PLR2004
-            raise ValueError(
-                f"Input data must have shape (n_samples, {self.input_dim}), got {x.shape}."
+        The transform does not use the labels, so all folds share it. Returns x if there are too few rows to fit on.
+        """
+        n_rows = int(fit_mask.sum())
+        if n_rows < _MIN_ROWS_FOR_QUANTILE_TRANSFORM:
+            logger.warning(
+                f"Only {n_rows:,} rows available for the quantile feature transform "
+                f"(minimum {_MIN_ROWS_FOR_QUANTILE_TRANSFORM:,}), using the raw features instead."
             )
-        x = self._transform_features(
-            np.ascontiguousarray(x, dtype=np.float32), self._quantiles
-        )
-        return fdr_mlp_predict(x, hidden_layers=self.layers, params=self._params)
+            return x
+        quantiles = fdr_quantile_fit(x[fit_mask], n_quantiles=_N_QUANTILES, seed=seed)
+        return fdr_quantile_transform(x, quantiles, mid_rank_bounds=True)

@@ -13,6 +13,7 @@ from alphadia_search_rs import (
 )
 
 from alphadia.constants.settings import CandidateSelection
+from alphadia.fdr.fdr import CALIBRATION_CROSS_FIT_FOLDS, CROSS_FIT_FOLDS
 from alphadia.raw_data.alpharaw_wrapper import DEFAULT_VALUE_NO_MOBILITY
 from alphadia.workflow.peptidecentric.rust.extraction_handler import (
     RustExtractionHandler,
@@ -249,7 +250,7 @@ def test_main_search_selection_takes_the_limits_of_the_memory_saving_mode(
 def _fdr_handler(fit_predict):
     config = {"fdr": {"competitive_scoring": True, "fdr": 0.01}}
     fdr_manager = MagicMock(name="fdr_manager")
-    fdr_manager.fit_predict.side_effect = fit_predict
+    fdr_manager.cross_fit_predict.side_effect = fit_predict
     return _create_handler(config, fdr_manager=fdr_manager), fdr_manager
 
 
@@ -308,17 +309,21 @@ def test_perform_fdr_uses_given_fragments():
     # When: the handler performs FDR with these fragments
     handler.perform_fdr(features_df, fragments_df)
 
-    # Then: the FDR step gets them directly and no provider
-    kwargs = fdr_manager.fit_predict.call_args.kwargs
-    assert kwargs["df_fragments"] is fragments_df
-    assert kwargs["fragment_provider"] is None
+    # Then: the FDR step gets them for any PSMs
+    kwargs = fdr_manager.cross_fit_predict.call_args.kwargs
+    assert kwargs["fragment_provider"](features_df) is fragments_df
 
 
 @pytest.mark.parametrize(
-    ("final_round", "excluded"),
-    [(False, ()), (True, FINAL_ROUND_EXCLUDED_FEATURES)],
+    ("final_round", "excluded", "n_folds"),
+    [
+        (False, (), CALIBRATION_CROSS_FIT_FOLDS),
+        (True, FINAL_ROUND_EXCLUDED_FEATURES, CROSS_FIT_FOLDS),
+    ],
 )
-def test_perform_fdr_leaves_fwhm_rt_out_of_the_final_round(final_round, excluded):
+def test_perform_fdr_sets_the_features_and_folds_of_the_round(
+    final_round, excluded, n_folds
+):
     # Given: an FDR step that accepts all precursors
     def fit_predict(features_df, **kwargs):
         return features_df.assign(qval=0.0)
@@ -333,32 +338,11 @@ def test_perform_fdr_leaves_fwhm_rt_out_of_the_final_round(final_round, excluded
         final_round=final_round,
     )
 
-    # Then: only the final round excludes the final round features
-    kwargs = fdr_manager.fit_predict.call_args.kwargs
+    # Then: only the final round excludes the final round features, and each round has its number of folds
+    kwargs = fdr_manager.cross_fit_predict.call_args.kwargs
     assert kwargs["excluded_columns"] == excluded
-
-
-@pytest.mark.parametrize("train_on_best_candidate", [True, False])
-def test_perform_fdr_passes_train_on_best_candidate(
-    train_on_best_candidate,
-):
-    # Given: an FDR step that accepts all precursors
-    def fit_predict(features_df, **kwargs):
-        return features_df.assign(qval=0.0)
-
-    handler, fdr_manager = _fdr_handler(fit_predict)
-    features_df, _ = _fdr_inputs()
-
-    # When: the handler performs FDR with the train on best candidate setting
-    handler.perform_fdr(
-        features_df,
-        pd.DataFrame(),
-        train_on_best_candidate=train_on_best_candidate,
-    )
-
-    # Then: the FDR step gets the setting
-    kwargs = fdr_manager.fit_predict.call_args.kwargs
-    assert kwargs["train_on_best_candidate"] is train_on_best_candidate
+    assert kwargs["n_folds"] == n_folds
+    assert kwargs["train_on_best_candidate"] is final_round
 
 
 @pytest.mark.parametrize("fragment_isotopes", [False, True])
