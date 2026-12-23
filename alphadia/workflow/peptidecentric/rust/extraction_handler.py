@@ -41,8 +41,9 @@ from alphadia.workflow.peptidecentric.rust.mapper import (
 _CANDIDATE_KEY = ["precursor_idx", "rank"]
 # The peptides up to this q-value are known when the other candidates are scored without their signal.
 KNOWN_PEPTIDE_QVAL = 0.01
-# Multiple of the fitted signal of the known peptides that is taken away.
-KNOWN_SIGNAL_MARGIN = 1.0
+# Multiple of the fitted signal of the known peptides that is taken away. Library intensities are about 30 % off, so the
+# fit alone leaves enough of a strong peptide for others to borrow.
+KNOWN_SIGNAL_MARGIN = 1.5
 
 
 class RustExtractionHandler(ExtractionHandler):
