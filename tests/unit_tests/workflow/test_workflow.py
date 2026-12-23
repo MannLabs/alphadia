@@ -390,6 +390,30 @@ def test_fdr_manager_cross_fit_predict_leaves_out_excluded_columns(
     assert perform_cross_fit_fdr.call_args.args[1] == ["feature_a"]
 
 
+@pytest.mark.parametrize("from_scratch", [True, False])
+@patch("alphadia.workflow.managers.fdr_manager.fdr.perform_cross_fit_fdr")
+def test_fdr_manager_cross_fit_predict_from_scratch_resets_the_networks(
+    perform_cross_fit_fdr, from_scratch
+):
+    """Test that only a fit from scratch forgets the networks of the last fit."""
+    # Given: an FDR manager whose networks were fit before
+    fdr_manager = _create_fdr_manager()
+    fdr_manager.classifier_base = MagicMock(name="classifier")
+    fdr_manager.classifier_base.__deepcopy__ = lambda _: fdr_manager.classifier_base
+
+    # When: the manager fits again
+    fdr_manager.cross_fit_predict(
+        fdr_testdata(FDR_TEST_FEATURES),
+        n_folds=1,
+        competitive=False,
+        fragment_provider=MagicMock(),
+        from_scratch=from_scratch,
+    )
+
+    # Then: the networks are reset if asked for
+    assert fdr_manager.classifier_base.reset.called == from_scratch
+
+
 @patch("alphadia.workflow.managers.fdr_manager.fdr.perform_cross_fit_fdr")
 def test_fdr_manager_continues_one_classifier_per_feature_columns(
     perform_cross_fit_fdr,

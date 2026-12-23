@@ -494,3 +494,32 @@ def test_score_candidates_trims_the_heap_only_after_the_full_scoring(  # noqa: P
     # Then: only the full scoring gives the free heap memory back, before and after the features table is built
     assert mock_trim_heap.called == trims_the_heap
     assert mock_release_memory.called == trims_the_heap
+
+
+@patch("alphadia.workflow.peptidecentric.rust.extraction_handler.SignalDeconvolution")
+def test_score_without_known_signal_keeps_the_features_of_known_peptides(
+    mock_deconvolution,
+):
+    # Given: three candidates, of which the last one is a known peptide
+    handler, _ = _fdr_handler(None)
+    features_df, candidates = _fdr_inputs()
+    features_df["score"] = [10.0, 20.0, 30.0]
+    known_df = pd.DataFrame({"precursor_idx": [3], "rank": [1]})
+    scored = {}
+
+    def score(dia_data, *_):
+        scored["dia_data"] = dia_data
+        return features_df.assign(score=0.0)
+
+    # When: the candidates are scored without the signal of the known peptide
+    with patch.object(handler, "_score", side_effect=score):
+        residual_df = handler.score_without_known_signal(
+            candidates, features_df, known_df
+        )
+
+    # Then: the scoring runs on the residual run, and only the known peptide keeps its features
+    residual_run = mock_deconvolution.return_value.residual_run
+    assert scored["dia_data"] is residual_run.return_value
+    assert residual_run.call_args.args[3].tolist() == [3]
+    assert residual_run.call_args.args[4].tolist() == [1]
+    assert residual_df["score"].tolist() == [0.0, 0.0, 30.0]
