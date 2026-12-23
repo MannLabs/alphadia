@@ -290,7 +290,7 @@ class MbrLibraryBuilder(ProcessingStep):
         mbr_speclib._precursor_df = precursor_df[selected].copy()
         mbr_speclib.remove_unused_fragments()
         if self.keep_decoys:
-            add_decoys(mbr_speclib, decoys[decoys.index.isin(selected[selected].index)])
+            add_decoys(mbr_speclib, decoys[selected[decoys.index]])
         precursor_df = hash_precursor_df(mbr_speclib._precursor_df)
 
         # The mean over the runs, not the median: the median of an odd number of runs is the RT of one of them, which

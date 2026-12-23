@@ -8,6 +8,7 @@ import yaml
 
 from alphadia.constants.keys import ConfigKeys
 from alphadia.search_plan import SearchPlan
+from alphadia.search_step import SearchStep
 
 MULTISTEP_CONFIG_PATH = (
     Path(__file__).parents[2] / "alphadia" / "constants" / "multistep.yaml"
@@ -114,6 +115,21 @@ def test_multistep_config_resets_step_specific_user_options():
         assert (
             step_config[ConfigKeys.GENERAL][ConfigKeys.GENERAL.REUSE_QUANT_FROM] == []
         )
+
+
+def test_mbr_step_keeps_the_decoys_of_the_library_step(tmp_path):
+    """Test that `drop_decoys` of the user config does not drop the decoys of the MBR library."""
+    multistep_config = yaml.safe_load(MULTISTEP_CONFIG_PATH.read_text())
+
+    # when
+    step = SearchStep(
+        output_folder=str(tmp_path),
+        config={"library_loading": {"drop_decoys": True}},
+        extra_config=multistep_config["mbr"],
+        step_name="mbr",
+    )
+
+    assert step.config["library_loading"]["drop_decoys"] is False
 
 
 @pytest.mark.parametrize(

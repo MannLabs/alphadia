@@ -148,7 +148,7 @@ def test_build_rust_library_removes_decoys_with_a_target_sequence():
 
 @pytest.mark.parametrize(
     "columns",
-    [{"decoy": 1}, {"nAA": 3}, {"nAA": 256}, {"aa_mass_diffs": ""}],
+    [{"decoy": 1}, {"aa_mass_diffs": ""}],
 )
 def test_can_build_rust_library_is_false_for_unsupported_precursors(columns):
     # Given

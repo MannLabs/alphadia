@@ -17,18 +17,13 @@ from alphadia.workflow.peptidecentric.rust.library import (
     build_rust_precursor_columns,
 )
 
-# alphadia-search-rs makes no decoys of shorter sequences and stores `nAA` as u8
-MIN_SEQUENCE_LENGTH = 4
-MAX_SEQUENCE_LENGTH = 255
-
 
 def can_build_rust_library(library: SpecLibBase) -> bool:
-    """Whether alphadia-search-rs can make the decoys and the flat fragments of `library`."""
+    """Whether alphadia-search-rs can add decoys to `library` and flatten it."""
     precursor_df = library.precursor_df
     return (
         not precursor_df["decoy"].any()
         and "aa_mass_diffs" not in precursor_df.columns
-        and precursor_df["nAA"].between(MIN_SEQUENCE_LENGTH, MAX_SEQUENCE_LENGTH).all()
         and all(_is_supported_fragment_type(c) for c in library.fragment_mz_df.columns)
     )
 

@@ -44,6 +44,8 @@ mbr:
   quant_directory: null # is step-specific, so user-defined values are not applicable as they would overwrite all steps' values with a single value
   general:
     reuse_quant_from: [] # same reason as for quant_directory
+  library_loading:
+    drop_decoys: False # the MBR library has the decoys of the library step
   library_prediction:
     enabled: False
   transfer_library:
