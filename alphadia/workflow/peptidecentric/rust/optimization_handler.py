@@ -36,8 +36,8 @@ class RustOptimizationHandler(OptimizationHandler[RustExtractionHandler]):
     def _extract_batch(
         self, extraction_handler: RustExtractionHandler
     ) -> ExtractedBatch:
-        # The calibration rounds use all candidates. Only the main search applies the score cutoff.
-        candidates = extraction_handler.select_candidates(score_cutoff=None)
+        # The calibration rounds use all candidates. Only the main search keeps them down to a q-value.
+        candidates = extraction_handler.select_candidates(q_value_selection=None)
 
         precursor_w_features_df = extraction_handler.score_candidates(
             candidates, FeatureSet.Calibration

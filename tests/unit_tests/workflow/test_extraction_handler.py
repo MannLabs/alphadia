@@ -2,17 +2,26 @@
 
 from unittest.mock import MagicMock, patch
 
+import numpy as np
 import pandas as pd
 import pytest
-from alphadia_search_rs import CandidateCollection, FeatureSet, OptimizationContext
+from alphadia_search_rs import (
+    CandidateCollection,
+    FeatureSet,
+    OptimizationContext,
+    QValueSelection,
+)
 
+from alphadia.constants.settings import CandidateSelection
 from alphadia.fdr.fdr import CALIBRATION_CROSS_FIT_FOLDS, CROSS_FIT_FOLDS
+from alphadia.raw_data.alpharaw_wrapper import DEFAULT_VALUE_NO_MOBILITY
 from alphadia.workflow.peptidecentric.rust.extraction_handler import (
     RustExtractionHandler,
 )
 from alphadia.workflow.peptidecentric.rust.mapper import (
     FINAL_ROUND_EXCLUDED_FEATURES,
 )
+from alphadia.workflow.peptidecentric.rust.workflow import main_search_selection
 
 OPTIMIZATION_CONTEXT_PARAMS = {
     "rt_error": 120.0,
@@ -20,7 +29,7 @@ OPTIMIZATION_CONTEXT_PARAMS = {
     "ms2_error": 7.5,
     "mobility_error": 0.1,
     "fwhm_rt": 5.0,
-    "fwhm_mobility": -1.0,
+    "fwhm_mobility": 0.01,
     "num_candidates": 3,
     "score_cutoff": 0.0,
 }
@@ -42,11 +51,12 @@ def _create_handler(
     )
 
 
-def test_add_columns_from_library_uses_the_search_columns_of_the_library():
-    # Given: a calibrated library view and a handler on it
+def _library_view() -> MagicMock:
+    """A library view with the calibrated RT, the library m/z and the library mobility as search columns."""
     spectral_library = MagicMock(name="spectral_library")
     spectral_library.rt_column = "rt_calibrated"
     spectral_library.precursor_mz_column = "mz_library"
+    spectral_library.mobility_column = "mobility_library"
     spectral_library.get_precursor_df.return_value = pd.DataFrame(
         {
             "precursor_idx": [1, 2],
@@ -72,15 +82,19 @@ def test_add_columns_from_library_uses_the_search_columns_of_the_library():
         "i_0",
         "score_library",
     ]
-    column_name_handler = MagicMock()
-    column_name_handler.get_mobility_column.return_value = "mobility_library"
+    return spectral_library
+
+
+def test_add_columns_from_library_uses_the_search_columns_of_the_library():
+    # Given: a calibrated library view and a handler on it
+    spectral_library = _library_view()
     handler = RustExtractionHandler(
         {},
         OPTIMIZATION_CONTEXT,
         MagicMock(),
         MagicMock(),
-        column_name_handler,
-        MagicMock(name="dia_data"),
+        MagicMock(),
+        MagicMock(name="dia_data", has_mobility=False),
         spectral_library,
     )
 
@@ -94,10 +108,47 @@ def test_add_columns_from_library_uses_the_search_columns_of_the_library():
     assert precursor_df["rt_calibrated"].tolist() == [21.0, 11.0]
     assert precursor_df["mz_observed"].tolist() == [600.0, 500.0]
     assert precursor_df["elution_group_idx"].tolist() == [8, 7]
+    assert precursor_df["mobility_library"].tolist() == [0.0, 0.0]
     assert spectral_library.get_precursor_df.call_args.args[0].tolist() == [2, 1]
     requested_columns = spectral_library.get_precursor_df.call_args.kwargs["columns"]
     assert {"i_0", "rt_calibrated", "elution_group_idx"} <= set(requested_columns)
     assert "score_library" not in requested_columns
+
+
+@pytest.mark.parametrize(
+    ("has_mobility", "mobility_observed", "fwhm_mobility"),
+    [(False, DEFAULT_VALUE_NO_MOBILITY, -1.0), (True, 0.9, 0.02)],
+)
+def test_add_columns_from_library_keeps_the_scored_mobility_of_a_run_with_ion_mobility(
+    has_mobility, mobility_observed, fwhm_mobility
+):
+    # Given: scored precursors with an observed mobility and peak width, on a run with or without ion mobility
+    handler = RustExtractionHandler(
+        {},
+        OPTIMIZATION_CONTEXT,
+        MagicMock(),
+        MagicMock(),
+        MagicMock(),
+        MagicMock(name="dia_data", has_mobility=has_mobility),
+        _library_view(),
+    )
+    scored = pd.DataFrame(
+        {
+            "precursor_idx": [1],
+            "rank": [0],
+            "mobility_observed": [0.9],
+            "fwhm_mobility": [0.02],
+        }
+    )
+
+    # When: the handler adds the library columns
+    precursor_df = handler.add_columns_from_library(scored)
+
+    # Then: a run with ion mobility keeps what scoring measured, a run without gets the placeholders
+    assert precursor_df["mobility_observed"].tolist() == [
+        pytest.approx(mobility_observed)
+    ]
+    assert precursor_df["fwhm_mobility"].tolist() == [pytest.approx(fwhm_mobility)]
 
 
 @pytest.mark.parametrize("feature_set", [FeatureSet.Calibration, FeatureSet.Full])
@@ -131,11 +182,8 @@ def test_score_candidates_returns_the_scored_features(
     assert features_df is mock_to_features_df.return_value
 
 
-@pytest.mark.parametrize("score_cutoff", [1.5, None])
 @patch("alphadia.workflow.peptidecentric.rust.extraction_handler.PeakGroupSelection")
-def test_select_candidates_passes_the_rt_prior_and_the_score_cutoff(
-    mock_selection, score_cutoff
-):
+def test_select_candidates_passes_the_rt_prior(mock_selection):
     # Given: a handler whose optimization context has an RT prior
     handler = _create_handler(
         {"search": {"top_k_fragments_selection": 12, "quant_window": 3}},
@@ -144,14 +192,59 @@ def test_select_candidates_passes_the_rt_prior_and_the_score_cutoff(
         ),
     )
 
-    # When: the handler selects the candidates with or without a score cutoff
-    candidates = handler.select_candidates(score_cutoff=score_cutoff)
+    # When: the handler selects all candidates
+    candidates = handler.select_candidates(q_value_selection=None)
 
-    # Then: the selection uses the RT prior and the given cutoff
+    # Then: the selection uses the RT prior and keeps all candidates
     selection_params = mock_selection.call_args.args[0]
     assert selection_params.rt_prior == (20.0, 5.0)
-    assert selection_params.score_cutoff == score_cutoff
+    assert selection_params.mobility_prior is None
+    mock_selection.return_value.search.assert_called_once_with(
+        handler._dia_data, handler._spectral_library.speclib, None
+    )
     assert candidates is mock_selection.return_value.search.return_value
+
+
+@patch("alphadia.workflow.peptidecentric.rust.extraction_handler.PeakGroupSelection")
+def test_select_candidates_passes_the_q_value_selection(mock_selection):
+    # Given: a handler and a q-value selection for the precursors that the calibration identified
+    handler = _create_handler(
+        {"search": {"top_k_fragments_selection": 12, "quant_window": 3}}
+    )
+    q_value_selection = QValueSelection([3, 5], 0.95)
+
+    # When: the handler selects the candidates with it
+    handler.select_candidates(q_value_selection=q_value_selection)
+
+    # Then: the selection gets it with the search
+    mock_selection.return_value.search.assert_called_once_with(
+        handler._dia_data,
+        handler._spectral_library.speclib,
+        q_value_selection,
+    )
+
+
+@pytest.mark.parametrize(
+    ("memory_saving", "max_q_value", "max_share_of_candidates"),
+    [
+        (False, CandidateSelection.MAX_Q_VALUE, None),
+        (
+            True,
+            CandidateSelection.MEMORY_SAVING_MAX_Q_VALUE,
+            CandidateSelection.MEMORY_SAVING_MAX_SHARE_OF_CANDIDATES,
+        ),
+    ],
+)
+def test_main_search_selection_takes_the_limits_of_the_memory_saving_mode(
+    memory_saving, max_q_value, max_share_of_candidates
+):
+    # Given / When: the selection of the main search for two high-confidence precursors
+    selection = main_search_selection(np.array([3, 5]), memory_saving)
+
+    # Then: it keeps the precursors and takes the limits of the mode
+    assert selection.high_confidence_precursor_idx == [3, 5]
+    assert selection.max_q_value == max_q_value
+    assert selection.max_share_of_candidates == max_share_of_candidates
 
 
 def _fdr_handler(fit_predict):
