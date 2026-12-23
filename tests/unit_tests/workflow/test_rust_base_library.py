@@ -5,7 +5,7 @@ import pandas as pd
 import pytest
 from alphabase.spectral_library.base import SpecLibBase
 
-from alphadia.libtransform.decoy import DecoyGenerator
+from alphadia.libtransform.decoy import add_decoys, make_decoys
 from alphadia.libtransform.flatten import FlattenLibrary, InitFlatColumns
 from alphadia.workflow.peptidecentric.rust.base_library import (
     build_rust_library,
@@ -68,9 +68,9 @@ def _base_library() -> SpecLibBase:
 
 
 def _alphabase_library(
-    decoy_type: str, top_k: int, base_library: SpecLibBase
+    decoys: pd.DataFrame, top_k: int, library: SpecLibBase
 ) -> RustSpectralLibrary:
-    library = DecoyGenerator(decoy_type=decoy_type, mp_process_num=1)(base_library)
+    add_decoys(library, decoys)
     flat = InitFlatColumns()(FlattenLibrary(top_k, 0.01)(library))
     return RustSpectralLibrary.from_speclib(flat)
 
@@ -91,15 +91,16 @@ def test_build_rust_library_is_the_library_of_the_alphabase_steps(
 ):
     # Given: the library that the alphabase steps build from the base library
     library = _base_library()
+    decoys = make_decoys(library.precursor_df, decoy_type)
     if has_decoy_rt:
-        decoy_rt = np.linspace(0, 1, len(library.precursor_df), dtype=np.float32)
-        library._precursor_df[f"decoy_rt_{decoy_type}"] = decoy_rt
-    expected = _alphabase_library(decoy_type, top_k, library.copy())
+        decoys["rt_pred"] = np.linspace(0, 1, len(decoys), dtype=np.float32)
+    expected = _alphabase_library(decoys, top_k, library.copy())
     assert can_build_rust_library(library)
 
     # When: alphadia-search-rs builds it from the same base library
     result = build_rust_library(
         library,
+        decoys,
         decoy_type=decoy_type,
         top_k_fragments=top_k,
         min_fragment_intensity=0.01,
@@ -127,9 +128,12 @@ def test_build_rust_library_is_the_library_of_the_alphabase_steps(
 
 
 def test_build_rust_library_removes_decoys_with_a_target_sequence():
+    library = _base_library()
+
     # When
     result = build_rust_library(
-        _base_library(),
+        library,
+        make_decoys(library.precursor_df, "diann"),
         decoy_type="diann",
         top_k_fragments=12,
         min_fragment_intensity=0.01,

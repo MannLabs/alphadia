@@ -1,4 +1,4 @@
-"""Tests of the decoy sequences of alphadia-search-rs and of `DecoyGenerator`, which uses them."""
+"""Tests of the decoy sequences of alphadia-search-rs and of the decoys that a library gets from them."""
 
 import numpy as np
 import pandas as pd
@@ -8,9 +8,9 @@ from alphabase.spectral_library.decoy import decoy_lib_provider
 
 from alphadia.constants.keys import DecoyType
 from alphadia.libtransform.decoy import (
-    DecoyGenerator,
-    DecoyRTPrediction,
+    add_decoys,
     decoy_sequences,
+    make_decoys,
 )
 
 ALPHABASE_DECOY_TYPES = [
@@ -67,13 +67,14 @@ def _alphabase_decoys(library: SpecLibBase, decoy_type: str) -> pd.DataFrame:
 
 
 @pytest.mark.parametrize("decoy_type", ALPHABASE_DECOY_TYPES)
-def test_decoy_generator_makes_the_decoys_of_alphabase(decoy_type):
+def test_add_decoys_makes_the_decoys_of_alphabase(decoy_type):
     # Given
     library = _target_library()
     expected = _alphabase_decoys(library, decoy_type)
 
     # When
-    result = DecoyGenerator(decoy_type)(library.copy())
+    result = library.copy()
+    add_decoys(result, make_decoys(library.precursor_df, decoy_type))
 
     # Then: the decoys, the removed decoys and the m/z are the same
     decoy_df = result.precursor_df[result.precursor_df["decoy"] == 1]
@@ -170,28 +171,43 @@ def _hydrophobic_share(sequences: pd.Series) -> np.ndarray:
 
 
 def test_decoys_get_the_predicted_retention_time_of_their_sequence():
-    # Given: a library with predicted decoy retention times
-    library = DecoyRTPrediction(NEW_TYPE)(_library_with_rt())
+    # Given
+    library = _library_with_rt()
 
-    # When: the decoys are made
-    precursor_df = DecoyGenerator(NEW_TYPE)(library).precursor_df
+    # When: the decoys are made with predicted retention times
+    decoys = make_decoys(library.precursor_df, NEW_TYPE, predict_rt=True)
 
-    # Then: they are closer to the retention time of the decoy sequence, and the targets are as before
-    decoy = precursor_df["decoy"] == 1
-    expected = _hydrophobic_share(precursor_df["sequence"])
-    target_rt = precursor_df[~decoy].set_index("elution_group_idx")["rt_pred"]
-    copied = precursor_df["elution_group_idx"].map(target_rt)[decoy]
-    np.testing.assert_array_equal(precursor_df["rt_pred"][~decoy], expected[~decoy])
-    error = np.std(precursor_df["rt_pred"][decoy] - expected[decoy])
-    assert error < 0.5 * np.std(copied - expected[decoy])
-    assert not any(c.startswith("decoy_rt_") for c in precursor_df.columns)
+    # Then: they are closer to the retention time of the decoy sequence than the retention time of the target
+    expected = _hydrophobic_share(decoys["sequence"])
+    copied = library.precursor_df["rt_pred"][decoys.index]
+    error = np.std(decoys["rt_pred"] - expected)
+    assert error < 0.5 * np.std(copied - expected)
 
 
-def test_decoys_of_another_type_do_not_get_the_predicted_retention_time():
-    library = DecoyRTPrediction(NEW_TYPE)(_library_with_rt())
+def test_decoys_keep_the_retention_time_of_their_target_without_a_prediction():
+    library = _library_with_rt()
 
-    precursor_df = DecoyGenerator(DecoyType.DIANN)(library).precursor_df
+    add_decoys(library, make_decoys(library.precursor_df, NEW_TYPE))
 
-    groups = precursor_df.groupby("elution_group_idx")["rt_pred"]
+    groups = library.precursor_df.groupby("elution_group_idx")["rt_pred"]
     assert (groups.nunique() == 1).all()
-    assert not any(c.startswith("decoy_rt_") for c in precursor_df.columns)
+
+
+def test_a_library_with_decoys_gets_no_other_decoys():
+    # Given
+    library = _target_library()
+    add_decoys(library, make_decoys(library.precursor_df, NEW_TYPE))
+    expected = library.precursor_df.copy()
+
+    # When
+    decoys = make_decoys(library.precursor_df, DecoyType.DIANN)
+    add_decoys(library, decoys)
+
+    # Then
+    assert decoys.empty
+    pd.testing.assert_frame_equal(library.precursor_df, expected)
+
+
+def test_unknown_decoy_type_raises():
+    with pytest.raises(ValueError, match="decoy"):
+        make_decoys(_target_library().precursor_df, "reverse")

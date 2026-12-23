@@ -6,7 +6,7 @@ import pytest
 from alphabase.spectral_library.base import SpecLibBase
 
 from alphadia.libtransform.base import ProcessingPipeline
-from alphadia.libtransform.decoy import DecoyGenerator
+from alphadia.libtransform.decoy import add_decoys, make_decoys
 from alphadia.libtransform.flatten import (
     FlattenLibrary,
     InitFlatColumns,
@@ -68,7 +68,6 @@ KSKSSGEHLDLKSGEHLDLKLMHSPTGR
     # the prepare pipeline is used to prepare an alphabase compatible spectral library for extraction
     prepare_pipeline = ProcessingPipeline(
         [
-            DecoyGenerator(decoy_type=decoy_type),
             FlattenLibrary(),
             InitFlatColumns(),
             LogFlatLibraryStats(),
@@ -76,6 +75,7 @@ KSKSSGEHLDLKSGEHLDLKLMHSPTGR
     )
 
     speclib = import_pipeline(temp_lib.name)
+    add_decoys(speclib, make_decoys(speclib.precursor_df, decoy_type))
     speclib = prepare_pipeline(speclib)
 
     assert len(speclib.precursor_df) == 4
@@ -97,12 +97,6 @@ KSKSSGEHLDLKSGEHLDLKLMHSPTGR
 
     assert speclib.precursor_df["decoy"].sum() == 2
     assert np.all(speclib.precursor_df["cardinality"] == [2, 2, 1, 1])
-
-
-def test_decoy_generator_invalid_decoy_type():
-    """Test that an unknown decoy_type raises a ValueError."""
-    with pytest.raises(ValueError, match="Unknown decoy_type"):
-        DecoyGenerator(decoy_type="reverse")
 
 
 def test_multiplex_library():

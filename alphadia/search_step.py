@@ -26,7 +26,7 @@ from alphadia.exceptions import (
     NoLibraryAvailableError,
 )
 from alphadia.libtransform.base import ProcessingPipeline
-from alphadia.libtransform.decoy import DecoyGenerator, DecoyRTPrediction
+from alphadia.libtransform.decoy import add_decoys, make_decoys
 from alphadia.libtransform.fasta_digest import FastaDigest
 from alphadia.libtransform.flatten import (
     FlattenLibrary,
@@ -66,6 +66,8 @@ from alphadia.workflow.peptidecentric.rust.mapper import set_thread_count
 from alphadia.workflow.peptidecentric.rust.workflow import RustPeptideCentricWorkflow
 
 SPECLIB_FILE_NAME = "speclib.hdf"
+# the decoys that the search added to the library, for the MBR library
+DECOYS_FILE_NAME = "speclib.decoys.parquet"
 SPECLIB_FLAT_FILE_NAME = "speclib_flat.hdf"
 
 WORKFLOW_CLASSES: dict[str, type[PeptideCentricWorkflow]] = {
@@ -388,17 +390,23 @@ class SearchStep:
             )
             spectral_library = multiplexing(spectral_library)
 
-        if self.config["fdr"]["decoy_rt_prediction"]:
-            logger.progress("Predicting decoy retention times")
-            # the model starts the thread pool of alphadia-search-rs, which keeps its first thread count
-            set_thread_count(thread_count)
-            decoy_type = self.config["fdr"]["decoy_type"]
-            spectral_library = DecoyRTPrediction(decoy_type)(spectral_library)
-
         if general_config["save_library"] or general_config["save_mbr_library"]:
             library_path = os.path.join(self.output_folder, SPECLIB_FILE_NAME)
             logger.info(f"Saving library to {library_path}")
             spectral_library.save_hdf(library_path)
+
+        logger.progress("Making decoys")
+        # the decoys start the thread pool of alphadia-search-rs, which keeps its first thread count
+        set_thread_count(thread_count)
+        spectral_library._precursor_df.reset_index(drop=True, inplace=True)
+        decoy_type = self.config["fdr"]["decoy_type"]
+        decoys = make_decoys(
+            spectral_library.precursor_df,
+            decoy_type,
+            predict_rt=self.config["fdr"]["decoy_rt_prediction"],
+        )
+        if general_config["save_mbr_library"]:
+            decoys.to_parquet(os.path.join(self.output_folder, DECOYS_FILE_NAME))
 
         # 4. prepare library for search
         # This part is always performed, even if a fully compliant library is provided
@@ -413,11 +421,10 @@ class SearchStep:
             and can_build_rust_library(spectral_library)
         ):
             logger.progress("Building spectral library for alphadia-search-rs")
-            # the build starts the thread pool of alphadia-search-rs, which keeps its first thread count
-            set_thread_count(thread_count)
             self.spectral_library = build_rust_library(
                 spectral_library,
-                decoy_type=self.config["fdr"]["decoy_type"],
+                decoys,
+                decoy_type=decoy_type,
                 top_k_fragments=top_k_fragments,
                 min_fragment_intensity=self.config["search"]["min_fragment_intensity"],
             )
@@ -426,19 +433,10 @@ class SearchStep:
             self.spectral_library.log_stats()
             return
 
-        flatten_pipeline = ProcessingPipeline(
-            [
-                DecoyGenerator(
-                    decoy_type=self.config["fdr"]["decoy_type"],
-                    mp_process_num=thread_count,
-                ),
-                FlattenLibrary(
-                    top_k_fragments,
-                    self.config["search"]["min_fragment_intensity"],
-                ),
-            ]
-        )
-        flat_library = flatten_pipeline(spectral_library)
+        add_decoys(spectral_library, decoys)
+        flat_library = FlattenLibrary(
+            top_k_fragments, self.config["search"]["min_fragment_intensity"]
+        )(spectral_library)
         # the flat library holds all values that the search needs, so the dense fragment tables are released
         spectral_library = None
         release_memory()
@@ -710,15 +708,16 @@ class SearchStep:
             library_precursor_df,
         )
 
-    def _load_base_spec_lib(self) -> SpecLibBase:
-        """Load the base library that `load_library` saved before it added the decoys."""
+    def _load_base_spec_lib(self) -> tuple[SpecLibBase, pd.DataFrame]:
+        """Load the base library that `load_library` saved, and the decoys that it added after that."""
         # TODO: find a way to avoid loading the library again from disk
         base_spec_lib = SpecLibBase()
         base_spec_lib.load_hdf(
             os.path.join(self.output_folder, SPECLIB_FILE_NAME),
             load_mod_seq=True,
         )
-        return base_spec_lib
+        decoys = pd.read_parquet(os.path.join(self.output_folder, DECOYS_FILE_NAME))
+        return base_spec_lib, decoys
 
     def _library_precursor_df(self) -> pd.DataFrame | None:
         """Return the library precursors with at least the columns that `SearchPlanOutput.build` uses.
@@ -774,12 +773,15 @@ class SearchStep:
         workflow.timing_manager.save()
 
     def _clean(self):
+        file_names = [DECOYS_FILE_NAME]
         if not self.config["general"]["save_library"]:
-            library_path = Path(self.output_folder) / SPECLIB_FILE_NAME
+            file_names.append(SPECLIB_FILE_NAME)
+        for file_name in file_names:
+            path = Path(self.output_folder) / file_name
             try:
-                library_path.unlink(missing_ok=True)
+                path.unlink(missing_ok=True)
             except Exception as e:
-                logger.exception(f"Error removing library {library_path}: {e}")
+                logger.exception(f"Error removing {path}: {e}")
 
     def _log_inputs(self):
         """Log all relevant inputs."""

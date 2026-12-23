@@ -96,7 +96,7 @@ class SearchPlanOutput:
     def build(
         self,
         folder_list: list[str],
-        base_spec_lib: base.SpecLibBase | Callable[[], base.SpecLibBase] | None,
+        load_base_spec_lib: Callable[[], tuple[base.SpecLibBase, pd.DataFrame]] | None,
         library_precursor_df: pd.DataFrame | None = None,
     ):
         """Build output from a list of search outputs.
@@ -115,9 +115,9 @@ class SearchPlanOutput:
         folder_list: List[str]
             List of folders containing the search outputs
 
-        base_spec_lib: base.SpecLibBase | Callable[[], base.SpecLibBase], optional
-            Base spectral library, or a function that loads it. A loaded library is released after the MBR library is
-            built, so that it is not in memory during the label-free quantification.
+        load_base_spec_lib: Callable[[], tuple[base.SpecLibBase, pd.DataFrame]], optional
+            Function that loads the base spectral library and the decoys that the search added to it. They are released
+            after the MBR library is built, so that they are not in memory during the label-free quantification.
 
         library_precursor_df: pd.DataFrame, optional
             Precursor table of the searched library. If it has the column `pg_qval` (an MBR library), the protein
@@ -139,17 +139,14 @@ class SearchPlanOutput:
         )
 
         if self.config["general"]["save_mbr_library"]:
-            if base_spec_lib is None:
+            if load_base_spec_lib is None:
                 raise ValueError(
                     "Passing base spectral library is required for MBR library building."
                 )
-            if callable(base_spec_lib):
-                base_spec_lib = base_spec_lib()
-            mbr_spec_lib = self._build_mbr_library(base_spec_lib, psm_df)
+            mbr_spec_lib = self._build_mbr_library(*load_base_spec_lib(), psm_df)
             if mbr_spec_lib is not None:
                 self._write_library(mbr_spec_lib, SearchPlanFiles.MBR_LIBRARY_FILE_NAME)
             del mbr_spec_lib
-        base_spec_lib = None
         utils.release_memory()
 
         if self.config["transfer_library"]["enabled"]:
@@ -459,6 +456,7 @@ class SearchPlanOutput:
     def _build_mbr_library(
         self,
         base_spec_lib: base.SpecLibBase,
+        decoys: pd.DataFrame,
         psm_df: pd.DataFrame,
     ) -> SpecLibBase | None:
         """Build MBR spectral library.
@@ -468,6 +466,9 @@ class SearchPlanOutput:
 
         base_spec_lib: base.SpecLibBase
             Base spectral library
+
+        decoys: pd.DataFrame
+            Decoys that the search added to the base library
 
         psm_df: pd.DataFrame
             Combined precursor table
@@ -487,9 +488,8 @@ class SearchPlanOutput:
         libbuilder = MbrLibraryBuilder(
             fdr=MBR_LIBRARY_FDR,
             keep_decoys=self.config["fdr"]["keep_decoys_in_mbr_library"],
-            decoy_type=self.config["fdr"]["decoy_type"],
         )
-        mbr_spec_lib = libbuilder(psm_df, base_spec_lib)
+        mbr_spec_lib = libbuilder(psm_df, base_spec_lib, decoys)
 
         precursor_number = len(mbr_spec_lib.precursor_df)
         protein_number = mbr_spec_lib.precursor_df["proteins"].nunique()

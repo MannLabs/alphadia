@@ -4,6 +4,7 @@ from copy import deepcopy
 from pathlib import Path
 from unittest.mock import MagicMock, call, patch
 
+import pandas as pd
 import pytest
 from alphabase.constants.modification import MOD_DF
 
@@ -767,13 +768,15 @@ def test_raises_if_search_output_is_disabled_with_multistep(multistep_key, tmp_p
 @patch("alphadia.search_step.can_build_rust_library")
 @patch("alphadia.search_step.ProcessingPipeline")
 @patch("alphadia.search_step.FlattenLibrary")
-@patch("alphadia.search_step.DecoyGenerator")
+@patch("alphadia.search_step.add_decoys")
+@patch("alphadia.search_step.make_decoys")
 @patch("alphadia.search_step.DynamicLoader")
 @patch("alphadia.search_step.RustSpectralLibrary")
 def test_load_library_builds_the_rust_library_from_a_supported_base_library(  # noqa: PLR0913 # the patched classes
     mock_rust_library_cls,
     _,
-    mock_decoy_generator_cls,
+    mock_make_decoys,
+    mock_add_decoys,
     mock_flatten_cls,
     mock_pipeline_cls,
     mock_can_build,
@@ -798,24 +801,32 @@ def test_load_library_builds_the_rust_library_from_a_supported_base_library(  # 
     # When: the step loads the library
     step.load_library()
 
-    # Then: alphadia-search-rs builds the library with decoys directly, else the alphabase steps build it
+    # Then: the decoys are made once
+    mock_set_thread_count.assert_called_once_with(
+        step.config["general"]["thread_count"]
+    )
+    mock_make_decoys.assert_called_once()
+    # and alphadia-search-rs builds the library with decoys directly, else the alphabase steps build it
     if builds_rust_library:
-        mock_set_thread_count.assert_called_once_with(
-            step.config["general"]["thread_count"]
-        )
         mock_build_rust_library.assert_called_once()
+        assert (
+            mock_build_rust_library.call_args.args[1] is mock_make_decoys.return_value
+        )
         kwargs = mock_build_rust_library.call_args.kwargs
         assert kwargs["decoy_type"] == step.config["fdr"]["decoy_type"]
         assert step.spectral_library is mock_build_rust_library.return_value
-        mock_decoy_generator_cls.assert_not_called()
+        mock_add_decoys.assert_not_called()
     else:
         mock_build_rust_library.assert_not_called()
-        mock_decoy_generator_cls.assert_called_once()
+        mock_add_decoys.assert_called_once()
         mock_flatten_cls.assert_called_once()
 
 
 class _Library:
     """A spectral library that only can be saved."""
+
+    def __init__(self) -> None:
+        self._precursor_df = self.precursor_df = pd.DataFrame()
 
     def save_hdf(self, path: str) -> None:
         pass
@@ -857,12 +868,14 @@ def test_load_library_releases_the_base_library_before_the_flat_library_is_prepa
             "AnnotateFasta",
             "IsotopeGenerator",
             "RTNormalization",
-            "DecoyGenerator",
             "LogFlatLibraryStats",
         ]
     }
     with (
         patch.multiple("alphadia.search_step", **library_steps),
+        patch("alphadia.search_step.set_thread_count"),
+        patch("alphadia.search_step.make_decoys", return_value=pd.DataFrame()),
+        patch("alphadia.search_step.add_decoys", lambda library, decoys: None),
         patch(
             "alphadia.search_step.DynamicLoader",
             return_value=lambda path: loaded_libraries.pop(),
@@ -881,43 +894,48 @@ def test_load_library_releases_the_base_library_before_the_flat_library_is_prepa
     assert step.spectral_library is flat_library
 
 
-@pytest.mark.parametrize("decoy_rt_prediction", [True, False])
+@pytest.mark.parametrize("save_mbr_library", [True, False])
 @patch("alphadia.search_step.set_thread_count")
 @patch("alphadia.search_step.build_rust_library")
 @patch("alphadia.search_step.can_build_rust_library", return_value=True)
 @patch("alphadia.search_step.ProcessingPipeline")
-@patch("alphadia.search_step.DecoyRTPrediction")
+@patch("alphadia.search_step.make_decoys")
 @patch("alphadia.search_step.DynamicLoader")
-def test_load_library_predicts_the_decoy_rt_before_it_saves_the_library(  # noqa: PLR0913 # the patched classes
+def test_load_library_saves_the_decoys_for_the_mbr_library(  # noqa: PLR0913 # the patched classes
     _,
-    mock_decoy_rt_cls,
+    mock_make_decoys,
     mock_pipeline_cls,
     mock_can_build,
     mock_build_rust_library,
     mock_set_thread_count,
-    decoy_rt_prediction,
+    save_mbr_library,
     tmp_path,
 ):
-    # Given: a step that saves the base library for the MBR library
+    # Given: a step that saves the library for another reason than the MBR library, or for it
     step = SearchStep(
-        str(tmp_path / "output"),
+        str(tmp_path),
         config={
             "library_path": "/libraries/speclib.hdf",
-            "general": {"input_library_type": "base", "save_mbr_library": True},
-            "fdr": {"decoy_rt_prediction": decoy_rt_prediction},
+            "general": {
+                "input_library_type": "base",
+                "save_library": True,
+                "save_mbr_library": save_mbr_library,
+            },
         },
     )
-    harmonized = mock_pipeline_cls.return_value.return_value
-    predicted = mock_decoy_rt_cls.return_value.return_value
+    decoys = pd.DataFrame(
+        {"sequence": ["PELTIDSK"], "precursor_mz": [450.0]}, index=[3]
+    )
+    mock_make_decoys.return_value = decoys
 
     # When: the step loads the library
     step.load_library()
 
-    # Then: the saved library has the decoy retention times if they are predicted
-    if decoy_rt_prediction:
-        mock_decoy_rt_cls.assert_called_once_with(step.config["fdr"]["decoy_type"])
-        predicted.save_hdf.assert_called_once()
-        harmonized.save_hdf.assert_not_called()
-    else:
-        mock_decoy_rt_cls.assert_not_called()
-        harmonized.save_hdf.assert_called_once()
+    # Then: the decoys are saved with the row of their target
+    path = tmp_path / "speclib.decoys.parquet"
+    assert path.exists() == save_mbr_library
+    if save_mbr_library:
+        pd.testing.assert_frame_equal(pd.read_parquet(path), decoys)
+        # and they are removed at the end of the step
+        step._clean()
+        assert not path.exists()

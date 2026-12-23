@@ -8,14 +8,8 @@ from alphabase.constants.modification import MOD_MASS
 from alphabase.peptide.fragment import FRAGMENT_TYPES, parse_charged_frag_type
 from alphabase.spectral_library.base import SpecLibBase
 from alphadia_search_rs import SpecLibFlat as SpecLibFlatRust
-from alphadia_search_rs import decoy_precursors
 
-from alphadia.libtransform.decoy import (
-    decoy_sequences,
-    library_rt_column,
-    pop_decoy_rt,
-    sequence_matrix,
-)
+from alphadia.libtransform.decoy import decoy_rows, sequence_matrix
 from alphadia.libtransform.flatten import init_flat_precursor_columns
 from alphadia.workflow.peptidecentric.rust.library import (
     RustSpectralLibrary,
@@ -50,14 +44,16 @@ def _is_supported_fragment_type(name: str) -> bool:
 
 def build_rust_library(
     library: SpecLibBase,
+    decoys: pd.DataFrame,
     *,
     decoy_type: str,
     top_k_fragments: int,
     min_fragment_intensity: float,
 ) -> RustSpectralLibrary:
-    """Build the library that `DecoyGenerator`, `FlattenLibrary` and `InitFlatColumns` build with alphabase.
+    """Build the library that `add_decoys`, `FlattenLibrary` and `InitFlatColumns` build with alphabase.
 
-    `can_build_rust_library` must be true for `library`.
+    `can_build_rust_library` must be true for `library`. `decoys` are its decoys of the type `decoy_type`, from
+    `make_decoys`.
     """
     target_df = library.precursor_df
     modification, modifications = _modification_patterns(target_df)
@@ -69,10 +65,7 @@ def build_rust_library(
         "frag_start_idx": target_df["frag_start_idx"].to_numpy(dtype=np.uint64),
         "frag_stop_idx": target_df["frag_stop_idx"].to_numpy(dtype=np.uint64),
     }
-    has_decoy, decoy_mz = decoy_precursors(
-        targets, modifications, AA_ASCII_MASS, MASS_PROTON, MASS_H2O, decoy_type
-    )
-    precursor_df, source = _with_decoys(target_df, has_decoy, decoy_mz, decoy_type)
+    precursor_df, source = _with_decoys(target_df, decoys)
 
     fragment_mz_df = library.fragment_mz_df
     speclib = SpecLibFlatRust.from_base_library(
@@ -98,28 +91,14 @@ def build_rust_library(
 
 
 def _with_decoys(
-    target_df: pd.DataFrame,
-    has_decoy: np.ndarray,
-    decoy_mz: np.ndarray,
-    decoy_type: str,
+    target_df: pd.DataFrame, decoys: pd.DataFrame
 ) -> tuple[pd.DataFrame, np.ndarray]:
-    """Return the flat precursors in the order of `DecoyGenerator`, and the row of the target of each precursor."""
-    target_df = target_df.drop(columns=["frag_start_idx", "frag_stop_idx"]).assign(
-        source=np.arange(len(target_df), dtype=np.uint32)
-    )
-    decoy_rt = pop_decoy_rt(target_df, decoy_type)
-    sequences, _ = decoy_sequences(target_df["sequence"], decoy_type)
-    decoy_df = target_df[has_decoy]
-    decoy_df = decoy_df.assign(
-        sequence=sequences[has_decoy],
-        precursor_mz=decoy_mz[has_decoy],
-        decoy=1,
-    )
-    if decoy_rt is not None:
-        decoy_df[library_rt_column(decoy_df)] = decoy_rt[has_decoy]
-    precursor_df = pd.concat([target_df, decoy_df], ignore_index=True)
-    precursor_df = precursor_df.sort_values("elution_group_idx", ignore_index=True)
-    source = precursor_df.pop("source").to_numpy()
+    """Return the flat precursors in the order of `add_decoys`, and the row of the target of each precursor."""
+    target_df = target_df.drop(columns=["frag_start_idx", "frag_stop_idx"])
+    precursor_df = pd.concat([target_df, decoy_rows(target_df, decoys)])
+    precursor_df = precursor_df.sort_values("elution_group_idx")
+    source = precursor_df.index.to_numpy(dtype=np.uint32)
+    precursor_df.reset_index(drop=True, inplace=True)
     precursor_df["precursor_idx"] = np.arange(len(precursor_df))
     # placeholders for the schema, alphadia-search-rs computes the fragment rows
     precursor_df[["flat_frag_start_idx", "flat_frag_stop_idx"]] = 0

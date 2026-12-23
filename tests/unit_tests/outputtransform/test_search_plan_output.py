@@ -292,7 +292,8 @@ def test_build_loads_the_base_library_only_for_the_mbr_library(tmp_path):
     output = SearchPlanOutput(config, str(tmp_path))
     psm_df = pd.DataFrame({"precursor_idx": [0]})
     base_spec_lib = MagicMock()
-    load_base_spec_lib = MagicMock(return_value=base_spec_lib)
+    decoys = pd.DataFrame()
+    load_base_spec_lib = MagicMock(return_value=(base_spec_lib, decoys))
 
     # When: the output is built
     with (
@@ -308,7 +309,7 @@ def test_build_loads_the_base_library_only_for_the_mbr_library(tmp_path):
 
     # Then: the library is loaded once and the MBR library is built from it
     load_base_spec_lib.assert_called_once_with()
-    mock_build_mbr_library.assert_called_once_with(base_spec_lib, psm_df)
+    mock_build_mbr_library.assert_called_once_with(base_spec_lib, decoys, psm_df)
     mock_write_library.assert_called_once_with(
         mock_build_mbr_library.return_value, SearchPlanFiles.MBR_LIBRARY_FILE_NAME
     )
