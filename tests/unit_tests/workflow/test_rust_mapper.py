@@ -103,10 +103,10 @@ def test_parse_quantification_reports_the_peak_group_in_frames():
     # When: the quantification is converted to DataFrames
     precursor_df, fragments_df = parse_quantification(quantified, dia_data)
 
-    # Then: frames are cycles times the cycle length, the scan columns are constant and the cycle columns are removed
+    # Then: frames are cycles times the cycle length, and there are no cycle or scan columns
     row = precursor_df.iloc[0]
     assert (row["frame_start"], row["frame_center"], row["frame_stop"]) == (8, 16, 24)
-    assert (row["scan_start"], row["scan_center"], row["scan_stop"]) == (0, 0, 1)
+    assert not any(c.startswith("scan_") for c in precursor_df.columns)
     assert row["score"] == 1.5
     assert not any(c.startswith("cycle_") for c in precursor_df.columns)
     assert "correlation" in fragments_df.columns

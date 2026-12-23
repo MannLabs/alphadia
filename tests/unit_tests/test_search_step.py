@@ -501,9 +501,11 @@ def test_run_creates_no_workflow_for_reused_folder(mock_output_cls, tmp_path):
                 "reuse_quant_from": [str(tmp_path / "previous_run/quant")],
                 "save_mbr_library": False,
             },
+            "fdr": {"group_level": "proteins"},
         },
     )
     step.spectral_library = library = MagicMock()
+    library.precursor_df = pd.DataFrame(columns=["proteins", "decoy", "pg_qval"])
 
     with (
         patch.object(step, "_process_raw_file"),
@@ -521,6 +523,7 @@ def test_run_creates_no_workflow_for_reused_folder(mock_output_cls, tmp_path):
         [str(reused_folder), mock_workflow_cls.return_value.path],
         None,
         library.precursor_df,
+        None,
     )
 
 
@@ -646,19 +649,28 @@ def test_build_search_output_releases_the_library(mock_output_cls, tmp_path):
         config={
             "search": {"extraction_backend": "rust"},
             "general": {"save_mbr_library": False},
+            "fdr": {"group_level": "genes"},
         },
     )
     step.spectral_library = library = MagicMock(spec=RustSpectralLibrary)
-    library.columns = ["proteins", "decoy"]
+    library.columns = ["genes", "proteins", "decoy", "sequence"]
+    library.get_precursor_df.return_value = pd.DataFrame(
+        {"genes": ["A", "A", "B"], "sequence": ["P1", "P2", "P3"], "decoy": [0, 0, 1]}
+    )
 
     # When: the step builds the search output
     step._build_search_output(["/quant/raw1"])
 
-    # Then: the output gets no library table, and the step does not keep the library
-    library.get_precursor_df.assert_not_called()
-    mock_output_cls.return_value.build.assert_called_once_with(
-        ["/quant/raw1"], None, None
+    # Then: the output gets only the peptide counts of the library, and the step does not keep the library
+    library.get_precursor_df.assert_called_once_with(
+        columns=["decoy", "sequence", "genes"]
     )
+    *args, annotation_count_df = mock_output_cls.return_value.build.call_args.args
+    assert args == [["/quant/raw1"], None, None]
+    assert annotation_count_df.to_dict("list") == {
+        "annotation": ["A"],
+        "library_peptides": [2],
+    }
     assert step.spectral_library is None
 
 
@@ -672,17 +684,21 @@ def test_build_search_output_lets_the_output_load_the_base_library(
         config={
             "search": {"extraction_backend": "rust"},
             "general": {"save_mbr_library": True},
+            "fdr": {"group_level": "proteins"},
         },
     )
     step.spectral_library = library = MagicMock(spec=RustSpectralLibrary)
-    library.columns = ["proteins", "decoy"]
+    library.columns = ["proteins", "decoy", "pg_qval"]
 
     # When: the step builds the search output
     step._build_search_output(["/quant/raw1"])
 
     # Then: the output gets the function that loads the base library, not the loaded library
     mock_output_cls.return_value.build.assert_called_once_with(
-        ["/quant/raw1"], step._load_base_spec_lib, None
+        ["/quant/raw1"],
+        step._load_base_spec_lib,
+        library.get_precursor_df.return_value,
+        None,
     )
 
 

@@ -2,11 +2,18 @@
 
 import time
 
+import numpy as np
 import pandas as pd
 from alphabase.spectral_library.flat import SpecLibFlat
-from alphadia_search_rs import CandidateCollection, FeatureSet
+from alphadia_search_rs import (
+    CandidateCollection,
+    FeatureSet,
+    QValueSelection,
+    TimsDIAData,
+)
 from alphadia_search_rs import DIAData as DiaDataRust
 
+from alphadia.constants.settings import CandidateSelection
 from alphadia.exceptions import GenericUserError
 from alphadia.fdr.rust_classifier import RustMLPClassifier
 from alphadia.raw_data import DiaData
@@ -30,6 +37,25 @@ from alphadia.workflow.peptidecentric.utils import (
     log_precursor_df,
     use_timing_manager,
 )
+
+
+def main_search_selection(
+    high_confidence_precursor_idx: np.ndarray, memory_saving: bool
+) -> QValueSelection:
+    """Keep the candidates of the main search down to a q-value of the selection score, see `CandidateSelection`.
+
+    `high_confidence_precursor_idx` are the precursors that the calibration identified. `memory_saving` takes the
+    stricter q-value and the cap of `search.optimized_peak_group_score`.
+    """
+    if memory_saving:
+        return QValueSelection(
+            high_confidence_precursor_idx,
+            CandidateSelection.MEMORY_SAVING_MAX_Q_VALUE,
+            CandidateSelection.MEMORY_SAVING_MAX_SHARE_OF_CANDIDATES,
+        )
+    return QValueSelection(
+        high_confidence_precursor_idx, CandidateSelection.MAX_Q_VALUE
+    )
 
 
 class RustPeptideCentricWorkflow(PeptideCentricWorkflow):
@@ -92,7 +118,10 @@ class RustPeptideCentricWorkflow(PeptideCentricWorkflow):
         """The candidates of the PSMs of `extraction`. The transfer library requantification gets exactly these PSMs."""
         return self._identified_candidates
 
-    def _fragment_competition_dia_data(self) -> DiaDataRust:
+    def _fragment_competition_dia_data(self) -> DiaDataRust | None:
+        """The DIA data for fragment competition, None for timsTOF data, which has none, as in the Python backend."""
+        if isinstance(self.dia_data, TimsDIAData):
+            return None
         return self.dia_data
 
     def _create_classifier_base(self) -> RustMLPClassifier:
@@ -140,7 +169,12 @@ class RustPeptideCentricWorkflow(PeptideCentricWorkflow):
             ),
         )
 
-    def _convert_dia_data(self, dia_data: DiaData) -> DiaDataRust:
+    def _convert_dia_data(
+        self, dia_data: DiaData | TimsDIAData
+    ) -> DiaDataRust | TimsDIAData:
+        if isinstance(dia_data, TimsDIAData):
+            return dia_data
+
         if isinstance(dia_data, TimsTOFTranspose):
             raise GenericUserError(
                 "NOT_SUPPORTED_BY_RUST",
@@ -169,7 +203,10 @@ class RustPeptideCentricWorkflow(PeptideCentricWorkflow):
         extraction_handler = self._create_extraction_handler(self.spectral_library)
 
         candidates = extraction_handler.select_candidates(
-            score_cutoff=self.optimization_manager.score_cutoff
+            q_value_selection=main_search_selection(
+                self.optimization_manager.high_confidence_precursor_idx,
+                self.config["search"]["optimized_peak_group_score"],
+            )
         )
 
         precursor_w_features_df = extraction_handler.score_candidates(
@@ -183,7 +220,6 @@ class RustPeptideCentricWorkflow(PeptideCentricWorkflow):
             precursor_w_features_df,
             candidates,
             final_round=True,
-            train_on_best_candidate=True,
         )
 
         self._identified_candidates = candidates_of(candidates, precursor_fdr_df)
