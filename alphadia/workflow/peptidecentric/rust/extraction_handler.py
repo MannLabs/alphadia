@@ -1,7 +1,5 @@
 """Extraction handler of the Rust (alphadia-search-rs) backend."""
 
-from functools import partial
-
 import numpy as np
 import pandas as pd
 from alphadia_search_rs import (
@@ -394,14 +392,49 @@ class RustExtractionHandler(ExtractionHandler):
         feature_names = SignalSplit.feature_names()
         psm_df[feature_names] = signal_split.features()
 
+        def resolve(psm_df: pd.DataFrame) -> pd.DataFrame:
+            return self._resolve_shared_signal(
+                candidates, self._resolve_twins(signal_split, psm_df)
+            )
+
         return self._fdr_manager.cross_fit_predict(
             psm_df,
             n_folds=CROSS_FIT_FOLDS,
             competitive=self._config["fdr"]["competitive_scoring"],
             fragment_provider=None,
             feature_columns=feature_names,
-            resolve_shared_signal=partial(self._resolve_shared_signal, candidates),
+            resolve_shared_signal=resolve,
         )
+
+    def _resolve_twins(
+        self, signal_split: SignalSplit, psm_df: pd.DataFrame
+    ) -> pd.DataFrame:
+        """Remove the PSMs that cannot be told from another one, see `alphadia_search_rs.SignalSplit.resolve`.
+
+        The index of `psm_df` holds the rows of `signal_split`.
+        """
+        library_df = (
+            self._spectral_library.get_precursor_df(
+                psm_df["precursor_idx"].to_numpy(),
+                columns=["sequence", "charge", "mods"],
+            )
+            .set_index("precursor_idx")
+            .loc[psm_df["precursor_idx"]]
+        )
+        mods = library_df["mods"].fillna("").astype(str)
+        library_df["mods"] = mods.map(
+            {m: ";".join(sorted(m.split(";"))) for m in mods.unique()}
+        )
+        form = library_df.groupby(["sequence", "charge", "mods"], sort=False).ngroup()
+        is_kept = signal_split.resolve(
+            psm_df.index.to_numpy(dtype=np.uint64),
+            pd.factorize(library_df["sequence"])[0].astype(np.uint64),
+            form.to_numpy(dtype=np.uint64),
+        )
+        self._reporter.log_string(
+            f"Removed {(~is_kept).sum():,} of {len(psm_df):,} PSMs that share their signal with another PSM"
+        )
+        return psm_df[is_kept]
 
     def _resolve_shared_signal(
         self, candidates: CandidateCollection, psm_df: pd.DataFrame

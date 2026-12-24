@@ -315,8 +315,9 @@ def test_perform_fdr_scores_the_divided_signal_in_the_final_round(
     names = SignalSplit.feature_names()
     signal_split = mock_deconvolution.return_value.split.return_value
     signal_split.features.return_value = np.arange(3.0 * len(names)).reshape(3, -1)
+    signal_split.resolve.return_value = np.array([True, False, True])
     own_evidence = mock_deconvolution.return_value.own_evidence
-    own_evidence.return_value = np.array([0.8, 0.5, 0.4])
+    own_evidence.return_value = np.array([0.8, 0.5])
     calls = []
 
     def fit_predict(psm_df, **kwargs):
@@ -328,6 +329,14 @@ def test_perform_fdr_scores_the_divided_signal_in_the_final_round(
         ).assign(qval=0.0)
 
     handler, _ = _fdr_handler(fit_predict)
+    handler._spectral_library.get_precursor_df.return_value = pd.DataFrame(
+        {
+            "precursor_idx": [1, 2, 3],
+            "sequence": ["PEPTMIDE", "PEPTMIDE", "PEPTIDE"],
+            "charge": [2, 2, 2],
+            "mods": ["A@M;B@T", "B@T;A@M", ""],
+        }
+    )
     features_df = pd.DataFrame({"precursor_idx": [1, 2, 3, 4], "rank": [0, 0, 1, 0]})
     candidates = MagicMock(name="candidates")
 
@@ -351,8 +360,13 @@ def test_perform_fdr_scores_the_divided_signal_in_the_final_round(
     assert second["competitive"]
     assert second["feature_columns"] == names
     np.testing.assert_array_equal(split_df[names], signal_split.features.return_value)
-    # two PSMs have too little evidence of their own, and the odds of 1 / 4 of the other one rise by 1 / 0.8^2
-    assert own_evidence.call_args.args[3].tolist() == [3, 1, 2]
+    # the twins are resolved by their rows, sequences and forms, where the order of the modifications is not relevant
+    rows, sequence, form = signal_split.resolve.call_args.args
+    assert rows.tolist() == [2, 0, 1]
+    assert sequence.tolist() == [0, 1, 1]
+    assert form.tolist() == [0, 1, 1]
+    # of the others, one has too little evidence of its own, and the odds of 1 / 4 of the other one rise by 1 / 0.8^2
+    assert own_evidence.call_args.args[3].tolist() == [3, 2]
     assert precursor_fdr_df["precursor_idx"].tolist() == [3]
     odds = 0.25 / 0.8**2
     np.testing.assert_allclose(precursor_fdr_df["proba"], odds / (1 + odds))
