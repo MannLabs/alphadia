@@ -1,3 +1,4 @@
+import heapq
 from typing import Any
 
 import numpy as np
@@ -38,32 +39,48 @@ def _group_and_parsimony(
                 id_dict[id] = set()
             id_dict[id].add(precursor)
 
-    # perform greedy set cover on protein_dict: if two ids share a precursor, the precorsor is deleted from the id with fewer precursors. If this removes all precursors from an id, it is added to the larger id's group.
+    # perform greedy set cover on protein_dict: the id with the most precursors is the next master protein and takes
+    # its precursors from all other ids. An id that loses all its precursors this way can join the group of the master.
+    # The ids wait in a heap, the largest first and on a tie the one that came first in the input. An id only ever
+    # loses precursors, so its entry in the heap can be too large but never too small: an entry that is out of date
+    # goes back with its current size, and the first entry that is up to date is the largest id.
+    position = {id: i for i, id in enumerate(id_dict)}
+    ids_of_precursor = {}
+    for id, precursors in id_dict.items():
+        for precursor in precursors:
+            ids_of_precursor.setdefault(precursor, []).append(id)
+    heap = [(-len(precursors), position[id], id) for id, precursors in id_dict.items()]
+    heapq.heapify(heap)
+
     id_group = []
     id_master = []
     precursor_set = []
 
-    # loop bounds max iterations
-    for _ in range(len(id_dict)):
-        # remove longest set from dict as query & remove query peptide from all other sets
-        query_id = max(id_dict.keys(), key=lambda x: len(id_dict[x]))
-        query_peptides = id_dict.pop(query_id)
+    while heap:
+        negative_size, _, query_id = heapq.heappop(heap)
+        query_peptides = id_dict[query_id]
+        if len(query_peptides) != -negative_size:
+            if query_peptides:
+                heapq.heappush(
+                    heap, (-len(query_peptides), position[query_id], query_id)
+                )
+            continue
+        del id_dict[query_id]
+
+        # remove the query's precursors from all other ids
+        depleted = []
+        for precursor in query_peptides:
+            for subject_protein in ids_of_precursor[precursor]:
+                if subject_protein == query_id:
+                    continue
+                subject_peptides = id_dict[subject_protein]
+                subject_peptides.discard(precursor)
+                if not subject_peptides:
+                    depleted.append(subject_protein)
+
         query_group = [query_id]
-
-        # break if query is empty. Sorting step means that all remaining sets are empty
-        if len(query_peptides) == 0:
-            break
-
-        # update peptides & add to group if depleted
-        for subject_protein, subject_peptides in id_dict.items():
-            if not subject_peptides:
-                continue
-            new_subject_set = subject_peptides - query_peptides
-            id_dict[subject_protein] = new_subject_set
-            # With the following lines commented out, the query will only eliminate peptides from
-            # respective subject proteins, but we will not add them to the query group
-            if return_parsimony_groups and len(new_subject_set) == 0:
-                query_group.append(subject_protein)
+        if return_parsimony_groups:
+            query_group += sorted(depleted, key=position.get)
 
         # save query to output lists
         id_group.append(query_group)
