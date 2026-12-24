@@ -216,6 +216,7 @@ class PeptideCentricWorkflow(base.WorkflowBase, ABC):
         )
 
         result = optimization_handler.search_parameter_optimization()
+        self._spectral_library = result.spectral_library
         # Calibration scores only the best peak group of each precursor. The main search scores the configured number.
         self.optimization_manager.update(
             **result.tolerances,

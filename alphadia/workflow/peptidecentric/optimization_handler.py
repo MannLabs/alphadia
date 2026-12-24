@@ -127,13 +127,14 @@ class LockSearch(Generic[ExtractionHandlerT]):
 
 @dataclass(frozen=True)
 class CalibrationResult:
-    """The tolerances that the main search takes from the calibration loop.
+    """The tolerances and the spectral library that the main search takes from the calibration loop.
 
     The main search takes the calibration and the peak parameters of the last calibration, which the loop applies
     to the calibration and optimization managers.
     """
 
     tolerances: dict[str, float]
+    spectral_library: "SpecLibFlat | RustSpectralLibrary"  # noqa: F821
 
 
 @dataclass(frozen=True)
@@ -357,6 +358,8 @@ class OptimizationHandler(ABC, Generic[ExtractionHandlerT]):
         In every case, the main search uses the tolerances of the best checkpoint and the latest calibration. An automatic RT tolerance holds `TOLERANCE_QUANTILE` of the true matches of the last search,
         weighted by the classifier, see `_main_search_tolerances`.
 
+        After the loop, `_adapt_library_rt` adapts the library RT to the run.
+
         With `CALIBRATES_MS1_AFTER_LOOP`, the rounds leave the precursor m/z and the MS1 tolerance out, and an MS1
         calibration on the identifications of the last search sets them after the loop, see `_calibrate_ms1`.
 
@@ -516,13 +519,14 @@ class OptimizationHandler(ABC, Generic[ExtractionHandlerT]):
             )
             tolerances = self._optimization_manager.tolerances(names)
         else:
+            search = self._adapt_library_rt(search)
             tolerances = self._main_search_tolerances(best_checkpoint, search)
         if (
             self.CALIBRATES_MS1_AFTER_LOOP
             and SearchTolerance.MS1_ERROR in self._active_tolerances()
         ):
             tolerances[SearchTolerance.MS1_ERROR] = self._calibrate_ms1(search)
-        result = CalibrationResult(tolerances)
+        result = CalibrationResult(tolerances, self._spectral_library)
         log_string(
             "Search parameter optimization finished. Values taken forward for search are:",
             verbosity="progress",
@@ -552,11 +556,7 @@ class OptimizationHandler(ABC, Generic[ExtractionHandlerT]):
             score_cutoff=parameters.score_cutoff,
             high_confidence_precursor_idx=identifications["precursor_idx"].to_numpy(),
         )
-        rt_distribution = self._true_match_rt_distribution(search)
-        if rt_distribution is not None:
-            self._optimization_manager.update(
-                rt_prior=(rt_distribution.scale, rt_distribution.df)
-            )
+        self._update_rt_prior(search)
         if self._dia_data.has_mobility:
             mobility_distribution = self._true_match_distribution(
                 search, CalibrationEstimators.MOBILITY, search.mobility_tolerance
@@ -568,6 +568,23 @@ class OptimizationHandler(ABC, Generic[ExtractionHandlerT]):
                         mobility_distribution.df,
                     )
                 )
+
+    def _update_rt_prior(self, search: LockSearch[ExtractionHandlerT]) -> None:
+        """Set the RT prior from the true matches of `search`. It stays when their distribution cannot be fitted."""
+        rt_distribution = self._true_match_rt_distribution(search)
+        if rt_distribution is not None:
+            self._optimization_manager.update(
+                rt_prior=(rt_distribution.scale, rt_distribution.df)
+            )
+
+    def _adapt_library_rt(
+        self, search: LockSearch[ExtractionHandlerT]
+    ) -> LockSearch[ExtractionHandlerT]:
+        """Adapt the library RT to the run after the calibration loop. Only the Rust backend does this.
+
+        Returns `search` with the library RT of the main search.
+        """
+        return search
 
     def _calibrate_ms1(self, search: LockSearch[ExtractionHandlerT]) -> float:
         """Calibrate the precursor m/z on the MS1 of the identifications of `search` and return the MS1 tolerance.

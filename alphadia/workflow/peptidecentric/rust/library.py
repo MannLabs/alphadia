@@ -7,9 +7,10 @@ import pandas as pd
 from alphabase.io.hdf import HDF_File
 from alphabase.spectral_library.flat import SpecLibFlat
 from alphadia_search_rs import DIAData as DiaDataRust
+from alphadia_search_rs import RtAdaptation, TimsDIAData
 from alphadia_search_rs import SpecLibFlat as SpecLibFlatRust
-from alphadia_search_rs import TimsDIAData
 
+from alphadia.calibration.estimator import CalibrationEstimator
 from alphadia.constants.keys import CalibCols
 from alphadia.utils import get_isotope_columns
 from alphadia.workflow.managers.calibration_manager import (
@@ -83,14 +84,15 @@ class RustSpectralLibrary:
 
     The Rust library holds the fragments, the precursor columns of `RUST_PRECURSOR_COLUMNS` and the search values.
     The annotations hold the other precursor columns, for example `sequence`, `mods` and `proteins`. All views of a
-    library share the same annotations. A view does not change. `for_run`, `subset` and `calibrated` return a new
-    view.
+    library share the same annotations. A view does not change. `for_run`, `subset`, `with_adapted_rt` and `calibrated`
+    return a new view.
     """
 
     def __init__(
         self,
         speclib: SpecLibFlatRust,
         annotations: pd.DataFrame,
+        sequences: np.ndarray,
     ) -> None:
         """Initialize the library.
 
@@ -101,9 +103,12 @@ class RustSpectralLibrary:
         annotations : pd.DataFrame
             Precursor columns that the Rust library does not hold, with the index `precursor_idx`.
             It holds at least the precursors of `speclib`.
+        sequences : np.ndarray
+            The sequences of all precursors of the library in the order of `precursor_idx`, see `encode_sequences`.
         """
         self._speclib = speclib
         self._annotations = annotations
+        self._sequences = sequences
 
     @classmethod
     def from_hdf(cls, path: str) -> "RustSpectralLibrary":
@@ -112,7 +117,11 @@ class RustSpectralLibrary:
         The annotations have the precursor values that alphabase `SpecLibFlat.load_hdf` reads.
         """
         precursor_df = HDF_File(path).library.precursor_df.values
-        return cls(SpecLibFlatRust.from_hdf(path), _annotations(precursor_df))
+        return cls(
+            SpecLibFlatRust.from_hdf(path),
+            _annotations(precursor_df),
+            _library_sequences(precursor_df),
+        )
 
     @classmethod
     def from_speclib(cls, speclib: SpecLibFlat) -> "RustSpectralLibrary":
@@ -126,7 +135,9 @@ class RustSpectralLibrary:
                 for column, dtype in RUST_FRAGMENT_COLUMNS.items()
             },
         )
-        return cls(speclib_rust, _annotations(precursor_df))
+        return cls(
+            speclib_rust, _annotations(precursor_df), _library_sequences(precursor_df)
+        )
 
     @property
     def speclib(self) -> SpecLibFlatRust:
@@ -209,7 +220,7 @@ class RustSpectralLibrary:
         return self._speclib.num_fragments
 
     def _view(self, speclib: SpecLibFlatRust) -> "RustSpectralLibrary":
-        return RustSpectralLibrary(speclib, self._annotations)
+        return RustSpectralLibrary(speclib, self._annotations, self._sequences)
 
     def for_run(
         self, dia_data: DiaDataRust, channels: list[int] | None = None
@@ -228,6 +239,19 @@ class RustSpectralLibrary:
         """Return the view with only the precursors in `precursor_idx`. The search values are kept."""
         return self._view(
             self._speclib.subset(np.asarray(precursor_idx, dtype=np.uint64))
+        )
+
+    def with_adapted_rt(
+        self, rt_estimator: CalibrationEstimator, adaptation: RtAdaptation
+    ) -> "RustSpectralLibrary":
+        """Return the view with the library RT that `rt_estimator` calibrates and `adaptation` adapts to the sequences.
+
+        The search values are the library values. The RT estimator must be fitted again on the new library RT.
+        """
+        return self._view(
+            self._speclib.with_adapted_rt(
+                rt_estimator.rust_estimator, adaptation, self._sequences
+            )
         )
 
     def calibrated(
@@ -356,6 +380,21 @@ class RustSpectralLibrary:
         logger.info(f"Number of elution groups: {elution_group_idx.nunique():,}")
         logger.info(f"Number of fragments: {self.num_fragments:,}")
         logger.info("=======================================")
+
+
+def encode_sequences(sequences: pd.Series) -> np.ndarray:
+    """Return the ASCII letters of `sequences` for `RtAdaptation`, one row per sequence, padded with zeros."""
+    letters = sequences.to_numpy(dtype=bytes)
+    return letters.view(np.uint8).reshape(len(letters), letters.itemsize)
+
+
+def _library_sequences(precursor_df: pd.DataFrame) -> np.ndarray:
+    """Return the encoded sequences in the order of `precursor_idx`, which is the order of the Rust library."""
+    sequences = encode_sequences(precursor_df["sequence"])
+    precursor_idx = precursor_df["precursor_idx"]
+    if precursor_idx.is_monotonic_increasing:
+        return sequences
+    return sequences[np.argsort(precursor_idx.to_numpy())]
 
 
 def _annotations(precursor_df: pd.DataFrame) -> pd.DataFrame:
