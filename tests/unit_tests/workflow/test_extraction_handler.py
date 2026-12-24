@@ -10,6 +10,7 @@ from alphadia_search_rs import (
     FeatureSet,
     OptimizationContext,
     QValueSelection,
+    SignalSplit,
 )
 
 from alphadia.constants.settings import CandidateSelection
@@ -22,6 +23,8 @@ from alphadia.workflow.peptidecentric.rust.mapper import (
     FINAL_ROUND_EXCLUDED_FEATURES,
 )
 from alphadia.workflow.peptidecentric.rust.workflow import main_search_selection
+
+HANDLER = "alphadia.workflow.peptidecentric.rust.extraction_handler"
 
 OPTIMIZATION_CONTEXT_PARAMS = {
     "rt_error": 120.0,
@@ -248,7 +251,13 @@ def test_main_search_selection_takes_the_limits_of_the_memory_saving_mode(
 
 
 def _fdr_handler(fit_predict):
-    config = {"fdr": {"competitive_scoring": True, "fdr": 0.01}}
+    config = {
+        "fdr": {
+            "competitive_scoring": True,
+            "fdr": 0.01,
+        },
+        "search": {"compete_for_fragments": True},
+    }
     fdr_manager = MagicMock(name="fdr_manager")
     fdr_manager.cross_fit_predict.side_effect = fit_predict
     return _create_handler(config, fdr_manager=fdr_manager), fdr_manager
@@ -297,38 +306,56 @@ def test_perform_fdr_quantifies_only_the_competing_candidates():
     assert precursor_fdr_df["precursor_idx"].tolist() == [1, 3]
 
 
-@patch("alphadia.workflow.peptidecentric.rust.extraction_handler.SignalDeconvolution")
-def test_perform_fdr_keeps_the_psms_with_own_evidence_in_the_final_round(
+@patch(f"{HANDLER}.SignalDeconvolution")
+def test_perform_fdr_scores_the_divided_signal_in_the_final_round(
     mock_deconvolution,
 ):
-    # Given: a main search with three PSMs: without evidence of its own, with all of it, and with 80 % of it
+    # Given: a first FDR of four PSMs, of which precursor 4 is too poor to take part in the split and precursor 3 to
+    # claim signal of others, and a second FDR that resolves its PSMs best first
+    names = SignalSplit.feature_names()
+    signal_split = mock_deconvolution.return_value.split.return_value
+    signal_split.features.return_value = np.arange(3.0 * len(names)).reshape(3, -1)
     own_evidence = mock_deconvolution.return_value.own_evidence
-    own_evidence.return_value = np.array([0.5, 1.001, 0.8])
-    tested = pd.DataFrame(
-        {"precursor_idx": [3, 1, 2], "rank": [1, 0, 0], "proba": [0.1, 0.2, 0.2]}
-    )
-    received = {}
+    own_evidence.return_value = np.array([0.8, 0.5, 0.4])
+    calls = []
 
-    def fit_predict(features_df, **kwargs):
-        received["kept"] = kwargs["resolve_shared_signal"](tested)
-        return features_df.assign(qval=0.0)
+    def fit_predict(psm_df, **kwargs):
+        calls.append((psm_df, kwargs))
+        if len(calls) == 1:
+            return psm_df.assign(proba=[0.1, 0.2, 0.3, 0.9], qval=[0.0, 0.1, 0.5, 0.6])
+        return kwargs["resolve_shared_signal"](
+            psm_df.iloc[[2, 0, 1]].assign(proba=[0.2, 0.3, 0.4])
+        ).assign(qval=0.0)
 
     handler, _ = _fdr_handler(fit_predict)
-    features_df, candidates = _fdr_inputs()
+    features_df = pd.DataFrame({"precursor_idx": [1, 2, 3, 4], "rank": [0, 0, 1, 0]})
+    candidates = MagicMock(name="candidates")
 
     # When: the handler performs the FDR of the final round
-    handler.perform_fdr(features_df, candidates, final_round=True)
+    precursor_fdr_df = handler.perform_fdr(features_df, candidates, final_round=True)
 
-    # Then: the test gets the PSMs in the order of the FDR step
-    _, _, given_candidates, precursor_idx, rank, proba = own_evidence.call_args.args
+    # Then: the first FDR has neither target-decoy competition nor fragment competition
+    (_, first), (split_df, second) = calls
+    assert not first["competitive"]
+    assert first["fragment_provider"] is None
+    # the split gets the best PSM of each precursor up to a q-value of 50 %
+    _, _, given_candidates, precursor_idx, rank, proba, claims = (
+        mock_deconvolution.return_value.split.call_args.args
+    )
     assert given_candidates is candidates
-    assert precursor_idx.tolist() == [3, 1, 2]
-    assert rank.tolist() == [1, 0, 0]
-    assert proba.tolist() == [0.1, 0.2, 0.2]
-    # and the first PSM is removed, the second keeps its odds of 1 / 4, and those of the third rise by 1 / 0.8^2
-    assert received["kept"]["precursor_idx"].tolist() == [1, 2]
+    assert precursor_idx.tolist() == [1, 2, 3]
+    assert rank.tolist() == [0, 0, 1]
+    assert proba.tolist() == [0.1, 0.2, 0.3]
+    assert claims.tolist() == [True, True, False]
+    # the second FDR scores its features only, with target-decoy competition
+    assert second["competitive"]
+    assert second["feature_columns"] == names
+    np.testing.assert_array_equal(split_df[names], signal_split.features.return_value)
+    # two PSMs have too little evidence of their own, and the odds of 1 / 4 of the other one rise by 1 / 0.8^2
+    assert own_evidence.call_args.args[3].tolist() == [3, 1, 2]
+    assert precursor_fdr_df["precursor_idx"].tolist() == [3]
     odds = 0.25 / 0.8**2
-    np.testing.assert_allclose(received["kept"]["proba"], [0.2, odds / (1 + odds)])
+    np.testing.assert_allclose(precursor_fdr_df["proba"], odds / (1 + odds))
 
 
 def test_perform_fdr_uses_given_fragments():
@@ -366,17 +393,18 @@ def test_perform_fdr_sets_the_features_and_folds_of_the_round(
     features_df, _ = _fdr_inputs()
 
     # When: the handler performs FDR in the final round or in a calibration round
-    handler.perform_fdr(
-        features_df,
-        pd.DataFrame(),
-        final_round=final_round,
-    )
+    with patch.object(
+        handler, "_perform_fdr_on_split_signal", side_effect=lambda psm_df, _: psm_df
+    ) as mock_split:
+        handler.perform_fdr(features_df, pd.DataFrame(), final_round=final_round)
 
     # Then: only the final round excludes the final round features, and each round has its number of folds
     kwargs = fdr_manager.cross_fit_predict.call_args.kwargs
     assert kwargs["excluded_columns"] == excluded
     assert kwargs["n_folds"] == n_folds
     assert kwargs["train_on_best_candidate"] is final_round
+    # and only the final round divides the shared signal
+    assert mock_split.called == final_round
 
 
 @pytest.mark.parametrize("fragment_isotopes", [False, True])
@@ -404,9 +432,6 @@ def test_quantify_candidates_sets_the_fragment_isotopes_of_the_quantification(
     mock_params_cls.return_value.update.assert_any_call(
         {"fragment_isotopes": fragment_isotopes}
     )
-
-
-HANDLER = "alphadia.workflow.peptidecentric.rust.extraction_handler"
 
 
 class _RecordingScoringParameters:

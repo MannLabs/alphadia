@@ -16,6 +16,7 @@ from alphadia_search_rs import (
     ScoringParameters,
     SelectionParameters,
     SignalDeconvolution,
+    SignalSplit,
 )
 from alphadia_search_rs import DIAData as DiaDataRust
 
@@ -44,6 +45,11 @@ from alphadia.workflow.peptidecentric.rust.mapper import (
 MIN_OWN_EVIDENCE = 0.5
 # The log odds of a PSM fall by this weight times the logarithm of its share, so shared signal needs a better score.
 OWN_EVIDENCE_WEIGHT = 2.0
+
+# The best candidate of each precursor up to this q-value takes part in the split of shared signal.
+SPLIT_MAX_QVAL = 0.5
+# Up to this q-value, it claims signal of others.
+SPLIT_CLAIM_MAX_QVAL = 0.1
 
 
 class RustExtractionHandler(ExtractionHandler):
@@ -323,8 +329,9 @@ class RustExtractionHandler(ExtractionHandler):
             the candidates that enter fragment competition are quantified. The main search needs the candidates.
         final_round : bool, default=False
             Whether this is the FDR of the final search. It leaves `FINAL_ROUND_EXCLUDED_FEATURES` out, trains only on the
-            most target-like candidate of each precursor and is cross-fitted in `CROSS_FIT_FOLDS` folds. A calibration
-            round trains on all candidates, in `CALIBRATION_CROSS_FIT_FOLDS` folds.
+            most target-like candidate of each precursor and is cross-fitted in `CROSS_FIT_FOLDS` folds. Instead of
+            fragment competition, it divides the shared signal, see `_perform_fdr_on_split_signal`. A calibration round
+            trains on all candidates, in `CALIBRATION_CROSS_FIT_FOLDS` folds.
         max_qval : float, optional
             Keep the precursors up to this q-value instead of `fdr.fdr`.
 
@@ -344,22 +351,57 @@ class RustExtractionHandler(ExtractionHandler):
             )
             return fragments_df
 
+        # The PSMs of a calibration round come from several batches, whose candidates no handler has together.
+        is_split = final_round and self._config["search"]["compete_for_fragments"]
         precursor_fdr_df = self._fdr_manager.cross_fit_predict(
             features_df,
             n_folds=CROSS_FIT_FOLDS if final_round else CALIBRATION_CROSS_FIT_FOLDS,
-            competitive=self._config["fdr"]["competitive_scoring"],
-            fragment_provider=fragments_of,
+            # The split needs the best candidate of each precursor. Its FDR lets targets and decoys compete.
+            competitive=self._config["fdr"]["competitive_scoring"] and not is_split,
+            fragment_provider=None if is_split else fragments_of,
             excluded_columns=FINAL_ROUND_EXCLUDED_FEATURES if final_round else (),
             train_on_best_candidate=final_round,
-            # The PSMs of a calibration round come from several batches, whose candidates no handler has together.
-            resolve_shared_signal=partial(self._resolve_shared_signal, fragments)
-            if final_round
-            else None,
         )
+        if is_split:
+            precursor_fdr_df = self._perform_fdr_on_split_signal(
+                precursor_fdr_df, fragments
+            )
         return precursor_fdr_df[
             precursor_fdr_df["qval"]
             <= (self._config["fdr"]["fdr"] if max_qval is None else max_qval)
         ]
+
+    def _perform_fdr_on_split_signal(
+        self, psm_df: pd.DataFrame, candidates: CandidateCollection
+    ) -> pd.DataFrame:
+        """Divide the signal of shared fragments between the PSMs, and perform FDR on the parts.
+
+        `psm_df` holds the best PSM of each precursor. The classifier of this FDR sees the score of the first one and how
+        well the part of each PSM fits its library spectrum, see `alphadia_search_rs.SignalSplit`.
+        """
+        psm_df = psm_df[psm_df["qval"] <= SPLIT_MAX_QVAL].reset_index(drop=True)
+        signal_split = SignalDeconvolution(
+            self._optimization_context.ms2_error, self._optimization_context.fwhm_rt
+        ).split(
+            self._dia_data,
+            self._spectral_library.speclib,
+            candidates,
+            psm_df["precursor_idx"].to_numpy(dtype=np.uint64),
+            psm_df["rank"].to_numpy(dtype=np.uint64),
+            psm_df["proba"].to_numpy(dtype=np.float64),
+            (psm_df["qval"] <= SPLIT_CLAIM_MAX_QVAL).to_numpy(),
+        )
+        feature_names = SignalSplit.feature_names()
+        psm_df[feature_names] = signal_split.features()
+
+        return self._fdr_manager.cross_fit_predict(
+            psm_df,
+            n_folds=CROSS_FIT_FOLDS,
+            competitive=self._config["fdr"]["competitive_scoring"],
+            fragment_provider=None,
+            feature_columns=feature_names,
+            resolve_shared_signal=partial(self._resolve_shared_signal, candidates),
+        )
 
     def _resolve_shared_signal(
         self, candidates: CandidateCollection, psm_df: pd.DataFrame

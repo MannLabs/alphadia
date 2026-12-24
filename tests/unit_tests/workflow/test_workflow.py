@@ -391,6 +391,27 @@ def test_fdr_manager_cross_fit_predict_leaves_out_excluded_columns(
 
 
 @patch("alphadia.workflow.managers.fdr_manager.fdr.perform_cross_fit_fdr")
+def test_fdr_manager_cross_fit_predict_uses_the_given_feature_columns(
+    perform_cross_fit_fdr,
+):
+    """Test that the given feature columns take the place of those of the manager."""
+    # Given: an FDR manager, and PSMs with a feature that it does not know
+    fdr_manager = _create_fdr_manager()
+
+    # When: the manager fits on this feature
+    fdr_manager.cross_fit_predict(
+        fdr_testdata(FDR_TEST_FEATURES).assign(split_logit=0.0),
+        n_folds=1,
+        competitive=False,
+        fragment_provider=None,
+        feature_columns=["split_logit"],
+    )
+
+    # Then: the classifier uses this feature only
+    assert perform_cross_fit_fdr.call_args.args[1] == ["split_logit"]
+
+
+@patch("alphadia.workflow.managers.fdr_manager.fdr.perform_cross_fit_fdr")
 def test_fdr_manager_continues_one_classifier_per_feature_columns(
     perform_cross_fit_fdr,
 ):

@@ -224,7 +224,8 @@ class FDRManager(BaseManager):
         *,
         n_folds: int,
         competitive: bool,
-        fragment_provider: Callable[[pd.DataFrame], pd.DataFrame],
+        fragment_provider: Callable[[pd.DataFrame], pd.DataFrame] | None,
+        feature_columns: Collection[str] | None = None,
         excluded_columns: Collection[str] = (),
         train_on_best_candidate: bool = False,
         resolve_shared_signal: Callable[[pd.DataFrame], pd.DataFrame] | None = None,
@@ -239,8 +240,10 @@ class FDRManager(BaseManager):
             The number of cross-fit folds. All fits on the same feature columns need the same number.
         competitive: bool
             Whether competitive scoring should be used.
-        fragment_provider: Callable[[pd.DataFrame], pd.DataFrame]
-            Returns the fragments of the PSMs it is given, for fragment competition.
+        fragment_provider: Callable[[pd.DataFrame], pd.DataFrame] | None
+            Returns the fragments of the PSMs it is given, for fragment competition. None: no fragment competition.
+        feature_columns: Collection[str] | None
+            The features of the classifier, instead of those of this manager.
         excluded_columns: Collection[str]
             Feature columns the classifier does not use in this call, although `features_df` carries them.
         train_on_best_candidate: bool
@@ -250,7 +253,7 @@ class FDRManager(BaseManager):
         """
         available_columns = list(
             set(features_df.columns)
-            .intersection(set(self.feature_columns))
+            .intersection(feature_columns or self.feature_columns)
             .difference(excluded_columns)
         )
         self._check_valid_input(available_columns, -1, "precursor", features_df)
@@ -269,9 +272,7 @@ class FDRManager(BaseManager):
             fragment_provider=fragment_provider
             if self._compete_for_fragments
             else None,
-            resolve_shared_signal=resolve_shared_signal
-            if self._compete_for_fragments
-            else None,
+            resolve_shared_signal=resolve_shared_signal,
             dia_data=self._dia_data,
             figure_path=self.figure_path,
             random_state=self._next_random_state(),
