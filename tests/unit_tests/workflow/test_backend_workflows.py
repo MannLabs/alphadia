@@ -423,6 +423,7 @@ def _rt_adaptation_handler(sequence_effect: float, *, transfer_library: bool = F
     precursor_df = pd.DataFrame(
         {
             "precursor_idx": rng.permutation(n),
+            "sequence": sequences,
             "rt_library": rt,
             "rt_observed": rt + late + rng.normal(0, 0.5, n),
             "decoy": (np.arange(n) >= 600).astype(int),
@@ -430,8 +431,9 @@ def _rt_adaptation_handler(sequence_effect: float, *, transfer_library: bool = F
         }
     )
     library = MagicMock(columns=["sequence"])
-    library.get_precursor_df.return_value = pd.DataFrame(
-        {"precursor_idx": precursor_df["precursor_idx"], "sequence": sequences}
+    adapted_library = library.with_adapted_rt.return_value
+    adapted_library.get_precursor_df.return_value = pd.DataFrame(
+        {"precursor_idx": precursor_df["precursor_idx"], "rt_library": rt + late}
     ).sort_values("precursor_idx")
     calibration_manager = CalibrationManager(has_ms1=False, has_mobility=False)
     calibration_manager.fit(precursor_df[:600], "precursor")
@@ -476,10 +478,13 @@ def test_adapt_library_rt_corrects_the_rt_for_the_sequence():
 )
 def test_adapt_library_rt_keeps_the_library(sequence_effect, transfer_library, columns):
     """Test that the library stays without an effect of the sequence, with a transfer library, and for an MBR library."""
+    # Given
     handler, search, library = _rt_adaptation_handler(
         sequence_effect, transfer_library=transfer_library
     )
     library.columns = columns
+
+    # When / Then
     assert handler._adapt_library_rt(search) is search
     assert handler._spectral_library is library
     handler._update_rt_prior.assert_not_called()

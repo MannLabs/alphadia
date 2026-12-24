@@ -114,19 +114,12 @@ class RustOptimizationHandler(OptimizationHandler[RustExtractionHandler]):
             or not rt_estimator.is_fitted
         ):
             return search
-        precursor_df = search.precursor_df
-        sequences = encode_sequences(
-            self._spectral_library.get_precursor_df(
-                precursor_df["precursor_idx"].to_numpy(), columns=["sequence"]
-            )
-            .set_index("precursor_idx")["sequence"]
-            .reindex(precursor_df["precursor_idx"])
-        )
-        rt = rt_estimator.predict(precursor_df, inplace=False).astype(np.float32)
-        rt_observed = precursor_df[CalibCols.RT_OBSERVED].to_numpy(dtype=np.float32)
-        is_identified = is_identification(precursor_df).to_numpy()
+        is_identified = is_identification(search.precursor_df).to_numpy()
+        identifications = search.precursor_df[is_identified]
+        rt = rt_estimator.predict(identifications, inplace=False).astype(np.float32)
+        rt_observed = identifications[CalibCols.RT_OBSERVED].to_numpy(dtype=np.float32)
         adaptation = RtAdaptation.fit(
-            sequences[is_identified], rt[is_identified], rt_observed[is_identified]
+            encode_sequences(identifications["sequence"]), rt, rt_observed
         )
         if adaptation is None:
             self._reporter.log_string("The library RT is not adapted to the run.")
@@ -135,25 +128,27 @@ class RustOptimizationHandler(OptimizationHandler[RustExtractionHandler]):
         self._spectral_library = self._spectral_library.with_adapted_rt(
             rt_estimator, adaptation
         )
-        adapted_rt = adaptation.predict(sequences, rt)
-        adapted_rt[is_identified] = adaptation.out_of_fold_rt()
-        search = replace(
-            search,
-            precursor_df=precursor_df.assign(**{CalibCols.RT_LIBRARY: adapted_rt}),
-        )
+        precursor_idx = search.precursor_df["precursor_idx"].to_numpy()
+        library_df = self._spectral_library.get_precursor_df(
+            precursor_idx, columns=[CalibCols.RT_LIBRARY]
+        ).set_index("precursor_idx")
+        adapted_rt = library_df[CalibCols.RT_LIBRARY].reindex(precursor_idx).to_numpy()
+        out_of_fold_rt = adaptation.out_of_fold_rt()
+        precursor_df = search.precursor_df.assign(**{CalibCols.RT_LIBRARY: adapted_rt})
+        precursor_df.loc[is_identified, CalibCols.RT_LIBRARY] = out_of_fold_rt
+        search = replace(search, precursor_df=precursor_df)
         self._calibration_manager.fit(
-            search.precursor_df[is_identified],
+            precursor_df[is_identified],
             CalibrationGroups.PRECURSOR,
             figure_path=self._figure_path,
             estimator_names=[CalibrationEstimators.RT],
         )
         self._update_rt_prior(search)
         before, after = (
-            np.median(np.abs(rt_observed - values)[is_identified])
-            for values in (rt, adapted_rt)
+            np.median(np.abs(rt_observed - values)) for values in (rt, out_of_fold_rt)
         )
         self._reporter.log_string(
-            f"Library RT adapted to the run on {is_identified.sum()} identifications: "
+            f"Library RT adapted to the run on {len(identifications)} identifications: "
             f"median absolute RT error {before:.2f} -> {after:.2f} s",
             verbosity="progress",
         )

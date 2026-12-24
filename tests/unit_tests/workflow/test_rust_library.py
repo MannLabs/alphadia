@@ -385,7 +385,10 @@ def _identifications(n: int) -> pd.DataFrame:
 
 
 def test_encode_sequences_pads_with_zeros():
+    # When
     encoded = encode_sequences(pd.Series(["AC", "ACD"]))
+
+    # Then
     np.testing.assert_array_equal(encoded, [[65, 67, 0], [65, 67, 68]])
 
 

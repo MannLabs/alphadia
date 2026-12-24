@@ -86,7 +86,7 @@ Format: one row per identified precursor per run.
 | `precursor.mz.library` | Calculated (theoretical) m/z based on peptide sequence and modifications | - |
 | `precursor.mz.observed` | Observed m/z | - |
 | `precursor.mz.calibrated` | Calibrated m/z | - |
-| `precursor.rt.library` | Library-annotated retention time (predicted or empirical) | seconds |
+| `precursor.rt.library` | Library-annotated retention time (predicted or empirical), scaled to the run. With the `rust` backend, a predicted value is calibrated and adapted to the run if that lowers its error | seconds |
 | `precursor.rt.observed` | Observed retention time | seconds |
 | `precursor.rt.calibrated` | Calibrated retention time | seconds |
 | `precursor.rt.fwhm` | Full width at half maximum of the RT peak | seconds |
