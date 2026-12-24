@@ -311,7 +311,11 @@ def test_build_precursor_table_gives_the_protein_fdr_the_library_peptides_of_the
     psm_df.to_parquet(raw_folder / "psm.parquet", index=False)
     mock_perform_protein_fdr.side_effect = lambda psm_df, _: psm_df.assign(pg_qval=0.0)
     annotation_count_df = pd.DataFrame(
-        {"annotation": ["AGENE", "BGENE"], "library_peptides": [3, 1]}
+        {
+            "annotation": ["AGENE", "BGENE", "AGENE"],
+            "decoy": [0, 0, 1],
+            "library_peptides": [3, 1, 2],
+        }
     )
 
     # when

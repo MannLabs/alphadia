@@ -208,9 +208,13 @@ def perform_grouping(
 def count_library_peptides_per_annotation(
     library_precursor_df: pd.DataFrame, group_level: str
 ) -> pd.DataFrame:
-    """Count the target peptides of the library for each protein annotation.
+    """Count the peptides of the library for each protein annotation, the targets and the decoys apart.
 
     The protein FDR needs only these counts, so the library does not stay in memory during the output.
+
+    The decoys are counted under their own annotation. Decoys that alphaDIA generates keep the annotation of their
+    target, but the decoys of a library that brings its own can be annotated differently, for example with the
+    proteins of a reversed proteome.
 
     Parameters
     ----------
@@ -222,13 +226,13 @@ def count_library_peptides_per_annotation(
     Returns
     -------
     pd.DataFrame
-        One row per annotation, with the columns `annotation` and `library_peptides`.
+        One row per annotation of the targets and of the decoys, with the columns `annotation`, `decoy` and
+        `library_peptides`.
     """
     return (
-        library_precursor_df[library_precursor_df["decoy"] == 0]
-        .groupby(group_level, observed=True)["sequence"]
+        library_precursor_df.groupby([group_level, "decoy"], observed=True)["sequence"]
         .nunique()
-        .rename_axis("annotation")
+        .rename_axis(["annotation", "decoy"])
         .rename("library_peptides")
         .reset_index()
         .astype({"annotation": str})
@@ -240,7 +244,7 @@ def count_library_peptides_per_group(
     annotation_count_df: pd.DataFrame,
     inference_strategy: str,
 ) -> pd.DataFrame:
-    """Count for each protein group of `psm_df` the target peptides of the library that can belong to it.
+    """Count for each protein group of `psm_df` the library peptides of its class that can belong to it.
 
     A library peptide is given its group by the rule that formed the groups of `psm_df`, so the identified peptides of
     a group and its library peptides count the same thing:
@@ -250,8 +254,9 @@ def count_library_peptides_per_group(
     - heuristic: the peptides whose proteins, restricted to the master proteins, are the proteins of the group. The
       group A;B of the peptides shared by A and B holds the shared peptides only, not all peptides of A and of B.
 
-    Targets and decoys are grouped apart, so they have their own master proteins. A decoy group carries the protein
-    names of its targets and is held against the target peptides of the library.
+    Targets and decoys are grouped apart, so they have their own master proteins. A target group is held against
+    the target peptides of the library and a decoy group against the decoy peptides, so the decoys of a library need
+    not carry the protein names of the targets.
 
     Parameters
     ----------
@@ -269,7 +274,10 @@ def count_library_peptides_per_group(
     """
     counts = []
     for decoy, class_df in psm_df.groupby("decoy"):
-        members = annotation_count_df  # library strategy: the annotation is the group
+        # library strategy: the annotation is the group
+        members = annotation_count_df.loc[
+            annotation_count_df["decoy"] == decoy, ["annotation", "library_peptides"]
+        ]
         if inference_strategy == InferenceStrategy.HEURISTIC:
             members = members.assign(
                 annotation=members["annotation"].apply(

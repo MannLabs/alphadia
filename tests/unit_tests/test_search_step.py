@@ -668,8 +668,9 @@ def test_build_search_output_releases_the_library(mock_output_cls, tmp_path):
     *args, annotation_count_df = mock_output_cls.return_value.build.call_args.args
     assert args == [["/quant/raw1"], None, None]
     assert annotation_count_df.to_dict("list") == {
-        "annotation": ["A"],
-        "library_peptides": [2],
+        "annotation": ["A", "B"],
+        "decoy": [0, 1],
+        "library_peptides": [2, 1],
     }
     assert step.spectral_library is None
 
