@@ -77,7 +77,7 @@ pub struct PeakGroupObservation {
     /// fragment XICs over the context window, summed like `dense_xic`: only with the detection or the
     /// apex-coincidence block in the feature set
     pub context_xic: Option<ContextXic>,
-    /// number of peaks within `WIDE_TOLERANCE_FACTOR` times the mass tolerance of each fragment at the apex scan:
+    /// number of peaks within `WIDE_TOLERANCE_FACTOR` times the mass tolerance of each fragment at `apex_col`:
     /// only with the mass-accuracy block in the feature set
     pub apex_wide_peaks: Option<Vec<u32>>,
 }
@@ -136,7 +136,7 @@ impl PeakGroupObservation {
         }
 
         if feature_set.has_block(FeatureBlockId::MassAccuracy) {
-            let apex = candidate.cycle_center;
+            let apex = candidate.cycle_start + observation.apex_col;
             let extractor = XicExtractor::new(
                 dia_data,
                 precursor.mz,

@@ -346,7 +346,7 @@ fn score_candidate_generic<T: DIADataTrait + Sync>(
         let (features, evidence) = calculate_mass_accuracy_features(
             observation.monoisotopic_xic(),
             &observation.dense_mz,
-            candidate.cycle_center.saturating_sub(candidate.cycle_start),
+            observation.apex_col,
             wide_peaks,
             &precursor.fragment_mz,
             &precursor.fragment_number,

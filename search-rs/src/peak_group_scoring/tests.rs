@@ -2208,6 +2208,32 @@ pub(crate) mod feature_sets {
     }
 
     #[test]
+    fn test_mass_accuracy_reads_the_scan_of_the_profile_apex() {
+        // Given: the same cycle limits around the elution apex, once with the cycle center there and once with it at
+        // the first cycle, which has no peaks
+        let (start, stop) = (APEX_CYCLE - 6, APEX_CYCLE + 3);
+        let score_with_center = |cycle_center: usize| {
+            let candidate = Candidate::new(0, 0, 2.0, start, cycle_center, stop);
+            let scored = crate::peak_group_scoring::algorithm::score(
+                &ScoringParameters::new(),
+                &dia_data(),
+                &library(),
+                &CandidateCollection::from_vec(vec![candidate]),
+            );
+            let feature = scored.iter().next().unwrap();
+            feature.mass_accuracy.unwrap()
+        };
+
+        // When
+        let centered = score_with_center(APEX_CYCLE);
+        let off_center = score_with_center(start);
+
+        // Then: both candidates have the hits and the peak counts of the apex scan
+        assert!(centered.mass_hit_excess > 0.0);
+        assert_eq!(off_center, centered);
+    }
+
+    #[test]
     fn test_full_scores_the_fragment_isotopes_of_the_apex_candidate() {
         // Given: a run in which every fragment has its M+1 peak and the first fragment has an M-1 peak
         let run = dia_data_with_isotopes();
