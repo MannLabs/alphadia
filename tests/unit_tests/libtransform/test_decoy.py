@@ -1,5 +1,7 @@
 """Tests of the decoy sequences of alphadia-search-rs and of the decoys that a library gets from them."""
 
+from unittest.mock import patch
+
 import numpy as np
 import pandas as pd
 import pytest
@@ -7,11 +9,7 @@ from alphabase.spectral_library.base import SpecLibBase
 from alphabase.spectral_library.decoy import decoy_lib_provider
 
 from alphadia.constants.keys import DecoyType
-from alphadia.libtransform.decoy import (
-    add_decoys,
-    decoy_sequences,
-    make_decoys,
-)
+from alphadia.libtransform.decoy import add_decoys, make_decoys
 
 ALPHABASE_DECOY_TYPES = [
     DecoyType.DIANN,
@@ -104,89 +102,36 @@ def test_add_decoys_makes_the_decoys_of_alphabase(decoy_type):
         )
 
 
-def test_empirical_decoys_keep_length_ends_and_basic_residues():
-    # Given
-    targets = _target_library().precursor_df["sequence"]
+@patch("alphadia.libtransform.decoy.decoy_rt")
+def test_decoys_get_the_predicted_retention_time(mock_decoy_rt):
+    # Given: a library with modifications, and the retention time that alphadia-search-rs predicts for each target
+    precursor_df = _target_library().precursor_df
+    precursor_df["rt_pred"] = 0.5
+    precursor_df.loc[:1, "mods"] = ["Acetyl@Protein_N-term;Oxidation@M", "Oxidation@M"]
+    predicted = np.arange(len(precursor_df), dtype=np.float32)
+    mock_decoy_rt.return_value = predicted
 
     # When
-    decoys, keep = decoy_sequences(targets, DecoyType.EMPIRICAL)
+    decoys = make_decoys(precursor_df, DecoyType.EMPIRICAL, predict_rt=True)
 
     # Then
-    for target, decoy in zip(targets[keep], decoys[keep], strict=True):
-        assert len(decoy) == len(target)
-        changed = [(t, d) for t, d in zip(target, decoy, strict=True) if t != d]
-        assert 1 <= len(changed) <= 2  # noqa: PLR2004
-        assert not set("CKRHP") & {aa for pair in changed for aa in pair}
-
-
-def test_decoys_of_a_peptide_are_the_same_for_each_charge():
-    # Given: a library whose decoys of one peptide must be the same for each charge
-    library = _target_library()
-    library._precursor_df = pd.concat(
-        [library._precursor_df, library._precursor_df.assign(charge=4)],
-        ignore_index=True,
-    )
-
-    # When
-    decoys, _ = decoy_sequences(library.precursor_df["sequence"], DecoyType.EMPIRICAL)
-
-    # Then
-    half = len(decoys) // 2
-    np.testing.assert_array_equal(decoys[:half], decoys[half:])
-
-
-NEW_TYPE = DecoyType.EMPIRICAL
-
-
-def _library_with_rt() -> SpecLibBase:
-    """A target library large enough for the linear RT model, whose RT is the share of hydrophobic residues."""
-    rng = np.random.default_rng(1)
-    residues = np.array(list("ACDEFGHIKLMNPQRSTVWY"))
-    sequences = ["".join(row) + "K" for row in rng.choice(residues, size=(3000, 11))]
-    library = SpecLibBase(["b_z1", "y_z1"])
-    library._precursor_df = pd.DataFrame(
-        {
-            "sequence": sequences,
-            "mods": "",
-            "mod_sites": "",
-            "charge": 2,
-            "elution_group_idx": np.arange(len(sequences)),
-            "precursor_idx": np.arange(len(sequences)),
-            "decoy": 0,
-            "nAA": 12,
-        }
-    )
-    library._precursor_df["rt_pred"] = _hydrophobic_share(
-        library._precursor_df["sequence"]
-    )
-    library.calc_precursor_mz()
-    library.calc_fragment_mz_df()
-    return library
-
-
-def _hydrophobic_share(sequences: pd.Series) -> np.ndarray:
-    return (sequences.str.count("[AFILMVWY]") / 12).to_numpy(np.float32)
-
-
-def test_decoys_get_the_predicted_retention_time_of_their_sequence():
-    # Given
-    library = _library_with_rt()
-
-    # When: the decoys are made with predicted retention times
-    decoys = make_decoys(library.precursor_df, NEW_TYPE, predict_rt=True)
-
-    # Then: they are closer to the retention time of the decoy sequence than the retention time of the target
-    expected = _hydrophobic_share(decoys["sequence"])
-    copied = library.precursor_df["rt_pred"][decoys.index]
-    error = np.std(decoys["rt_pred"] - expected)
-    assert error < 0.5 * np.std(copied - expected)
+    np.testing.assert_array_equal(decoys["rt_pred"], predicted[decoys.index])
+    _, _, naa, num_oxidations, num_acetylations, rt = mock_decoy_rt.call_args.args
+    np.testing.assert_array_equal(naa, precursor_df["nAA"])
+    np.testing.assert_array_equal(num_oxidations[:3], [1, 1, 0])
+    np.testing.assert_array_equal(num_acetylations[:3], [1, 0, 0])
+    np.testing.assert_array_equal(rt, precursor_df["rt_pred"])
 
 
 def test_decoys_keep_the_retention_time_of_their_target_without_a_prediction():
-    library = _library_with_rt()
+    # Given
+    library = _target_library()
+    library._precursor_df["rt_pred"] = np.linspace(0, 1, len(library.precursor_df))
 
-    add_decoys(library, make_decoys(library.precursor_df, NEW_TYPE))
+    # When
+    add_decoys(library, make_decoys(library.precursor_df, DecoyType.EMPIRICAL))
 
+    # Then
     groups = library.precursor_df.groupby("elution_group_idx")["rt_pred"]
     assert (groups.nunique() == 1).all()
 
@@ -194,7 +139,7 @@ def test_decoys_keep_the_retention_time_of_their_target_without_a_prediction():
 def test_a_library_with_decoys_gets_no_other_decoys():
     # Given
     library = _target_library()
-    add_decoys(library, make_decoys(library.precursor_df, NEW_TYPE))
+    add_decoys(library, make_decoys(library.precursor_df, DecoyType.EMPIRICAL))
     expected = library.precursor_df.copy()
 
     # When

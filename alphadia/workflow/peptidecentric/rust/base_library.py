@@ -8,6 +8,7 @@ from alphabase.constants.modification import MOD_MASS
 from alphabase.peptide.fragment import FRAGMENT_TYPES, parse_charged_frag_type
 from alphabase.spectral_library.base import SpecLibBase
 from alphadia_search_rs import SpecLibFlat as SpecLibFlatRust
+from alphadia_search_rs import decoy_precursors
 
 from alphadia.libtransform.decoy import decoy_rows, sequence_matrix
 from alphadia.libtransform.flatten import init_flat_precursor_columns
@@ -60,6 +61,10 @@ def build_rust_library(
         "frag_start_idx": target_df["frag_start_idx"].to_numpy(dtype=np.uint64),
         "frag_stop_idx": target_df["frag_stop_idx"].to_numpy(dtype=np.uint64),
     }
+    _, decoy_mz = decoy_precursors(
+        targets, modifications, AA_ASCII_MASS, MASS_PROTON, MASS_H2O, decoy_type
+    )
+    decoys = decoys.assign(precursor_mz=decoy_mz[decoys.index])
     precursor_df, source = _with_decoys(target_df, decoys)
 
     fragment_mz_df = library.fragment_mz_df

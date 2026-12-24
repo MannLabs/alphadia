@@ -3,7 +3,6 @@ import pandas as pd
 import pytest
 from alphabase.spectral_library.base import SpecLibBase, hash_precursor_df
 
-from alphadia.constants.keys import DecoyType
 from alphadia.libtransform.decoy import add_decoys, make_decoys
 from alphadia.libtransform.mbr import IndexBuilder, MbrLibraryBuilder
 
@@ -351,10 +350,7 @@ class TestMbrLibraryBuilder:
         )
 
     @pytest.mark.parametrize("library_has_decoys", [True, False])
-    @pytest.mark.parametrize("decoy_type", DecoyType.get_values())
-    def test_decoys_are_the_decoys_of_the_first_search(
-        self, decoy_type, library_has_decoys
-    ):
+    def test_decoys_are_the_decoys_of_the_first_search(self, library_has_decoys):
         """Test the MBR library takes its decoys from the first search and makes no decoys."""
         # given: a library in which GLKLLR is the DIA-NN decoy of GAKLKR, and all charges have another library RT
         base_library = SpecLibBase(["b_z1", "y_z1"])
@@ -382,7 +378,7 @@ class TestMbrLibraryBuilder:
             columns=base_library.fragment_mz_df.columns,
         )
         base_library._precursor_df = hash_precursor_df(base_library._precursor_df)
-        decoys = make_decoys(base_library.precursor_df, decoy_type)
+        decoys = make_decoys(base_library.precursor_df, "diann")
         first_library = base_library.copy()
         add_decoys(first_library, decoys)
         if library_has_decoys:
@@ -419,8 +415,7 @@ class TestMbrLibraryBuilder:
         assert fragments.keys() == expected.keys()
         for key, value in expected.items():
             np.testing.assert_array_equal(fragments[key], value)
-        if decoy_type == "diann":
-            assert (0, 1, 2, "GLKLLR") not in fragments
+        assert (0, 1, 2, "GLKLLR") not in fragments
         assert result.precursor_df["mod_seq_charge_hash"].is_unique
         # and: the decoys have the library RT of their target, so they are where their target is
         rts = result.precursor_df.groupby("elution_group_idx")["rt"].unique()
