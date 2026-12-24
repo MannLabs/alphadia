@@ -72,7 +72,7 @@ def make_decoys(
     )
     if predict_rt:
         rt_column = library_rt_column(precursor_df)
-        target_rt = precursor_df[rt_column].to_numpy(dtype=np.float32)
+        target_rt = precursor_df[rt_column].astype(np.float32)
         mods = precursor_df["mods"].fillna("")
         decoys[rt_column] = decoy_rt(
             sequence,
@@ -80,11 +80,11 @@ def make_decoys(
             naa,
             mods.str.count("Oxidation@").to_numpy(dtype=np.uint8),
             mods.str.count("Acetyl@").to_numpy(dtype=np.uint8),
-            target_rt,
+            target_rt.to_numpy(),
         )
         logger.info(
             f"Median distance of the decoys to their target: {(decoys[rt_column] - target_rt).abs().median():.4g} of a "
-            f"library retention time range of {np.nanmax(target_rt) - np.nanmin(target_rt):.4g}"
+            f"library retention time range of {target_rt.max() - target_rt.min():.4g}"
         )
     return decoys[keep]
 

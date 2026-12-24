@@ -151,18 +151,23 @@ def test_a_library_with_decoys_gets_no_other_decoys():
     pd.testing.assert_frame_equal(library.precursor_df, expected)
 
 
-def test_sequences_of_unsupported_length_get_no_decoy():
+@pytest.mark.parametrize("predict_rt", [False, True])
+@pytest.mark.parametrize(
+    ("sequences", "expected"),
+    [(["AGK", "PEPTIDEK", "AG" * 150 + "K"], [1]), (["AGK", "GGK"], [])],
+)
+def test_sequences_of_unsupported_length_get_no_decoy(sequences, expected, predict_rt):
     # Given
-    sequences = pd.Series(["AGK", "PEPTIDEK", "AG" * 150 + "K"])
     precursor_df = pd.DataFrame(
-        {"sequence": sequences, "nAA": sequences.str.len(), "decoy": 0}
+        {"sequence": sequences, "mods": "", "decoy": 0, "rt_pred": 0.5}
     )
+    precursor_df["nAA"] = precursor_df["sequence"].str.len()
 
     # When
-    decoys = make_decoys(precursor_df, DecoyType.DIANN)
+    decoys = make_decoys(precursor_df, DecoyType.DIANN, predict_rt=predict_rt)
 
     # Then
-    assert list(decoys.index) == [1]
+    assert list(decoys.index) == expected
 
 
 def test_unknown_decoy_type_raises():
