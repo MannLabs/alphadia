@@ -101,12 +101,18 @@ class RustOptimizationHandler(OptimizationHandler[RustExtractionHandler]):
         the adapted library RT. In the returned search, each identification has the RT of a fit without its sequence, so
         that the RT tolerance fits peptides that the adaptation has not seen.
 
-        The training RTs of a transfer library come from the library RT, so there is no adaptation with it.
+        There is no adaptation of an MBR library, whose RTs are measured, nor with a transfer library, whose training RTs
+        come from the library RT.
         """
         rt_estimator = self._calibration_manager.get_estimator(
             CalibrationGroups.PRECURSOR, CalibrationEstimators.RT
         )
-        if self._config["transfer_library"]["enabled"] or not rt_estimator.is_fitted:
+        is_mbr_library = "pg_qval" in self._spectral_library.columns
+        if (
+            is_mbr_library
+            or self._config["transfer_library"]["enabled"]
+            or not rt_estimator.is_fitted
+        ):
             return search
         precursor_df = search.precursor_df
         sequences = encode_sequences(

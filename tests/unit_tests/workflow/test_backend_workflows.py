@@ -429,7 +429,7 @@ def _rt_adaptation_handler(sequence_effect: float, *, transfer_library: bool = F
             "qval": 0.001,
         }
     )
-    library = MagicMock()
+    library = MagicMock(columns=["sequence"])
     library.get_precursor_df.return_value = pd.DataFrame(
         {"precursor_idx": precursor_df["precursor_idx"], "sequence": sequences}
     ).sort_values("precursor_idx")
@@ -471,13 +471,15 @@ def test_adapt_library_rt_corrects_the_rt_for_the_sequence():
 
 
 @pytest.mark.parametrize(
-    ("sequence_effect", "transfer_library"), [(0.0, False), (3.0, True)]
+    ("sequence_effect", "transfer_library", "columns"),
+    [(0.0, False, []), (3.0, True, []), (3.0, False, ["pg_qval"])],
 )
-def test_adapt_library_rt_keeps_the_library(sequence_effect, transfer_library):
-    """Test that the library stays without an effect of the sequence, and for a transfer library."""
+def test_adapt_library_rt_keeps_the_library(sequence_effect, transfer_library, columns):
+    """Test that the library stays without an effect of the sequence, with a transfer library, and for an MBR library."""
     handler, search, library = _rt_adaptation_handler(
         sequence_effect, transfer_library=transfer_library
     )
+    library.columns = columns
     assert handler._adapt_library_rt(search) is search
     assert handler._spectral_library is library
     handler._update_rt_prior.assert_not_called()
