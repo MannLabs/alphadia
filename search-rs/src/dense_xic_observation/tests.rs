@@ -413,6 +413,28 @@ fn test_extractor_fills_only_the_given_rows() {
     assert_eq!(xic[[2, 0]], 2000.0);
 }
 
+#[test]
+fn test_count_peaks_counts_the_peaks_within_the_tolerance_of_each_mz() {
+    // Given: peaks at 200.0 and 200.1 (500 ppm apart) in cycle 10 only
+    let dia_data = simple_dia_data();
+    let count = |cycles: Range<usize>, mass_tolerance: f32| {
+        XicExtractor::new(
+            &dia_data,
+            200.0,
+            MobilityFilter::Any,
+            cycles.start,
+            cycles.end,
+            mass_tolerance,
+        )
+        .count_peaks(&[200.0, 200.1, 300.0])
+    };
+
+    // When / Then: each m/z counts its own peak at 20 ppm and both at 1000 ppm, and the cycles before have none
+    assert_eq!(count(10..11, 20.0), vec![1, 1, 0]);
+    assert_eq!(count(10..11, 1000.0), vec![2, 2, 0]);
+    assert_eq!(count(0..10, 1000.0), vec![0, 0, 0]);
+}
+
 mod scan_filter {
     use super::*;
     use crate::mz_index::MZIndex;

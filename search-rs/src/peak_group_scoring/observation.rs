@@ -136,13 +136,16 @@ impl PeakGroupObservation {
         }
 
         if feature_set.has_block(FeatureBlockId::MassAccuracy) {
-            observation.apex_wide_peaks = Some(apex_wide_peaks(
+            let apex = candidate.cycle_center;
+            let extractor = XicExtractor::new(
                 dia_data,
-                precursor,
-                candidate,
-                params.mass_tolerance,
+                precursor.mz,
                 mobility,
-            ));
+                apex,
+                apex + 1,
+                WIDE_TOLERANCE_FACTOR * params.mass_tolerance,
+            );
+            observation.apex_wide_peaks = Some(extractor.count_peaks(&precursor.fragment_mz));
         }
 
         let has_ms1_block = feature_set.has_block(FeatureBlockId::Ms1);
@@ -430,31 +433,6 @@ fn shadow_xic<T: DIADataTrait>(
         &shadow_mz(&precursor.fragment_mz),
     )
     .dense_xic
-}
-
-/// The number of peaks within `WIDE_TOLERANCE_FACTOR` times the mass tolerance of each fragment at the apex scan of
-/// the candidate.
-fn apex_wide_peaks<T: DIADataTrait>(
-    dia_data: &T,
-    precursor: &Precursor,
-    candidate: &Candidate,
-    mass_tolerance: f32,
-    mobility: MobilityFilter,
-) -> Vec<u32> {
-    let mut num_peaks = vec![0; precursor.fragment_mz.len()];
-    XicExtractor::new(
-        dia_data,
-        precursor.mz,
-        mobility,
-        candidate.cycle_center,
-        candidate.cycle_center + 1,
-        WIDE_TOLERANCE_FACTOR * mass_tolerance,
-    )
-    .for_each_row_peak(
-        precursor.fragment_mz.iter().copied().enumerate(),
-        |row, _, _, _| num_peaks[row] += 1,
-    );
-    num_peaks
 }
 
 /// The (row, m/z) pairs of the isotope peak `offset` of the fragments that `rows` marks.
