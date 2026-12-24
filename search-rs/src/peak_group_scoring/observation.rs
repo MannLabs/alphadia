@@ -13,6 +13,7 @@ use crate::peak_group_scoring::detection::shadow::shadow_mz;
 use crate::peak_group_scoring::feature_set::FeatureBlockId;
 use crate::peak_group_scoring::flank::{fwhm_cycles, ContextWindow, ContextXic};
 use crate::peak_group_scoring::fragment_isotope::counts_for_isotope_features;
+use crate::peak_group_scoring::mass_accuracy::WIDE_TOLERANCE_FACTOR;
 use crate::peak_group_scoring::ms1::accuracy::ACCURATE_PPM;
 use crate::peak_group_scoring::ms1::{isotope_trace_mz, ISOTOPES_BELOW};
 use crate::peak_group_scoring::utils::{
@@ -76,6 +77,9 @@ pub struct PeakGroupObservation {
     /// fragment XICs over the context window, summed like `dense_xic`: only with the detection or the
     /// apex-coincidence block in the feature set
     pub context_xic: Option<ContextXic>,
+    /// number of peaks within `WIDE_TOLERANCE_FACTOR` times the mass tolerance of each fragment at `apex_col`:
+    /// only with the mass-accuracy block in the feature set
+    pub apex_wide_peaks: Option<Vec<u32>>,
 }
 
 impl PeakGroupObservation {
@@ -129,6 +133,19 @@ impl PeakGroupObservation {
                 params.mass_tolerance,
                 mobility,
             ));
+        }
+
+        if feature_set.has_block(FeatureBlockId::MassAccuracy) {
+            let apex = candidate.cycle_start + observation.apex_col;
+            let extractor = XicExtractor::new(
+                dia_data,
+                precursor.mz,
+                mobility,
+                apex,
+                apex + 1,
+                WIDE_TOLERANCE_FACTOR * params.mass_tolerance,
+            );
+            observation.apex_wide_peaks = Some(extractor.count_peaks(&precursor.fragment_mz));
         }
 
         let has_ms1_block = feature_set.has_block(FeatureBlockId::Ms1);
@@ -275,6 +292,7 @@ impl PeakGroupObservation {
             ms1: None,
             shadow_xic: None,
             context_xic,
+            apex_wide_peaks: None,
         }
     }
 

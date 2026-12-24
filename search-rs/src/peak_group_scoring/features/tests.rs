@@ -46,6 +46,7 @@ fn numbered_calibration_feature() -> CandidateFeature {
         apex_coincidence: None,
         scan_context: None,
         mobility: None,
+        mass_accuracy: None,
     }
 }
 
@@ -132,6 +133,15 @@ fn numbered_full_feature() -> CandidateFeature {
             mobility_apex_spread: 75.0,
             mobility_ms1_corr: 76.0,
         }),
+        mass_accuracy: Some(MassAccuracyFeatures {
+            mass_llr_apex: 77.0,
+            mass_llr_expected: 78.0,
+            mass_llr_z: 79.0,
+            mass_near_misses: 80.0,
+            mass_side_density: 81.0,
+            mass_hit_excess: 82.0,
+            mass_hit_surprise: 83.0,
+        }),
     }
 }
 
@@ -203,7 +213,8 @@ fn test_full_feature_names_are_the_names_of_its_blocks_in_order() {
             DetectionFeatures::NAMES,
             ApexCoincidenceFeatures::NAMES,
             ScanContextFeatures::NAMES,
-            MobilityFeatures::NAMES
+            MobilityFeatures::NAMES,
+            MassAccuracyFeatures::NAMES
         ]
         .concat()
     );
@@ -225,6 +236,7 @@ fn test_calibration_leaves_out_the_features_of_the_other_blocks() {
         DetectionFeatures::NAMES,
         ApexCoincidenceFeatures::NAMES,
         ScanContextFeatures::NAMES,
+        MassAccuracyFeatures::NAMES,
     ]
     .concat()
     {
@@ -282,11 +294,12 @@ fn test_full_appends_the_ms1_and_detection_blocks_after_the_fragment_isotope_blo
     // given / when
     let names = FeatureSet::Full.feature_names();
 
-    // then: the columns before them keep their positions, and the apex-coincidence, scan-context and mobility blocks
-    // follow them
+    // then: the columns before them keep their positions, and the apex-coincidence, scan-context, mobility and
+    // mass-accuracy blocks follow them
     let num_after = ApexCoincidenceFeatures::NAMES.len()
         + ScanContextFeatures::NAMES.len()
-        + MobilityFeatures::NAMES.len();
+        + MobilityFeatures::NAMES.len()
+        + MassAccuracyFeatures::NAMES.len();
     let num_before = names.len() - 13 - num_after;
     assert_eq!(names[num_before - 1], "mminus1_intensity_share");
     assert_eq!(
@@ -294,7 +307,8 @@ fn test_full_appends_the_ms1_and_detection_blocks_after_the_fragment_isotope_blo
         [
             ApexCoincidenceFeatures::NAMES,
             ScanContextFeatures::NAMES,
-            MobilityFeatures::NAMES
+            MobilityFeatures::NAMES,
+            MassAccuracyFeatures::NAMES
         ]
         .concat()
     );

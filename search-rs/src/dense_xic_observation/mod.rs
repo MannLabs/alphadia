@@ -86,6 +86,16 @@ impl<'a, T: DIADataTrait> XicExtractor<'a, T> {
         });
     }
 
+    /// The number of peaks within the mass tolerance of each m/z, over the cycles and quadrupole observations of the
+    /// extractor.
+    pub fn count_peaks(&self, mz: &[f32]) -> Vec<u32> {
+        let mut num_peaks = vec![0; mz.len()];
+        self.for_each_row_peak(mz.iter().copied().enumerate(), |row, _, _, _| {
+            num_peaks[row] += 1
+        });
+        num_peaks
+    }
+
     /// Calls `add_peak(row, cycle - cycle_start_idx, intensity, mz_idx)` for every peak within the mass tolerance of
     /// each (row, m/z) pair of `rows`, in the cycles and quadrupole observations of the extractor.
     fn for_each_row_peak<I>(&self, rows: I, mut add_peak: impl FnMut(usize, usize, f32, usize))

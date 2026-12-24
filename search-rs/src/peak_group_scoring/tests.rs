@@ -1681,6 +1681,7 @@ fn test_set_cross_candidate_features_sets_the_whole_window_share_block() {
         apex_coincidence: None,
         scan_context: None,
         mobility: None,
+        mass_accuracy: None,
     };
     let mut features = vec![candidate(), candidate()];
     let inputs = vec![
@@ -1728,6 +1729,7 @@ fn test_set_cross_candidate_features_sets_the_whole_scan_context_block() {
         apex_coincidence: None,
         scan_context: None,
         mobility: None,
+        mass_accuracy: None,
     };
     let mut features = vec![candidate(), candidate(), candidate()];
     let inputs = [(1, 5), (1, 5), (2, 5)]
@@ -1797,6 +1799,7 @@ fn test_set_cross_candidate_features_fills_the_faint_terms_from_the_evidence() {
         }),
         scan_context: None,
         mobility: None,
+        mass_accuracy: None,
     };
     let evidence = [detection_evidence(1000.0), detection_evidence(0.0)];
     let mut features = vec![candidate(), candidate()];
@@ -1826,6 +1829,85 @@ fn test_set_cross_candidate_features_fills_the_faint_terms_from_the_evidence() {
 }
 
 #[test]
+fn test_set_cross_candidate_features_fills_the_mass_error_ratios_from_the_evidence() {
+    use super::cross_candidate::{set_cross_candidate_features, CrossCandidateInput};
+    use super::feature_set::FeatureSet;
+    use super::features::CandidateFeature;
+    use super::mass_accuracy::{
+        MassAccuracyFeatures, MassEvidence, MassHit, MassModel, NUM_ERROR_BINS,
+    };
+    // Given: 10,000 candidates with 8 hits each: the 300 with the highest selection scores hit the centre of the
+    // tolerance window, the others any error bin; each with a near-miss count set per candidate
+    const NUM_CANDIDATES: usize = 10_000;
+    const NUM_ACCURATE: usize = 300;
+    let evidence: Vec<MassEvidence> = (0..NUM_CANDIDATES)
+        .map(|i| MassEvidence {
+            hits: (0..8)
+                .map(|k| MassHit {
+                    error_bin: if i < NUM_ACCURATE {
+                        NUM_ERROR_BINS as u8 / 2
+                    } else {
+                        ((i + k) % NUM_ERROR_BINS) as u8
+                    },
+                    intensity_level: 50,
+                    ion_class: 2,
+                })
+                .collect(),
+            selection_score: if i < NUM_ACCURATE { 100.0 } else { 10.0 },
+        })
+        .collect();
+    let candidate = || CandidateFeature {
+        precursor_idx: 0,
+        rank: 0,
+        mobility_observed: f32::NAN,
+        fwhm_mobility: f32::NAN,
+        core: Default::default(),
+        ion_coverage: Some(Default::default()),
+        library_agreement: None,
+        window_share: None,
+        fragment_isotope: None,
+        ms1: None,
+        detection: None,
+        ms1_apex: None,
+        apex_coincidence: None,
+        scan_context: None,
+        mobility: None,
+        mass_accuracy: Some(MassAccuracyFeatures {
+            mass_near_misses: 3.0,
+            ..Default::default()
+        }),
+    };
+    let mut features: Vec<CandidateFeature> = (0..NUM_CANDIDATES).map(|_| candidate()).collect();
+    let inputs = evidence
+        .iter()
+        .map(|evidence| CrossCandidateInput {
+            mass: evidence.clone(),
+            ..Default::default()
+        })
+        .collect();
+
+    // When: the cross-candidate features are set
+    set_cross_candidate_features(FeatureSet::Full, 12, &mut features, inputs);
+
+    // Then: the model values are those of the model fitted on all evidence, the near-miss count is kept
+    let model = MassModel::fit(
+        &evidence.iter().collect::<Vec<_>>(),
+        &vec![true; NUM_CANDIDATES],
+    )
+    .unwrap();
+    for (feature, evidence) in features.iter().zip(&evidence) {
+        let mass = feature.mass_accuracy.unwrap();
+        assert_eq!(
+            (mass.mass_llr_apex, mass.mass_llr_expected, mass.mass_llr_z),
+            model.score(evidence)
+        );
+        assert_eq!(mass.mass_near_misses, 3.0);
+    }
+    let llr = |i: usize| features[i].mass_accuracy.unwrap().mass_llr_apex;
+    assert!(llr(0) > 0.0 && llr(NUM_CANDIDATES - 1) < llr(0));
+}
+
+#[test]
 fn test_apex_window_spans_the_half_width_around_the_apex() {
     use super::utils::apex_window;
     assert_eq!(apex_window(2, 1, 5), (1, 4));
@@ -1847,7 +1929,7 @@ fn test_finite_or_zero_replaces_nan_and_infinity() {
 #[cfg(test)]
 pub(crate) mod feature_sets {
     use crate::candidate::{Candidate, CandidateCollection};
-    use crate::constants::{FragmentType, Loss};
+    use crate::constants::{FragmentType, Loss, PPM};
     use crate::dia_data::DIAData;
     use crate::isotope::ISOTOPE_SPACING;
     use crate::peak_group_scoring::features::CandidateFeatureCollection;
@@ -2063,6 +2145,7 @@ pub(crate) mod feature_sets {
         assert_eq!(apex.fragment_isotope, None);
         assert_eq!(apex.apex_coincidence, None);
         assert_eq!(apex.scan_context, None);
+        assert_eq!(apex.mass_accuracy, None);
         assert_eq!(apex.core.num_over_80, FRAGMENTS.len() as f32);
     }
 
@@ -2083,6 +2166,71 @@ pub(crate) mod feature_sets {
         // the two candidates have different apex cycles, so each is alone in its apex scan
         assert_eq!(apex.scan_context.unwrap().scan_log_candidates, 0.0);
         assert!(apex.scan_context.unwrap().claim_rarity > 0.0);
+        // every fragment is hit and no other peak is near; the run has too few hits for the mass-error model
+        let mass_accuracy = apex.mass_accuracy.unwrap();
+        assert_eq!(mass_accuracy.mass_near_misses, 0.0);
+        assert!(mass_accuracy.mass_hit_excess > 0.0);
+        assert_eq!(mass_accuracy.mass_llr_apex, 0.0);
+    }
+
+    #[test]
+    fn test_observation_counts_the_peaks_around_each_fragment_at_the_apex_scan() {
+        // Given: a run in which the first fragment has a second peak beside the mass tolerance window but inside the
+        // wide window, and the last fragment has no peak
+        const SIDE_PEAK_PPM: f32 = 15.0;
+        let (first_mz, first_intensity) = FRAGMENTS[0];
+        let side_peak = (first_mz * (1.0 + SIDE_PEAK_PPM * PPM), first_intensity);
+        let mut spectrum = vec![FRAGMENTS[0], side_peak];
+        spectrum.extend_from_slice(&FRAGMENTS[1..FRAGMENTS.len() - 1]);
+        let dia_data = dia_data_from_spectrum(&spectrum);
+        let precursor = library()
+            .get_precursor_by_idx_filtered(0, crate::speclib_flat::ShortIons::Keep, 100)
+            .unwrap();
+        let candidates = candidates();
+        let apex_candidate = candidates.iter().next().unwrap();
+        let mut calibration_params = ScoringParameters::new();
+        calibration_params.feature_set = FeatureSet::Calibration;
+
+        // When: the observations of the full and of the calibration feature set are extracted
+        let [full, calibration] = [ScoringParameters::new(), calibration_params].map(|params| {
+            PeakGroupObservation::for_feature_set(
+                &dia_data,
+                &precursor,
+                apex_candidate,
+                &params,
+                None,
+            )
+        });
+
+        // Then: the full set counts the peaks in the wide window of each fragment, the calibration set none
+        assert_eq!(full.apex_wide_peaks, Some(vec![2, 1, 1, 1, 1, 0]));
+        assert_eq!(calibration.apex_wide_peaks, None);
+    }
+
+    #[test]
+    fn test_mass_accuracy_reads_the_scan_of_the_profile_apex() {
+        // Given: the same cycle limits around the elution apex, once with the cycle center there and once with it at
+        // the first cycle, which has no peaks
+        let (start, stop) = (APEX_CYCLE - 6, APEX_CYCLE + 3);
+        let score_with_center = |cycle_center: usize| {
+            let candidate = Candidate::new(0, 0, 2.0, start, cycle_center, stop);
+            let scored = crate::peak_group_scoring::algorithm::score(
+                &ScoringParameters::new(),
+                &dia_data(),
+                &library(),
+                &CandidateCollection::from_vec(vec![candidate]),
+            );
+            let feature = scored.iter().next().unwrap();
+            feature.mass_accuracy.unwrap()
+        };
+
+        // When
+        let centered = score_with_center(APEX_CYCLE);
+        let off_center = score_with_center(start);
+
+        // Then: both candidates have the hits and the peak counts of the apex scan
+        assert!(centered.mass_hit_excess > 0.0);
+        assert_eq!(off_center, centered);
     }
 
     #[test]
@@ -2661,6 +2809,7 @@ fn test_set_cross_candidate_features_fits_noise_model_on_non_best_candidates() {
         apex_coincidence: None,
         scan_context: None,
         mobility: None,
+        mass_accuracy: None,
     };
     let evidence = vec![
         vec![fragment(90, true, true), fragment(0, false, false)],
