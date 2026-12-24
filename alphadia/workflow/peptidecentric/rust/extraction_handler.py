@@ -45,14 +45,6 @@ MIN_OWN_EVIDENCE = 0.5
 # The log odds of a PSM fall by this weight times the logarithm of its share, so shared signal needs a better score.
 OWN_EVIDENCE_WEIGHT = 2.0
 
-# The columns that identify a candidate.
-_CANDIDATE_KEY = ["precursor_idx", "rank"]
-# The peptides up to this q-value are known when the other candidates are scored without their signal.
-KNOWN_PEPTIDE_QVAL = 0.01
-# Multiple of the fitted signal of the known peptides that is taken away. Library intensities are about 30 % off, so the
-# fit alone leaves enough of a strong peptide for others to borrow.
-KNOWN_SIGNAL_MARGIN = 1.5
-
 
 class RustExtractionHandler(ExtractionHandler):
     """Extraction handler using the Rust (alphadia-search-rs) backend.
@@ -164,59 +156,7 @@ class RustExtractionHandler(ExtractionHandler):
         """
         if feature_set == FeatureSet.Full:
             self._log_missing_ms1()
-        return self._score(self._dia_data, candidates, feature_set)
 
-    def score_without_known_signal(
-        self,
-        candidates: CandidateCollection,
-        features_df: pd.DataFrame,
-        known_df: pd.DataFrame,
-    ) -> pd.DataFrame:
-        """Score the candidates on the run without the fragment signal of the known peptides.
-
-        A candidate that borrows its fragments from a known peptide loses them, whether it is a target or a decoy. A
-        peptide that elutes under a known one gets features without this interference.
-
-        Parameters
-        ----------
-        candidates : CandidateCollection
-            All selected candidates
-        features_df : pd.DataFrame
-            The features of `candidates` from `score_candidates`
-        known_df : pd.DataFrame
-            The PSMs of the known peptides, targets and decoys. They keep their features.
-
-        Returns
-        -------
-        pd.DataFrame
-            The features of all candidates, in the order of `features_df`
-        """
-        residual_run = SignalDeconvolution(
-            self._optimization_context.ms2_error, self._optimization_context.fwhm_rt
-        ).residual_run(
-            self._dia_data,
-            self._spectral_library.speclib,
-            candidates,
-            known_df["precursor_idx"].to_numpy(dtype=np.uint64),
-            known_df["rank"].to_numpy(dtype=np.uint64),
-            KNOWN_SIGNAL_MARGIN,
-        )
-        self._reporter.log_string(
-            f"Scoring again without the signal of {len(known_df):,} known peptides",
-            verbosity="progress",
-        )
-        known = pd.MultiIndex.from_frame(known_df[_CANDIDATE_KEY])
-        is_known = pd.MultiIndex.from_frame(features_df[_CANDIDATE_KEY]).isin(known)
-        residual_df = self._score(residual_run, candidates, FeatureSet.Full)
-        residual_df.loc[is_known] = features_df.loc[is_known]
-        return residual_df
-
-    def _score(
-        self,
-        dia_data: DiaDataRust,
-        candidates: CandidateCollection,
-        feature_set: FeatureSet,
-    ) -> pd.DataFrame:
         scoring_params = ScoringParameters()
         scoring_params.update(
             {
@@ -228,7 +168,7 @@ class RustExtractionHandler(ExtractionHandler):
             }
         )
         candidate_features = PeakGroupScoring(scoring_params).score(
-            dia_data, self._spectral_library.speclib, candidates
+            self._dia_data, self._spectral_library.speclib, candidates
         )
         if feature_set == FeatureSet.Full:
             # the scoring threads leave free memory in the heap, which the next steps would otherwise add to
@@ -371,7 +311,6 @@ class RustExtractionHandler(ExtractionHandler):
         *,
         final_round: bool = False,
         max_qval: float | None = None,
-        from_scratch: bool = False,
     ) -> pd.DataFrame:
         """Perform FDR on the scored candidates.
 
@@ -388,8 +327,6 @@ class RustExtractionHandler(ExtractionHandler):
             round trains on all candidates, in `CALIBRATION_CROSS_FIT_FOLDS` folds.
         max_qval : float, optional
             Keep the precursors up to this q-value instead of `fdr.fdr`.
-        from_scratch : bool, default=False
-            Start from new networks, instead of training those of the last fit on the same features further.
 
         Returns
         -------
@@ -414,7 +351,6 @@ class RustExtractionHandler(ExtractionHandler):
             fragment_provider=fragments_of,
             excluded_columns=FINAL_ROUND_EXCLUDED_FEATURES if final_round else (),
             train_on_best_candidate=final_round,
-            from_scratch=from_scratch,
             # The PSMs of a calibration round come from several batches, whose candidates no handler has together.
             resolve_shared_signal=partial(self._resolve_shared_signal, fragments)
             if final_round
