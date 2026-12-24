@@ -305,8 +305,8 @@ fdr:
   # whether to keep decoy PSMs in the MBR library
   keep_decoys_in_mbr_library: true
   # decoy generation scheme for the search library and the MBR library: "diann_inner", "diann", "pseudo_reverse" or
-  # "empirical" (one or two inner residues, never C, K, R, H or P, are replaced by residues drawn
-  # from a fixed amino acid composition)
+  # "empirical" (one or two inner residues, never C, K, R, H or P, are replaced by residues that are drawn with their
+  # frequency in the targets of the library)
   # ignored if the provided library already contains decoys
   decoy_type: "diann"
   # whether each decoy gets a retention time of its own, from a model that is fit on the targets of the library, in the

@@ -128,9 +128,7 @@ def test_decoys_of_a_peptide_are_the_same_for_each_charge():
     )
 
     # When
-    decoys, _ = decoy_sequences(
-        library.precursor_df["sequence"], DecoyType.EMPIRICAL
-    )
+    decoys, _ = decoy_sequences(library.precursor_df["sequence"], DecoyType.EMPIRICAL)
 
     # Then
     half = len(decoys) // 2
