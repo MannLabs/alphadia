@@ -17,7 +17,8 @@ use crate::peak_group_scoring::mass_accuracy::WIDE_TOLERANCE_FACTOR;
 use crate::peak_group_scoring::ms1::accuracy::ACCURATE_PPM;
 use crate::peak_group_scoring::ms1::{isotope_trace_mz, ISOTOPES_BELOW};
 use crate::peak_group_scoring::utils::{
-    correlation_axis_0, filter_non_zero, median_axis_0, normalize_profiles,
+    apex_window, correlation_axis_0, filter_non_zero, median_axis_0, normalize_profiles,
+    profile_apex,
 };
 use crate::peak_group_scoring::ScoringParameters;
 use crate::precursor::Precursor;
@@ -49,6 +50,9 @@ pub struct PeakGroupObservation {
     pub median_profile: Vec<f32>,
     /// median of the normalized XICs with signal
     pub median_profile_filtered: Vec<f32>,
+    /// column of the candidate's apex in `dense_xic`: the apex of `median_profile_filtered`, or the candidate's cycle
+    /// center if the profile has no signal (`utils::profile_apex`)
+    pub apex_col: usize,
     /// number of fragment XICs with signal
     pub num_profiles_filtered: usize,
     /// correlation of each normalized XIC with `median_profile_filtered`
@@ -59,6 +63,8 @@ pub struct PeakGroupObservation {
     pub matched_mask: Vec<bool>,
     /// None if the observation has no isotope XICs
     pub isotope_xics: Option<IsotopeXics>,
+    /// the ion mobility window the XICs were extracted in
+    pub mobility: MobilityFilter,
     /// the quadrupole observations the XICs were extracted from: all whose isolation window contains the precursor
     /// m/z, so more than one where isolation windows overlap
     pub quadrupole_observation_indices: Vec<usize>,
@@ -84,7 +90,8 @@ impl PeakGroupObservation {
     /// part of a fragment's signal, so weak fragments give more signal.
     ///
     /// With the detection or the apex-coincidence block, the extraction also covers the context window
-    /// (`ContextWindow`) for `params.fwhm_rt`, and the observation holds the summed fragment XICs over it. The
+    /// (`ContextWindow`) for `params.fwhm_rt` around `apex_col`, and the observation holds the summed fragment XICs
+    /// over it. The
     /// other blocks see the same XICs as without it. With the detection block, the observation also holds the shadow
     /// XICs. With the MS1 or the MS1 apex block, the observation holds the MS1 slice if the run has MS1 scans and the
     /// precursor has isotopes. Only the MS1 block extracts the accurate-mass traces.
@@ -96,15 +103,19 @@ impl PeakGroupObservation {
         isotope_eligible: Option<&[bool]>,
     ) -> Self {
         let feature_set = params.feature_set;
-        let num_cycles = dia_data.rt_index().rt.len();
         let has_detection_block = feature_set.has_block(FeatureBlockId::Detection);
         let context_window = (has_detection_block
             || feature_set.has_block(FeatureBlockId::ApexCoincidence))
         .then(|| {
             let fwhm_cycles = fwhm_cycles(params.fwhm_rt, dia_data.rt_index().delta_t());
-            ContextWindow::around(candidate.cycle_center, fwhm_cycles, num_cycles)
+            ContextWindow::new(fwhm_cycles)
         });
-        let mobility = precursor.mobility_filter(params.mobility_tolerance);
+        let mobility = candidate.centred_mobility_filter(
+            dia_data,
+            precursor,
+            precursor.mobility_filter(params.mobility_tolerance),
+            params.mass_tolerance,
+        );
         let mut observation = Self::extract(
             dia_data,
             precursor,
@@ -166,13 +177,13 @@ impl PeakGroupObservation {
         isotope_eligible: Option<&[bool]>,
         context_window: Option<ContextWindow>,
     ) -> Self {
-        let (start, stop) =
-            context_window.map_or((candidate.cycle_start, candidate.cycle_stop), |window| {
-                (
-                    window.start.min(candidate.cycle_start),
-                    window.stop.max(candidate.cycle_stop),
-                )
-            });
+        let num_cycles = dia_data.rt_index().rt.len();
+        let half_width = context_window.map_or(0, |window| window.half_width);
+        let start = candidate.cycle_start.saturating_sub(half_width);
+        let stop = candidate
+            .cycle_stop
+            .saturating_add(half_width)
+            .min(num_cycles);
         let extractor = XicExtractor::new(
             dia_data,
             precursor.mz,
@@ -202,22 +213,9 @@ impl PeakGroupObservation {
             extractor.fill_rows(&mut mplus1, isotope_rows(precursor, eligible, MPLUS1));
             mplus1
         });
-        let context_xic = context_window.map(|window| {
-            let context = s![.., window.start - start..window.stop - start];
-            let monoisotopic = window_xic.slice(context);
-            let dense_xic = match &window_mplus1 {
-                None => monoisotopic.to_owned(),
-                Some(mplus1) => &monoisotopic + &mplus1.slice(context),
-            };
-            ContextXic::new(
-                dense_xic,
-                candidate.cycle_center - window.start,
-                window.flank_min_distance,
-            )
-        });
-        let (dense_xic, isotopes) = match (isotope_eligible, window_mplus1) {
+        let (dense_xic, isotopes) = match (isotope_eligible, &window_mplus1) {
             (Some(eligible), Some(mplus1)) => {
-                let mplus1 = candidate_cycles(&mplus1);
+                let mplus1 = candidate_cycles(mplus1);
                 (
                     &monoisotopic + &mplus1,
                     Some((monoisotopic, mplus1, eligible.to_vec())),
@@ -231,7 +229,23 @@ impl PeakGroupObservation {
 
         let median_profile = median_axis_0(&normalized_xic);
         let median_profile_filtered = median_axis_0(&filtered_xic);
+        let apex_col = profile_apex(
+            &median_profile_filtered,
+            candidate.cycle_center.saturating_sub(candidate.cycle_start),
+        );
         let correlations = correlation_axis_0(&median_profile_filtered, &normalized_xic);
+
+        let context_xic = context_window.map(|window| {
+            let apex = candidate.cycle_start + apex_col;
+            let (context_start, context_stop) = apex_window(apex, window.half_width, num_cycles);
+            let context = s![.., context_start - start..context_stop - start];
+            let monoisotopic = window_xic.slice(context);
+            let dense_xic = match &window_mplus1 {
+                None => monoisotopic.to_owned(),
+                Some(mplus1) => &monoisotopic + &mplus1.slice(context),
+            };
+            ContextXic::new(dense_xic, apex - context_start, window.flank_min_distance)
+        });
 
         let observation_intensities = dense_xic.sum_axis(Axis(1)).to_vec();
         let matched_mask = observation_intensities.iter().map(|&x| x > 0.0).collect();
@@ -264,11 +278,13 @@ impl PeakGroupObservation {
             dense_mz,
             median_profile,
             median_profile_filtered,
+            apex_col,
             num_profiles_filtered: filtered_xic.shape()[0],
             correlations,
             observation_intensities,
             matched_mask,
             isotope_xics,
+            mobility,
             quadrupole_observation_indices: extractor.into_obs_indices(),
             ms1: None,
             shadow_xic: None,

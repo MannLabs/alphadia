@@ -105,6 +105,7 @@ pub fn calculate_detection_features(
         &observation.dense_xic,
         shadow_xic,
         &observation.median_profile_filtered,
+        observation.apex_col,
         &observation.correlations,
         &precursor.fragment_intensity,
         &precursor.fragment_mz,

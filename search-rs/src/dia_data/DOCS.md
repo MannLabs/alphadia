@@ -187,8 +187,9 @@ has none) or an infinite tolerance gives `Any`, and a NaN or negative tolerance,
 is not finite and positive, is an error.
 
 Selection, scoring and quantification all take the filter from
-`precursor.mobility_filter(mobility_tolerance)`, built from the library ion mobility, the precursor
-column `mobility_library` of the flat library.
+`precursor.mobility_filter(mobility_tolerance)`, built from the search ion mobility of the precursor:
+the calibrated mobility, or the library mobility (the precursor column `mobility_library` of the flat
+library) before the calibration.
 
 # Benefits
 

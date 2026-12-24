@@ -1,4 +1,5 @@
 use super::*;
+use crate::peak_group_scoring::mobility::MobilityFeatures;
 use pyo3::types::PyDict;
 
 /// Core fields hold their 1-based column position, so that a column at the wrong position shows its own value.
@@ -32,6 +33,8 @@ fn numbered_calibration_feature() -> CandidateFeature {
     CandidateFeature {
         precursor_idx: 5,
         rank: 2,
+        mobility_observed: 0.9,
+        fwhm_mobility: 0.02,
         core: numbered_core(),
         ion_coverage: None,
         library_agreement: None,
@@ -42,6 +45,7 @@ fn numbered_calibration_feature() -> CandidateFeature {
         ms1_apex: None,
         apex_coincidence: None,
         scan_context: None,
+        mobility: None,
         mass_accuracy: None,
     }
 }
@@ -51,6 +55,8 @@ fn numbered_full_feature() -> CandidateFeature {
     CandidateFeature {
         precursor_idx: 5,
         rank: 2,
+        mobility_observed: 0.9,
+        fwhm_mobility: 0.02,
         core: numbered_core(),
         ms1_apex: None,
         ion_coverage: Some(IonCoverageFeatures {
@@ -119,14 +125,22 @@ fn numbered_full_feature() -> CandidateFeature {
             scan_log_candidates: 69.0,
             claim_rarity: 70.0,
         }),
+        mobility: Some(MobilityFeatures {
+            mobility_corr: 71.0,
+            mobility_comobile_share: 72.0,
+            mobility_fwhm: 73.0,
+            mobility_apex_delta: 74.0,
+            mobility_apex_spread: 75.0,
+            mobility_ms1_corr: 76.0,
+        }),
         mass_accuracy: Some(MassAccuracyFeatures {
-            mass_llr_apex: 71.0,
-            mass_llr_expected: 72.0,
-            mass_llr_z: 73.0,
-            mass_near_misses: 74.0,
-            mass_side_density: 75.0,
-            mass_hit_excess: 76.0,
-            mass_hit_surprise: 77.0,
+            mass_llr_apex: 77.0,
+            mass_llr_expected: 78.0,
+            mass_llr_z: 79.0,
+            mass_near_misses: 80.0,
+            mass_side_density: 81.0,
+            mass_hit_excess: 82.0,
+            mass_hit_surprise: 83.0,
         }),
     }
 }
@@ -138,9 +152,12 @@ fn assert_unique_without_candidate_keys(names: &[&str]) {
     assert_eq!(unique.len(), names.len());
     assert!(!names.contains(&"precursor_idx"));
     assert!(!names.contains(&"rank"));
+    assert!(!names.contains(&"mobility_observed"));
+    assert!(!names.contains(&"fwhm_mobility"));
 }
 
-/// Checks that the dict of a one-feature collection holds the keys and every feature column at its position.
+/// Checks that the dict of a one-feature collection holds the keys, the observed mobility and every feature column at
+/// its position.
 fn assert_every_column_at_its_position(collection: &CandidateFeatureCollection) {
     pyo3::Python::initialize();
     Python::attach(|py| {
@@ -154,13 +171,16 @@ fn assert_every_column_at_its_position(collection: &CandidateFeatureCollection) 
             .extract()
             .unwrap();
         let rank: Vec<u64> = dict.get_item("rank").unwrap().unwrap().extract().unwrap();
+        let column =
+            |name: &str| -> Vec<f32> { dict.get_item(name).unwrap().unwrap().extract().unwrap() };
         assert_eq!(precursor_idx, vec![5]);
         assert_eq!(rank, vec![2]);
+        assert_eq!(column("mobility_observed"), vec![0.9]);
+        assert_eq!(column("fwhm_mobility"), vec![0.02]);
         let names = collection.feature_set().feature_names();
-        assert_eq!(dict.len(), names.len() + 2);
+        assert_eq!(dict.len(), names.len() + 4);
         for (position, name) in names.iter().enumerate() {
-            let column: Vec<f32> = dict.get_item(*name).unwrap().unwrap().extract().unwrap();
-            assert_eq!(column, vec![(position + 1) as f32], "{name}");
+            assert_eq!(column(name), vec![(position + 1) as f32], "{name}");
         }
     });
 }
@@ -193,6 +213,7 @@ fn test_full_feature_names_are_the_names_of_its_blocks_in_order() {
             DetectionFeatures::NAMES,
             ApexCoincidenceFeatures::NAMES,
             ScanContextFeatures::NAMES,
+            MobilityFeatures::NAMES,
             MassAccuracyFeatures::NAMES
         ]
         .concat()
@@ -273,10 +294,11 @@ fn test_full_appends_the_ms1_and_detection_blocks_after_the_fragment_isotope_blo
     // given / when
     let names = FeatureSet::Full.feature_names();
 
-    // then: the columns before them keep their positions, and the apex-coincidence, scan-context and mass-accuracy
-    // blocks follow them
+    // then: the columns before them keep their positions, and the apex-coincidence, scan-context, mobility and
+    // mass-accuracy blocks follow them
     let num_after = ApexCoincidenceFeatures::NAMES.len()
         + ScanContextFeatures::NAMES.len()
+        + MobilityFeatures::NAMES.len()
         + MassAccuracyFeatures::NAMES.len();
     let num_before = names.len() - 13 - num_after;
     assert_eq!(names[num_before - 1], "mminus1_intensity_share");
@@ -285,6 +307,7 @@ fn test_full_appends_the_ms1_and_detection_blocks_after_the_fragment_isotope_blo
         [
             ApexCoincidenceFeatures::NAMES,
             ScanContextFeatures::NAMES,
+            MobilityFeatures::NAMES,
             MassAccuracyFeatures::NAMES
         ]
         .concat()

@@ -46,27 +46,17 @@ pub fn half_width(fwhm_cycles: Option<f32>) -> usize {
     })
 }
 
-/// The context window of a candidate: the cycles [start, stop) around its apex, for `fwhm_cycles`.
+/// The widths of the context window for `fwhm_cycles`: the cycles at most `half_width` from the apex.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ContextWindow {
-    pub start: usize,
-    pub stop: usize,
+    pub half_width: usize,
     pub flank_min_distance: usize,
 }
 
 impl ContextWindow {
-    /// The context window around `cycle_center` in a run of `num_cycles` cycles.
-    pub fn around(cycle_center: usize, fwhm_cycles: Option<f32>, num_cycles: usize) -> Self {
-        debug_assert!(cycle_center < num_cycles, "the apex is outside the run");
-        let half_width = half_width(fwhm_cycles);
-        // a very wide peak gives a half width near usize::MAX
-        let stop = cycle_center
-            .saturating_add(half_width)
-            .saturating_add(1)
-            .min(num_cycles);
+    pub fn new(fwhm_cycles: Option<f32>) -> Self {
         Self {
-            start: cycle_center.saturating_sub(half_width).min(stop),
-            stop,
+            half_width: half_width(fwhm_cycles),
             flank_min_distance: flank_min_distance(fwhm_cycles),
         }
     }

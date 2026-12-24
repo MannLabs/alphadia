@@ -539,7 +539,7 @@ fn test_with_calibration_without_estimators_gives_the_library_values() {
     };
 
     // When: the view is calibrated without estimators
-    let calibrated = view.with_calibration(None, None, None).unwrap();
+    let calibrated = view.with_calibration(None, None, None, None).unwrap();
 
     // Then: the search values are the library values
     assert_eq!(calibrated.precursor_rt, vec![0.0, 0.5, 1.0]);
@@ -558,7 +558,7 @@ fn test_with_calibration_applies_the_estimators_to_the_library_values() {
 
     // When: the view is calibrated with the estimator for all search values
     let calibrated = view
-        .with_calibration(Some(&estimator), Some(&estimator), Some(&estimator))
+        .with_calibration(Some(&estimator), Some(&estimator), Some(&estimator), None)
         .unwrap();
 
     // Then: each search value is the prediction for its library value
@@ -630,7 +630,9 @@ fn test_isotopes_are_extracted_at_the_calibrated_precursor_mz() {
     let view = three_precursor_library_with_isotopes();
 
     // When: the precursor m/z is calibrated
-    let calibrated = view.with_calibration(None, Some(&estimator), None).unwrap();
+    let calibrated = view
+        .with_calibration(None, Some(&estimator), None, None)
+        .unwrap();
 
     // Then: the precursor m/z, at which the MS1 isotopes are extracted, is the search m/z
     let ms1_mz = |library: &SpecLibFlat, index: usize| {
@@ -962,6 +964,51 @@ mod mobility {
         assert!(mobility[0].is_nan());
         assert_eq!(mobility[1], 1.2);
         assert!(mobility[2].is_nan());
+    }
+
+    #[test]
+    fn test_the_search_reads_the_calibrated_mobility() {
+        // Given: a library in which precursor 30 has no mobility, and an estimator fitted on a shift of 0.03
+        let library = library(vec![0.0, 1.1, 1.2]).unwrap();
+        let input: Vec<f32> = (0..200).map(|i| 0.6 + i as f32 * 0.005).collect();
+        let target: Vec<f32> = input.iter().map(|&x| x + 0.03).collect();
+        let estimator = crate::calibration::CalibrationEstimator::fitted(2, &input, &target);
+
+        // When: the mobility is calibrated, and the search fills each precursor
+        let calibrated = library
+            .with_calibration(None, None, None, Some(&estimator))
+            .unwrap();
+        let mut precursor = calibrated.get_precursor(0);
+        let filled: Vec<f32> = (0..3)
+            .map(|index| {
+                calibrated.fill_precursor_filtered(index, ShortIons::Keep, 6, &mut precursor);
+                precursor.mobility
+            })
+            .collect();
+
+        // Then: the search gets the calibrated mobility, and a precursor without a mobility stays without one
+        assert_relative_eq!(filled[0], 1.13, epsilon = 0.005);
+        assert_relative_eq!(filled[1], 1.23, epsilon = 0.005);
+        assert!(filled[2].is_nan());
+        assert_eq!(
+            mobility_by_precursor_idx(&calibrated)[..2],
+            calibrated.precursor_mobility[..2]
+        );
+    }
+
+    #[test]
+    fn test_a_calibrated_mobility_that_is_not_positive_is_an_error() {
+        // Given: an estimator fitted on a shift of -2
+        let library = library(vec![1.3, 1.1, 1.2]).unwrap();
+        let input: Vec<f32> = (0..200).map(|i| 0.6 + i as f32 * 0.005).collect();
+        let target: Vec<f32> = input.iter().map(|&x| x - 2.0).collect();
+        let estimator = crate::calibration::CalibrationEstimator::fitted(2, &input, &target);
+
+        // When: the mobility is calibrated
+        let result = library.with_calibration(None, None, None, Some(&estimator));
+
+        // Then: it is an error, because the search cannot make a mobility window from it
+        assert!(result.is_err());
     }
 
     #[test]

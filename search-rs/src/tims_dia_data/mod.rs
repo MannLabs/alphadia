@@ -5,7 +5,7 @@
 //! peak kept, so XICs stay 2D (fragments × cycles) while peaks outside the
 //! precursor's ion mobility range are left out.
 
-use numpy::ndarray::{Array1, Array4};
+use numpy::ndarray::{Array1, Array2, Array3, Array4};
 use numpy::{PyArray1, PyArray4};
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
@@ -19,7 +19,7 @@ mod observation;
 use crate::dia_data::Ms1Data;
 use crate::mz_index::MZIndex;
 use crate::rt_index::RTIndex;
-use crate::traits::{DIADataTrait, MobilityFilter};
+use crate::traits::{DIADataTrait, MobilityBinnedXics, MobilityFilter, Mobilograms};
 use layout::RunLayout;
 pub use observation::TimsQuadrupoleObservation;
 
@@ -140,6 +140,23 @@ impl TimsDIAData {
         })
     }
 
+    /// The mean 1/K0 difference of neighbouring scans.
+    fn mobility_step(&self) -> f32 {
+        match (self.scan_mobility.first(), self.scan_mobility.last()) {
+            (Some(first), Some(last)) if self.scan_mobility.len() > 1 => {
+                (first - last).abs() / (self.scan_mobility.len() - 1) as f32
+            }
+            _ => 0.0,
+        }
+    }
+
+    /// A scan filter that keeps exactly the scans within `filter`.
+    fn mobility_scan_mask(&self, filter: MobilityFilter) -> Vec<bool> {
+        let mut mask = vec![false; self.scan_mobility.len()];
+        mask[self.scan_range(filter)].fill(true);
+        mask
+    }
+
     /// Scans `[start, stop)` within the mobility filter; all scans for `MobilityFilter::Any`.
     fn scan_range(&self, filter: MobilityFilter) -> std::ops::Range<usize> {
         let (mobility, tolerance) = match filter {
@@ -154,6 +171,35 @@ impl TimsDIAData {
         let start = self.scan_mobility.partition_point(|m| *m > upper);
         let stop = self.scan_mobility.partition_point(|m| *m >= lower);
         start..stop.max(start)
+    }
+
+    /// Calls `add_peak(fragment, cycle, scan, intensity)` for every peak of `fragment_mz` within `mobility` in the
+    /// cycles `cycle_start..cycle_stop`, from the observations that isolated the precursor.
+    ///
+    /// `fragment` is the index in `fragment_mz`, and `cycle` is relative to `cycle_start`.
+    #[allow(clippy::too_many_arguments)]
+    #[inline]
+    fn for_each_fragment_peak(
+        &self,
+        precursor_mz: f32,
+        mobility: MobilityFilter,
+        fragment_mz: &[f32],
+        cycle_start: usize,
+        cycle_stop: usize,
+        mass_tolerance: f32,
+        mut add_peak: impl FnMut(usize, usize, usize, f32),
+    ) {
+        for (obs_idx, scan_mask) in self.select_observations(precursor_mz, mobility) {
+            for (fragment, &mz) in fragment_mz.iter().enumerate() {
+                self.quadrupole_observations[obs_idx].for_each_peak_with_scan(
+                    &scan_mask,
+                    MZIndex::global().tolerance_range(mz, mass_tolerance),
+                    cycle_start,
+                    cycle_stop,
+                    |cycle, intensity, _, scan| add_peak(fragment, cycle, scan, intensity),
+                );
+            }
+        }
     }
 }
 
@@ -194,9 +240,135 @@ impl DIADataTrait for TimsDIAData {
         mobility: MobilityFilter,
     ) -> Option<(&Ms1Data<TimsQuadrupoleObservation>, Vec<bool>)> {
         let ms1 = self.ms1.as_ref()?;
-        let mut mask = vec![false; self.scan_mobility.len()];
-        mask[self.scan_range(mobility)].fill(true);
-        Some((ms1, mask))
+        Some((ms1, self.mobility_scan_mask(mobility)))
+    }
+
+    fn observed_mobility(
+        &self,
+        precursor_mz: f32,
+        mobility: MobilityFilter,
+        fragment_mz: &[f32],
+        cycle_start: usize,
+        cycle_stop: usize,
+        mass_tolerance: f32,
+    ) -> Option<f32> {
+        let mut total_intensity = 0.0f64;
+        let mut weighted_mobility = 0.0f64;
+        self.for_each_fragment_peak(
+            precursor_mz,
+            mobility,
+            fragment_mz,
+            cycle_start,
+            cycle_stop,
+            mass_tolerance,
+            |_, _, scan, intensity| {
+                total_intensity += intensity as f64;
+                weighted_mobility += intensity as f64 * self.scan_mobility[scan] as f64;
+            },
+        );
+        if total_intensity > 0.0 {
+            return Some((weighted_mobility / total_intensity) as f32);
+        }
+        match mobility {
+            MobilityFilter::Window { mobility, .. } => Some(mobility),
+            MobilityFilter::Any => None,
+        }
+    }
+
+    fn mobilograms(
+        &self,
+        precursor_mz: f32,
+        mobility: MobilityFilter,
+        fragment_mz: &[f32],
+        cycle_start: usize,
+        cycle_stop: usize,
+        mass_tolerance: f32,
+        ms1_mass_tolerance: f32,
+    ) -> Option<Mobilograms> {
+        let scans = self.scan_range(mobility);
+        let mut fragments = Array2::zeros((fragment_mz.len(), scans.len()));
+        self.for_each_fragment_peak(
+            precursor_mz,
+            mobility,
+            fragment_mz,
+            cycle_start,
+            cycle_stop,
+            mass_tolerance,
+            |fragment, _, scan, intensity| fragments[[fragment, scan - scans.start]] += intensity,
+        );
+        let mut ms1 = Vec::new();
+        if let Some(ms1_data) = self.ms1.as_ref() {
+            ms1 = vec![0.0; scans.len()];
+            ms1_data.quadrupole_observation.for_each_peak_with_scan(
+                &self.mobility_scan_mask(mobility),
+                MZIndex::global().tolerance_range(precursor_mz, ms1_mass_tolerance),
+                cycle_start,
+                cycle_stop,
+                |_, intensity, _, scan| ms1[scan - scans.start] += intensity,
+            );
+        }
+        Some(Mobilograms {
+            mobility: self.scan_mobility[scans].to_vec(),
+            fragments,
+            ms1,
+        })
+    }
+
+    fn mobility_binned_xics(
+        &self,
+        precursor_mz: f32,
+        mobility: MobilityFilter,
+        bin_width: f32,
+        fragment_mz: &[f32],
+        cycle_start: usize,
+        cycle_stop: usize,
+        mass_tolerance: f32,
+    ) -> Option<MobilityBinnedXics> {
+        let scans = self.scan_range(mobility);
+        let top = self.scan_mobility.get(scans.start).copied().unwrap_or(0.0);
+        let bin_of_scan: Vec<usize> = scans
+            .clone()
+            .map(|scan| ((top - self.scan_mobility[scan]) / bin_width) as usize)
+            .collect();
+        let num_bins = bin_of_scan.last().map_or(0, |last| last + 1);
+        // The bins of the scans rise with the scan, as the mobility falls with the scan.
+        let bin_scans: Vec<std::ops::Range<usize>> = (0..num_bins)
+            .map(|bin| {
+                let start = bin_of_scan.partition_point(|&b| b < bin);
+                let stop = bin_of_scan.partition_point(|&b| b <= bin);
+                scans.start + start..scans.start + stop
+            })
+            .collect();
+        let mut xics = Array3::zeros((num_bins, fragment_mz.len(), cycle_stop - cycle_start));
+        self.for_each_fragment_peak(
+            precursor_mz,
+            mobility,
+            fragment_mz,
+            cycle_start,
+            cycle_stop,
+            mass_tolerance,
+            |fragment, cycle, scan, intensity| {
+                xics[[bin_of_scan[scan - scans.start], fragment, cycle]] += intensity
+            },
+        );
+        Some(MobilityBinnedXics {
+            xics,
+            scans: bin_scans,
+        })
+    }
+
+    fn scans_mobility_filter(&self, scans: std::ops::Range<usize>) -> Option<MobilityFilter> {
+        if scans.is_empty() || scans.end > self.scan_mobility.len() {
+            return None;
+        }
+        let first = self.scan_mobility[scans.start];
+        let last = self.scan_mobility[scans.end - 1];
+        // Half a scan of margin keeps the outer scans in the window despite rounding.
+        let margin = self.mobility_step() / 2.0;
+        Some(MobilityFilter::Window {
+            mobility: (first + last) / 2.0,
+            tolerance: (first - last).abs() / 2.0 + margin,
+        })
     }
 }
 
