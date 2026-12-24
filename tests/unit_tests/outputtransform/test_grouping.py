@@ -345,14 +345,14 @@ def test_library_peptides_of_a_parsimony_group_are_the_peptides_of_its_master_pr
     assert library_peptides.items() >= {("A", 0): 5, ("B", 0): 3, ("A", 1): 5}.items()
 
 
-def test_library_peptides_are_counted_once_per_annotation_without_decoys():
-    """Test a target peptide with several precursors counts once, and decoys do not count."""
+def test_library_peptides_are_counted_once_per_annotation_and_class():
+    """Test a peptide with several precursors counts once, and the decoys are counted apart from the targets."""
     # given
     library_precursor_df = pd.DataFrame(
         {
-            "genes": ["A", "A", "A", "A;B", "A"],
-            "sequence": ["PEPA", "PEPA", "PEPC", "PEPD", "DECOY"],
-            "decoy": [0, 0, 0, 0, 1],
+            "genes": ["A", "A", "A", "A;B", "A", "A"],
+            "sequence": ["PEPA", "PEPA", "PEPC", "PEPD", "DECOY", "DECOY"],
+            "decoy": [0, 0, 0, 0, 1, 1],
         }
     )
 
@@ -362,10 +362,46 @@ def test_library_peptides_are_counted_once_per_annotation_without_decoys():
     )
 
     # then
-    assert counts.set_index("annotation")["library_peptides"].to_dict() == {
-        "A": 2,
-        "A;B": 1,
+    assert counts.set_index(["annotation", "decoy"])["library_peptides"].to_dict() == {
+        ("A", 0): 2,
+        ("A;B", 0): 1,
+        ("A", 1): 1,
     }
+
+
+@pytest.mark.parametrize(
+    "inference_strategy", ["library", "maximum_parsimony", "heuristic"]
+)
+def test_library_peptides_of_a_decoy_group_with_its_own_annotation_are_the_decoy_peptides(
+    inference_strategy,
+):
+    """Test the decoys of a library that are not named after the targets are held against the decoy peptides."""
+    # given: a library with its own decoys, the peptides of a reversed proteome
+    library_precursor_df = pd.DataFrame(
+        {
+            "proteins": ["A"] * 4 + ["rev_A"] * 3 + ["rev_B"],
+            "sequence": [f"T{i}" for i in range(4)] + [f"D{i}" for i in range(4)],
+            "decoy": [0] * 4 + [1] * 4,
+        }
+    )
+    psm_df = pd.DataFrame(
+        {"pg": ["A", "rev_A"], "pg_master": ["A", "rev_A"], "decoy": [0, 1]}
+    )
+
+    # when
+    counts = grouping.count_library_peptides_per_group(
+        psm_df,
+        grouping.count_library_peptides_per_annotation(
+            library_precursor_df, "proteins"
+        ),
+        inference_strategy,
+    )
+
+    # then: no group of one class takes the peptides of the other
+    library_peptides = counts.set_index(["pg", "decoy"])["library_peptides"].to_dict()
+    assert library_peptides.items() >= {("A", 0): 4, ("rev_A", 1): 3}.items()
+    assert ("rev_A", 0) not in library_peptides
+    assert ("A", 1) not in library_peptides
 
 
 def test_library_peptides_of_a_library_group_are_the_peptides_with_its_annotation():

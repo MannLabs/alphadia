@@ -116,8 +116,8 @@ class SearchPlanOutput:
             groups take their q-values from it instead of from a protein FDR.
 
         annotation_count_df: pd.DataFrame, optional
-            Library peptides of each protein annotation, from `count_library_peptides_per_annotation`. The protein FDR
-            needs it.
+            Library peptides of each protein annotation of the targets and of the decoys, from
+            `count_library_peptides_per_annotation`. The protein FDR needs it.
 
         """
         logger.progress("Processing search outputs")
@@ -337,8 +337,8 @@ class SearchPlanOutput:
             groups take their q-values from it instead of from a protein FDR.
 
         annotation_count_df: pd.DataFrame, optional
-            Library peptides of each protein annotation, from `count_library_peptides_per_annotation`. The protein FDR
-            needs it.
+            Library peptides of each protein annotation of the targets and of the decoys, from
+            `count_library_peptides_per_annotation`. The protein FDR needs it.
 
         Returns
         -------
