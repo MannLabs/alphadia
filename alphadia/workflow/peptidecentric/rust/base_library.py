@@ -10,7 +10,12 @@ from alphabase.spectral_library.base import SpecLibBase
 from alphadia_search_rs import SpecLibFlat as SpecLibFlatRust
 from alphadia_search_rs import decoy_precursors
 
-from alphadia.libtransform.decoy import decoy_rows, sequence_matrix
+from alphadia.libtransform.decoy import (
+    MAX_SEQUENCE_LENGTH,
+    MIN_SEQUENCE_LENGTH,
+    decoy_rows,
+    sequence_matrix,
+)
 from alphadia.libtransform.flatten import init_flat_precursor_columns
 from alphadia.workflow.peptidecentric.rust.library import (
     RustSpectralLibrary,
@@ -25,6 +30,7 @@ def can_build_rust_library(library: SpecLibBase) -> bool:
     return (
         not precursor_df["decoy"].any()
         and "aa_mass_diffs" not in precursor_df.columns
+        and precursor_df["nAA"].between(MIN_SEQUENCE_LENGTH, MAX_SEQUENCE_LENGTH).all()
         and all(_is_supported_fragment_type(c) for c in library.fragment_mz_df.columns)
     )
 

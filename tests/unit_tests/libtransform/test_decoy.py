@@ -151,6 +151,20 @@ def test_a_library_with_decoys_gets_no_other_decoys():
     pd.testing.assert_frame_equal(library.precursor_df, expected)
 
 
+def test_sequences_of_unsupported_length_get_no_decoy():
+    # Given
+    sequences = pd.Series(["AGK", "PEPTIDEK", "AG" * 150 + "K"])
+    precursor_df = pd.DataFrame(
+        {"sequence": sequences, "nAA": sequences.str.len(), "decoy": 0}
+    )
+
+    # When
+    decoys = make_decoys(precursor_df, DecoyType.DIANN)
+
+    # Then
+    assert list(decoys.index) == [1]
+
+
 def test_unknown_decoy_type_raises():
     with pytest.raises(ValueError, match="decoy"):
         make_decoys(_target_library().precursor_df, "reverse")

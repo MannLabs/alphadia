@@ -8,6 +8,10 @@ from alphadia_search_rs import decoy_rt, decoy_sequences
 
 logger = logging.getLogger()
 
+# alphadia-search-rs makes no decoys of shorter sequences and stores `nAA` as u8
+MIN_SEQUENCE_LENGTH = 4
+MAX_SEQUENCE_LENGTH = 255
+
 # the columns with the library retention time, of which the search uses the first that a library has
 LIBRARY_RT_COLUMNS = ["rt_library", "rt", "rt_norm", "rt_pred", "rt_norm_pred", "irt"]
 
@@ -43,12 +47,21 @@ def make_decoys(
     -------
     pd.DataFrame
         The sequence, and the predicted retention time, of each decoy, with the index of its target. Targets whose decoy
-        is a target have no row. The table is empty if `precursor_df` already has decoys.
+        is a target, or whose length is not supported, have no row. The table is empty if `precursor_df` already has
+        decoys.
 
     """
     if precursor_df["decoy"].any():
         logger.info("Decoys already present, skipping decoy generation")
         return pd.DataFrame()
+
+    supported = precursor_df["nAA"].between(MIN_SEQUENCE_LENGTH, MAX_SEQUENCE_LENGTH)
+    if not supported.all():
+        logger.warning(
+            f"{(~supported).sum():,} precursors get no decoy, because they do not have {MIN_SEQUENCE_LENGTH} to "
+            f"{MAX_SEQUENCE_LENGTH} amino acids"
+        )
+        precursor_df = precursor_df[supported]
 
     sequence = sequence_matrix(precursor_df["sequence"])
     naa = precursor_df["nAA"].to_numpy(dtype=np.uint8)
