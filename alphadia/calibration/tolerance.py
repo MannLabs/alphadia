@@ -13,6 +13,9 @@ from alphadia.constants.settings import CalibrationLoop
 PEP_MODEL_INVERSE_REGULARISATION = 1e6
 # Start of the degrees of freedom of the t distribution, between the heavy tail of df=1 and the near normal of df>30.
 INITIAL_DEGREES_OF_FREEDOM = 5.0
+# Upper bound of the fitted degrees of freedom. The likelihood of normal residuals is flat towards infinity, which
+# `OptimizationContext` rejects. At this value, the t distribution is already a normal distribution.
+MAX_DEGREES_OF_FREEDOM = 1e6
 # Lower bound of the start of the scale, as a share of the window, so that its logarithm stays finite.
 MIN_INITIAL_SCALE_SHARE_OF_WINDOW = 1e-6
 # Bounds the PEP away from 0 and 1, so that every candidate keeps a share of both the true and the false density.
@@ -150,6 +153,7 @@ class TrueMatchDistribution:
         if not fit.success:
             return None
         scale, df = np.exp(fit.x)
+        df = min(df, MAX_DEGREES_OF_FREEDOM)
         return cls(scale=float(scale), df=float(df), window=float(window))
 
     @classmethod
