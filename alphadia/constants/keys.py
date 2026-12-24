@@ -162,7 +162,7 @@ class DecoyType(metaclass=ConstantsClass):
     DIANN = "diann"
     DIANN_INNER = "diann_inner"
     PSEUDO_REVERSE = "pseudo_reverse"
-    PROTEOME_INNER_KEEP_KRH_BY_LENGTH = "proteome_inner_keep_krh_by_length"
+    EMPIRICAL = "empirical"
 
 
 class QuantificationLevelName(metaclass=ConstantsClass):

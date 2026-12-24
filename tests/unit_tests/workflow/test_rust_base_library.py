@@ -82,8 +82,8 @@ def _alphabase_library(
         ("diann", 5, False),
         ("pseudo_reverse", 12, False),
         ("diann_inner", 12, False),
-        ("proteome_inner_keep_krh_by_length", 12, False),
-        ("proteome_inner_keep_krh_by_length", 12, True),
+        ("empirical", 12, False),
+        ("empirical", 12, True),
     ],
 )
 def test_build_rust_library_is_the_library_of_the_alphabase_steps(

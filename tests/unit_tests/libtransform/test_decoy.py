@@ -104,12 +104,12 @@ def test_add_decoys_makes_the_decoys_of_alphabase(decoy_type):
         )
 
 
-def test_composition_decoys_keep_length_ends_and_basic_residues():
+def test_empirical_decoys_keep_length_ends_and_basic_residues():
     # Given
     targets = _target_library().precursor_df["sequence"]
 
     # When
-    decoys, keep = decoy_sequences(targets, DecoyType.PROTEOME_INNER_KEEP_KRH_BY_LENGTH)
+    decoys, keep = decoy_sequences(targets, DecoyType.EMPIRICAL)
 
     # Then
     for target, decoy in zip(targets[keep], decoys[keep], strict=True):
@@ -129,7 +129,7 @@ def test_decoys_of_a_peptide_are_the_same_for_each_charge():
 
     # When
     decoys, _ = decoy_sequences(
-        library.precursor_df["sequence"], DecoyType.PROTEOME_INNER_KEEP_KRH_BY_LENGTH
+        library.precursor_df["sequence"], DecoyType.EMPIRICAL
     )
 
     # Then
@@ -137,7 +137,7 @@ def test_decoys_of_a_peptide_are_the_same_for_each_charge():
     np.testing.assert_array_equal(decoys[:half], decoys[half:])
 
 
-NEW_TYPE = DecoyType.PROTEOME_INNER_KEEP_KRH_BY_LENGTH
+NEW_TYPE = DecoyType.EMPIRICAL
 
 
 def _library_with_rt() -> SpecLibBase:
