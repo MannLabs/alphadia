@@ -375,6 +375,32 @@ def test_quantify_candidates_sets_the_fragment_isotopes_of_the_quantification(
 HANDLER = "alphadia.workflow.peptidecentric.rust.extraction_handler"
 
 
+@pytest.mark.parametrize(
+    ("has_mobility", "expected_tolerance"), [(False, 7.0), (True, 15.0)]
+)
+@patch(f"{HANDLER}.parse_quantification", return_value=(MagicMock(), MagicMock()))
+@patch(f"{HANDLER}.PeakGroupQuantification")
+def test_quantify_candidates_uses_a_fixed_ms2_tolerance(
+    mock_quantification, mock_parse_quantification, has_mobility, expected_tolerance
+):
+    # Given: a search with a different MS2 tolerance
+    handler = _create_handler(
+        {},
+        optimization_context=OptimizationContext(
+            **{**OPTIMIZATION_CONTEXT_PARAMS, "ms2_error": 9.0}
+        ),
+    )
+    handler._dia_data.has_mobility = has_mobility
+
+    # When: the handler quantifies candidates
+    with patch.object(handler, "add_columns_from_library"):
+        handler.quantify_candidates(MagicMock(name="candidates"), None)
+
+    # Then: the quantification uses the fixed tolerance
+    quant_params = mock_quantification.call_args.args[0]
+    assert quant_params.tolerance_ppm == expected_tolerance
+
+
 class _RecordingScoringParameters:
     """Stands in for alphadia_search_rs.ScoringParameters, which needs a release with the MS1 parameters."""
 
