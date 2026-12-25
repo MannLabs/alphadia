@@ -7,9 +7,6 @@ FIGURES_FOLDER_NAME = "figures"
 NUM_FEATURES = 46
 MAX_FRAGMENT_MZ_TOLERANCE = 200
 
-QUANT_MS2_TOLERANCE = 7.0
-QUANT_MS2_TOLERANCE_MOBILITY = 15.0
-
 
 class CalibrationLoop:
     """Constants of the calibration loop and its phases, see `OptimizationHandler.search_parameter_optimization`."""

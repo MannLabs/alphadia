@@ -268,10 +268,7 @@ class OptimizationHandler(ABC, Generic[ExtractionHandlerT]):
         target = self._target_tolerance(name)
         if target is not None:
             return target
-        group, estimator_name, _ = _TOLERANCES[name]
-        df = fragments_df if group == CalibrationGroups.FRAGMENT else precursor_df
-        estimator = self._calibration_manager.get_estimator(group, estimator_name)
-        interval = estimator.ci(df, CalibrationLoop.TOLERANCE_QUANTILE)
+        interval = self._residual_interval(name, precursor_df, fragments_df, search)
         if interval is None:
             return None
         if name == SearchTolerance.RT_ERROR:
@@ -279,6 +276,19 @@ class OptimizationHandler(ABC, Generic[ExtractionHandlerT]):
                 self._true_match_rt_interval(search), interval, self._cycle_duration()
             )
         return CalibrationLoop.TOLERANCE_FACTOR[name] * interval
+
+    def _residual_interval(
+        self,
+        name: str,
+        precursor_df: pd.DataFrame,
+        fragments_df: pd.DataFrame,
+        search: LockSearch[ExtractionHandlerT],  # noqa: ARG002 # used by the Rust backend
+    ) -> float | None:
+        """Return the `TOLERANCE_QUANTILE` interval of the calibrated residuals, None without a fitted estimator."""
+        group, estimator_name, _ = _TOLERANCES[name]
+        df = fragments_df if group == CalibrationGroups.FRAGMENT else precursor_df
+        estimator = self._calibration_manager.get_estimator(group, estimator_name)
+        return estimator.ci(df, CalibrationLoop.TOLERANCE_QUANTILE)
 
     def _get_phase(self, n_identified: int) -> str:
         """Return the calibration phase of the current round, see `search_parameter_optimization`."""
@@ -655,28 +665,41 @@ class OptimizationHandler(ABC, Generic[ExtractionHandlerT]):
         target = self._target_tolerance(name)
         if target is not None:
             return target
-        estimator = self._calibration_manager.get_estimator(
-            CalibrationGroups.PRECURSOR, CalibrationEstimators.MZ
-        )
-        if not estimator.is_fitted:
-            return None
-        fit = TrueMatchDistribution.fit_with_background(
-            estimator.calc_deviation(ms1_identifications)[:, 2], window
-        )
-        if fit is None:
-            return None
-        distribution, background_share = fit
-        interval = distribution.interval(CalibrationLoop.TOLERANCE_QUANTILE)
-        self._reporter.log_string(
-            f"MS1 residuals at {window:.2f} ppm: true matches scale {distribution.scale:.2f} ppm, background share "
-            f"{background_share:.2f}, {CalibrationLoop.TOLERANCE_QUANTILE:.0%} interval {'-' if interval is None else f'{interval:.2f}'} ppm",
-            verbosity="progress",
+        interval = self._true_match_interval(
+            CalibrationGroups.PRECURSOR, ms1_identifications, window
         )
         return (
             None
             if interval is None
             else CalibrationLoop.TOLERANCE_FACTOR[name] * interval
         )
+
+    def _true_match_interval(
+        self, group: str, df: pd.DataFrame, window: float
+    ) -> float | None:
+        """Return the `TOLERANCE_QUANTILE` interval of the true matches among the m/z residuals of `df`.
+
+        `df` was searched within `window`, see `TrueMatchDistribution.fit_with_background`. Return None when the m/z
+        estimator of `group` is not fitted, or when the true matches could not be fitted within the window.
+        """
+        estimator = self._calibration_manager.get_estimator(
+            group, CalibrationEstimators.MZ
+        )
+        if not estimator.is_fitted:
+            return None
+        fit = TrueMatchDistribution.fit_with_background(
+            estimator.calc_deviation(df)[:, 2], window
+        )
+        if fit is None:
+            return None
+        distribution, background_share = fit
+        interval = distribution.interval(CalibrationLoop.TOLERANCE_QUANTILE)
+        self._reporter.log_string(
+            f"{group} m/z residuals at {window:.2f} ppm: true matches scale {distribution.scale:.2f} ppm, background share "
+            f"{background_share:.2f}, {CalibrationLoop.TOLERANCE_QUANTILE:.0%} interval {'-' if interval is None else f'{interval:.2f}'} ppm",
+            verbosity="progress",
+        )
+        return interval
 
     def _score_ms1(
         self, search: LockSearch[ExtractionHandlerT], identifications: pd.DataFrame
