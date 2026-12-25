@@ -48,6 +48,8 @@ OWN_EVIDENCE_WEIGHT = 2.0
 SPLIT_MAX_QVAL = 0.5
 # Up to this q-value, it claims signal of others.
 SPLIT_CLAIM_MAX_QVAL = 0.1
+# The feature of the split with the decoy logit of the first FDR.
+SPLIT_LOGIT = "split_logit"
 
 
 class RustExtractionHandler(ExtractionHandler):
@@ -375,8 +377,8 @@ class RustExtractionHandler(ExtractionHandler):
     ) -> pd.DataFrame:
         """Divide the signal of shared fragments between the PSMs, and perform FDR on the parts.
 
-        `psm_df` holds the best PSM of each precursor up to `SPLIT_MAX_QVAL`. The classifier of this FDR sees the
-        score of the first one and how well the part of each PSM fits its library spectrum, see
+        `psm_df` holds the best PSM of each precursor up to `SPLIT_MAX_QVAL`. The classifier of this FDR corrects the
+        score of the first one by how well the part of each PSM fits its library spectrum, see
         `alphadia_search_rs.SignalSplit`.
         """
         psm_df = psm_df.reset_index(drop=True)
@@ -407,6 +409,7 @@ class RustExtractionHandler(ExtractionHandler):
             fragment_provider=None,
             feature_columns=feature_names,
             resolve_shared_signal=resolve,
+            earlier_logit_column=SPLIT_LOGIT,
         )
 
     def _signal_deconvolution(self) -> SignalDeconvolution:

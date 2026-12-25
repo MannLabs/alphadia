@@ -10,6 +10,7 @@ import xxhash
 from alphadia.fdr import fdr
 from alphadia.fdr.classifiers import Classifier
 from alphadia.fdr.rust_classifier import RustMLPClassifier
+from alphadia.fdr.score_correction import ScoreCorrectionClassifier
 from alphadia.workflow.config import Config
 from alphadia.workflow.managers.base import BaseManager
 
@@ -230,6 +231,7 @@ class FDRManager(BaseManager):
         train_on_best_candidate: bool = False,
         resolve_shared_signal: Callable[[pd.DataFrame], pd.DataFrame] | None = None,
         max_qval: float | None = None,
+        earlier_logit_column: str | None = None,
     ) -> pd.DataFrame:
         """Cross-fit the classifier of the Rust backend and perform FDR estimation, see `fdr.perform_cross_fit_fdr`.
 
@@ -253,6 +255,9 @@ class FDRManager(BaseManager):
             Takes the place of the fragment competition, see `fdr.perform_cross_fit_fdr`.
         max_qval: float, optional
             PSMs above this q-value are not returned. All PSMs if None.
+        earlier_logit_column: str, optional
+            The feature column with the decoy logit of an earlier FDR. If given, a `ScoreCorrectionClassifier` corrects
+            this score, instead of the classifier of this manager.
         """
         available_columns = list(
             set(features_df.columns)
@@ -265,8 +270,15 @@ class FDRManager(BaseManager):
         )
         self.reporter.log_string(f"competitive: {competitive}")
 
+        if earlier_logit_column is None:
+            classifier = self._classifier(available_columns)
+        else:
+            classifier = ScoreCorrectionClassifier(
+                available_columns.index(earlier_logit_column),
+                random_state=self._next_random_state(),
+            )
         return fdr.perform_cross_fit_fdr(
-            self._classifier(available_columns),
+            classifier,
             available_columns,
             features_df,
             n_folds=n_folds,

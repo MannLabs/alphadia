@@ -411,6 +411,33 @@ def test_fdr_manager_cross_fit_predict_uses_the_given_feature_columns(
     assert perform_cross_fit_fdr.call_args.args[1] == ["split_logit"]
 
 
+@patch("alphadia.workflow.managers.fdr_manager.ScoreCorrectionClassifier")
+@patch("alphadia.workflow.managers.fdr_manager.fdr.perform_cross_fit_fdr")
+def test_fdr_manager_cross_fit_predict_corrects_an_earlier_score(
+    perform_cross_fit_fdr, score_correction_classifier
+):
+    """Test that a fit with an earlier logit gets the classifier that corrects it."""
+    # Given: an FDR manager
+    fdr_manager = _create_fdr_manager()
+
+    # When: the manager fits on the logit of an earlier FDR and another feature
+    fdr_manager.cross_fit_predict(
+        fdr_testdata(FDR_TEST_FEATURES).assign(split_logit=0.0),
+        n_folds=1,
+        competitive=False,
+        fragment_provider=None,
+        feature_columns=["split_logit", "feature_a"],
+        earlier_logit_column="split_logit",
+    )
+
+    # Then: the classifier knows the position of the logit among the columns it gets
+    classifier, columns = perform_cross_fit_fdr.call_args.args[:2]
+    assert classifier is score_correction_classifier.return_value
+    logit_column = score_correction_classifier.call_args.args[0]
+    assert columns[logit_column] == "split_logit"
+    assert sorted(columns) == ["feature_a", "split_logit"]
+
+
 @patch("alphadia.workflow.managers.fdr_manager.fdr.perform_cross_fit_fdr")
 def test_fdr_manager_continues_one_classifier_per_feature_columns(
     perform_cross_fit_fdr,

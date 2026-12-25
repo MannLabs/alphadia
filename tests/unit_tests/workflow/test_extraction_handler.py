@@ -371,7 +371,8 @@ def test_perform_fdr_scores_the_divided_signal_in_the_final_round(
         OPTIMIZATION_CONTEXT.fwhm_rt,
         OPTIMIZATION_CONTEXT.fwhm_mobility,
     )
-    # the second FDR scores its features only, with target-decoy competition
+    # the second FDR corrects the score of the first one with the features of the split, with target-decoy competition
+    assert second["earlier_logit_column"] in names
     assert second["competitive"]
     assert second["feature_columns"] == names
     np.testing.assert_array_equal(split_df[names], signal_split.features.return_value)

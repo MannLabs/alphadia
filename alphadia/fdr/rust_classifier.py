@@ -113,7 +113,7 @@ class RustMLPClassifier:
         """
         x = np.ascontiguousarray(x, dtype=np.float32)
         seed = int(self._np_rng.integers(0, 2**31))
-        x = self._transform_features(x, fit_mask, seed)
+        x = self.transform_features(x, fit_mask, seed)
 
         batch_size, learning_rate = self.batch_size, self.learning_rate
         if self.hyperparameter_tuning:
@@ -146,7 +146,7 @@ class RustMLPClassifier:
         self._params = None
 
     @staticmethod
-    def _transform_features(
+    def transform_features(
         x: np.ndarray, fit_mask: np.ndarray, seed: int
     ) -> np.ndarray:
         """Map every feature to a standard normal score, by its quantiles in the rows to fit on.
