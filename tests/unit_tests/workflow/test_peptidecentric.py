@@ -1159,3 +1159,18 @@ def test_ms1_tolerance_shrinks_below_the_window():
     assert np.percentile(np.abs(residuals), 99) > 20.0
     expected = MS1_TOLERANCE_FACTOR * stats.norm.ppf(0.995) * 1.5
     assert tolerance == pytest.approx(expected, rel=0.15)
+
+
+def test_calibration_rt_tolerance_spans_the_minimum_number_of_cycles():
+    # Given: cycles of 2 s and RT residuals below 1 s, as in an MBR step
+    handler, _ = _create_calibration_loop_handler(
+        identifications_per_round=[], rt_residual_intervals=[0.9, 50.0]
+    )
+
+    # When: the RT tolerance is proposed for these residuals and for wide ones
+    narrow = handler._propose_tolerance(SearchTolerance.RT_ERROR, None, None)
+    wide = handler._propose_tolerance(SearchTolerance.RT_ERROR, None, None)
+
+    # Then: the narrow tolerance is the minimum of the main search
+    assert narrow == CalibrationLoop.MIN_RT_TOLERANCE_CYCLES * 2.0
+    assert wide == RT_TOLERANCE_FACTOR * 50.0

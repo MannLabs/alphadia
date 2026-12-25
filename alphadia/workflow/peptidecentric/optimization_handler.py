@@ -253,8 +253,9 @@ class OptimizationHandler(ABC, Generic[ExtractionHandlerT]):
 
         A targeted parameter takes its target. An automatic parameter gets `TOLERANCE_FACTOR` times the
         `TOLERANCE_QUANTILE` interval of the residuals. The tolerance thus follows the spread of the true
-        identifications and not the tail of chance matches in the current window. Return None when the estimator
-        could not be fitted.
+        identifications and not the tail of chance matches in the current window. An automatic RT tolerance spans at
+        least `MIN_RT_TOLERANCE_CYCLES` DIA cycles, as in the main search, since the search never looks narrower than that. Return None when the estimator could not be
+        fitted.
         """
         target = self._target_tolerance(name)
         if target is not None:
@@ -265,7 +266,11 @@ class OptimizationHandler(ABC, Generic[ExtractionHandlerT]):
         interval = estimator.ci(df, CalibrationLoop.TOLERANCE_QUANTILE)
         if interval is None:
             return None
-        return CalibrationLoop.TOLERANCE_FACTOR[name] * interval
+        tolerance = CalibrationLoop.TOLERANCE_FACTOR[name] * interval
+        if name == SearchTolerance.RT_ERROR:
+            minimum = CalibrationLoop.MIN_RT_TOLERANCE_CYCLES * self._cycle_duration()
+            return max(tolerance, minimum)
+        return tolerance
 
     def _get_phase(self, n_identified: int) -> str:
         """Return the calibration phase of the current round, see `search_parameter_optimization`."""
