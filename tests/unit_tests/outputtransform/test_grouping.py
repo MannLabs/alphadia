@@ -1,3 +1,5 @@
+import time
+
 import numpy as np
 import pandas as pd
 import pytest
@@ -196,6 +198,92 @@ def test_grouping_fuzz(expected_time: int = 10):
 
     _ = grouping.perform_grouping(simulated_psm_data, genes_or_proteins="proteins")
     assert True  # TODO fix this test
+
+
+def _greedy_set_cover(
+    precursor_idx: list[int], precursor_ids: list[str], return_parsimony_groups: bool
+) -> tuple[tuple[str, ...], tuple[str, ...]]:
+    """The greedy set cover spelled out, as the reference for `_group_and_parsimony`.
+
+    The id with the most precursors left takes them, on a tie the id that comes first in the input. With
+    `return_parsimony_groups`, the ids that this leaves without precursors join its group.
+    """
+    precursors_of_id = {}
+    for precursor, ids in zip(precursor_idx, precursor_ids, strict=True):
+        for id in ids.split(";"):
+            precursors_of_id.setdefault(id, set()).add(precursor)
+
+    master_of_precursor, group_of_precursor = {}, {}
+    while any(precursors_of_id.values()):
+        master = max(precursors_of_id, key=lambda id: len(precursors_of_id[id]))
+        taken = precursors_of_id.pop(master)
+        group = [master]
+        for id, precursors in precursors_of_id.items():
+            if precursors and not precursors - taken:
+                group.append(id)
+            precursors_of_id[id] = precursors - taken
+        for precursor in taken:
+            master_of_precursor[precursor] = master
+            group_of_precursor[precursor] = (
+                ";".join(group) if return_parsimony_groups else master
+            )
+    return (
+        tuple(master_of_precursor[precursor] for precursor in precursor_idx),
+        tuple(group_of_precursor[precursor] for precursor in precursor_idx),
+    )
+
+
+@pytest.mark.parametrize("return_parsimony_groups", [False, True])
+@pytest.mark.parametrize("seed", range(20))
+def test_group_and_parsimony_is_the_greedy_set_cover(seed, return_parsimony_groups):
+    """Test the masters, the groups and the ties on random precursors of few proteins, where ties are common."""
+    # given
+    rng = np.random.default_rng(seed)
+    n_precursors, n_proteins, max_proteins_per_precursor = 60, 15, 4
+    precursor_idx = rng.permutation(n_precursors).tolist()
+    precursor_ids = [
+        ";".join(
+            f"P{protein}"
+            for protein in rng.choice(
+                n_proteins, rng.integers(1, max_proteins_per_precursor + 1)
+            )
+        )
+        for _ in range(n_precursors)
+    ]
+
+    # when
+    masters, groups = grouping._group_and_parsimony(
+        np.array(precursor_idx), np.array(precursor_ids), return_parsimony_groups
+    )
+
+    # then
+    expected_masters, expected_groups = _greedy_set_cover(
+        precursor_idx, precursor_ids, return_parsimony_groups
+    )
+    assert masters == expected_masters
+    assert groups == expected_groups
+
+
+def test_group_and_parsimony_groups_many_proteins_fast():
+    """Test the grouping of as many proteins as a proteome run has does not take minutes."""
+    # given: every precursor belongs to a protein and its two neighbours
+    n_proteins, precursors_per_protein, max_seconds = 30000, 5, 20
+    precursor_ids = np.array(
+        [
+            f"P{protein};P{protein + 1};P{protein + 2}"
+            for protein in range(n_proteins)
+            for _ in range(precursors_per_protein)
+        ]
+    )
+    precursor_idx = np.arange(len(precursor_ids))
+
+    # when
+    start = time.perf_counter()
+    masters, _ = grouping._group_and_parsimony(precursor_idx, precursor_ids)
+
+    # then
+    assert time.perf_counter() - start < max_seconds
+    assert len(masters) == len(precursor_ids)
 
 
 def test_heuristic_grouping_no_decoy_to_target_leakage():
