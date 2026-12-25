@@ -16,6 +16,10 @@ from alphadia_search_rs import (
 from alphadia_search_rs import DIAData as DiaDataRust
 
 from alphadia.constants.keys import CalibCols
+from alphadia.constants.settings import (
+    QUANT_MS2_TOLERANCE,
+    QUANT_MS2_TOLERANCE_MOBILITY,
+)
 from alphadia.fdr.fdr import CALIBRATION_CROSS_FIT_FOLDS, CROSS_FIT_FOLDS
 from alphadia.raw_data.alpharaw_wrapper import DEFAULT_VALUE_NO_MOBILITY
 from alphadia.reporting.reporting import Pipeline
@@ -214,7 +218,13 @@ class RustExtractionHandler(ExtractionHandler):
         if top_k_fragments is not None:
             quant_params.update({"top_k_fragments": top_k_fragments})
         quant_params.update({"fragment_isotopes": fragment_isotopes})
-        quant_params.update({"tolerance_ppm": self._optimization_context.ms2_error})
+        quant_params.update(
+            {
+                "tolerance_ppm": QUANT_MS2_TOLERANCE_MOBILITY
+                if self._dia_data.has_mobility
+                else QUANT_MS2_TOLERANCE
+            }
+        )
 
         quantified_lib = PeakGroupQuantification(quant_params).quantify(
             self._dia_data, self._spectral_library.speclib, candidates
