@@ -12,8 +12,12 @@ from alphadia.exceptions import GenericUserError
 from alphadia.fdr.classifiers import BinaryClassifierLegacyNewBatching
 from alphadia.fdr.rust_classifier import RustMLPClassifier
 from alphadia.raw_data.bruker import TimsTOFTranspose
+from alphadia.workflow.managers.calibration_manager import CalibrationManager
 from alphadia.workflow.managers.optimization_manager import OptimizationManager
-from alphadia.workflow.peptidecentric.optimization_handler import CalibrationResult
+from alphadia.workflow.peptidecentric.optimization_handler import (
+    CalibrationResult,
+    LockSearch,
+)
 from alphadia.workflow.peptidecentric.python.extraction_handler import (
     PythonExtractionHandler,
 )
@@ -256,12 +260,13 @@ def test_rust_workflow_does_not_support_multiplexing(tmp_path):
 
 
 def test_search_parameter_optimization_applies_the_calibration_result(tmp_path):
-    """Test that the workflow applies the tolerances that the calibration returns."""
+    """Test that the workflow takes the tolerances and the spectral library that the calibration returns."""
     # Given: a workflow whose calibration returns an MS2 tolerance of 9
     workflow = _create_workflow(RustPeptideCentricWorkflow, tmp_path)
     workflow._fdr_manager = MagicMock()
     workflow._spectral_library = MagicMock()
-    result = CalibrationResult({SearchTolerance.MS2_ERROR: 9.0})
+    adapted_library = MagicMock()
+    result = CalibrationResult({SearchTolerance.MS2_ERROR: 9.0}, adapted_library)
 
     # When: the workflow runs the search parameter optimization
     with (
@@ -275,6 +280,7 @@ def test_search_parameter_optimization_applies_the_calibration_result(tmp_path):
 
     # Then: the optimization manager holds the result for the main search
     assert workflow.optimization_manager.ms2_error == 9.0
+    assert workflow.spectral_library is adapted_library
 
 
 @patch(
@@ -405,3 +411,80 @@ def test_requantification_candidates_are_the_candidates_of_the_extraction(
     # Then: the Rust workflow gives its candidates, the Python workflow None to quantify the PSMs themselves
     expected = candidates if workflow_class is RustPeptideCentricWorkflow else None
     assert requantification_candidates is expected
+
+
+def _rt_adaptation_handler(sequence_effect: float, *, transfer_library: bool = False):
+    """Handler and last search of 600 targets and 100 decoys, whose RT is `sequence_effect` seconds late for each F."""
+    rng = np.random.default_rng(0)
+    n = 700
+    sequences = np.array(["".join(rng.choice(list("ACDEFK"), 8)) for _ in range(n)])
+    rt = rng.uniform(0, 600, n)
+    late = sequence_effect * np.array([s.count("F") for s in sequences])
+    precursor_df = pd.DataFrame(
+        {
+            "precursor_idx": rng.permutation(n),
+            "sequence": sequences,
+            "rt_library": rt,
+            "rt_observed": rt + late + rng.normal(0, 0.5, n),
+            "decoy": (np.arange(n) >= 600).astype(int),
+            "qval": 0.001,
+        }
+    )
+    library = MagicMock(columns=["sequence"])
+    adapted_library = library.with_adapted_rt.return_value
+    adapted_library.get_precursor_df.return_value = pd.DataFrame(
+        {"precursor_idx": precursor_df["precursor_idx"], "rt_library": rt + late}
+    ).sort_values("precursor_idx")
+    calibration_manager = CalibrationManager(has_ms1=False, has_mobility=False)
+    calibration_manager.fit(precursor_df[:600], "precursor")
+    with patch(
+        "alphadia.workflow.peptidecentric.rust.optimization_handler.RustOptimizationLock"
+    ):
+        handler = RustOptimizationHandler(
+            {"transfer_library": {"enabled": transfer_library}},
+            MagicMock(),
+            calibration_manager,
+            MagicMock(),
+            MagicMock(),
+            library,
+            MagicMock(),
+            create_extraction_handler=MagicMock(),
+        )
+    handler._update_rt_prior = MagicMock()
+    search = LockSearch(MagicMock(), MagicMock(), precursor_df, 60.0, 0.1)
+    return handler, search, library
+
+
+def test_adapt_library_rt_corrects_the_rt_for_the_sequence():
+    """Test that the main search gets the adapted library, and that the RT estimator and prior are fitted on it."""
+    # Given
+    handler, search, library = _rt_adaptation_handler(sequence_effect=3.0)
+
+    # When
+    adapted = handler._adapt_library_rt(search)
+
+    # Then: targets and decoys are corrected, and the calibrated RT is close to the observed RT
+    assert handler._spectral_library is library.with_adapted_rt.return_value
+    estimator = handler._calibration_manager.get_estimator("precursor", "rt")
+    residuals = estimator.calc_deviation(adapted.precursor_df)[:, 2]
+    assert np.median(np.abs(residuals[:600])) < 0.6
+    assert np.median(np.abs(residuals[600:])) < 0.6
+    handler._update_rt_prior.assert_called_once_with(adapted)
+
+
+@pytest.mark.parametrize(
+    ("sequence_effect", "transfer_library", "columns"),
+    [(0.0, False, []), (3.0, True, []), (3.0, False, ["pg_qval"])],
+)
+def test_adapt_library_rt_keeps_the_library(sequence_effect, transfer_library, columns):
+    """Test that the library stays without an effect of the sequence, with a transfer library, and for an MBR library."""
+    # Given
+    handler, search, library = _rt_adaptation_handler(
+        sequence_effect, transfer_library=transfer_library
+    )
+    library.columns = columns
+
+    # When / Then
+    assert handler._adapt_library_rt(search) is search
+    assert handler._spectral_library is library
+    handler._update_rt_prior.assert_not_called()

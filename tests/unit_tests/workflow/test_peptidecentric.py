@@ -261,6 +261,7 @@ def _create_calibration_loop_handler(
 
     handler._refit_classifier = MagicMock(side_effect=refit)
     handler._true_match_rt_distribution = MagicMock(return_value=None)
+    handler._adapt_library_rt = lambda search: search
     handler._dia_data.rt_values = np.arange(0, 600, 0.5)
     handler._dia_data.cycle = np.zeros((1, 4, 1, 2))
     handler._filter_dfs = lambda precursor_df, _: (precursor_df, pd.DataFrame())
@@ -924,7 +925,7 @@ def test_search_parameter_optimization_sets_the_number_of_candidates_for_the_mai
         patch.object(RustPeptideCentricWorkflow, "_save_managers"),
     ):
         handler_class.return_value.search_parameter_optimization.return_value = (
-            CalibrationResult({})
+            CalibrationResult({}, MagicMock())
         )
         workflow.search_parameter_optimization()
 

@@ -1,9 +1,17 @@
 """Optimization handler of the Rust (alphadia-search-rs) backend."""
 
+from dataclasses import replace
+
+import numpy as np
 import pandas as pd
-from alphadia_search_rs import FeatureSet
+from alphadia_search_rs import FeatureSet, RtAdaptation
 
 from alphadia.constants.keys import CalibCols
+from alphadia.fdr.utils import is_identification
+from alphadia.workflow.managers.calibration_manager import (
+    CalibrationEstimators,
+    CalibrationGroups,
+)
 from alphadia.workflow.peptidecentric.optimization_handler import (
     ExtractedBatch,
     LockSearch,
@@ -12,6 +20,7 @@ from alphadia.workflow.peptidecentric.optimization_handler import (
 from alphadia.workflow.peptidecentric.rust.extraction_handler import (
     RustExtractionHandler,
 )
+from alphadia.workflow.peptidecentric.rust.library import encode_sequences
 from alphadia.workflow.peptidecentric.rust.mapper import (
     candidates_of,
     observed_ms1_mz,
@@ -82,6 +91,68 @@ class RustOptimizationHandler(OptimizationHandler[RustExtractionHandler]):
             return precursor_df
         self._optlock.record_prune_candidates(precursor_df)
         return precursor_df[precursor_df["qval"] <= self._config["fdr"]["fdr"]]
+
+    def _adapt_library_rt(
+        self, search: LockSearch[RustExtractionHandler]
+    ) -> LockSearch[RustExtractionHandler]:
+        """Correct the errors of the library RT that depend on the peptide sequence, see `RtAdaptation`.
+
+        The adaptation learns from the identifications of `search`. The RT estimator and the RT prior are then fitted on
+        the adapted library RT. In the returned search, each identification has the RT of a fit without its sequence, so
+        that the RT tolerance fits peptides that the adaptation has not seen.
+
+        There is no adaptation of an MBR library, whose RTs are measured, nor with a transfer library, whose training RTs
+        come from the library RT.
+        """
+        rt_estimator = self._calibration_manager.get_estimator(
+            CalibrationGroups.PRECURSOR, CalibrationEstimators.RT
+        )
+        is_mbr_library = "pg_qval" in self._spectral_library.columns
+        if (
+            is_mbr_library
+            or self._config["transfer_library"]["enabled"]
+            or not rt_estimator.is_fitted
+        ):
+            return search
+        is_identified = is_identification(search.precursor_df).to_numpy()
+        identifications = search.precursor_df[is_identified]
+        rt = rt_estimator.predict(identifications, inplace=False).astype(np.float32)
+        rt_observed = identifications[CalibCols.RT_OBSERVED].to_numpy(dtype=np.float32)
+        adaptation = RtAdaptation.fit(
+            encode_sequences(identifications["sequence"]), rt, rt_observed
+        )
+        if adaptation is None:
+            self._reporter.log_string("The library RT is not adapted to the run.")
+            return search
+
+        self._spectral_library = self._spectral_library.with_adapted_rt(
+            rt_estimator, adaptation
+        )
+        precursor_idx = search.precursor_df["precursor_idx"].to_numpy()
+        library_df = self._spectral_library.get_precursor_df(
+            precursor_idx, columns=[CalibCols.RT_LIBRARY]
+        ).set_index("precursor_idx")
+        adapted_rt = library_df[CalibCols.RT_LIBRARY].reindex(precursor_idx).to_numpy()
+        out_of_fold_rt = adaptation.out_of_fold_rt()
+        precursor_df = search.precursor_df.assign(**{CalibCols.RT_LIBRARY: adapted_rt})
+        precursor_df.loc[is_identified, CalibCols.RT_LIBRARY] = out_of_fold_rt
+        search = replace(search, precursor_df=precursor_df)
+        self._calibration_manager.fit(
+            precursor_df[is_identified],
+            CalibrationGroups.PRECURSOR,
+            figure_path=self._figure_path,
+            estimator_names=[CalibrationEstimators.RT],
+        )
+        self._update_rt_prior(search)
+        before, after = (
+            np.median(np.abs(rt_observed - values)) for values in (rt, out_of_fold_rt)
+        )
+        self._reporter.log_string(
+            f"Library RT adapted to the run on {len(identifications)} identifications: "
+            f"median absolute RT error {before:.2f} -> {after:.2f} s",
+            verbosity="progress",
+        )
+        return search
 
     def _score_ms1(
         self, search: LockSearch[RustExtractionHandler], identifications: pd.DataFrame
