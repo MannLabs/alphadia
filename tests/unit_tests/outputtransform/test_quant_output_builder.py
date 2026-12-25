@@ -14,6 +14,7 @@ from alphadia.outputtransform.quantification import (
 )
 from alphadia.outputtransform.quantification.quant_builder import (
     INTENSITY_LIBRARY_COLUMN,
+    varmodel_precursor_table,
 )
 from alphadia.outputtransform.quantification.quant_output_builder import (
     LFQOutputConfig,
@@ -34,6 +35,7 @@ def config():
             "protein_level_lfq": True,
             "min_k_fragments": 3,
             "fragment_censoring_correction": False,
+            "ms1_quantification": False,
             "min_correlation": 0.5,
             "min_nonnan": 1,
             "num_samples_quadratic": 50,
@@ -565,6 +567,31 @@ class TestVarModelQuantification:
             QuantificationLevelName.PEPTIDE,
             QuantificationLevelName.PROTEIN,
         }
+
+    @pytest.mark.parametrize("ms1_quantification", [False, True])
+    def test_the_varmodel_gets_the_ms1_signal_of_the_targets_if_enabled(
+        self, varmodel_psm_df, varmodel_config, ms1_quantification
+    ):
+        # Given a decoy PSM next to the targets
+        varmodel_config["search_output"]["ms1_quantification"] = ms1_quantification
+        psm_df = pd.concat([varmodel_psm_df, varmodel_psm_df.iloc[:1].assign(decoy=1)])
+        builder = QuantOutputBuilder(psm_df, varmodel_config)
+
+        # When
+        with patch(
+            "alphadia.outputtransform.quantification.quant_output_builder.varmodel_precursor_table",
+            wraps=varmodel_precursor_table,
+        ) as spy:
+            builder._quantify_with_varmodel_precursors(
+                builder._requested_quant_level_configs(), _varmodel_feature_dfs()
+            )
+
+        # Then
+        ms1_psm_df = spy.call_args.kwargs["ms1_psm_df"]
+        if ms1_quantification:
+            pd.testing.assert_frame_equal(ms1_psm_df, varmodel_psm_df)
+        else:
+            assert ms1_psm_df is None
 
     def test_directlfq_rollup_uses_the_fragments(self, varmodel_psm_df, config):
         # Given the directLFQ precursor rollup

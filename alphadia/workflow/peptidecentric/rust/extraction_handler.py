@@ -193,6 +193,7 @@ class RustExtractionHandler(ExtractionHandler):
         top_k_fragments: int | None = None,
         *,
         fragment_isotopes: bool = False,
+        ms1: bool = False,
     ) -> tuple[pd.DataFrame, pd.DataFrame]:
         """Quantify candidates using the Rust backend.
 
@@ -207,6 +208,9 @@ class RustExtractionHandler(ExtractionHandler):
         fragment_isotopes : bool
             If True, each fragment whose M+1 peak cannot overlap a peak of a different ion gets one more fragment row
             for its M+1 peak. The `isotope` column tells the rows apart.
+        ms1 : bool
+            If True, the precursors get the columns `VarModelQuantification.ms1_columns` with their MS1 signal. Data with
+            ion mobility gets none.
 
         Returns
         -------
@@ -218,6 +222,7 @@ class RustExtractionHandler(ExtractionHandler):
         if top_k_fragments is not None:
             quant_params.update({"top_k_fragments": top_k_fragments})
         quant_params.update({"fragment_isotopes": fragment_isotopes})
+        quant_params.update({"ms1": ms1 and not self._dia_data.has_mobility})
         quant_params.update(
             {
                 "tolerance_ppm": QUANT_MS2_TOLERANCE_MOBILITY
