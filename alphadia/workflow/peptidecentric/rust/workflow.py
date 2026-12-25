@@ -220,7 +220,9 @@ class RustPeptideCentricWorkflow(PeptideCentricWorkflow):
             precursor_w_features_df,
             candidates,
             final_round=True,
+            max_qval=np.inf,
         )
+        precursor_fdr_df = self._filter_by_q_value(precursor_fdr_df)
 
         self._identified_candidates = candidates_of(candidates, precursor_fdr_df)
         precursor_df, fragments_df = extraction_handler.quantify_candidates(

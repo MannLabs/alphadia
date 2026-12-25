@@ -63,6 +63,7 @@ def test_search_plan_output_integration(normalization_method, tmp_path):
             "inference_strategy": InferenceStrategy.HEURISTIC,
             "group_level": "proteins",
             "keep_decoys": False,
+            "mbr_first_step_folder": None,
         },
         "search_output": {
             "precursor_level_lfq": True,
@@ -257,6 +258,7 @@ def test_build_precursor_table_takes_the_protein_q_values_of_an_mbr_library(tmp_
             "inference_strategy": InferenceStrategy.LIBRARY,
             "group_level": "proteins",
             "keep_decoys": False,
+            "mbr_first_step_folder": None,
         },
     }
     raw_folder = tmp_path / "run_0"
@@ -285,6 +287,33 @@ def test_build_precursor_table_takes_the_protein_q_values_of_an_mbr_library(tmp_
     )
 
 
+def test_build_precursor_table_filters_the_transfers_of_an_mbr_step(tmp_path):
+    # Given: an MBR step with one identification of the first search, and a transferred decoy that scores better than
+    # the only transferred target
+    psm_df = mock_precursor_df(n_precursor=3, with_decoy=False).assign(
+        run="run_0",
+        precursor_idx=[0, 1, 2],
+        decoy=[0, 0, 1],
+        proba=[0.001, 0.2, 0.1],
+        proteins=["APROT", "BPROT", "BPROT"],
+        is_transfer=[False, True, True],
+    )
+    raw_folder = tmp_path / "run_0"
+    raw_folder.mkdir()
+    psm_df.to_parquet(raw_folder / "psm.parquet", index=False)
+    library_df = psm_df[["proteins", "decoy"]].assign(pg_qval=0.001)
+
+    # When: the precursor table is built
+    config = _protein_fdr_config("proteins")
+    config["fdr"]["mbr_first_step_folder"] = "library"
+    result = SearchPlanOutput(config, str(tmp_path))._build_precursor_table(
+        [str(raw_folder)], library_df
+    )
+
+    # Then: only the identification of the first search is left
+    assert result["precursor_idx"].tolist() == [0]
+
+
 def _protein_fdr_config(group_level: str) -> dict:
     return {
         "general": {"thread_count": 1, "save_figures": False},
@@ -293,6 +322,7 @@ def _protein_fdr_config(group_level: str) -> dict:
             "inference_strategy": InferenceStrategy.LIBRARY,
             "group_level": group_level,
             "keep_decoys": False,
+            "mbr_first_step_folder": None,
         },
     }
 

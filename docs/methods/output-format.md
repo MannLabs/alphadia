@@ -40,7 +40,7 @@ When MBR is enabled, a two-pass search strategy is used. The first pass performs
 - The MBR library built from first-pass identifications (`speclib.mbr.hdf`)
 - Statistics from the library building step
 
-The final results will still be saved in the `output` folder.
+The final results will still be saved in the `output` folder. They combine both passes, see [Match between runs](mbr.md).
 
 ## Output Files
 

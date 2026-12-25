@@ -15,6 +15,7 @@ from alphadia.constants.keys import (
     SearchPlanFiles,
 )
 from alphadia.exceptions import NoPSMFilesFoundError, NoPSMFoundError
+from alphadia.fdr.mbr import filter_transfers
 from alphadia.libtransform.mbr import MbrLibraryBuilder
 from alphadia.outputtransform.df_builders import (
     build_run_internal_df,
@@ -367,6 +368,9 @@ class SearchPlanOutput:
             self.config["fdr"]["inference_strategy"],
             self.config["fdr"]["group_level"],
         )
+
+        if self.config["fdr"]["mbr_first_step_folder"] is not None:
+            psm_df = filter_transfers(psm_df, self.config["fdr"]["fdr"])
 
         if (
             library_precursor_df is not None

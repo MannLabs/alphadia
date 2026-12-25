@@ -1,0 +1,16 @@
+# Match between runs
+
+With `general.mbr_step_enabled: true`, AlphaDIA searches the runs twice. The first search uses the whole library. Its identifications over all runs make a small library (the MBR library), and the second search, the MBR step, looks for them again in every run. A run can so gain precursors that the first search only identified in other runs. They are called _transfers_.
+
+Most false identifications of the MBR step are transfers. A q-value over all precursors of a run does not show this, because the many true precursors hide them. AlphaDIA therefore filters the transfers on their own. All thresholds are `fdr.fdr` (default 1 %):
+
+1. **Transfers in a run.** The q-value of a transfer is calculated among the transfers of the run that the first search identified in the same number of runs. All other precursors keep the q-value of the run.
+2. **First search.** An identification of the first search stays in its run, with its fragments, if the MBR step does not find it again.
+3. **Transfers over all runs.** A transferred precursor also needs a q-value among the transferred precursors of all runs. The score is its best score over the runs.
+4. **Protein groups.** A protein group needs a q-value among the groups of the run. If it has only transfers in the run, it also needs a q-value among all such groups of all runs. The protein q-value over all runs (`pg.qval`) is the one of the first search.
+
+A precursor or protein group that is rejected in a run has no quantity in this run, also in the matrices.
+
+With multiplexing, the channels get new q-values after the search. Filter 1 then only selects the precursors for this step.
+
+A multistep search switches the filters on by itself. If you start the two searches one by one, as in a [distributed search](dist_search_setup.md), set `fdr.mbr_first_step_folder` in the config of the second search to the absolute path of the folder that has the `quant` folder of the first search.
