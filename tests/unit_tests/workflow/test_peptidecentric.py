@@ -460,7 +460,7 @@ def test_main_search_takes_the_true_match_interval_of_an_automatic_rt_tolerance(
         result = handler.search_parameter_optimization()
 
     # Then: the main search uses the true match interval for RT and the target for the targeted ms2 tolerance
-    distribution.interval.assert_called_once_with(CalibrationLoop.TOLERANCE_QUANTILE)
+    distribution.interval.assert_called_with(CalibrationLoop.TOLERANCE_QUANTILE)
     assert result.tolerances[SearchTolerance.RT_ERROR] == 55.0
     assert result.tolerances[SearchTolerance.MS2_ERROR] == 10.0
 
@@ -1161,16 +1161,29 @@ def test_ms1_tolerance_shrinks_below_the_window():
     assert tolerance == pytest.approx(expected, rel=0.15)
 
 
-def test_calibration_rt_tolerance_spans_the_minimum_number_of_cycles():
-    # Given: cycles of 2 s and RT residuals below 1 s, as in an MBR step
+@pytest.mark.parametrize(
+    ("true_match_interval", "expected_interval"),
+    [
+        (30.0, 30.0),
+        (0.9, CalibrationLoop.MIN_RT_TOLERANCE_CYCLES * 2.0),  # cycles of 2 s
+        (None, 50.0),
+    ],
+)
+def test_calibration_searches_rt_wider_than_the_main_search_would(
+    true_match_interval, expected_interval
+):
+    # Given: identifications whose residuals span 50 s, chance matches included
     handler, _ = _create_calibration_loop_handler(
-        identifications_per_round=[], rt_residual_intervals=[0.9, 50.0]
+        identifications_per_round=[], rt_residual_intervals=[50.0]
+    )
+    handler._true_match_rt_distribution.return_value = _rt_distribution(
+        true_match_interval
     )
 
-    # When: the RT tolerance is proposed for these residuals and for wide ones
-    narrow = handler._propose_tolerance(SearchTolerance.RT_ERROR, None, None)
-    wide = handler._propose_tolerance(SearchTolerance.RT_ERROR, None, None)
+    # When: the RT tolerance of the next round is proposed
+    tolerance = handler._propose_tolerance(
+        SearchTolerance.RT_ERROR, None, None, MagicMock()
+    )
 
-    # Then: the narrow tolerance is the minimum of the main search
-    assert narrow == CalibrationLoop.MIN_RT_TOLERANCE_CYCLES * 2.0
-    assert wide == RT_TOLERANCE_FACTOR * 50.0
+    # Then: it is a multiple of the main search tolerance, or of all residuals without a true match interval
+    assert tolerance == RT_TOLERANCE_FACTOR * expected_interval
