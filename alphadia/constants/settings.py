@@ -22,13 +22,17 @@ class CalibrationLoop:
     TOLERANCE_QUANTILE = 0.99
     # ... times this factor. Only automatic parameters use the factor. Targeted parameters take their target.
     # The calibration rounds search RT 3 times wider than the identifications, so that the last search shows the tail of
-    # the true matches. The main search takes the RT interval of the true matches, see `TrueMatchDistribution`.
+    # the true matches. The main search takes `RT_TOLERANCE_SCALES` times the scale of the true matches.
     TOLERANCE_FACTOR = {
         SearchTolerance.MS2_ERROR: 1.2,
         SearchTolerance.MS1_ERROR: 1.2,
         SearchTolerance.RT_ERROR: 3.0,
         SearchTolerance.MOBILITY_ERROR: 1.2,
     }
+    # The RT tolerance of the main search is this multiple of the scale of the RT distribution of the true matches. The
+    # scale is stable between replicates. A quantile of the distribution is not, because it follows the fitted degrees
+    # of freedom. 4 lost about 1% of the identifications on the runs with the heaviest tails.
+    RT_TOLERANCE_SCALES = 5.0
     # MS2 tolerance in ppm for timsTOF data. It replaces `search.target_ms2_tolerance`. timsTOF fragment peaks are not
     # centroided, so calibration measures the peak width and sets the tolerance too small.
     TIMSTOF_MS2_TOLERANCE = 15.0

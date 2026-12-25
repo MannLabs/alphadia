@@ -124,24 +124,29 @@ def test_true_match_interval_is_none_beyond_the_searched_window():
 
 
 @pytest.mark.parametrize(
-    ("interval", "loop_tolerance", "cycle_duration", "expected"),
+    ("scale", "loop_tolerance", "expected"),
     [
-        (55.0, 210.0, 2.0, 55.0),
-        (None, 210.0, 2.0, 210.0),
-        (5.0, 210.0, 2.0, 20.0),
-        (None, 3.0, 2.0, 20.0),
+        (11.0, 210.0, 55.0),
+        (50.0, 210.0, 210.0),
+        (None, 210.0, 210.0),
+        (1.0, 210.0, 20.0),
+        (None, 3.0, 20.0),
     ],
-    ids=["interval", "no interval", "interval below bound", "loop below bound"],
+    ids=["scale", "above loop", "no fit", "scale below bound", "loop below bound"],
 )
-def test_main_search_rt_tolerance(interval, loop_tolerance, cycle_duration, expected):
-    """Test that the main search takes the true match interval, falls back to the loop tolerance and spans at least
-    `MIN_RT_TOLERANCE_CYCLES` DIA cycles."""
-    # Given: a true match interval, the tolerance of the loop and a DIA cycle of 2 s
+@pytest.mark.parametrize("df", [2.5, 30.0])
+def test_main_search_rt_tolerance(scale, loop_tolerance, expected, df):
+    """Test that the main search takes 5 scales of the true matches whatever their tail, at most the loop tolerance
+    and at least `MIN_RT_TOLERANCE_CYCLES` DIA cycles."""
+    # Given: the RT distribution of the true matches, the tolerance of the loop and a DIA cycle of 2 s
+    distribution = (
+        None if scale is None else TrueMatchDistribution(scale, df, window=210.0)
+    )
 
     # When: the RT tolerance of the main search is chosen
-    tolerance = main_search_rt_tolerance(interval, loop_tolerance, cycle_duration)
+    tolerance = main_search_rt_tolerance(distribution, loop_tolerance, 2.0)
 
-    # Then: it is the interval, else the loop tolerance, and at least 10 cycles
+    # Then: it is 5 scales, at most the loop tolerance, and at least 10 cycles
     assert tolerance == pytest.approx(expected)
 
 

@@ -84,7 +84,7 @@ class TrueMatchDistribution:
     A true match deviates from its calibrated prediction by a Student-t with `scale` and `df` degrees of freedom,
     centred on zero. It is fitted on a search with tolerance `window`, which shows the true matches only within the
     window. The calibration fits it after each calibration and uses it for the tolerance of the main search, see
-    `interval`, and as a prior of the selection score, see `OptimizationContext.rt_prior`.
+    `main_search_rt_tolerance` and `interval`, and as a prior of the selection score, see `OptimizationContext.rt_prior`.
     """
 
     scale: float
@@ -220,13 +220,20 @@ class TrueMatchDistribution:
 
 
 def main_search_rt_tolerance(
-    interval: float | None, loop_tolerance: float, cycle_duration: float
+    distribution: TrueMatchDistribution | None,
+    loop_tolerance: float,
+    cycle_duration: float,
 ) -> float:
     """Return the automatic RT tolerance of the main search.
 
-    The main search takes `interval`, the RT interval of the true matches, or the tolerance of the calibration loop when the true
-    matches give no interval. It spans at least `MIN_RT_TOLERANCE_CYCLES` DIA cycles, so that it covers the sampling of
-    the elution peak even when the RT prediction is near perfect.
+    It is `RT_TOLERANCE_SCALES` times the scale of `distribution`, the RT distribution of the true matches, and at most
+    the tolerance of the calibration loop, which it takes without a distribution. It spans at least
+    `MIN_RT_TOLERANCE_CYCLES` DIA cycles, so that it covers the sampling of the elution peak even when the RT
+    prediction is near perfect.
     """
-    tolerance = interval if interval is not None else loop_tolerance
+    tolerance = loop_tolerance
+    if distribution is not None:
+        tolerance = min(
+            CalibrationLoop.RT_TOLERANCE_SCALES * distribution.scale, loop_tolerance
+        )
     return max(tolerance, CalibrationLoop.MIN_RT_TOLERANCE_CYCLES * cycle_duration)
