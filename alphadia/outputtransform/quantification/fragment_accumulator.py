@@ -27,7 +27,7 @@ class FragmentQuantLoader:
     Parameters
     ----------
     psm_df : pd.DataFrame
-        PSM dataframe to filter fragments by precursor_idx
+        PSM dataframe to filter the fragments of each run by precursor_idx
     columns : list[str] | None, default=None
         Columns to extract from fragment data. Defaults to ["intensity", "correlation"]
     constant_feature_columns : list[str] | None, default=None
@@ -116,7 +116,7 @@ class FragmentQuantLoader:
 
         run_df = prepare_df(
             run_df,
-            self.psm_df,
+            self._psms_of_run(raw_name),
             columns=self.columns + self.constant_feature_columns,
         )
         constant_feature_df = run_df[[ION_COLUMN, *self.constant_feature_columns]]
@@ -131,7 +131,7 @@ class FragmentQuantLoader:
         for raw_name, run_df in df_iterable:
             run_df = prepare_df(
                 run_df,
-                self.psm_df,
+                self._psms_of_run(raw_name),
                 columns=self.columns + self.constant_feature_columns,
             )
             # constant features are kept from the first run an ion appears in; only ions unseen
@@ -169,6 +169,10 @@ class FragmentQuantLoader:
             )
             for col, feature_df in per_run_feature_dfs.items()
         }
+
+    def _psms_of_run(self, raw_name: str) -> pd.DataFrame:
+        """The precursors of one run. A run can have fragments of a precursor that was only accepted in other runs."""
+        return self.psm_df[self.psm_df["run"] == raw_name]
 
     def _get_frag_df_generator(
         self, folder_list: list[str]
