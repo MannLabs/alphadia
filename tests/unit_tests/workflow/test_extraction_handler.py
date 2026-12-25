@@ -323,7 +323,10 @@ def test_perform_fdr_scores_the_divided_signal_in_the_final_round(
     def fit_predict(psm_df, **kwargs):
         calls.append((psm_df, kwargs))
         if len(calls) == 1:
-            return psm_df.assign(proba=[0.1, 0.2, 0.3, 0.9], qval=[0.0, 0.1, 0.5, 0.6])
+            psm_df = psm_df.assign(
+                proba=[0.1, 0.2, 0.3, 0.9], qval=[0.0, 0.1, 0.5, 0.6]
+            )
+            return psm_df[psm_df["qval"] <= kwargs["max_qval"]]
         return kwargs["resolve_shared_signal"](
             psm_df.iloc[[2, 0, 1]].assign(proba=[0.2, 0.3, 0.4])
         ).assign(qval=0.0)

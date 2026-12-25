@@ -359,6 +359,7 @@ class RustExtractionHandler(ExtractionHandler):
             fragment_provider=None if is_split else fragments_of,
             excluded_columns=FINAL_ROUND_EXCLUDED_FEATURES if final_round else (),
             train_on_best_candidate=final_round,
+            max_qval=SPLIT_MAX_QVAL if is_split else None,
         )
         if is_split:
             precursor_fdr_df = self._perform_fdr_on_split_signal(
@@ -374,10 +375,10 @@ class RustExtractionHandler(ExtractionHandler):
     ) -> pd.DataFrame:
         """Divide the signal of shared fragments between the PSMs, and perform FDR on the parts.
 
-        `psm_df` holds the best PSM of each precursor. The classifier of this FDR sees the score of the first one and how
+        `psm_df` holds the best PSM of each precursor up to `SPLIT_MAX_QVAL`. The classifier of this FDR sees the score of the first one and how
         well the part of each PSM fits its library spectrum, see `alphadia_search_rs.SignalSplit`.
         """
-        psm_df = psm_df[psm_df["qval"] <= SPLIT_MAX_QVAL].reset_index(drop=True)
+        psm_df = psm_df.reset_index(drop=True)
         signal_split = SignalDeconvolution(
             self._optimization_context.ms2_error, self._optimization_context.fwhm_rt
         ).split(

@@ -113,6 +113,7 @@ def _target_decoy_order(
 
 def _assign_q_values(  # noqa: PLR0913 # too many arguments
     psm_df: pd.DataFrame,
+    row_order: np.ndarray,
     proba: np.ndarray,
     y: np.ndarray,
     *,
@@ -121,39 +122,59 @@ def _assign_q_values(  # noqa: PLR0913 # too many arguments
     dia_data: DiaDataRust | None,
     fdr_heuristic: float,
     resolve_shared_signal: Callable[[pd.DataFrame], pd.DataFrame] | None = None,
+    max_qval: float | None = None,
 ) -> pd.DataFrame:
     """Compete the scored PSMs for fragments, keep the best PSM of each group and add the columns `proba` and `qval`.
 
-    `fragment_provider` returns the fragments of the PSMs that enter fragment competition, those below `fdr_heuristic`.
-    Without it or without `dia_data`, there is no fragment competition. `resolve_shared_signal` takes its place if given:
-    it gets the PSMs below `fdr_heuristic`, best first, and returns those with signal of their own.
+    `proba` and `y` belong to the rows `row_order` of `psm_df`, which is not modified. `fragment_provider` returns the
+    fragments of the PSMs that enter fragment competition, those below `fdr_heuristic`. Without it or without `dia_data`,
+    there is no fragment competition. `resolve_shared_signal` takes its place if given: it gets the PSMs below
+    `fdr_heuristic`, best first, and returns those with signal of their own. PSMs above `max_qval` are not returned.
     """
-    psm_df["_decoy"] = y
-    psm_df["proba"] = proba
-    psm_df.sort_values(
-        ["proba", "precursor_idx"], ascending=True, inplace=True
+    # Only the key columns are sorted and grouped. A copy of all feature columns of every candidate can take more
+    # memory than the classifier fit.
+    ranked_df = psm_df[list(dict.fromkeys(["precursor_idx", *group_columns]))].take(
+        row_order
+    )
+    ranked_df["_decoy"] = y
+    ranked_df["proba"] = proba
+    ranked_df["_row"] = row_order
+    ranked_df = ranked_df.sort_values(
+        ["proba", "precursor_idx"], ascending=True
     )  # last sort to break ties
+    ranked_df = get_q_values(ranked_df, "proba", "_decoy")
 
-    psm_df = get_q_values(psm_df, "proba", "_decoy")
+    def with_all_columns(ranked_df: pd.DataFrame) -> pd.DataFrame:
+        result_df = psm_df.take(ranked_df["_row"].to_numpy())
+        for column in ("_decoy", "proba", "qval"):
+            result_df[column] = ranked_df[column].to_numpy()
+        return result_df
 
-    if resolve_shared_signal is not None:
-        # If no PSM is below this q-value, there is nothing to identify and all PSMs stay.
-        stop_idx = psm_df["qval"].searchsorted(fdr_heuristic, side="left")
-        if stop_idx > 0:
-            psm_df = resolve_shared_signal(psm_df.iloc[:stop_idx])
-    elif dia_data is not None and fragment_provider is not None:
+    has_all_columns = False
+    stop_idx = ranked_df["qval"].searchsorted(fdr_heuristic, side="left")
+    # If no PSM is below this q-value, there is nothing to identify and all PSMs stay.
+    if resolve_shared_signal is not None and stop_idx > 0:
+        ranked_df = resolve_shared_signal(with_all_columns(ranked_df.iloc[:stop_idx]))
+        has_all_columns = True
+    elif (
+        resolve_shared_signal is None
+        and dia_data is not None
+        and fragment_provider is not None
+    ):
         # use a FDR of 10% as starting point
         # if there are no PSMs with a FDR < 10% use all PSMs
-        start_idx = psm_df["qval"].searchsorted(fdr_heuristic, side="left")
-        if start_idx == 0:
-            start_idx = len(psm_df)
-
         # make sure fragments are not reused
-        psm_df = psm_df.iloc[:start_idx]
-        psm_df = compete_for_fragments(psm_df, fragment_provider(psm_df), dia_data)
+        competing_df = with_all_columns(ranked_df.iloc[: stop_idx or len(ranked_df)])
+        ranked_df = compete_for_fragments(
+            competing_df, fragment_provider(competing_df), dia_data
+        )
+        has_all_columns = True
 
-    psm_df = keep_best(psm_df, group_columns=group_columns)
-    return get_q_values(psm_df, "proba", "_decoy")
+    ranked_df = keep_best(ranked_df, group_columns=group_columns)
+    ranked_df = get_q_values(ranked_df, "proba", "_decoy")
+    if max_qval is not None:
+        ranked_df = ranked_df[ranked_df["qval"] <= max_qval]
+    return ranked_df if has_all_columns else with_all_columns(ranked_df)
 
 
 @manage_torch_threads(max_threads=2)
@@ -276,7 +297,8 @@ def perform_fdr(  # noqa: PLR0913 # too many arguments
         )
 
     psm_df = _assign_q_values(
-        psm_df.take(row_order),
+        psm_df,
+        row_order,
         predicted_proba,
         y,
         group_columns=group_columns,
@@ -309,6 +331,7 @@ def perform_cross_fit_fdr(  # noqa: PLR0913 # too many arguments
     fragment_provider: Callable[[pd.DataFrame], pd.DataFrame] | None = None,
     dia_data: DiaDataRust | None = None,
     resolve_shared_signal: Callable[[pd.DataFrame], pd.DataFrame] | None = None,
+    max_qval: float | None = None,
     figure_path: str | None = None,
     fdr_heuristic: float = 0.1,
     random_state: int | None = None,
@@ -351,6 +374,9 @@ def perform_cross_fit_fdr(  # noqa: PLR0913 # too many arguments
 
     resolve_shared_signal : Callable[[pd.DataFrame], pd.DataFrame], optional
         Takes the place of the fragment competition, see `_assign_q_values`.
+
+    max_qval : float, optional
+        PSMs above this q-value are not returned. All PSMs if None.
 
     figure_path : str, optional
         The path to save the FDR plot to.
@@ -418,7 +444,8 @@ def perform_cross_fit_fdr(  # noqa: PLR0913 # too many arguments
     del X
 
     psm_df = _assign_q_values(
-        psm_df.take(row_order),
+        psm_df,
+        row_order,
         proba,
         y,
         group_columns=["elution_group_idx", "channel"]
@@ -428,6 +455,7 @@ def perform_cross_fit_fdr(  # noqa: PLR0913 # too many arguments
         dia_data=dia_data,
         fdr_heuristic=fdr_heuristic,
         resolve_shared_signal=resolve_shared_signal,
+        max_qval=max_qval,
     )
 
     if figure_path is not None:

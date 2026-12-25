@@ -758,3 +758,37 @@ def test_rust_classifier_starts_from_scratch_after_a_reset():
     # Then: it can be fit in another number of folds
     proba = classifier.cross_fit(x, y, np.zeros_like(folds), 1, fit_mask)
     assert proba.shape == (len(x),)
+
+
+def test_assign_q_values_returns_the_best_psms_up_to_the_maximum_q_value():
+    # Given: two candidates of precursor 1, a decoy and a poor target, in another row order than their scores
+    psm_df = pd.DataFrame(
+        {
+            "precursor_idx": [3, 1, 1, 2],
+            "feature": [30.0, 10.0, 11.0, 20.0],
+            "proba": 0.5,
+        },
+        index=[5, 6, 7, 8],
+    )
+    row_order = np.array([1, 2, 0, 3])
+    kwargs = {
+        "group_columns": ["precursor_idx"],
+        "fragment_provider": None,
+        "dia_data": None,
+        "fdr_heuristic": 0.1,
+    }
+    proba, is_decoy = np.array([0.2, 0.1, 0.9, 0.4]), np.array([0, 0, 0, 1])
+
+    # When: the q-values are assigned with and without a maximum
+    all_df = fdr._assign_q_values(psm_df, row_order, proba, is_decoy, **kwargs)
+    best_df = fdr._assign_q_values(
+        psm_df, row_order, proba, is_decoy, max_qval=0.4, **kwargs
+    )
+
+    # Then: the best candidate of each precursor stays with its features, and the input is unchanged
+    assert all_df["precursor_idx"].tolist() == [1, 2, 3]
+    assert all_df["feature"].tolist() == [11.0, 20.0, 30.0]
+    assert all_df["proba"].tolist() == [0.1, 0.4, 0.9]
+    assert all_df["qval"].tolist() == [0.0, 0.5, 0.5]
+    pd.testing.assert_frame_equal(best_df, all_df.iloc[:1])
+    assert psm_df["proba"].eq(0.5).all()
