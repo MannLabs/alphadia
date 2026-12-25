@@ -691,7 +691,9 @@ class _SingleFit(RustMLPClassifier):
 def _gen_cross_fit_rows(n_rows: int = 6000):
     """Two separable classes with one group per pair of rows, in 3 folds."""
     x, y = gen_data_np(n_samples=n_rows // 2)
-    folds = fdr_cross_fit_folds(np.arange(len(x)) // 2, 3)
+    # int64 on every platform: the default integer of numpy 1 is int32 on Windows
+    groups = np.arange(len(x), dtype=np.int64) // 2
+    folds = fdr_cross_fit_folds(groups, 3)
     return x, y, folds
 
 
