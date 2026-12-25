@@ -375,13 +375,12 @@ class RustExtractionHandler(ExtractionHandler):
     ) -> pd.DataFrame:
         """Divide the signal of shared fragments between the PSMs, and perform FDR on the parts.
 
-        `psm_df` holds the best PSM of each precursor up to `SPLIT_MAX_QVAL`. The classifier of this FDR sees the score of the first one and how
-        well the part of each PSM fits its library spectrum, see `alphadia_search_rs.SignalSplit`.
+        `psm_df` holds the best PSM of each precursor up to `SPLIT_MAX_QVAL`. The classifier of this FDR sees the
+        score of the first one and how well the part of each PSM fits its library spectrum, see
+        `alphadia_search_rs.SignalSplit`.
         """
         psm_df = psm_df.reset_index(drop=True)
-        signal_split = SignalDeconvolution(
-            self._optimization_context.ms2_error, self._optimization_context.fwhm_rt
-        ).split(
+        signal_split = self._signal_deconvolution().split(
             self._dia_data,
             self._spectral_library.speclib,
             candidates,
@@ -394,9 +393,12 @@ class RustExtractionHandler(ExtractionHandler):
         psm_df[feature_names] = signal_split.features()
 
         def resolve(psm_df: pd.DataFrame) -> pd.DataFrame:
-            return self._resolve_shared_signal(
-                candidates, self._resolve_twins(signal_split, psm_df)
-            )
+            psm_df = self._resolve_twins(signal_split, psm_df)
+            # The limits of the own evidence were set on data without ion mobility. On diaPASEF data they remove mostly
+            # confident targets: 4 % of the precursors of an MBR step.
+            if self._dia_data.has_mobility:
+                return psm_df
+            return self._resolve_shared_signal(candidates, psm_df)
 
         return self._fdr_manager.cross_fit_predict(
             psm_df,
@@ -405,6 +407,14 @@ class RustExtractionHandler(ExtractionHandler):
             fragment_provider=None,
             feature_columns=feature_names,
             resolve_shared_signal=resolve,
+        )
+
+    def _signal_deconvolution(self) -> SignalDeconvolution:
+        """Return the signal deconvolution with the tolerance and the peak widths of the search."""
+        return SignalDeconvolution(
+            self._optimization_context.ms2_error,
+            self._optimization_context.fwhm_rt,
+            self._optimization_context.fwhm_mobility,
         )
 
     def _resolve_twins(
@@ -445,9 +455,7 @@ class RustExtractionHandler(ExtractionHandler):
 
         `candidates` holds at least the candidates of the PSMs. See `alphadia_search_rs.SignalDeconvolution`.
         """
-        share = SignalDeconvolution(
-            self._optimization_context.ms2_error, self._optimization_context.fwhm_rt
-        ).own_evidence(
+        share = self._signal_deconvolution().own_evidence(
             self._dia_data,
             self._spectral_library.speclib,
             candidates,

@@ -40,7 +40,10 @@ OPTIMIZATION_CONTEXT = OptimizationContext(**OPTIMIZATION_CONTEXT_PARAMS)
 
 
 def _create_handler(
-    config, fdr_manager=None, optimization_context=OPTIMIZATION_CONTEXT
+    config,
+    fdr_manager=None,
+    optimization_context=OPTIMIZATION_CONTEXT,
+    has_mobility=False,
 ):
     """Create a handler on mock DIA data without MS1 scans and a mock spectral library."""
     return RustExtractionHandler(
@@ -49,7 +52,7 @@ def _create_handler(
         fdr_manager or MagicMock(),
         MagicMock(),
         MagicMock(),
-        MagicMock(name="dia_data", has_ms1=False),
+        MagicMock(name="dia_data", has_ms1=False, has_mobility=has_mobility),
         MagicMock(name="spectral_library"),
     )
 
@@ -250,7 +253,7 @@ def test_main_search_selection_takes_the_limits_of_the_memory_saving_mode(
     assert selection.max_share_of_candidates == max_share_of_candidates
 
 
-def _fdr_handler(fit_predict):
+def _fdr_handler(fit_predict, has_mobility=False):
     config = {
         "fdr": {
             "competitive_scoring": True,
@@ -260,7 +263,10 @@ def _fdr_handler(fit_predict):
     }
     fdr_manager = MagicMock(name="fdr_manager")
     fdr_manager.cross_fit_predict.side_effect = fit_predict
-    return _create_handler(config, fdr_manager=fdr_manager), fdr_manager
+    handler = _create_handler(
+        config, fdr_manager=fdr_manager, has_mobility=has_mobility
+    )
+    return handler, fdr_manager
 
 
 def _fdr_inputs():
@@ -359,6 +365,12 @@ def test_perform_fdr_scores_the_divided_signal_in_the_final_round(
     assert rank.tolist() == [0, 0, 1]
     assert proba.tolist() == [0.1, 0.2, 0.3]
     assert claims.tolist() == [True, True, False]
+    # the signal is read with the tolerance and the peak widths of the search
+    assert mock_deconvolution.call_args.args == (
+        OPTIMIZATION_CONTEXT.ms2_error,
+        OPTIMIZATION_CONTEXT.fwhm_rt,
+        OPTIMIZATION_CONTEXT.fwhm_mobility,
+    )
     # the second FDR scores its features only, with target-decoy competition
     assert second["competitive"]
     assert second["feature_columns"] == names
@@ -373,6 +385,36 @@ def test_perform_fdr_scores_the_divided_signal_in_the_final_round(
     assert precursor_fdr_df["precursor_idx"].tolist() == [3]
     odds = 0.25 / 0.8**2
     np.testing.assert_allclose(precursor_fdr_df["proba"], odds / (1 + odds))
+
+
+@patch(f"{HANDLER}.SignalDeconvolution")
+def test_perform_fdr_keeps_psms_without_own_evidence_with_ion_mobility(
+    mock_deconvolution,
+):
+    # Given: a run with ion mobility and two PSMs, of which one is a twin
+    names = SignalSplit.feature_names()
+    signal_split = mock_deconvolution.return_value.split.return_value
+    signal_split.features.return_value = np.zeros((2, len(names)))
+    signal_split.resolve.return_value = np.array([True, False])
+
+    def fit_predict(psm_df, **kwargs):
+        psm_df = psm_df.assign(proba=[0.1, 0.2], qval=0.0)
+        resolve = kwargs.get("resolve_shared_signal")
+        return psm_df if resolve is None else resolve(psm_df)
+
+    handler, _ = _fdr_handler(fit_predict, has_mobility=True)
+    handler._spectral_library.get_precursor_df.return_value = pd.DataFrame(
+        {"precursor_idx": [1, 2], "sequence": ["A", "B"], "charge": 2, "mods": ""}
+    )
+    features_df = pd.DataFrame({"precursor_idx": [1, 2], "rank": 0})
+
+    # When: the handler performs the FDR of the final round
+    precursor_fdr_df = handler.perform_fdr(features_df, MagicMock(), final_round=True)
+
+    # Then: the twin is removed, and the own evidence is not used
+    assert precursor_fdr_df["precursor_idx"].tolist() == [1]
+    assert precursor_fdr_df["proba"].tolist() == [0.1]
+    mock_deconvolution.return_value.own_evidence.assert_not_called()
 
 
 def test_perform_fdr_uses_given_fragments():
