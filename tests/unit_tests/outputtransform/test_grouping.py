@@ -1,3 +1,5 @@
+import time
+
 import numpy as np
 import pandas as pd
 import pytest
@@ -198,6 +200,92 @@ def test_grouping_fuzz(expected_time: int = 10):
     assert True  # TODO fix this test
 
 
+def _greedy_set_cover(
+    precursor_idx: list[int], precursor_ids: list[str], return_parsimony_groups: bool
+) -> tuple[tuple[str, ...], tuple[str, ...]]:
+    """The greedy set cover spelled out, as the reference for `_group_and_parsimony`.
+
+    The id with the most precursors left takes them, on a tie the id that comes first in the input. With
+    `return_parsimony_groups`, the ids that this leaves without precursors join its group.
+    """
+    precursors_of_id = {}
+    for precursor, ids in zip(precursor_idx, precursor_ids, strict=True):
+        for id in ids.split(";"):
+            precursors_of_id.setdefault(id, set()).add(precursor)
+
+    master_of_precursor, group_of_precursor = {}, {}
+    while any(precursors_of_id.values()):
+        master = max(precursors_of_id, key=lambda id: len(precursors_of_id[id]))
+        taken = precursors_of_id.pop(master)
+        group = [master]
+        for id, precursors in precursors_of_id.items():
+            if precursors and not precursors - taken:
+                group.append(id)
+            precursors_of_id[id] = precursors - taken
+        for precursor in taken:
+            master_of_precursor[precursor] = master
+            group_of_precursor[precursor] = (
+                ";".join(group) if return_parsimony_groups else master
+            )
+    return (
+        tuple(master_of_precursor[precursor] for precursor in precursor_idx),
+        tuple(group_of_precursor[precursor] for precursor in precursor_idx),
+    )
+
+
+@pytest.mark.parametrize("return_parsimony_groups", [False, True])
+@pytest.mark.parametrize("seed", range(20))
+def test_group_and_parsimony_is_the_greedy_set_cover(seed, return_parsimony_groups):
+    """Test the masters, the groups and the ties on random precursors of few proteins, where ties are common."""
+    # given
+    rng = np.random.default_rng(seed)
+    n_precursors, n_proteins, max_proteins_per_precursor = 60, 15, 4
+    precursor_idx = rng.permutation(n_precursors).tolist()
+    precursor_ids = [
+        ";".join(
+            f"P{protein}"
+            for protein in rng.choice(
+                n_proteins, rng.integers(1, max_proteins_per_precursor + 1)
+            )
+        )
+        for _ in range(n_precursors)
+    ]
+
+    # when
+    masters, groups = grouping._group_and_parsimony(
+        np.array(precursor_idx), np.array(precursor_ids), return_parsimony_groups
+    )
+
+    # then
+    expected_masters, expected_groups = _greedy_set_cover(
+        precursor_idx, precursor_ids, return_parsimony_groups
+    )
+    assert masters == expected_masters
+    assert groups == expected_groups
+
+
+def test_group_and_parsimony_groups_many_proteins_fast():
+    """Test the grouping of as many proteins as a proteome run has does not take minutes."""
+    # given: every precursor belongs to a protein and its two neighbours
+    n_proteins, precursors_per_protein, max_seconds = 30000, 5, 20
+    precursor_ids = np.array(
+        [
+            f"P{protein};P{protein + 1};P{protein + 2}"
+            for protein in range(n_proteins)
+            for _ in range(precursors_per_protein)
+        ]
+    )
+    precursor_idx = np.arange(len(precursor_ids))
+
+    # when
+    start = time.perf_counter()
+    masters, _ = grouping._group_and_parsimony(precursor_idx, precursor_ids)
+
+    # then
+    assert time.perf_counter() - start < max_seconds
+    assert len(masters) == len(precursor_ids)
+
+
 def test_heuristic_grouping_no_decoy_to_target_leakage():
     """Decoy master proteins must not leak into target heuristic protein groups."""
     psm_df = pd.DataFrame(
@@ -345,14 +433,14 @@ def test_library_peptides_of_a_parsimony_group_are_the_peptides_of_its_master_pr
     assert library_peptides.items() >= {("A", 0): 5, ("B", 0): 3, ("A", 1): 5}.items()
 
 
-def test_library_peptides_are_counted_once_per_annotation_without_decoys():
-    """Test a target peptide with several precursors counts once, and decoys do not count."""
+def test_library_peptides_are_counted_once_per_annotation_and_class():
+    """Test a peptide with several precursors counts once, and the decoys are counted apart from the targets."""
     # given
     library_precursor_df = pd.DataFrame(
         {
-            "genes": ["A", "A", "A", "A;B", "A"],
-            "sequence": ["PEPA", "PEPA", "PEPC", "PEPD", "DECOY"],
-            "decoy": [0, 0, 0, 0, 1],
+            "genes": ["A", "A", "A", "A;B", "A", "A"],
+            "sequence": ["PEPA", "PEPA", "PEPC", "PEPD", "DECOY", "DECOY"],
+            "decoy": [0, 0, 0, 0, 1, 1],
         }
     )
 
@@ -362,10 +450,46 @@ def test_library_peptides_are_counted_once_per_annotation_without_decoys():
     )
 
     # then
-    assert counts.set_index("annotation")["library_peptides"].to_dict() == {
-        "A": 2,
-        "A;B": 1,
+    assert counts.set_index(["annotation", "decoy"])["library_peptides"].to_dict() == {
+        ("A", 0): 2,
+        ("A;B", 0): 1,
+        ("A", 1): 1,
     }
+
+
+@pytest.mark.parametrize(
+    "inference_strategy", ["library", "maximum_parsimony", "heuristic"]
+)
+def test_library_peptides_of_a_decoy_group_with_its_own_annotation_are_the_decoy_peptides(
+    inference_strategy,
+):
+    """Test the decoys of a library that are not named after the targets are held against the decoy peptides."""
+    # given: a library with its own decoys, the peptides of a reversed proteome
+    library_precursor_df = pd.DataFrame(
+        {
+            "proteins": ["A"] * 4 + ["rev_A"] * 3 + ["rev_B"],
+            "sequence": [f"T{i}" for i in range(4)] + [f"D{i}" for i in range(4)],
+            "decoy": [0] * 4 + [1] * 4,
+        }
+    )
+    psm_df = pd.DataFrame(
+        {"pg": ["A", "rev_A"], "pg_master": ["A", "rev_A"], "decoy": [0, 1]}
+    )
+
+    # when
+    counts = grouping.count_library_peptides_per_group(
+        psm_df,
+        grouping.count_library_peptides_per_annotation(
+            library_precursor_df, "proteins"
+        ),
+        inference_strategy,
+    )
+
+    # then: no group of one class takes the peptides of the other
+    library_peptides = counts.set_index(["pg", "decoy"])["library_peptides"].to_dict()
+    assert library_peptides.items() >= {("A", 0): 4, ("rev_A", 1): 3}.items()
+    assert ("rev_A", 0) not in library_peptides
+    assert ("A", 1) not in library_peptides
 
 
 def test_library_peptides_of_a_library_group_are_the_peptides_with_its_annotation():
