@@ -234,7 +234,12 @@ class RustExtractionHandler(ExtractionHandler):
         quant_params.update({"fragment_isotopes": fragment_isotopes})
         quant_params.update({"tolerance_ppm": self._optimization_context.ms2_error})
         if split_shared_signal:
-            quant_params.update({"split_fwhm_rt": self._optimization_context.fwhm_rt})
+            quant_params.update(
+                {
+                    "split_fwhm_rt": self._optimization_context.fwhm_rt,
+                    "split_fwhm_mobility": self._optimization_context.fwhm_mobility,
+                }
+            )
 
         quantified_lib = PeakGroupQuantification(quant_params).quantify(
             self._dia_data, self._spectral_library.speclib, candidates
