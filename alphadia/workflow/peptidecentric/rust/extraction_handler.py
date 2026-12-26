@@ -427,7 +427,10 @@ class RustExtractionHandler(ExtractionHandler):
         return SignalDeconvolution(
             self._optimization_context.ms2_error,
             self._optimization_context.fwhm_rt,
-            self._optimization_context.fwhm_mobility,
+            # The library has mobilities for any run. Without ion mobility, they do not separate the peptides.
+            self._optimization_context.fwhm_mobility
+            if self._dia_data.has_mobility
+            else None,
         )
 
     def _resolve_twins(

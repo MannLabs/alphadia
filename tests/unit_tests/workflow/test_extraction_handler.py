@@ -365,11 +365,11 @@ def test_perform_fdr_scores_the_divided_signal_in_the_final_round(
     assert rank.tolist() == [0, 0, 1]
     assert proba.tolist() == [0.1, 0.2, 0.3]
     assert claims.tolist() == [True, True, False]
-    # the signal is read with the tolerance and the peak widths of the search
+    # the signal is read with the tolerance and the peak width of the search, and peptides at any mobility compete
     assert mock_deconvolution.call_args.args == (
         OPTIMIZATION_CONTEXT.ms2_error,
         OPTIMIZATION_CONTEXT.fwhm_rt,
-        OPTIMIZATION_CONTEXT.fwhm_mobility,
+        None,
     )
     # the second FDR corrects the score of the first one with the features of the split, with target-decoy competition
     assert second["earlier_logit_column"] in names
@@ -412,7 +412,8 @@ def test_perform_fdr_keeps_psms_without_own_evidence_with_ion_mobility(
     # When: the handler performs the FDR of the final round
     precursor_fdr_df = handler.perform_fdr(features_df, MagicMock(), final_round=True)
 
-    # Then: the twin is removed, and the own evidence is not used
+    # Then: only peptides at the same mobility compete, the twin is removed, and the own evidence is not used
+    assert mock_deconvolution.call_args.args[2] == OPTIMIZATION_CONTEXT.fwhm_mobility
     assert precursor_fdr_df["precursor_idx"].tolist() == [1]
     assert precursor_fdr_df["proba"].tolist() == [0.1]
     mock_deconvolution.return_value.own_evidence.assert_not_called()
