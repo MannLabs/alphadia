@@ -3,6 +3,7 @@ from unittest.mock import patch
 
 import numpy as np
 import pandas as pd
+from alphadia_search_rs import VarModelQuantification
 
 from alphadia.outputtransform.quantification import quant_builder
 from alphadia.outputtransform.quantification.quant_builder import (
@@ -126,7 +127,7 @@ def test_several_runs_correct_censoring_and_pass_the_correlation_by_run():
 
     # Then the correlation is laid out like the intensity, one row per run, within [0, 1]
     intensity_arg, correlation_arg = args[0], args[4]
-    assert options == {"fragment_censoring_correction": True}
+    assert options == {"fragment_censoring_correction": True, "ms1": None}
     assert correlation_arg.shape == intensity_arg.shape
     assert correlation_arg.flags["C_CONTIGUOUS"]
     np.testing.assert_allclose(
@@ -148,7 +149,7 @@ def test_without_the_fragment_censoring_correction_the_plain_fit_is_used():
     )
 
     # Then
-    assert options == {"fragment_censoring_correction": False}
+    assert options == {"fragment_censoring_correction": False, "ms1": None}
 
 
 def test_a_single_run_uses_the_plain_fit():
@@ -165,4 +166,91 @@ def test_a_single_run_uses_the_plain_fit():
     )
 
     # Then
-    assert options == {"fragment_censoring_correction": False}
+    assert options == {"fragment_censoring_correction": False, "ms1": None}
+
+
+MS1_COLUMNS = VarModelQuantification.ms1_columns()
+
+
+def _ms1_psm_df(rows):
+    """PSMs with their MS1 signal, one per (precursor, run, MS1 values)."""
+    return pd.DataFrame(
+        [(precursor, run, *ms1) for precursor, run, ms1 in rows],
+        columns=["mod_seq_charge_hash", "run", *MS1_COLUMNS],
+    )
+
+
+def test_ms1_signal_is_ordered_by_run_and_precursor():
+    # Given PSMs in another order than the table, one of another precursor and one run without MS1 columns
+    psm_df = _ms1_psm_df(
+        [
+            (20, "run2", [1, 2, 3, 4, 5, 6]),
+            (10, "run1", [7, 8, 9, 10, 11, 12]),
+            (30, "run1", [1, 1, 1, 1, 1, 1]),
+            (10, "run3", [np.nan] * 6),
+        ]
+    )
+
+    # When
+    ms1 = quant_builder._ms1_signal(psm_df, RUNS, np.array([10, 20]))
+
+    # Then a precursor without a PSM or without MS1 signal in a run has 0
+    expected = np.zeros((3, 2, 6))
+    expected[1, 1] = [1, 2, 3, 4, 5, 6]
+    expected[0, 0] = [7, 8, 9, 10, 11, 12]
+    np.testing.assert_array_equal(ms1, expected)
+    assert ms1.dtype == np.float32
+
+
+def test_clean_ms1_signal_corrects_noisy_fragments():
+    # Given 200 precursors with a ratio of 2 between two runs, noisy fragments and an accurate MS1 signal
+    rng = np.random.default_rng(0)
+    n_precursors, n_fragments = 200, 6
+    precursor = np.repeat(np.arange(n_precursors), n_fragments)
+    total = 1000.0 * np.array([1.0, 2.0])
+    intensity = total / n_fragments * 2 ** rng.normal(0, 1, (len(precursor), 2))
+    intensity_df = _fragment_table(np.ones(len(precursor)), precursor, intensity)
+    correlation_df = _correlation_table(intensity_df)
+    psm_df = _ms1_psm_df(
+        [
+            (p, run, [8 * level, 0.99, 0.0, 4 * level, 0.99, 0.0])
+            for p in range(n_precursors)
+            for run, level in zip(RUNS, total, strict=False)
+        ]
+    )
+
+    def ratio_error(ms1_psm_df):
+        table = varmodel_precursor_table(
+            intensity_df,
+            correlation_df,
+            fragment_censoring_correction=True,
+            ms1_psm_df=ms1_psm_df,
+        )
+        return np.std(np.log2(table["run2"] / table["run1"]))
+
+    # When, then
+    assert ratio_error(psm_df) < 0.5 * ratio_error(None)
+
+
+def test_search_results_without_ms1_signal_are_quantified_from_the_fragments(caplog):
+    # Given PSMs without the MS1 columns, as from the Python backend
+    intensity_df = _fragment_table(
+        np.array([1.0, 0.5]), np.zeros(2, dtype=int), np.array([[10.0, 20.0], [5, 10]])
+    )
+    psm_df = pd.DataFrame({"mod_seq_charge_hash": [0], "run": ["run1"]})
+
+    # When
+    with caplog.at_level(logging.WARNING):
+        with_ms1, without_ms1 = (
+            varmodel_precursor_table(
+                intensity_df,
+                _correlation_table(intensity_df),
+                fragment_censoring_correction=True,
+                ms1_psm_df=ms1_psm_df,
+            )
+            for ms1_psm_df in (psm_df, None)
+        )
+
+    # Then
+    assert "no MS1 signal" in caplog.text
+    pd.testing.assert_frame_equal(with_ms1, without_ms1)
