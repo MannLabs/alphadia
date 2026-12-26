@@ -413,6 +413,42 @@ def test_searches_after_a_calibration_use_the_rt_prior_of_the_true_matches():
     assert optimization_manager.rt_prior == (20.0, 5.0)
 
 
+@pytest.mark.parametrize(
+    ("warm_up_rounds", "expected_priors"),
+    [(1, [None, None, (20.0, 5.0)]), (2, [None, None])],
+    ids=["converge follows", "warm-up only"],
+)
+def test_warm_up_calibration_sets_no_rt_prior(warm_up_rounds, expected_priors):
+    """Test that the search after a warm-up calibration has no RT prior, and that the main search has one even when the
+    library ends before the converge phase."""
+    # Given: a library with one more batch after the first round, which reaches the converge phase or not
+    handler, optimization_manager = _create_calibration_loop_handler(
+        identifications_per_round=[20, 40, 41],
+        rt_residual_intervals=[100.0, 70.0, 68.0],
+        warm_up_rounds=warm_up_rounds,
+    )
+    handler._optlock.batches_remaining.side_effect = [True, False]
+    handler._true_match_rt_distribution.return_value = _rt_distribution(55.0)
+    priors = []
+    process_batch = handler._process_batch.side_effect
+
+    def search():
+        priors.append(optimization_manager.rt_prior)
+        return process_batch()
+
+    handler._process_batch.side_effect = search
+
+    # When: the handler runs the calibration loop
+    with patch(
+        "alphadia.workflow.peptidecentric.optimization_handler.RecalibrationHandler"
+    ):
+        handler.search_parameter_optimization()
+
+    # Then: the prior starts with the converge phase, and the main search has it in both cases
+    assert priors == expected_priors
+    assert optimization_manager.rt_prior == (20.0, 5.0)
+
+
 @pytest.mark.parametrize("has_mobility", [True, False])
 def test_calibration_sets_the_mobility_prior_of_the_true_matches_of_a_run_with_ion_mobility(
     has_mobility,

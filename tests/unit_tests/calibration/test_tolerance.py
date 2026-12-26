@@ -6,6 +6,7 @@ import pytest
 from scipy import stats
 
 from alphadia.calibration.tolerance import (
+    MAX_DEGREES_OF_FREEDOM,
     TrueMatchDistribution,
     main_search_rt_tolerance,
     posterior_error_probability,
@@ -175,6 +176,25 @@ def test_fit_true_match_distribution_recovers_scale_and_degrees_of_freedom():
     assert distribution.scale == pytest.approx(20, rel=0.1)
     assert distribution.df == pytest.approx(5, rel=0.3)
     assert distribution.window == 300
+
+
+def test_fit_true_match_distribution_limits_the_degrees_of_freedom():
+    """Test that a fit on normal residuals that ends at infinite degrees of freedom gives a finite value."""
+    # Given: a fit whose degrees of freedom overflow
+    normal_fit = SimpleNamespace(success=True, x=np.array([np.log(5.0), 800.0]))
+    residuals = np.random.default_rng(4).normal(0, 5, 500)
+
+    # When
+    with patch(
+        "alphadia.calibration.tolerance.optimize.minimize", return_value=normal_fit
+    ):
+        distribution = TrueMatchDistribution.fit(residuals, np.zeros(500), window=60)
+
+    # Then
+    assert distribution.df == MAX_DEGREES_OF_FREEDOM
+    assert distribution.interval(0.99) == pytest.approx(
+        5 * stats.norm.ppf(0.995), rel=1e-4
+    )
 
 
 def test_true_match_distribution_interval_is_the_central_interval_of_its_t_distribution():

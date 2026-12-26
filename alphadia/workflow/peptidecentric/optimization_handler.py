@@ -360,9 +360,10 @@ class OptimizationHandler(ABC, Generic[ExtractionHandlerT]):
         With `CALIBRATES_MS1_AFTER_LOOP`, the rounds leave the precursor m/z and the MS1 tolerance out, and an MS1
         calibration on the identifications of the last search sets them after the loop, see `_calibrate_ms1`.
 
-        Each calibration applies its peak parameters and the RT prior of its search to the optimization manager, see
-        `_calibrate`. Searches before the first calibration have no RT prior. Returns the tolerances of the main
-        search, which the caller applies.
+        Each calibration applies its peak parameters to the optimization manager, see `_calibrate`. The converge phase
+        also sets the RT prior. A warm-up calibration has too few identifications to hold over the whole gradient, and
+        its narrow prior would exclude the true peaks where it is off. Without a converge phase, the last search sets
+        the prior for the main search. Returns the tolerances of the main search, which the caller applies.
         """
         log_string = self._reporter.log_string
         max_calibrations = self._config["calibration"]["max_steps"]
@@ -454,6 +455,8 @@ class OptimizationHandler(ABC, Generic[ExtractionHandlerT]):
                 precursor_df_filtered,
                 fragments_df_filtered,
             )
+            if phase == CalibrationPhase.CONVERGE:
+                self._update_rt_prior(search)
             n_calibrations += 1
             next_tolerances = self._propose_tolerances(
                 names, precursor_df_filtered, fragments_df_filtered
@@ -494,6 +497,7 @@ class OptimizationHandler(ABC, Generic[ExtractionHandlerT]):
                         refit.identifications,
                         refit.fragments,
                     )
+                    self._update_rt_prior(refit.search)
                     best_checkpoint = CalibrationCheckpoint(
                         n_identifications=len(refit.identifications),
                         n_elution_groups=self._optlock.total_elution_groups,
@@ -516,6 +520,8 @@ class OptimizationHandler(ABC, Generic[ExtractionHandlerT]):
             )
             tolerances = self._optimization_manager.tolerances(names)
         else:
+            if self._optimization_manager.rt_prior is None:
+                self._update_rt_prior(search)
             tolerances = self._main_search_tolerances(best_checkpoint, search)
         if (
             self.CALIBRATES_MS1_AFTER_LOOP
@@ -540,10 +546,9 @@ class OptimizationHandler(ABC, Generic[ExtractionHandlerT]):
     ) -> None:
         """Calibrate on the identifications of `search` and apply the parameters that the next search selects with.
 
-        These are the peak parameters of the identifications, the identified precursors and the RT and mobility priors:
-        the distributions of the residuals of the true matches of the search, see `_true_match_distribution`. When a
-        distribution cannot be fitted, the prior of the calibration before stays. A run without ion mobility has no
-        mobility prior.
+        These are the peak parameters of the identifications, the identified precursors and the mobility prior: the
+        distribution of the residuals of the true matches of the search, see `_true_match_distribution`. When it cannot
+        be fitted, the prior of the calibration before stays. A run without ion mobility has no mobility prior.
         """
         parameters = recalibration_handler.recalibrate(identifications, fragments)
         self._optimization_manager.update(
@@ -552,11 +557,6 @@ class OptimizationHandler(ABC, Generic[ExtractionHandlerT]):
             score_cutoff=parameters.score_cutoff,
             high_confidence_precursor_idx=identifications["precursor_idx"].to_numpy(),
         )
-        rt_distribution = self._true_match_rt_distribution(search)
-        if rt_distribution is not None:
-            self._optimization_manager.update(
-                rt_prior=(rt_distribution.scale, rt_distribution.df)
-            )
         if self._dia_data.has_mobility:
             mobility_distribution = self._true_match_distribution(
                 search, CalibrationEstimators.MOBILITY, search.mobility_tolerance
@@ -568,6 +568,14 @@ class OptimizationHandler(ABC, Generic[ExtractionHandlerT]):
                         mobility_distribution.df,
                     )
                 )
+
+    def _update_rt_prior(self, search: LockSearch[ExtractionHandlerT]) -> None:
+        """Set the RT prior from the true matches of `search`. It stays when their distribution cannot be fitted."""
+        rt_distribution = self._true_match_rt_distribution(search)
+        if rt_distribution is not None:
+            self._optimization_manager.update(
+                rt_prior=(rt_distribution.scale, rt_distribution.df)
+            )
 
     def _calibrate_ms1(self, search: LockSearch[ExtractionHandlerT]) -> float:
         """Calibrate the precursor m/z on the MS1 of the identifications of `search` and return the MS1 tolerance.
