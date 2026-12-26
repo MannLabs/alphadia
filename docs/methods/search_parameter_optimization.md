@@ -38,6 +38,8 @@ Each round that searched with a calibration is a checkpoint. The identification 
 
 A round whose tolerances converged becomes the best checkpoint. In every case, the main search uses the tolerances and the classifier of the best checkpoint, and the latest calibration. If no checkpoint exists, AlphaDIA keeps the initial tolerances.
 
+With the `rust` extraction backend, an automatic MS2 tolerance comes from the single peaks of the identified fragments in each cycle, because the search compares single peaks with it. Every round extracts them within the initial MS2 tolerance, so the tolerance does not shrink from round to round. It is a fixed multiple of the 99% interval of the true matches: a normal distribution fitted together with a uniform background of false matches. The main search takes the MS2 tolerance of the last search, and the quantification uses the same tolerance.
+
 With the `rust` extraction backend, the rounds do not calibrate the precursor m/z or set the MS1 tolerance. After the loop, an MS1 calibration does both on the precursors identified in the last search. It scores their MS1 at the current tolerance, calibrates the precursor m/z on those with a monoisotopic peak and sets the MS1 tolerance, and repeats until the tolerance changes by less than 10%. The MS1 peak closest to an identified precursor can belong to another precursor, so the residuals spread over the whole tolerance window. An automatic MS1 tolerance is therefore a fixed multiple of the 99% interval of the true matches only: a normal distribution fitted together with a uniform background of false matches.
 
 <img src="../_static/images/methods_optimization.png" width="100%" height="auto">

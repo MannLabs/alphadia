@@ -1187,3 +1187,63 @@ def test_calibration_searches_rt_wider_than_the_main_search_would(
 
     # Then: it is a multiple of the main search tolerance, or of all residuals without a true match interval
     assert tolerance == RT_TOLERANCE_FACTOR * expected_interval
+
+
+@pytest.mark.parametrize("current_ms2_error", [30.0, 4.0])
+def test_ms2_tolerance_does_not_depend_on_the_current_tolerance(current_ms2_error):
+    # Given: a search at the current tolerance, and fragment centroids that spread by 2 ppm in the initial tolerance
+    handler, optimization_manager, search = _ms1_calibration_handler([])
+    handler._config["search"]["target_ms2_tolerance"] = 0.0
+    handler._config["search_initial"]["ms2_tolerance"] = 30.0
+    handler._config["calibration"]["min_correlation"] = 0.7
+    optimization_manager.update(ms2_error=current_ms2_error)
+    search.batch.candidates.to_arrays.return_value = (
+        np.array([1], dtype=np.uint64),
+        np.array([0], dtype=np.uint64),
+    )
+    residuals = np.random.default_rng(0).normal(0, 2.0, 2000)
+    estimator = handler._calibration_manager.get_estimator.return_value
+    estimator.is_fitted = True
+    estimator.calc_deviation.return_value = np.stack([residuals] * 3, axis=1)
+
+    # When: the MS2 tolerance is proposed
+    identifications = pd.DataFrame({"precursor_idx": [1], "rank": [0]})
+    tolerance = handler._propose_tolerance(
+        SearchTolerance.MS2_ERROR, identifications, pd.DataFrame(), search
+    )
+
+    # Then: it covers the centroids, which were extracted within the initial tolerance
+    search.extraction_handler.fragment_centroids.assert_called_once_with(
+        search.batch.candidates.select.return_value, 30.0, 0.7
+    )
+    factor = CalibrationLoop.TOLERANCE_FACTOR[SearchTolerance.MS2_ERROR]
+    assert tolerance == pytest.approx(factor * stats.norm.ppf(0.995) * 2.0, rel=0.1)
+
+
+@pytest.mark.parametrize(
+    ("proposed", "expected"), [(5.0, 5.0), (None, 7.5)], ids=["fitted", "not fitted"]
+)
+def test_rust_main_search_takes_the_ms2_tolerance_of_the_last_search(
+    proposed, expected
+):
+    # Given: a checkpoint at 7.5 ppm before the last search
+    handler = MagicMock(spec=RustOptimizationHandler)
+    handler._optlock = MagicMock()
+    handler._target_tolerance.side_effect = lambda name: (
+        None if name == SearchTolerance.MS2_ERROR else 1.0
+    )
+    handler._filter_dfs.return_value = (MagicMock(), MagicMock())
+    handler._propose_tolerance.return_value = proposed
+    checkpoint = CalibrationCheckpoint(
+        n_identifications=1,
+        n_elution_groups=1,
+        tolerances={SearchTolerance.MS2_ERROR: 7.5},
+    )
+
+    # When: the tolerances of the main search are set
+    tolerances = RustOptimizationHandler._main_search_tolerances(
+        handler, checkpoint, MagicMock()
+    )
+
+    # Then: the last search gives the MS2 tolerance, or the checkpoint when it could not be fitted
+    assert tolerances[SearchTolerance.MS2_ERROR] == expected

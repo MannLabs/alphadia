@@ -16,10 +16,6 @@ from alphadia_search_rs import (
 from alphadia_search_rs import DIAData as DiaDataRust
 
 from alphadia.constants.keys import CalibCols
-from alphadia.constants.settings import (
-    QUANT_MS2_TOLERANCE,
-    QUANT_MS2_TOLERANCE_MOBILITY,
-)
 from alphadia.fdr.fdr import CALIBRATION_CROSS_FIT_FOLDS, CROSS_FIT_FOLDS
 from alphadia.raw_data.alpharaw_wrapper import DEFAULT_VALUE_NO_MOBILITY
 from alphadia.reporting.reporting import Pipeline
@@ -218,13 +214,7 @@ class RustExtractionHandler(ExtractionHandler):
         if top_k_fragments is not None:
             quant_params.update({"top_k_fragments": top_k_fragments})
         quant_params.update({"fragment_isotopes": fragment_isotopes})
-        quant_params.update(
-            {
-                "tolerance_ppm": QUANT_MS2_TOLERANCE_MOBILITY
-                if self._dia_data.has_mobility
-                else QUANT_MS2_TOLERANCE
-            }
-        )
+        quant_params.update({"tolerance_ppm": self._optimization_context.ms2_error})
 
         quantified_lib = PeakGroupQuantification(quant_params).quantify(
             self._dia_data, self._spectral_library.speclib, candidates
@@ -250,6 +240,34 @@ class RustExtractionHandler(ExtractionHandler):
             )
 
         return precursor_df, fragments_df
+
+    def fragment_centroids(
+        self,
+        candidates: CandidateCollection,
+        ms2_tolerance: float,
+        min_correlation: float,
+    ) -> pd.DataFrame:
+        """Return the `mz_library` and `mz_observed` of each fragment in each cycle of the candidates.
+
+        Parameters
+        ----------
+        candidates : CandidateCollection
+            The candidates to extract. Their precursors must be in the spectral library of this handler.
+        ms2_tolerance : float
+            The MS2 tolerance in ppm.
+        min_correlation : float
+            Fragments with a lower correlation to the median elution profile are left out.
+        """
+        quant_params = QuantificationParameters()
+        quant_params.update({"tolerance_ppm": ms2_tolerance})
+        mz_library, mz_observed = PeakGroupQuantification(
+            quant_params
+        ).fragment_centroids(
+            self._dia_data, self._spectral_library.speclib, candidates, min_correlation
+        )
+        return pd.DataFrame(
+            {CalibCols.MZ_LIBRARY: mz_library, CalibCols.MZ_OBSERVED: mz_observed}
+        )
 
     def add_columns_from_library(
         self, features_or_precursor_df: pd.DataFrame

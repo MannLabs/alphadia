@@ -7,9 +7,6 @@ FIGURES_FOLDER_NAME = "figures"
 NUM_FEATURES = 46
 MAX_FRAGMENT_MZ_TOLERANCE = 200
 
-QUANT_MS2_TOLERANCE = 7.0
-QUANT_MS2_TOLERANCE_MOBILITY = 15.0
-
 
 class CalibrationLoop:
     """Constants of the calibration loop and its phases, see `OptimizationHandler.search_parameter_optimization`."""
@@ -27,7 +24,7 @@ class CalibrationLoop:
     # The calibration rounds search RT 3 times wider than the identifications, so that the last search shows the tail of
     # the true matches. The main search takes the RT interval of the true matches, see `TrueMatchDistribution`.
     TOLERANCE_FACTOR = {
-        SearchTolerance.MS2_ERROR: 1.2,
+        SearchTolerance.MS2_ERROR: 1.25,
         SearchTolerance.MS1_ERROR: 1.2,
         SearchTolerance.RT_ERROR: 3.0,
         SearchTolerance.MOBILITY_ERROR: 1.2,
