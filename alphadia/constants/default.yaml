@@ -304,9 +304,15 @@ fdr:
   keep_decoys: false
   # whether to keep decoy PSMs in the MBR library
   keep_decoys_in_mbr_library: true
-  # decoy generation scheme for the search library and the MBR library: "diann_inner", "diann" or "pseudo_reverse"
+  # decoy generation scheme for the search library and the MBR library: "diann_inner", "diann", "pseudo_reverse" or
+  # "empirical" (one or two inner residues, never C, K, R, H or P, are replaced by residues that are drawn with their
+  # frequency in the targets of the library)
   # ignored if the provided library already contains decoys
   decoy_type: "diann"
+  # whether each decoy gets a retention time of its own, from a model that is fit on the targets of the library, in the
+  # search library and in the MBR library. If false, a decoy has the retention time of its target.
+  # ignored if the provided library already contains decoys
+  decoy_rt_prediction: false
   # whether to perform FDR control separately for each channel
   channel_wise_fdr: false
   # optimizes the batch size and learning rate of the neural network

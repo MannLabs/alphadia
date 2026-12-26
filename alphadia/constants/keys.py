@@ -162,6 +162,7 @@ class DecoyType(metaclass=ConstantsClass):
     DIANN = "diann"
     DIANN_INNER = "diann_inner"
     PSEUDO_REVERSE = "pseudo_reverse"
+    EMPIRICAL = "empirical"
 
 
 class QuantificationLevelName(metaclass=ConstantsClass):

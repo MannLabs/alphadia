@@ -1,69 +1,119 @@
+import copy
 import logging
 
 import numpy as np
+import pandas as pd
 from alphabase.spectral_library.base import SpecLibBase
-from alphabase.spectral_library.decoy import decoy_lib_provider
-
-from alphadia.constants.keys import DecoyType
-from alphadia.libtransform.base import ProcessingStep
+from alphadia_search_rs import decoy_rt, decoy_sequences
 
 logger = logging.getLogger()
 
+# alphadia-search-rs makes no decoys of shorter sequences and stores `nAA` as u8
+MIN_SEQUENCE_LENGTH = 4
+MAX_SEQUENCE_LENGTH = 255
 
-class DecoyGenerator(ProcessingStep):
-    def __init__(
-        self, decoy_type: str = DecoyType.DIANN, mp_process_num: int = 8
-    ) -> None:
-        """Generate decoys for the spectral library.
-        Expects a `SpecLibBase` object as input and will return a `SpecLibBase` object.
+# the columns with the library retention time, of which the search uses the first that a library has
+LIBRARY_RT_COLUMNS = ["rt_library", "rt", "rt_norm", "rt_pred", "rt_norm_pred", "irt"]
 
-        Parameters
-        ----------
-        decoy_type : str, optional
-            Type of decoys to generate. Currently only `pseudo_reverse` and `diann` are supported. Default is `diann`.
 
-        """
-        super().__init__()
-        if decoy_type not in DecoyType.get_values():
-            raise ValueError(
-                f"Unknown decoy_type: {decoy_type}. Valid options are {DecoyType.get_values()}"
-            )
-        self.decoy_type = decoy_type
-        self.mp_process_num = mp_process_num
+def sequence_matrix(sequences: pd.Series) -> np.ndarray:
+    """Return the ASCII codes of `sequences`, one row per sequence, padded with zeros."""
+    values = sequences.to_numpy().astype("S")
+    return values.view(np.uint8).reshape(len(values), values.dtype.itemsize)
 
-    def validate(self, input: SpecLibBase) -> bool:
-        """Validate the input object. It is expected that the input is a `SpecLibBase` object."""
-        return isinstance(input, SpecLibBase)
 
-    def forward(self, input: SpecLibBase) -> SpecLibBase:
-        """Generate decoys for the spectral library."""
-        if "decoy" not in input.precursor_df.columns:
-            input.precursor_df["decoy"] = 0
+def library_rt_column(precursor_df: pd.DataFrame) -> str:
+    """Return the name of the column with the library retention time that the search uses."""
+    return next(c for c in LIBRARY_RT_COLUMNS if c in precursor_df.columns)
 
-        decoy_values = input.precursor_df["decoy"].unique()
-        if len(decoy_values) > 1:
-            logger.info("Decoys already present, skipping decoy generation")
-            return input
 
-        decoy_lib = decoy_lib_provider.get_decoy_lib(self.decoy_type, input.copy())
+def make_decoys(
+    precursor_df: pd.DataFrame, decoy_type: str, *, predict_rt: bool = False
+) -> pd.DataFrame:
+    """Return the values in which the decoys differ from their targets.
 
-        decoy_lib.charged_frag_types = input.charged_frag_types
-        decoy_lib.decoy_sequence(mp_process_num=self.mp_process_num)
-        decoy_lib.calc_precursor_mz()
-        decoy_lib.remove_unused_fragments()
-        decoy_lib.calc_fragment_mz_df()
-        decoy_lib._precursor_df["decoy"] = 1
+    The search library and the MBR library take the decoys from this table with `decoy_rows` or `add_decoys`.
 
-        # keep original precursor_idx and only create new ones for decoys
-        start_precursor_idx = input.precursor_df["precursor_idx"].max() + 1
-        decoy_lib._precursor_df["precursor_idx"] = np.arange(
-            start_precursor_idx, start_precursor_idx + len(decoy_lib.precursor_df)
+    Parameters
+    ----------
+    precursor_df : pd.DataFrame
+        The target precursors, with the index 0, 1, ...
+    decoy_type : str
+        Type of the decoys, a value of `DecoyType`.
+    predict_rt : bool
+        Whether a decoy gets a retention time of its own, from a model that is fit on the targets.
+
+    Returns
+    -------
+    pd.DataFrame
+        The sequence, and the predicted retention time, of each decoy, with the index of its target. Targets whose decoy
+        is a target, or whose length is not supported, have no row. The table is empty if `precursor_df` already has
+        decoys.
+
+    """
+    if precursor_df["decoy"].any():
+        logger.info("Decoys already present, skipping decoy generation")
+        return pd.DataFrame()
+
+    supported = precursor_df["nAA"].between(MIN_SEQUENCE_LENGTH, MAX_SEQUENCE_LENGTH)
+    if not supported.all():
+        logger.warning(
+            f"{(~supported).sum():,} precursors get no decoy, because they do not have {MIN_SEQUENCE_LENGTH} to "
+            f"{MAX_SEQUENCE_LENGTH} amino acids"
         )
+        precursor_df = precursor_df[supported]
 
-        input.append(decoy_lib)
-        input._precursor_df.sort_values("elution_group_idx", inplace=True)
-        input._precursor_df.reset_index(drop=True, inplace=True)
-        input.precursor_df["precursor_idx"] = np.arange(len(input.precursor_df))
-        input.remove_unused_fragments()
+    sequence = sequence_matrix(precursor_df["sequence"])
+    naa = precursor_df["nAA"].to_numpy(dtype=np.uint8)
+    decoy_sequence, keep = decoy_sequences(sequence, naa, decoy_type)
+    strings = decoy_sequence.view(f"S{sequence.shape[1]}").ravel().astype("U")
+    decoys = pd.DataFrame(
+        {"sequence": strings.astype(object)}, index=precursor_df.index
+    )
+    if predict_rt:
+        rt_column = library_rt_column(precursor_df)
+        target_rt = precursor_df[rt_column].astype(np.float32)
+        mods = precursor_df["mods"].fillna("")
+        decoys[rt_column] = decoy_rt(
+            sequence,
+            decoy_sequence,
+            naa,
+            mods.str.count("Oxidation@").to_numpy(dtype=np.uint8),
+            mods.str.count("Acetyl@").to_numpy(dtype=np.uint8),
+            target_rt.to_numpy(),
+        )
+        logger.info(
+            f"Median distance of the decoys to their target: {(decoys[rt_column] - target_rt).abs().median():.4g} of a "
+            f"library retention time range of {target_rt.max() - target_rt.min():.4g}"
+        )
+    return decoys[keep]
 
-        return input
+
+def decoy_rows(target_df: pd.DataFrame, decoys: pd.DataFrame) -> pd.DataFrame:
+    """Return the precursors of `decoys`, a table of `make_decoys`: the rows of their targets with its values.
+
+    The m/z is that of the targets.
+    """
+    return target_df.loc[decoys.index].assign(decoy=1, **decoys)
+
+
+def add_decoys(library: SpecLibBase, decoys: pd.DataFrame) -> None:
+    """Add the precursors and the fragments of `decoys`, a table of `make_decoys`, to `library`, in place.
+
+    A decoy has the fragment intensities of its target.
+    """
+    if decoys.empty:
+        return
+    decoy_library = copy.copy(library)
+    # `calc_precursor_mz` needs the index 0, 1, ...
+    decoy_df = decoy_rows(library.precursor_df, decoys).reset_index(drop=True)
+    decoy_library._precursor_df = decoy_df
+    decoy_library.calc_precursor_mz()
+    decoy_library.remove_unused_fragments()
+    decoy_library.calc_fragment_mz_df()
+
+    library.append(decoy_library)
+    library._precursor_df = library.precursor_df.sort_values(
+        "elution_group_idx", ignore_index=True
+    )
+    library._precursor_df["precursor_idx"] = np.arange(len(library.precursor_df))

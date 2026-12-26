@@ -9,6 +9,7 @@ from alphabase.spectral_library.flat import SpecLibFlat
 from alphadia import utils
 from alphadia.constants.keys import CalibCols
 from alphadia.libtransform.base import ProcessingStep
+from alphadia.libtransform.decoy import LIBRARY_RT_COLUMNS
 from alphadia.validation.schemas import fragments_flat_schema, precursors_flat_schema
 
 logger = logging.getLogger()
@@ -81,6 +82,36 @@ def store_rows_contiguously(library: SpecLibBase, table_names: list[str]) -> Non
         del table
 
 
+def _rename_first_match(df: pd.DataFrame, candidates: dict[str, list[str]]) -> None:
+    """Rename the first column of each candidate list that `df` has to the key of the list, in place."""
+    for name, columns in candidates.items():
+        for column in columns:
+            if column in df.columns:
+                df.rename(columns={column: name}, inplace=True)
+                break
+
+
+def init_flat_precursor_columns(precursor_df: pd.DataFrame) -> None:
+    """Initialize the library columns and the column types of flat precursors, in place."""
+    _rename_first_match(
+        precursor_df,
+        {
+            CalibCols.MZ_LIBRARY: ["mz_library", "mz", "precursor_mz"],
+            CalibCols.RT_LIBRARY: LIBRARY_RT_COLUMNS,
+            CalibCols.MOBILITY_LIBRARY: [
+                "mobility_library",
+                "mobility",
+                "mobility_pred",
+            ],
+        },
+    )
+    if CalibCols.MOBILITY_LIBRARY not in precursor_df.columns:
+        precursor_df[CalibCols.MOBILITY_LIBRARY] = 0
+        logger.warning("Library contains no ion mobility annotations")
+
+    precursors_flat_schema.validate(precursor_df)
+
+
 class InitFlatColumns(ProcessingStep):
     def __init__(self) -> None:
         """Initialize the columns of a `SpecLibFlat` object for alphadia search.
@@ -94,43 +125,12 @@ class InitFlatColumns(ProcessingStep):
 
     def forward(self, input: SpecLibFlat) -> SpecLibFlat:
         """Initialize the columns of a `SpecLibFlat` object for alphadia search."""
-        precursor_columns = {
-            CalibCols.MZ_LIBRARY: ["mz_library", "mz", "precursor_mz"],
-            CalibCols.RT_LIBRARY: [
-                "rt_library",
-                "rt",
-                "rt_norm",
-                "rt_pred",
-                "rt_norm_pred",
-                "irt",
-            ],
-            CalibCols.MOBILITY_LIBRARY: [
-                "mobility_library",
-                "mobility",
-                "mobility_pred",
-            ],
-        }
+        init_flat_precursor_columns(input.precursor_df)
 
-        fragment_columns = {
-            CalibCols.MZ_LIBRARY: ["mz_library", "mz", "predicted_mz"],
-        }
-
-        for column_mapping, df in [
-            (precursor_columns, input.precursor_df),
-            (fragment_columns, input.fragment_df),
-        ]:
-            for key, value in column_mapping.items():
-                for candidate_columns in value:
-                    if candidate_columns in df.columns:
-                        df.rename(columns={candidate_columns: key}, inplace=True)
-                        # break after first match
-                        break
-
-        if CalibCols.MOBILITY_LIBRARY not in input.precursor_df.columns:
-            input.precursor_df[CalibCols.MOBILITY_LIBRARY] = 0
-            logger.warning("Library contains no ion mobility annotations")
-
-        precursors_flat_schema.validate(input.precursor_df)
+        _rename_first_match(
+            input.fragment_df,
+            {CalibCols.MZ_LIBRARY: ["mz_library", "mz", "predicted_mz"]},
+        )
         fragments_flat_schema.validate(input.fragment_df)
 
         return input
