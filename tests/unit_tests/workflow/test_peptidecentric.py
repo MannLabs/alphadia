@@ -460,7 +460,7 @@ def test_main_search_takes_the_true_match_interval_of_an_automatic_rt_tolerance(
         result = handler.search_parameter_optimization()
 
     # Then: the main search uses the true match interval for RT and the target for the targeted ms2 tolerance
-    distribution.interval.assert_called_once_with(CalibrationLoop.TOLERANCE_QUANTILE)
+    distribution.interval.assert_called_with(CalibrationLoop.TOLERANCE_QUANTILE)
     assert result.tolerances[SearchTolerance.RT_ERROR] == 55.0
     assert result.tolerances[SearchTolerance.MS2_ERROR] == 10.0
 
@@ -1159,3 +1159,31 @@ def test_ms1_tolerance_shrinks_below_the_window():
     assert np.percentile(np.abs(residuals), 99) > 20.0
     expected = MS1_TOLERANCE_FACTOR * stats.norm.ppf(0.995) * 1.5
     assert tolerance == pytest.approx(expected, rel=0.15)
+
+
+@pytest.mark.parametrize(
+    ("true_match_interval", "expected_interval"),
+    [
+        (30.0, 30.0),
+        (0.9, CalibrationLoop.MIN_RT_TOLERANCE_CYCLES * 2.0),  # cycles of 2 s
+        (None, 50.0),
+    ],
+)
+def test_calibration_searches_rt_wider_than_the_main_search_would(
+    true_match_interval, expected_interval
+):
+    # Given: identifications whose residuals span 50 s, chance matches included
+    handler, _ = _create_calibration_loop_handler(
+        identifications_per_round=[], rt_residual_intervals=[50.0]
+    )
+    handler._true_match_rt_distribution.return_value = _rt_distribution(
+        true_match_interval
+    )
+
+    # When: the RT tolerance of the next round is proposed
+    tolerance = handler._propose_tolerance(
+        SearchTolerance.RT_ERROR, None, None, MagicMock()
+    )
+
+    # Then: it is a multiple of the main search tolerance, or of all residuals without a true match interval
+    assert tolerance == RT_TOLERANCE_FACTOR * expected_interval
