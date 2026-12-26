@@ -26,14 +26,12 @@ pub fn ppm_index(resolution_ppm: f32, mz_start: f32, mz_end: f32) -> Array1<f32>
 
 static GLOBAL_MZ_INDEX: Lazy<MZIndex> = Lazy::new(MZIndex::new);
 
-/// Buckets of the bucket table per Th.
 const BUCKETS_PER_TH: f32 = 16.0;
 
 #[derive(Clone)]
 pub struct MZIndex {
     pub mz: Array1<f32>,
-    /// first index whose m/z is at least `bucket_edge(b)`, for each bucket `b` and the end of the last bucket: a
-    /// search for an m/z only reads the entries around its bucket
+    /// first index of each bucket of equal m/z width, and the end, so that a search reads only a few entries
     bucket_start: Vec<u32>,
 }
 
@@ -77,14 +75,13 @@ impl MZIndex {
         self.mz.len()
     }
 
-    /// The lower m/z of bucket `b`; exact in f32 as the buckets are 1/16 Th.
+    /// The lower m/z of bucket `b`.
     #[inline]
     fn bucket_edge(&self, b: usize) -> f32 {
         self.mz[0] + b as f32 / BUCKETS_PER_TH
     }
 
-    /// The first index whose m/z is not below `mz` (the length if there is none), as a binary search over all m/z
-    /// values gives it.
+    /// The first index whose m/z is not below `mz`, or the length if there is none.
     #[inline]
     pub fn lower_bound(&self, mz: f32) -> usize {
         let values = self.mz.as_slice().expect("an owned Array1 is contiguous");
@@ -92,7 +89,7 @@ impl MZIndex {
             return 0;
         }
         let last_bucket = self.bucket_start.len() - 2;
-        // the bucket of mz, which rounding can move by one: the search covers the buckets on both sides
+        // Rounding can move mz to an adjacent bucket, so the search includes the buckets on both sides.
         let b = (((mz - values[0]) * BUCKETS_PER_TH) as usize).min(last_bucket);
         let lo = self.bucket_start[b.saturating_sub(1)] as usize;
         let hi = self.bucket_start[(b + 2).min(last_bucket + 1)] as usize;

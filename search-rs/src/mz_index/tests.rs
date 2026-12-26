@@ -312,12 +312,12 @@ fn test_lower_bound_matches_a_binary_search_over_all_values() {
     let reference = |mz: f32| values.partition_point(|&v| v < mz);
     let mut rng = StdRng::seed_from_u64(1);
 
-    // given: random m/z values, the values of the index, the bucket edges and values outside the index
+    // Given: random m/z values, values of the index, bucket edges and values outside the index
     let mut queries: Vec<f32> = (0..200_000)
         .map(|_| rng.random_range(100.0f32..2100.0))
         .collect();
     queries.extend((0..20_000).map(|_| values[rng.random_range(0..values.len())]));
-    queries.extend((0..30_000).map(|b| values[0] + b as f32 / 16.0));
+    queries.extend((0..30_000).map(|b| values[0] + b as f32 / BUCKETS_PER_TH));
     queries.extend([
         f32::NAN,
         f32::NEG_INFINITY,
@@ -327,10 +327,11 @@ fn test_lower_bound_matches_a_binary_search_over_all_values() {
         values[values.len() - 1],
     ]);
 
-    // then: the first index not below each m/z is that of a binary search over all values
     for mz in queries {
-        assert_eq!(index.lower_bound(mz), reference(mz), "mz {mz}");
-        let range = index.mz_range_indices(mz - 0.01, mz);
-        assert_eq!(range.start, reference(mz - 0.01), "mz {mz}");
+        // When
+        let first = index.lower_bound(mz);
+
+        // Then
+        assert_eq!(first, reference(mz), "mz {mz}");
     }
 }

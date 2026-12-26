@@ -319,9 +319,9 @@ pub struct Ms1Observation {
 }
 
 impl Ms1Observation {
-    /// The isotope XICs of a precursor at `mono_mz` with `isotopes` over the MS1 scans of `candidate`'s cycles
-    /// (`rt_index`: the RT of every cycle of the run and the end of the last one), at `ms1_mass_tolerance`; with `accurate`, also M0 and M+1 at
-    /// ACCURATE_PPM; with `closest`, also the m/z of the peak closest to M0 in each scan.
+    /// The isotope XICs of a precursor at `mono_mz` over the MS1 scans of the cycles of `candidate`, at
+    /// `ms1_mass_tolerance`. With `accurate`, also M0 and M+1 at ACCURATE_PPM. With `closest`, also the m/z of the peak
+    /// closest to M0 in each scan.
     #[allow(clippy::too_many_arguments)]
     fn new(
         ms1: &Ms1Data,
@@ -334,7 +334,6 @@ impl Ms1Observation {
         closest: bool,
     ) -> Self {
         let rt_start = rt_index.rt[candidate.cycle_start];
-        // the end of the last cycle, so that the MS1 scans of trailing padding are not read
         let rt_stop = rt_index.cycle_start_rt(candidate.cycle_stop);
         let (scan_start_idx, scan_stop_idx) = ms1.scan_range(rt_start, rt_stop);
         let n_scans = scan_stop_idx - scan_start_idx;

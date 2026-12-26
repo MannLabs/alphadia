@@ -1,13 +1,10 @@
-//! A packed, m/z-centric store of the peaks of one isolation window, 6 bytes per peak.
+//! A packed store of the peaks of one isolation window, sorted by m/z, with 6 bytes per peak.
 //!
-//! Per peak, one `u32` word holds the low 6 bits of its `mz_index` (bits 31–26) and the index `k` of its spectrum
-//! within the observation (bits 25–0), and one `u16` holds its intensity as a log code. The words are sorted by
-//! (`mz_index`, `k`); `block_starts` gives the first word of each block of 64 `mz_index`, so the block is not in the
-//! word. `spectrum_cycle_idx` maps each spectrum to its DIA cycle.
+//! Each peak is one `u32` word and one `u16` log code of its intensity. The word holds the low 6 bits of the
+//! `mz_index` (bits 31–26) and the index `k` of the spectrum within the observation (bits 25–0). `block_starts` gives
+//! the rest of the `mz_index`, and `spectrum_cycle_idx` maps each spectrum to its DIA cycle.
 //!
-//! An XIC over the cycles `[cycle_start, cycle_stop)` reads one contiguous run of words, and keeps the words of the
-//! spectra `[k0, k1)` of these cycles. Peaks are added in the order (`mz_index`, `k`, input order), the order of the
-//! dense layout it replaces, so the float sums do not depend on the layout.
+//! The words are sorted by (`mz_index`, `k`), so an XIC reads one contiguous range of words.
 
 use std::sync::LazyLock;
 
@@ -22,17 +19,17 @@ mod tests;
 /// Bits of the spectrum index `k` in a word.
 const K_BITS: u32 = 26;
 const K_MASK: u32 = (1 << K_BITS) - 1;
-/// `mz_index` per block: the low 6 bits of the `mz_index` are in the word.
+/// Bits of the `mz_index` in a word. A block is the 64 `mz_index` that these bits can tell apart.
 const BLOCK_BITS: u32 = 6;
 const BLOCK_MASK: usize = (1 << BLOCK_BITS) - 1;
-/// Runs of at most this many words are read in one loop without branches.
+/// Up to this many words, a scan of all words is faster than a binary search per `mz_index`.
 const SHORT_RUN: usize = 48;
 
-/// Largest intensity the code covers; larger intensities get the largest code.
+/// Larger intensities get the largest code.
 const MAX_INTENSITY: f64 = 1e10;
 const MAX_CODE: u16 = u16::MAX;
 
-/// The intensity of each code: 0 for code 0, `exp((code - 1) / 65_534 * ln(1e10))` for codes 1 to 65_535.
+/// The intensity of each code. Code 0 is intensity 0, and codes 1 to 65_535 are evenly spaced in log from 1 to 1e10.
 static INTENSITY_OF_CODE: LazyLock<Vec<f32>> = LazyLock::new(|| {
     let step = MAX_INTENSITY.ln() / f64::from(MAX_CODE - 1);
     std::iter::once(0.0)
@@ -40,9 +37,8 @@ static INTENSITY_OF_CODE: LazyLock<Vec<f32>> = LazyLock::new(|| {
         .collect()
 });
 
-/// The log code of an intensity: 0 for 0 (and for a negative or NaN intensity), otherwise
-/// `1 + round(ln(max(i, 1)) / ln(1e10) * 65_534)`, at most 65_535. The decoded intensity is within 0.018 % of
-/// intensities from 1 to 1e10.
+/// The log code of an intensity. Intensities from 1 to 1e10 decode to within 0.018 %. Intensities between 0 and 1
+/// count as 1, and negative or NaN intensities as 0.
 pub fn encode_intensity(intensity: f32) -> u16 {
     if intensity.is_nan() || intensity <= 0.0 {
         return 0;
@@ -51,13 +47,19 @@ pub fn encode_intensity(intensity: f32) -> u16 {
     (1.0 + scaled.round()).min(f64::from(MAX_CODE)) as u16
 }
 
-/// The intensity of a log code, see `encode_intensity`.
+/// The intensity of a log code.
 #[inline]
 pub fn decode_intensity(code: u16) -> f32 {
     INTENSITY_OF_CODE[code as usize]
 }
 
-/// The peaks of one isolation window, packed; see the module documentation.
+/// The intensity that the store returns for `intensity`.
+#[cfg(test)]
+pub(crate) fn stored_intensity(intensity: f32) -> f32 {
+    decode_intensity(encode_intensity(intensity))
+}
+
+/// The packed peaks of one isolation window.
 #[derive(Debug, Clone, PartialEq)]
 pub struct PackedObservation {
     pub isolation_window: [f32; 2],
@@ -76,12 +78,11 @@ pub struct PackedObservation {
 impl PackedObservation {
     /// Builds the observation from its spectra and their peaks.
     ///
-    /// `spectrum_cycle_idx` holds the cycle of each spectrum `k` of the observation, ascending. `peaks` holds, per
-    /// spectrum in the order of `k`, the `(mz_index, intensity)` of its peaks. The peaks are sorted by `mz_index`
-    /// with a stable sort, so peaks of one `mz_index` keep the order of `k` and, within a spectrum, the input order.
+    /// `spectrum_cycle_idx` holds the ascending cycle of each spectrum, and `peaks` the `(mz_index, intensity)` of its
+    /// peaks. Peaks of one `mz_index` keep their input order.
     ///
-    /// Returns `Err` if the cycles are not ascending or not below `num_cycles`, if there are more spectra than
-    /// 26 bits can index, more peaks than `u32` can index, or an `mz_index` outside the global `MZIndex`.
+    /// Returns `Err` if the cycles do not ascend or are not below `num_cycles`, if an `mz_index` is outside the global
+    /// `MZIndex`, or if there are more spectra or peaks than the store can index.
     pub fn new(
         isolation_window: [f32; 2],
         num_cycles: usize,
@@ -128,7 +129,6 @@ impl PackedObservation {
             ));
         }
 
-        // stable counting sort by mz_index: count, then place in input order
         let mut position = vec![0u32; num_bins + 1];
         for &(bin, _) in peaks.iter().flatten() {
             position[bin as usize + 1] += 1;
@@ -189,9 +189,7 @@ impl PackedObservation {
         start + first..start + last
     }
 
-    /// Calls `f(mz_idx, j)` for each word `j` of the bins `bins` whose spectrum is in `[k0, k1)`, in the order of the
-    /// words. If the blocks of the bins hold few words, all are read; otherwise, per bin, one binary search finds the
-    /// first word, from the end of the previous bin, and the words of the bin follow it.
+    /// Calls `f(mz_idx, j)` for each word position `j` in `bins` whose spectrum is in `[k0, k1)`, in ascending order.
     #[inline(always)]
     fn for_each_word(
         &self,
@@ -208,7 +206,6 @@ impl PackedObservation {
         let num_words =
             (self.block_starts[last_block + 1] - self.block_starts[first_block]) as usize;
         if num_words <= SHORT_RUN {
-            // few words: read them all and keep those of the bins and spectra
             for j in
                 self.block_starts[first_block] as usize..self.block_starts[last_block + 1] as usize
             {
@@ -217,7 +214,6 @@ impl PackedObservation {
                 if k < k0 || k >= k1 {
                     continue;
                 }
-                // the block of word j: the words of a block are contiguous and the blocks ascend
                 let mut block = first_block;
                 while self.block_starts[block + 1] as usize <= j {
                     block += 1;
@@ -283,8 +279,7 @@ impl PackedObservation {
         );
     }
 
-    /// Like `fill_xic_slice`, and the intensity-weighted mean m/z (of the `mz_index` bins) of the peaks of each
-    /// cycle into `dense_mz`.
+    /// Like `fill_xic_slice`, and updates `dense_mz` to the intensity-weighted mean m/z of the peaks of each cycle.
     #[allow(clippy::too_many_arguments)]
     pub fn fill_xic_and_mz_slice(
         &self,
@@ -311,7 +306,6 @@ impl PackedObservation {
                 let relative_idx = cycles[k as usize] as usize - cycle_start_idx;
                 let intensity = lut[self.intensities[j] as usize];
                 dense_xic[relative_idx] += intensity;
-                // the running mean m/z, over the peaks with intensity
                 if intensity > 0.0 {
                     let previous = dense_xic[relative_idx] - intensity;
                     dense_mz[relative_idx] = if previous == 0.0 {
@@ -325,9 +319,8 @@ impl PackedObservation {
         );
     }
 
-    /// For each cycle in `cycle_start_idx..cycle_stop_idx`, the m/z of the peak closest to `mz` within
-    /// `mass_tolerance` (ppm), into `closest_mz`; 0 where the cycle has no peak. The m/z is that of the peak's
-    /// `mz_index` bin.
+    /// Writes the m/z of the peak closest to `mz` within `mass_tolerance` (ppm) to `closest_mz`, for each cycle of
+    /// `cycle_start_idx..cycle_stop_idx`. The value stays 0 for a cycle without a peak.
     pub fn fill_closest_mz_slice(
         &self,
         mz_index: &MZIndex,
@@ -372,7 +365,6 @@ impl PackedObservation {
         if k0 >= k1 {
             return None;
         }
-        // the first of equally close bins, as the bins ascend
         let mut closest: Option<(usize, f32)> = None;
         self.for_each_word(
             Self::mz_range(mz_index, mass_tolerance, mz),

@@ -1,5 +1,6 @@
 use super::*;
 use crate::dia_data::DIAData;
+use crate::packed_observation::stored_intensity;
 
 /// One isolation window, 199-201, and 11 cycles. Only cycle 10 has peaks: 200.0 and 200.1.
 fn simple_dia_data() -> DIAData {
@@ -174,7 +175,10 @@ fn test_dense_xic_mz_intensity_values() {
     );
 
     // Then: Intensities should be summed and m/z should be the weighted average
-    assert_eq!(obs.dense_xic[[0, 0]], q(1000.0) + q(2000.0)); // 1000 + 2000
+    assert_eq!(
+        obs.dense_xic[[0, 0]],
+        stored_intensity(1000.0) + stored_intensity(2000.0)
+    );
 
     let expected_mz = (200.0 * 1000.0 + 200.1 * 2000.0) / 3000.0;
     // The weighted average will be close but affected by grid discretization
@@ -203,7 +207,10 @@ fn test_dense_xic_mz_weighted_average() {
     );
 
     // Then: Total intensity should be the sum and m/z should be weighted average
-    assert_eq!(obs.dense_xic[[0, 0]], q(500.0) + q(1000.0) + q(1500.0));
+    assert_eq!(
+        obs.dense_xic[[0, 0]],
+        stored_intensity(500.0) + stored_intensity(1000.0) + stored_intensity(1500.0)
+    );
 
     let expected_mz = (249.9 * 500.0 + 250.0 * 1000.0 + 250.1 * 1500.0) / 3000.0;
     // The weighted average will be close but affected by grid discretization
@@ -235,11 +242,11 @@ fn test_dense_xic_mz_zero_intensity_handling() {
 
     // Then: Zero-intensity peaks should not contribute to weighted m/z average
     // First cycle: only 300.0 with intensity 1000 (300.1 has 0 intensity)
-    assert_eq!(obs.dense_xic[[0, 0]], q(1000.0));
+    assert_eq!(obs.dense_xic[[0, 0]], stored_intensity(1000.0));
     assert!((obs.dense_mz[[0, 0]] - 300.0).abs() < 2e-4);
 
     // Second cycle: only 300.1 with intensity 2000 (300.0 has 0 intensity)
-    assert_eq!(obs.dense_xic[[0, 1]], q(2000.0));
+    assert_eq!(obs.dense_xic[[0, 1]], stored_intensity(2000.0));
     assert!((obs.dense_mz[[0, 1]] - 300.1).abs() < 2e-4);
 }
 
@@ -287,11 +294,11 @@ fn test_dense_xic_mz_multiple_fragments() {
 
     // Then: Each fragment should match its corresponding peak or remain zero
     // Fragment 0: should match only the 200.0 peak
-    assert_eq!(obs.dense_xic[[0, 0]], q(1000.0));
+    assert_eq!(obs.dense_xic[[0, 0]], stored_intensity(1000.0));
     assert!((obs.dense_mz[[0, 0]] - 200.0).abs() < 1e-4);
 
     // Fragment 1: should match only the 200.1 peak
-    assert_eq!(obs.dense_xic[[1, 0]], q(2000.0));
+    assert_eq!(obs.dense_xic[[1, 0]], stored_intensity(2000.0));
     assert!((obs.dense_mz[[1, 0]] - 200.1).abs() < 1e-4);
 
     // Fragment 2: should not match any peaks
@@ -318,7 +325,7 @@ fn test_dense_xic_mz_single_cycle_single_fragment() {
     // Then: Should produce 1x1 matrices with correct values
     assert_eq!(obs.dense_xic.shape(), &[1, 1]);
     assert_eq!(obs.dense_mz.shape(), &[1, 1]);
-    assert_eq!(obs.dense_xic[[0, 0]], q(1000.0));
+    assert_eq!(obs.dense_xic[[0, 0]], stored_intensity(1000.0));
 }
 
 #[test]
@@ -338,8 +345,14 @@ fn test_dense_xic_mz_overlapping_tolerance_windows() {
     );
 
     // Then: Both fragments should see all peaks within tolerance
-    assert_eq!(obs.dense_xic[[0, 0]], q(1000.0) + q(2000.0)); // Sees both peaks
-    assert_eq!(obs.dense_xic[[1, 0]], q(1000.0) + q(2000.0)); // Also sees both peaks
+    assert_eq!(
+        obs.dense_xic[[0, 0]],
+        stored_intensity(1000.0) + stored_intensity(2000.0)
+    ); // Sees both peaks
+    assert_eq!(
+        obs.dense_xic[[1, 0]],
+        stored_intensity(1000.0) + stored_intensity(2000.0)
+    ); // Also sees both peaks
 }
 
 #[test]
@@ -381,7 +394,10 @@ fn test_dense_xic_mz_exact_tolerance_boundary() {
     );
 
     // Then: Should match both peaks within tolerance
-    assert_eq!(obs.dense_xic[[0, 0]], q(1000.0) + q(2000.0));
+    assert_eq!(
+        obs.dense_xic[[0, 0]],
+        stored_intensity(1000.0) + stored_intensity(2000.0)
+    );
 }
 
 #[test]
@@ -397,7 +413,7 @@ fn test_extractor_fills_only_the_given_rows() {
     // Then: only row 2 has signal, with the intensity of the 200.1 peak
     assert_eq!(xic[[0, 0]], 0.0);
     assert_eq!(xic[[1, 0]], 0.0);
-    assert_eq!(xic[[2, 0]], q(2000.0));
+    assert_eq!(xic[[2, 0]], stored_intensity(2000.0));
 }
 
 mod scan_filter {
@@ -537,11 +553,4 @@ mod scan_filter {
         assert_eq!(obs.dense_xic[[0, 0]], EXPECTED);
         assert_eq!(obs.dense_mz[[0, 0]], EXPECTED);
     }
-}
-
-/// The intensity as the packed store keeps it.
-fn q(intensity: f32) -> f32 {
-    crate::packed_observation::decode_intensity(crate::packed_observation::encode_intensity(
-        intensity,
-    ))
 }
