@@ -12,6 +12,7 @@ from alphadia.fdr.classifiers import (
     BinaryClassifierLegacyNewBatching,
     Classifier,
 )
+from alphadia.fdr.mbr import add_transfer_q_values
 from alphadia.workflow import base
 from alphadia.workflow.config import Config
 from alphadia.workflow.managers.calibration_manager import CalibrationGroups
@@ -244,6 +245,15 @@ class PeptideCentricWorkflow(base.WorkflowBase, ABC):
         tuple[pd.DataFrame, pd.DataFrame]
             Precursors below the FDR threshold and their quantified fragments.
         """
+
+    def _filter_by_q_value(self, precursor_df: pd.DataFrame) -> pd.DataFrame:
+        """Keep the precursors with a q-value <= `fdr.fdr`. In the MBR step, the transfers first get their own q-values."""
+        fdr_config = self.config["fdr"]
+        if fdr_config["mbr_first_step_folder"] is not None:
+            precursor_df = add_transfer_q_values(
+                precursor_df, fdr_config["mbr_first_step_folder"], self.instance_name
+            )
+        return precursor_df[precursor_df["qval"] <= fdr_config["fdr"]]
 
     def requantify(self, psm_df: pd.DataFrame) -> pd.DataFrame:
         """Requantify the precursors across multiplexing channels.

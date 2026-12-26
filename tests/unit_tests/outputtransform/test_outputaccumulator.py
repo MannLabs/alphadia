@@ -49,6 +49,7 @@ def prepare_input_data():
             "inference_strategy": InferenceStrategy.HEURISTIC,
             "group_level": "proteins",
             "keep_decoys": False,
+            "mbr_first_step_folder": None,
         },
         "search_output": {
             "min_k_fragments": 3,

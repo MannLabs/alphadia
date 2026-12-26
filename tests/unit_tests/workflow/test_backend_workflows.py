@@ -92,6 +92,75 @@ def test_classifier_feature_columns_match_backend(
 
 
 @pytest.mark.parametrize(
+    "workflow_class", [PythonPeptideCentricWorkflow, RustPeptideCentricWorkflow]
+)
+@patch(
+    "alphadia.workflow.peptidecentric.python.workflow.add_library_fragment_intensity",
+    new=lambda fragments_df, _: fragments_df,
+)
+@patch("alphadia.workflow.peptidecentric.python.workflow.get_decoy_strategy")
+@patch("alphadia.workflow.peptidecentric.rust.workflow.main_search_selection")
+@patch("alphadia.workflow.peptidecentric.rust.workflow.candidates_of")
+def test_extraction_uses_transfer_q_values_only_in_the_mbr_step(
+    _candidates_of,
+    _main_search_selection,
+    _get_decoy_strategy,
+    workflow_class,
+    tmp_path,
+):
+    # Given: a first search that identified elution group 0 in this run and 1 and 2 in another one, and a target
+    # transfer (1) that fails among all precursors but has no better decoy among the transfers
+    for run, elution_groups in (("raw1", [0]), ("raw2", [1, 2])):
+        folder = tmp_path / "library" / "quant" / run
+        folder.mkdir(parents=True)
+        pd.DataFrame({"elution_group_idx": elution_groups}).to_parquet(
+            folder / "psm.parquet"
+        )
+    fdr_df = pd.DataFrame(
+        {
+            "precursor_idx": [0, 2, 5],
+            "rank": 0,
+            "elution_group_idx": [0, 1, 2],
+            "channel": 0,
+            "proteins": "P1",
+            "decoy": [0, 0, 1],
+            "_decoy": [0, 0, 1],
+            "proba": [0.01, 0.2, 0.3],
+            "qval": [0.0, 0.02, 0.5],
+        }
+    )
+    frag_df = fdr_df[["precursor_idx", "rank"]]
+    workflow = _create_workflow(workflow_class, tmp_path)
+    workflow.config["fdr"] = {
+        "fdr": 0.01,
+        "competitive_scoring": True,
+        "mbr_first_step_folder": None,
+    }
+    workflow.config["search"].update(
+        optimized_peak_group_score=False, quant_fragment_isotopes=1
+    )
+    workflow._timing_manager = MagicMock()
+    workflow._fdr_manager = MagicMock()
+    workflow._fdr_manager.fit_predict.return_value = fdr_df
+    handler = MagicMock()
+    handler.score_and_quantify_candidates.return_value = (fdr_df, frag_df)
+    handler.perform_fdr.side_effect = lambda *_, max_qval=0.01, **__: fdr_df[
+        fdr_df["qval"] <= max_qval
+    ]
+    handler.quantify_candidates.side_effect = lambda _, psm_df, **__: (psm_df, frag_df)
+    workflow._create_extraction_handler = MagicMock(return_value=handler)
+
+    # When: the run is extracted outside the MBR step and in it
+    first_search_df, _ = workflow.extraction()
+    workflow.config["fdr"]["mbr_first_step_folder"] = str(tmp_path / "library")
+    mbr_df, _ = workflow.extraction()
+
+    # Then: only the MBR step uses the q-values among the transfers
+    assert first_search_df["elution_group_idx"].tolist() == [0]
+    assert mbr_df["elution_group_idx"].tolist() == [0, 1]
+
+
+@pytest.mark.parametrize(
     ("workflow_class", "classifier_class"),
     [
         (PythonPeptideCentricWorkflow, BinaryClassifierLegacyNewBatching),

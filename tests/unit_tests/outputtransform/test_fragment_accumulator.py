@@ -22,13 +22,14 @@ READ_COLUMNS = [
 
 @pytest.fixture
 def psm_df():
-    """PSM DataFrame with precursor information."""
+    """PSM DataFrame with the same three precursors in two runs."""
     return pd.DataFrame(
         {
-            "precursor_idx": [0, 1, 2],
-            "pg": ["PG001", "PG002", "PG003"],
-            "mod_seq_hash": [1, 2, 3],
-            "mod_seq_charge_hash": [10, 20, 30],
+            "run": ["run1"] * 3 + ["run2"] * 3,
+            "precursor_idx": [0, 1, 2] * 2,
+            "pg": ["PG001", "PG002", "PG003"] * 2,
+            "mod_seq_hash": [1, 2, 3] * 2,
+            "mod_seq_charge_hash": [10, 20, 30] * 2,
         }
     )
 
@@ -207,6 +208,21 @@ class TestFragmentQuantLoaderAccumulate:
         # then
         assert result["intensity"].shape[0] == 3
         assert result["intensity"]["precursor_idx"].max() == 2
+
+    def test_accumulate_leaves_out_a_precursor_in_the_run_that_rejected_it(
+        self, psm_df, fragment_df
+    ):
+        # Given: two runs with the fragments of three precursors, and precursor 1 is only accepted in run1
+        psm_df = psm_df[(psm_df["run"] == "run1") | (psm_df["precursor_idx"] != 1)]
+        loader = FragmentQuantLoader(psm_df)
+
+        # When: the runs are accumulated
+        result = loader.accumulate(iter([("run1", fragment_df), ("run2", fragment_df)]))
+
+        # Then: precursor 1 has no value in run2
+        intensity = result["intensity"].sort_values("precursor_idx")
+        assert intensity["run1"].tolist() == [110.0, 220.0, 330.0]
+        assert intensity["run2"].tolist() == [110.0, 0.0, 330.0]
 
 
 class TestFragmentQuantLoaderAccumulateFromFolders:

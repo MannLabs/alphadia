@@ -7,6 +7,7 @@ from unittest.mock import MagicMock, call, patch
 import pandas as pd
 import pytest
 from alphabase.constants.modification import MOD_DF
+from alphabase.spectral_library.flat import SpecLibFlat
 
 from alphadia import __version__ as alphadia_version
 from alphadia import search_step
@@ -570,6 +571,55 @@ def test_run_creates_workflow_of_configured_backend(mock_output_cls, tmp_path):
     assert isinstance(workflow, PythonPeptideCentricWorkflow)
 
 
+@pytest.mark.parametrize("library_class", [SpecLibFlat, RustSpectralLibrary])
+def test_process_raw_file_adds_the_first_search_in_the_mbr_step(
+    library_class, tmp_path
+):
+    # Given: an MBR step that found elution group 0, and a first search that found elution group 1
+    library_df = pd.DataFrame(
+        {
+            "precursor_idx": [0, 1],
+            "elution_group_idx": [0, 1],
+            "decoy": 0,
+            "channel": 0,
+            "sequence": ["AAK", "CCK"],
+            "charge": 2,
+            "proteins": "P1",
+            "genes": "P1",
+        }
+    )
+    frag_df = pd.DataFrame({"precursor_idx": [0, 1]})
+    first_folder = tmp_path / "output" / "library" / "quant" / "raw1"
+    first_folder.mkdir(parents=True)
+    library_df[1:].to_parquet(first_folder / "psm.parquet")
+    frag_df[1:].to_parquet(first_folder / "frag.parquet")
+    step = SearchStep(
+        str(tmp_path / "output"),
+        extra_config={
+            "fdr": {"mbr_first_step_folder": str(tmp_path / "output" / "library")}
+        },
+    )
+    speclib = MagicMock(spec=library_class)
+    if library_class is RustSpectralLibrary:
+        speclib.get_precursor_df.return_value = library_df
+    else:
+        speclib.precursor_df = library_df
+    workflow = MagicMock(path=str(tmp_path), instance_name="raw1")
+    workflow.extraction.return_value = (library_df[:1].copy(), frag_df[:1])
+
+    # When: the raw file is processed
+    step._process_raw_file(workflow, "/raw_files/raw1.raw", speclib)
+
+    # Then: the files of the MBR step have both
+    psm_df = pd.read_parquet(tmp_path / "psm.parquet")
+    assert psm_df["precursor_idx"].tolist() == [0, 1]
+    assert psm_df["is_transfer"].tolist() == [True, False]
+    assert pd.read_parquet(tmp_path / "frag.parquet")["precursor_idx"].tolist() == [
+        0,
+        1,
+    ]
+
+
 def test_raises_if_multiplexing_with_backend_without_multiplexing(tmp_path):
     """Test that multiplexing is rejected up front for a backend that does not support it."""
     with pytest.raises(ConfigError, match="CONFIG_ERROR"):
@@ -580,6 +630,16 @@ def test_raises_if_multiplexing_with_backend_without_multiplexing(tmp_path):
                 "search": {"extraction_backend": "rust"},
                 "multiplexing": {"enabled": True},
             },
+        )
+
+
+def test_raises_if_the_first_search_of_the_mbr_step_is_missing(tmp_path):
+    """Test that a wrong folder of the first search is rejected up front."""
+    with pytest.raises(ConfigError, match="CONFIG_ERROR"):
+        # when
+        SearchStep(
+            str(tmp_path / "output"),
+            config={"fdr": {"mbr_first_step_folder": str(tmp_path)}},
         )
 
 
@@ -614,7 +674,7 @@ def test_run_passes_the_rust_library_to_the_rust_workflow(mock_output_cls, tmp_p
         },
     )
     step.spectral_library = library = MagicMock(spec=RustSpectralLibrary)
-    library.columns = ["proteins", "decoy", "pg_qval"]
+    library.columns = ["proteins", "decoy", "pg_qval", "global_qval"]
     mock_workflow = MagicMock(spec=RustPeptideCentricWorkflow)
     mock_workflow.path = str(tmp_path / "output" / "quant" / "raw")
     mock_workflow.instance_name = "raw"
@@ -633,7 +693,7 @@ def test_run_passes_the_rust_library_to_the_rust_workflow(mock_output_cls, tmp_p
     for load_call in mock_workflow.load.call_args_list:
         assert load_call.args[1] is library
     library.get_precursor_df.assert_called_once_with(
-        columns=["proteins", "decoy", "pg_qval"]
+        columns=["proteins", "decoy", "pg_qval", "global_qval"]
     )
     assert (
         mock_output_cls.return_value.build.call_args.args[2]

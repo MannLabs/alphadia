@@ -167,7 +167,7 @@ class MbrLibraryBuilder(ProcessingStep):
         ----------
         psm_df : pd.DataFrame
             PSM results with columns: elution_group_idx, decoy, qval, rt_observed,
-            pg, mod_seq_charge_hash.
+            pg, pg_qval, global_qval, mod_seq_charge_hash.
         base_library : SpecLibBase
             Base spectral library containing target precursors.
 
@@ -175,7 +175,8 @@ class MbrLibraryBuilder(ProcessingStep):
         -------
         SpecLibBase
             MBR library with RT and protein group assignments, and in the column `pg_qval` the q-value each precursor's
-            protein group, target or decoy, had in `psm_df` (NaN if it did not pass the FDR threshold).
+            protein group, target or decoy, had in `psm_df` (NaN if it did not pass the FDR threshold). The column
+            `global_qval` holds the q-value over all runs of each precursor that `psm_df` identified.
 
         Notes
         -----
@@ -234,5 +235,8 @@ class MbrLibraryBuilder(ProcessingStep):
         precursor_df["pg_qval"] = pg_qval.reindex(
             pd.MultiIndex.from_arrays([precursor_df["proteins"], precursor_df["decoy"]])
         ).to_numpy()
+        precursor_df["global_qval"] = precursor_df["mod_seq_charge_hash"].map(
+            psm_df.groupby("mod_seq_charge_hash")["global_qval"].min()
+        )
 
         return mbr_speclib
