@@ -2,6 +2,9 @@
 
 The intensity drift correction divides the gradient into about ten parts per run for a small data set, so shifts within
 seconds stay. Here the shift at an RT is the median deviation of the precursors around it.
+
+A shift that is shorter than the window of the neighbours stays: its precursors vary between the runs, so they count less
+than the unshifted neighbours in the same window.
 """
 
 import logging

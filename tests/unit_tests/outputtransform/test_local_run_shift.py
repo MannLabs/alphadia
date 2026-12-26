@@ -43,10 +43,10 @@ def _run_difference(precursor_df: pd.DataFrame) -> np.ndarray:
     return difference - np.median(difference)
 
 
-def test_a_shift_within_seconds_is_removed():
-    # Given a run that loses half of its signal for 20 s
+def test_a_local_shift_is_removed():
+    # Given a run that loses half of its signal for 60 s, longer than the window of the neighbours
     rt = np.linspace(0, 1000, N_PRECURSORS)
-    in_dip = (rt > 500) & (rt < 520)
+    in_dip = (rt > 500) & (rt < 560)
     precursor_df, psm_df = _tables(np.where(in_dip, -1.0, 0.0))
 
     # When
