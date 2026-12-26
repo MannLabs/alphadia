@@ -2371,9 +2371,8 @@ pub(crate) mod feature_sets {
             .collect()
     }
 
-    /// Like `dia_data`, with an MS1 survey scan after the MS2 window of every cycle, in which the precursor's
-    /// isotopes M0..M2 elute with the fragments. A cycle starts with its first MS2 spectrum, so the MS1 scan is in
-    /// the cycle of the MS2 window before it.
+    /// Like `dia_data`, with an MS1 survey scan after the MS2 window of every cycle. The precursor isotopes M0..M2
+    /// elute with the fragments.
     fn dia_data_with_ms1() -> DIAData {
         dia_data_from_scans(&[
             (400.0, 600.0, &FRAGMENTS, 100.0),

@@ -5,7 +5,7 @@ const MIN_CYCLES: f32 = 10.0;
 pub struct RTIndex {
     pub rt: Array1<f32>,
     delta_t: f32,
-    /// end of the last cycle: the RT after which no spectrum belongs to the cycles, infinite if the run ends with them
+    /// end of the last cycle, infinite if the run ends with it
     rt_end: f32,
 }
 
@@ -68,7 +68,7 @@ impl RTIndex {
         self
     }
 
-    /// RT at which cycle `cycle_idx` starts; for the cycle after the last one, the end of the last cycle.
+    /// RT at which cycle `cycle_idx` starts, or the end of the last cycle if there is no such cycle.
     pub fn cycle_start_rt(&self, cycle_idx: usize) -> f32 {
         self.rt.get(cycle_idx).copied().unwrap_or(self.rt_end)
     }
