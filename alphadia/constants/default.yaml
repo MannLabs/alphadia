@@ -293,7 +293,10 @@ fdr:
   # what annotation is used for protein inference: "genes" or "proteins"
   group_level: 'proteins'
 
-  # how are proteins inferred from peptides: "library", "heuristic" or "maximum_parsimony"
+  # how are proteins inferred from peptides:
+  # library: the protein groups of the library
+  # maximum_parsimony: each peptide belongs to one group, which names all proteins with the same identified peptides
+  # heuristic: the peptides that several proteins share form a group of their own, next to the groups of these proteins
   inference_strategy: "heuristic"
 
 
