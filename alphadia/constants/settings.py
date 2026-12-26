@@ -24,7 +24,7 @@ class CalibrationLoop:
     # The calibration rounds search RT 3 times wider than the identifications, so that the last search shows the tail of
     # the true matches. The main search takes the RT interval of the true matches, see `TrueMatchDistribution`.
     TOLERANCE_FACTOR = {
-        SearchTolerance.MS2_ERROR: 1.2,
+        SearchTolerance.MS2_ERROR: 1.25,
         SearchTolerance.MS1_ERROR: 1.2,
         SearchTolerance.RT_ERROR: 3.0,
         SearchTolerance.MOBILITY_ERROR: 1.2,
