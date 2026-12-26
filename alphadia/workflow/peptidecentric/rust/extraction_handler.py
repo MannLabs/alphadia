@@ -204,6 +204,7 @@ class RustExtractionHandler(ExtractionHandler):
         top_k_fragments: int | None = None,
         *,
         fragment_isotopes: bool = False,
+        split_shared_signal: bool = False,
     ) -> tuple[pd.DataFrame, pd.DataFrame]:
         """Quantify candidates using the Rust backend.
 
@@ -218,6 +219,8 @@ class RustExtractionHandler(ExtractionHandler):
         fragment_isotopes : bool
             If True, each fragment whose M+1 peak cannot overlap a peak of a different ion gets one more fragment row
             for its M+1 peak. The `isotope` column tells the rows apart.
+        split_shared_signal : bool
+            If True, the signal of fragments that several of the candidates can explain is divided between them.
 
         Returns
         -------
@@ -230,6 +233,8 @@ class RustExtractionHandler(ExtractionHandler):
             quant_params.update({"top_k_fragments": top_k_fragments})
         quant_params.update({"fragment_isotopes": fragment_isotopes})
         quant_params.update({"tolerance_ppm": self._optimization_context.ms2_error})
+        if split_shared_signal:
+            quant_params.update({"split_fwhm_rt": self._optimization_context.fwhm_rt})
 
         quantified_lib = PeakGroupQuantification(quant_params).quantify(
             self._dia_data, self._spectral_library.speclib, candidates

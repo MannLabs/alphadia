@@ -227,6 +227,7 @@ class RustPeptideCentricWorkflow(PeptideCentricWorkflow):
             self._identified_candidates,
             precursor_fdr_df,
             fragment_isotopes=self.config["search"]["quant_fragment_isotopes"],
+            split_shared_signal=self.config["search"]["quant_split_shared_signal"],
         )
 
         log_precursor_df(self.reporter, precursor_df)

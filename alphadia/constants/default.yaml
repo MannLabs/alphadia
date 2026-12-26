@@ -195,6 +195,8 @@ search:
 
   # quantify the M+1 isotope peak of each fragment as a separate fragment in the main search (rust backend)
   quant_fragment_isotopes: True
+  # divide the quantified signal of fragments that several identified precursors share (rust backend, main search)
+  quant_split_shared_signal: True
 
   # === python backend only ===
   # exclude fragments shared between multiple channels
