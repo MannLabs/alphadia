@@ -1,20 +1,12 @@
 //! Detection of the DIA cycle from the isolation windows of the MS2 spectra of a whole run.
 //!
-//! The MS2 signature is the isolation window of each MS2 spectrum in acquisition order. The detection finds the
-//! shortest sequence of windows that repeats exactly (the pattern), the positions where it repeats without a break
-//! (the regular region), and the cycles (sweeps across the m/z range) in one pattern. MS2 spectra outside the regular
-//! region are padding.
+//! The pattern is the shortest sequence of windows that repeats exactly. The regular region is the part of the run
+//! where the pattern repeats without a break. All other MS2 spectra are padding. A cycle is one sweep across the m/z
+//! range, and a pattern holds one or more cycles.
 //!
-//! The steps:
-//!
-//! 1. Pattern length and regular region: the smallest lag `L` whose two blocks at the middle of the run are equal and
-//!    not constant, grown into a region in both directions, and with no other exact repeat of lag `L` outside it.
-//! 2. Padding check: the signature outside the region holds no exact repeat of any lag `k <= L` that is not constant.
-//! 3. Cycle starts: in one pattern, the positions where the window centre falls back and stays down (sweeps).
-//!    Consecutive sweeps that each cover only part of the m/z range of the pattern are merged into one cycle, so that
-//!    every cycle isolates every precursor m/z. The region start moves to the first cycle start; the skipped spectra
-//!    are an incomplete cycle and count as padding.
-//! 4. Cycle index of each spectrum of the region.
+//! 1. Find the pattern in the middle of the run and extend it to the regular region.
+//! 2. Make sure that the padding does not repeat. A repeat means that the method changes over the run.
+//! 3. Split the pattern into cycles that each cover the m/z range. An incomplete cycle at the start is padding.
 
 #[cfg(test)]
 mod tests;
@@ -46,10 +38,9 @@ impl DiaCycle {
 }
 
 /// Detects the DIA cycle from the isolation window `[lower, upper)` of each MS2 spectrum of a run, in acquisition
-/// order. See the module documentation for the steps.
+/// order.
 ///
-/// Returns `Err` naming the step if no pattern repeats in a single regular region (step 1), or if the padding
-/// repeats (step 2), which means that the method changes over the run.
+/// Returns `Err` with the failed step of the module documentation if the run has no single regular region.
 pub fn detect_dia_cycle(
     isolation_lower: &[f32],
     isolation_upper: &[f32],
@@ -61,7 +52,6 @@ pub fn detect_dia_cycle(
             isolation_upper.len()
         ));
     }
-    // exact comparison of the windows: the bits of both limits
     let signature: Vec<u64> = isolation_lower
         .iter()
         .zip(isolation_upper)
@@ -80,7 +70,6 @@ pub fn detect_dia_cycle(
     let starts = cycle_starts(pattern);
     let first_start = starts.first().copied().unwrap_or(0);
     let start = region_start + first_start;
-    // offsets of the cycle starts relative to the new region start, ascending, the first one 0
     let mut offsets: Vec<usize> = starts
         .iter()
         .map(|&s| (s + pattern_len - first_start) % pattern_len)
@@ -95,7 +84,6 @@ pub fn detect_dia_cycle(
         &offsets,
     );
     let cycles_per_pattern = offsets.len();
-    // cycle of each offset of the pattern within its pattern
     let mut cycle_of_offset = vec![0u32; pattern_len];
     let mut cycle = 0u32;
     for (offset, slot) in cycle_of_offset.iter_mut().enumerate() {
@@ -121,7 +109,7 @@ pub fn detect_dia_cycle(
     })
 }
 
-/// Step 1: the pattern length `L` and the regular region `[start, stop)`.
+/// Step 1: the pattern length and the regular region `[start, stop)`.
 fn pattern_and_region(signature: &[u64]) -> Result<(usize, usize, usize), String> {
     let n = signature.len();
     let middle = n / 2;
@@ -134,14 +122,13 @@ fn pattern_and_region(signature: &[u64]) -> Result<(usize, usize, usize), String
         while stop < n && signature[stop] == signature[stop - lag] {
             stop += 1;
         }
-        // first i with signature[j] == signature[j - lag] for all i <= j < stop
         let mut first_match = middle + lag;
         while first_match > lag && signature[first_match - 1] == signature[first_match - 1 - lag] {
             first_match -= 1;
         }
         let start = first_match - lag;
         if repeat_lag(&signature[..start], lag) || repeat_lag(&signature[stop..], lag) {
-            // the pattern was cut by an interruption
+            // A repeat outside the region means that an interruption splits the run.
             continue;
         }
         return Ok((lag, start, stop));
@@ -152,7 +139,7 @@ fn pattern_and_region(signature: &[u64]) -> Result<(usize, usize, usize), String
     ))
 }
 
-/// Step 2: the signature outside the region `[start, stop)` holds no exact repeat of any lag up to `max_lag`.
+/// Step 2: returns `Err` if the padding outside `[start, stop)` repeats with a lag of at most `max_lag`.
 fn check_padding(
     signature: &[u64],
     start: usize,
@@ -174,14 +161,12 @@ fn check_padding(
     Ok(())
 }
 
-/// Whether `s` holds an exact repeat of lag `lag`: `lag` consecutive `s[i] == s[i - lag]` over a window that is not
-/// constant.
+/// Whether `s` holds a sequence of `lag` values that repeats directly after itself. A constant sequence does not count.
 fn repeat_lag(s: &[u64], lag: usize) -> bool {
     if s.len() < 2 * lag {
         return false;
     }
     let mut run = 0;
-    // last i with s[i] != s[i - 1]
     let mut last_change = 0;
     for i in 1..s.len() {
         if s[i] != s[i - 1] {
@@ -192,7 +177,6 @@ fn repeat_lag(s: &[u64], lag: usize) -> bool {
         }
         if s[i] == s[i - lag] {
             run += 1;
-            // the window s[i + 1 - lag..=i] is not constant if it holds a change
             if run >= lag && last_change > i + 1 - lag {
                 return true;
             }
@@ -207,10 +191,10 @@ fn is_constant(s: &[u64]) -> bool {
     s.iter().all(|&x| x == s[0])
 }
 
-/// Step 3: the offsets in one pattern (cyclic) where a cycle starts: the window centre falls back below the previous
-/// one and stays down (`t[p] < t[p-1]`, `t[p+1] < t[p-1]`), and is also below the one before (`t[p] < t[p-2]`), so
-/// that a single spectrum above its neighbours (a priority window) does not start a cycle. Of two adjacent starts,
-/// only the later one is kept. Ascending.
+/// Step 3: the ascending offsets in the cyclic pattern of window centres `t` where a sweep starts.
+///
+/// A sweep starts where the centre falls and stays low. A single window above its neighbours, for example a priority
+/// window, does not start a sweep. Of two adjacent starts, only the later one counts.
 fn cycle_starts(t: &[f32]) -> Vec<usize> {
     let len = t.len();
     let at = |p: usize, back: usize| t[(p + len - back) % len];
@@ -228,13 +212,11 @@ fn cycle_starts(t: &[f32]) -> Vec<usize> {
 /// Share of the m/z range of the pattern that the windows of a cycle must cover.
 const MIN_CYCLE_COVERAGE: f64 = 0.9;
 
-/// Merges consecutive sweeps into cycles that cover the m/z range of the pattern.
+/// Merges consecutive sweeps until each cycle covers `MIN_CYCLE_COVERAGE` of the m/z range of the pattern. Some methods
+/// measure the range in several partial sweeps, for example as two interleaved half-sweeps.
 ///
-/// `lower` and `upper` are the windows of one pattern from its first sweep start; `starts` are the sweep starts in
-/// it, ascending, the first one 0. From the first sweep on, sweeps are joined until their windows cover
-/// `MIN_CYCLE_COVERAGE` of the m/z range that the windows of the whole pattern cover; then the next cycle starts.
-/// Sweeps at the end of the pattern that do not reach it join the last cycle. Returns the cycle starts, ascending,
-/// the first one 0.
+/// `lower` and `upper` are the windows of one pattern. `starts` are the ascending sweep starts, and the first one is 0.
+/// Returns the cycle starts in the same form.
 fn merge_partial_sweeps(lower: &[f32], upper: &[f32], starts: &[usize]) -> Vec<usize> {
     let all: Vec<(f32, f32)> = lower.iter().copied().zip(upper.iter().copied()).collect();
     let total = covered_length(&all);
@@ -251,7 +233,6 @@ fn merge_partial_sweeps(lower: &[f32], upper: &[f32], starts: &[usize]) -> Vec<u
         }
     }
     if !cycle_windows.is_empty() && cycle_starts.len() > 1 {
-        // the last cycle does not cover the range: it joins the cycle before
         cycle_starts.pop();
     }
     cycle_starts
