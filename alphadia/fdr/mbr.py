@@ -146,13 +146,15 @@ def _passing(df: pd.DataFrame, fdr: float) -> pd.DataFrame:
     return df[df["qval"] <= fdr]
 
 
-def filter_transfers(psm_df: pd.DataFrame, fdr: float) -> pd.DataFrame:
+def filter_transfers(
+    psm_df: pd.DataFrame, fdr: float, run_protein_fdr: float
+) -> pd.DataFrame:
     """Filter the transfers of all runs by precursor, and then all precursors by the protein groups of their run.
 
     1. A transferred precursor needs a q-value <= `fdr` among the transferred precursors of all runs. The best `proba`
        over the runs is its score.
-    2. A protein group needs a q-value <= `fdr` among the groups of the run. Its score is the sum of the logarithms of
-       the best `proba` of each peptide in the run.
+    2. A protein group needs a q-value <= `run_protein_fdr` among the groups of the run. Its score is the sum of the
+       logarithms of the best `proba` of each peptide in the run.
     3. A protein group that has only transfers in a run also needs a q-value <= `fdr` among all such groups of all runs.
 
     Parameters
@@ -160,12 +162,14 @@ def filter_transfers(psm_df: pd.DataFrame, fdr: float) -> pd.DataFrame:
     psm_df : pd.DataFrame
         Precursors of all runs, targets and decoys, with the protein group `pg` and `is_transfer`.
     fdr : float
-        The q-value threshold.
+        The q-value threshold of the filters over all runs.
+    run_protein_fdr : float
+        The q-value threshold of the protein groups of a run.
 
     Returns
     -------
     pd.DataFrame
-        The rows of `psm_df` that pass.
+        The rows of `psm_df` that pass, with the q-value of the protein group in its run in the column `pg_run_qval`.
 
     """
     n_before = len(psm_df)
@@ -187,11 +191,17 @@ def filter_transfers(psm_df: pd.DataFrame, fdr: float) -> pd.DataFrame:
     )
     new_groups = groups[groups["is_transfer"]]
     failing_new_groups = new_groups.index.difference(_passing(new_groups, fdr).index)
-    passing_in_run = [
-        i for _, run_df in groups.groupby("run") for i in _passing(run_df, fdr).index
-    ]
-    passing_groups = groups.loc[pd.Index(passing_in_run).difference(failing_new_groups)]
-    psm_df = psm_df.merge(passing_groups[group_key], on=group_key)
+    groups = pd.concat(
+        get_q_values(
+            run_df,
+            decoy_column="decoy",
+            qval_column="pg_run_qval",
+            extra_sort_columns=[],
+        )
+        for _, run_df in groups.groupby("run")
+    ).drop(index=failing_new_groups)
+    passing_groups = groups[groups["pg_run_qval"] <= run_protein_fdr]
+    psm_df = psm_df.merge(passing_groups[[*group_key, "pg_run_qval"]], on=group_key)
 
     logger.info(
         f"MBR step: {n_before:,} precursors over all runs, {n_precursor_filter:,} after the q-value of the transferred "

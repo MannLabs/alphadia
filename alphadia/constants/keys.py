@@ -249,6 +249,7 @@ class ProteinGroupOutputCols(metaclass=ConstantsClass):
     GENES = "pg.genes"
     MASTER_PROTEIN = "pg.master_protein"
     QVAL = "pg.qval"
+    RUN_QVAL = "pg.run_qval"
     INTENSITY = "pg.intensity"
 
 
@@ -317,5 +318,6 @@ INTERNAL_TO_OUTPUT_MAPPING = {
     "genes": ProteinGroupOutputCols.GENES,
     "pg_master": ProteinGroupOutputCols.MASTER_PROTEIN,
     "pg_qval": ProteinGroupOutputCols.QVAL,
+    "pg_run_qval": ProteinGroupOutputCols.RUN_QVAL,
     "run": OutputRawCols.NAME,
 }

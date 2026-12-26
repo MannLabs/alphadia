@@ -64,6 +64,7 @@ def test_search_plan_output_integration(normalization_method, tmp_path):
             "group_level": "proteins",
             "keep_decoys": False,
             "mbr_first_step_folder": None,
+            "mbr_run_protein_fdr": 0.05,
         },
         "search_output": {
             "precursor_level_lfq": True,
@@ -259,6 +260,7 @@ def test_build_precursor_table_takes_the_protein_q_values_of_an_mbr_library(tmp_
             "group_level": "proteins",
             "keep_decoys": False,
             "mbr_first_step_folder": None,
+            "mbr_run_protein_fdr": 0.05,
         },
     }
     raw_folder = tmp_path / "run_0"
@@ -323,6 +325,7 @@ def _protein_fdr_config(group_level: str) -> dict:
             "group_level": group_level,
             "keep_decoys": False,
             "mbr_first_step_folder": None,
+            "mbr_run_protein_fdr": 0.05,
         },
     }
 

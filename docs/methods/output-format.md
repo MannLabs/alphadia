@@ -108,6 +108,7 @@ Format: one row per identified precursor per run.
 | `pg.genes` | Gene names associated with the protein group | - |
 | `pg.master_protein` | Representative protein in the group | - |
 | `pg.qval` | Protein group q-value | - |
+| `pg.run_qval` | Protein group q-value among the groups of the run, only in the MBR step | - |
 | `pg.intensity` | Protein group intensity (if LFQ enabled) | arbitrary units |
 
 **Notes:**

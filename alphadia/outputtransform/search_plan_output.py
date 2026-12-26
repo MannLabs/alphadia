@@ -381,7 +381,11 @@ class SearchPlanOutput:
         )
 
         if self.config["fdr"]["mbr_first_step_folder"] is not None:
-            psm_df = filter_transfers(psm_df, self.config["fdr"]["fdr"])
+            psm_df = filter_transfers(
+                psm_df,
+                self.config["fdr"]["fdr"],
+                self.config["fdr"]["mbr_run_protein_fdr"],
+            )
 
         if (
             library_precursor_df is not None

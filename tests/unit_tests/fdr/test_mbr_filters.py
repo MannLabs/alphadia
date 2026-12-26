@@ -158,7 +158,7 @@ def test_filter_transfers_by_the_precursor_q_value_over_the_runs():
     )
 
     # When: the transfers are filtered
-    result = filter_transfers(psm_df, 0.01)
+    result = filter_transfers(psm_df, 0.01, 0.01)
 
     # Then: precursor 1 stays in both runs, 2 and the decoy are dropped, and the first search is not touched
     assert list(zip(result["run"], result["precursor_idx"])) == [
@@ -182,7 +182,7 @@ def test_filter_transfers_by_the_protein_groups_of_each_run():
     )
 
     # When: the transfers are filtered
-    result = filter_transfers(psm_df, 0.01)
+    result = filter_transfers(psm_df, 0.01, 0.01)
 
     # Then: P2 is dropped in r1 only
     assert list(zip(result["run"], result["pg"])) == [
@@ -209,7 +209,7 @@ def test_filter_transfers_scores_a_protein_group_by_its_peptides():
     ).replace({"sequence": {"PEPTIDE3": "PEPTIDE2"}})
 
     # When: the transfers are filtered
-    result = filter_transfers(psm_df, 0.01)
+    result = filter_transfers(psm_df, 0.01, 0.01)
 
     # Then: the peptides of P1 add up, the charges of P2 do not, and the extreme score is limited
     assert (
@@ -235,10 +235,32 @@ def test_filter_transfers_by_the_protein_groups_that_a_run_has_only_by_transfer(
     ).replace({"sequence": {"PEPTIDE1": "PEPTIDE0"}})
 
     # When: the transfers are filtered at a threshold that all transferred precursors pass (1 decoy, 4 targets)
-    result = filter_transfers(psm_df, 0.4)
+    result = filter_transfers(psm_df, 0.4, 0.4)
 
     # Then: P3 and P5 are dropped (1 decoy, 2 targets)
     assert result["pg"].tolist() == ["P1", "P1", "P2", "P4", "P4"]
+
+
+def test_filter_transfers_has_an_own_threshold_for_the_protein_groups_of_a_run():
+    # Given: 30 good groups, a decoy group and two weaker groups. The first search identified P31, P32 is a transfer that
+    # is worse than the transferred decoy P33
+    psm_df = _psms(
+        [("r1", f"P{i}", 0, i, 1e-6, False) for i in range(30)]
+        + [
+            ("r1", "P30", 1, 30, 0.001, False),
+            ("r1", "P31", 0, 31, 0.002, False),
+            ("r1", "P33", 1, 33, 0.003, True),
+            ("r1", "P32", 0, 32, 0.004, True),
+        ]
+    )
+
+    # When: the groups of the run are filtered at 1 % and at 5 %
+    strict = filter_transfers(psm_df, 0.01, 0.01)
+    loose = filter_transfers(psm_df, 0.01, 0.05)
+
+    # Then: P31 and the decoy group before it are added, with the q-value in the run
+    assert set(loose["pg"]) - set(strict["pg"]) == {"P30", "P31"}
+    assert loose.set_index("pg")["pg_run_qval"]["P31"] == pytest.approx(1 / 31)
 
 
 def test_filter_transfers_without_transfers():
@@ -246,4 +268,4 @@ def test_filter_transfers_without_transfers():
     psm_df = _psms([("r1", "P1", 0, 0, 0.001, False)])
 
     # When / Then: nothing is dropped
-    assert len(filter_transfers(psm_df, 0.01)) == 1
+    assert len(filter_transfers(psm_df, 0.01, 0.01)) == 1

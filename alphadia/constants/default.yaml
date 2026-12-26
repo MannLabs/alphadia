@@ -307,6 +307,9 @@ fdr:
   # output folder of the first search, set by the search plan for the MBR step. It switches on the filters of the
   # transfers, see the documentation "Match between runs".
   mbr_first_step_folder: null
+  # MBR step: q-value threshold of a protein group among the groups of its run. The protein q-value over all runs and the
+  # other filters stay at fdr.
+  mbr_run_protein_fdr: 0.05
   # decoy generation scheme for the search library and the MBR library: "diann_inner", "diann" or "pseudo_reverse"
   # ignored if the provided library already contains decoys
   decoy_type: "diann"
