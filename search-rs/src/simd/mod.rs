@@ -16,10 +16,6 @@ pub enum Rank {
 /// kernel. A backend overrides only the operations that it has its own kernels for. Callers get
 /// the backend from [`get_backend`].
 pub trait SimdBackend: Send + Sync {
-    // Dummy function to track which backend implementation is called
-    #[allow(dead_code)]
-    fn test_backend(&self) -> String;
-
     // Score module functions
     fn axis_log_dot_product(
         &self,
@@ -27,13 +23,6 @@ pub trait SimdBackend: Send + Sync {
         weights: &[f32],
     ) -> numpy::ndarray::Array1<f32> {
         crate::score::scalar::axis_log_dot_product_scalar(array, weights)
-    }
-    fn axis_sqrt_dot_product(
-        &self,
-        array: &numpy::ndarray::Array2<f32>,
-        weights: &[f32],
-    ) -> numpy::ndarray::Array1<f32> {
-        crate::score::scalar::axis_sqrt_dot_product_scalar(array, weights)
     }
 
     // Convolution module functions
@@ -184,12 +173,6 @@ fn select_best_backend() -> &'static dyn SimdBackend {
         .filter(|b| b.is_available())
         .max_by_key(|b| b.priority())
         .unwrap_or(&SCALAR)
-}
-
-// Public API - dummy function to track backend usage
-#[allow(dead_code)]
-pub fn test_backend() -> String {
-    get_backend().test_backend()
 }
 
 // Internal API for score module

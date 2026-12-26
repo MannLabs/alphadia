@@ -48,23 +48,26 @@ from mid-run, cycles 40 to 42:
                        └───────── tracked: same window, once per cycle ──────────┘
 ```
 
+The MS1 scans are set apart first (see [MS1 survey scans](#ms1-survey-scans)), so the cycle holds
+the two MS2 windows only and `pattern_len == 2`:
+
 ```text
-spectrum_idx |    position in cycle    |      cycle_idx     | isolation_window
--------------|-------------------------|--------------------|-----------------
-     120     |            0            |         40         |  (MS1 survey)
-     121     |            1            |         40         |    [400, 425[
-     122     |            2            |         40         |    [425, 450[
-     123     |            0            |         41         |  (MS1 survey)
-     124     |            1            |         41         |    [400, 425[
-     125     |            2            |         41         |    [425, 450[
-     126     |            0            |         42         |  (MS1 survey)
-     127     |            1            |         42         |    [400, 425[
-     128     |            2            |         42         |    [425, 450[
+spectrum_idx | position in cycle | cycle_idx | isolation_window
+-------------|-------------------|-----------|-----------------
+     120     |         -         |     -     |  (MS1 survey)
+     121     |         0         |    40     |    [400, 425[
+     122     |         1         |    40     |    [425, 450[
+     123     |         -         |     -     |  (MS1 survey)
+     124     |         0         |    41     |    [400, 425[
+     125     |         1         |    41     |    [425, 450[
+     126     |         -         |     -     |  (MS1 survey)
+     127     |         0         |    42     |    [400, 425[
+     128     |         1         |    42     |    [425, 450[
 ```
 
 The rest of this example follows the `[425, 450[` window. That pick
 is arbitrary: every MS2 window is built the same way, and all of them are built in parallel. The
-window is visited once per cycle, so its three spectra are 122, 125 and 128, three spectra apart.
+window is visited once per cycle, so its three spectra are 122, 125 and 128.
 
 Peaks of those three spectra (referenced via `peak_start_idx` / `peak_stop_idx`).
 These are fragment m/z, so they are unrelated to the precursor isolation window and generally fall
@@ -172,8 +175,7 @@ ints   = &intensities[0..2]   = [12_450.0, 18_820.0]
 
 Callers pick observations with `DIADataTrait::select_observations(precursor_mz, mobility)`. Each
 selected observation comes with a `ScanFilter`, the associated type of `QuadrupoleObservationTrait`,
-which `fill_xic_slice`, `fill_xic_and_mz_slice` and `closest_peak_in_cycle` apply while reading
-peaks.
+which `for_each_peak` and `closest_peak_in_cycle` apply while reading peaks.
 
 - `DIAData` has no ion mobility dimension. Its `ScanFilter` is `()`, the mobility is ignored and the
   selected observations are exactly those of `DIAData::get_valid_observations`.
@@ -186,8 +188,9 @@ has none) or an infinite tolerance gives `Any`, and a NaN or negative tolerance,
 is not finite and positive, is an error.
 
 Selection, scoring and quantification all take the filter from
-`precursor.mobility_filter(mobility_tolerance)`, built from the library ion mobility, the precursor
-column `mobility_library` of the flat library.
+`precursor.mobility_filter(mobility_tolerance)`, built from the search ion mobility of the precursor:
+the calibrated mobility, or the library mobility (the precursor column `mobility_library` of the flat
+library) before the calibration.
 
 # Benefits
 

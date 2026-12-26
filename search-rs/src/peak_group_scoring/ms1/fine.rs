@@ -20,12 +20,9 @@ const FWHM_TO_SIGMA: f32 = 1.0 / 2.354_82;
 const MIN_SIGMA_CYCLES: f32 = 0.5;
 
 /// Apex time of `values` sampled at the evenly spaced `times` (spacing `step`), refined by a parabola through the
-/// maximum and its neighbours.
-fn refined_apex(times: &[f32], values: &[f32], step: f32) -> Option<f32> {
-    let (apex, &top) = values
-        .iter()
-        .enumerate()
-        .max_by(|a, b| a.1.total_cmp(b.1))?;
+/// apex `apex` and its neighbours. None if the apex has no signal.
+fn refined_apex(times: &[f32], values: &[f32], apex: usize, step: f32) -> Option<f32> {
+    let top = *values.get(apex)?;
     if top <= 0.0 {
         return None;
     }
@@ -47,7 +44,7 @@ fn refined_apex(times: &[f32], values: &[f32], step: f32) -> Option<f32> {
 ///
 /// `m0`, `m1`: one point per MS1 scan at `scan_rt`; `cycle_rt`: RT of the candidate's cycles; `fragment_position`: the
 /// position of the precursor's MS2 windows within the cycle (fraction); `fragment_profile`: the median fragment profile
-/// over the same cycles; `fwhm`: its FWHM in RT units.
+/// over the same cycles; `apex`: the column of its apex; `fwhm`: its FWHM in RT units.
 #[allow(clippy::too_many_arguments)]
 pub fn set_fine_features(
     features: &mut Ms1Features,
@@ -57,6 +54,7 @@ pub fn set_fine_features(
     cycle_rt: &[f32],
     fragment_position: f32,
     fragment_profile: &[f32],
+    apex: usize,
     fwhm: f32,
 ) {
     let n_cycles = cycle_rt.len();
@@ -78,7 +76,8 @@ pub fn set_fine_features(
         .iter()
         .map(|&t| t + fragment_position * cycle_time)
         .collect();
-    let Some(fragment_apex) = refined_apex(&fragment_times, fragment_profile, cycle_time) else {
+    let Some(fragment_apex) = refined_apex(&fragment_times, fragment_profile, apex, cycle_time)
+    else {
         return;
     };
 

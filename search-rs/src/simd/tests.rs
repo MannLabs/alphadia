@@ -20,7 +20,7 @@ fn test_natural_backend_selection() {
     // Test natural backend selection without overrides
     clear_backend();
 
-    let selected_backend = test_backend();
+    let selected_backend = get_backend().name();
 
     #[cfg(target_arch = "aarch64")]
     {
@@ -57,7 +57,7 @@ fn test_scalar_backend_override() {
 
     set_backend("scalar").expect("Should be able to set scalar backend");
     assert_eq!(get_current_backend(), "scalar");
-    assert_eq!(test_backend(), "scalar");
+    assert_eq!(get_backend().name(), "scalar");
 
     println!("✓ Successfully forced scalar backend");
 
@@ -75,7 +75,7 @@ fn test_neon_backend_override() {
         if NEON.is_available() {
             set_backend("neon").expect("Should be able to set NEON backend when available");
             assert_eq!(get_current_backend(), "neon");
-            assert_eq!(test_backend(), "neon");
+            assert_eq!(get_backend().name(), "neon");
             println!("✓ Successfully forced NEON backend");
         } else {
             let result = set_backend("neon");
@@ -202,7 +202,4 @@ fn test_architecture_info() {
             expected_natural_backend()
         );
     }
-
-    // This test always passes - it's just for information
-    assert!(true);
 }

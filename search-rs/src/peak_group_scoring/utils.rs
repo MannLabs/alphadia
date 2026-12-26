@@ -1,5 +1,14 @@
 use crate::constants::FragmentType;
-use numpy::ndarray::{Array1, Array2};
+use numpy::ndarray::Array2;
+use smallvec::{smallvec, SmallVec};
+
+/// Number of fragments of a candidate up to which `FragmentValues` needs no memory from the heap. It is the default
+/// number of scored fragments in alphaDIA.
+pub const INLINE_FRAGMENTS: usize = 12;
+
+/// One value per fragment of a candidate. The values of up to INLINE_FRAGMENTS fragments are on the stack, so that
+/// the features of a candidate need no memory from the heap.
+pub type FragmentValues<T> = SmallVec<[T; INLINE_FRAGMENTS]>;
 
 /// Filter out rows that contain only zeros
 /// Returns a new Array2 with only non-zero rows
@@ -169,12 +178,6 @@ pub fn calculate_correlation_safe(x: &[f32], y: &[f32]) -> f32 {
     correlation.clamp(-1.0, 1.0)
 }
 
-/// Calculate correlation between two f32 slices
-/// Returns 0.0 if correlation cannot be calculated safely
-pub fn correlation(x: &[f32], y: &[f32]) -> f32 {
-    calculate_correlation_safe(x, y)
-}
-
 /// Calculate hyperscore with optional per-fragment weights
 ///
 /// hyperscore = log(Nb! * Ny! * sum(Ib,i * w_i) * sum(Iy,i * w_i))
@@ -321,8 +324,8 @@ pub fn calculate_longest_ion_series(
     }
 
     // Collect matched b and y ions with their fragment numbers
-    let mut b_ions: Vec<u8> = Vec::new();
-    let mut y_ions: Vec<u8> = Vec::new();
+    let mut b_ions: FragmentValues<u8> = SmallVec::new();
+    let mut y_ions: FragmentValues<u8> = SmallVec::new();
 
     for i in 0..fragment_types.len() {
         if matched_mask[i] {
@@ -335,7 +338,7 @@ pub fn calculate_longest_ion_series(
     }
 
     // Helper function to find longest continuous sequence
-    let find_longest_sequence = |mut ions: Vec<u8>| -> u8 {
+    let find_longest_sequence = |mut ions: FragmentValues<u8>| -> u8 {
         if ions.is_empty() {
             return 0;
         }
@@ -381,7 +384,7 @@ pub fn calculate_hyperscore_inverse_mass_error(
     }
 
     // Calculate inverse mass error weights: 1/(|mass_error| + 0.1)
-    let weights: Vec<f32> = mass_errors
+    let weights: FragmentValues<f32> = mass_errors
         .iter()
         .map(|&error| 1.0 / (error.abs() + 0.1))
         .collect();
@@ -433,40 +436,21 @@ pub fn intensity_ion_series(
 ///
 /// Parameters:
 /// - xic_profile: Intensity profile (median profile across fragments)
-/// - cycle_start_idx: Index of the profile's first cycle in the RT array
-/// - rt_values: Array of retention time values indexed by cycle
+/// - apex_idx: the column of its apex (`profile_apex`)
+/// - cycle_rt: the retention time of each cycle of the profile
 ///
 /// Returns:
 /// - FWHM in retention time units, or 0.0 if it cannot be calculated
-pub fn calculate_fwhm_rt(
-    xic_profile: &[f32],
-    cycle_start_idx: usize,
-    rt_values: &Array1<f32>,
-) -> f32 {
-    if xic_profile.is_empty() {
+pub fn calculate_fwhm_rt(xic_profile: &[f32], apex_idx: usize, cycle_rt: &[f32]) -> f32 {
+    let Some(&apex_intensity) = xic_profile.get(apex_idx) else {
         return 0.0;
-    }
-
-    // Locate the apex rather than assuming the profile is centered on it: the extraction
-    // window is centered on the scoring maximum, which need not coincide with the apex of
-    // the median fragment profile.
-    let (apex_idx, apex_intensity) = xic_profile.iter().enumerate().fold(
-        (0usize, f32::NEG_INFINITY),
-        |(best_idx, best_val), (idx, &val)| {
-            if val > best_val {
-                (idx, val)
-            } else {
-                (best_idx, best_val)
-            }
-        },
-    );
-
+    };
     if apex_intensity <= 0.0 {
         return 0.0;
     }
 
     let half_max = apex_intensity / 2.0;
-    let rt_at = |idx: usize| rt_values[cycle_start_idx + idx];
+    let rt_at = |idx: usize| cycle_rt[idx];
 
     // Interpolate the retention time at which the intensity equals half maximum between an
     // `outer` cycle (at or below half maximum) and the adjacent `inner` cycle towards the
@@ -517,25 +501,29 @@ pub fn finite_or_zero(value: f32) -> f32 {
 }
 
 /// Each value's share of the sum; all 0 if the sum is not positive.
-pub fn shares(values: &[f64]) -> Vec<f64> {
+pub fn shares(values: &[f64]) -> FragmentValues<f64> {
     let total: f64 = values.iter().sum();
     if total > 0.0 {
         values.iter().map(|v| v / total).collect()
     } else {
-        vec![0.0; values.len()]
+        smallvec![0.0; values.len()]
     }
 }
 
-/// The half-open cycle range [start, stop) of `half_width` cycles on each side of the maximum of `profile` (its last
-/// maximum on a tie, cycle 0 if it is empty), clamped to the profile.
-pub(crate) fn apex_window(profile: &[f32], half_width: usize) -> (usize, usize) {
-    let apex = profile
+/// The apex of a candidate: the column of the highest positive value of its median profile (the last one on a tie),
+/// or `fallback` if the profile has no signal.
+pub fn profile_apex(median_profile: &[f32], fallback: usize) -> usize {
+    median_profile
         .iter()
         .enumerate()
+        .filter(|(_, &v)| v > 0.0)
         .max_by(|a, b| a.1.total_cmp(b.1))
-        .map(|(i, _)| i)
-        .unwrap_or(0);
-    let start = apex.saturating_sub(half_width);
-    let stop = (apex + half_width + 1).min(profile.len());
-    (start, stop)
+        .map_or(fallback, |(i, _)| i)
+}
+
+/// The half-open cycle range [start, stop) of `half_width` cycles on each side of `apex`, clamped to `len` cycles.
+pub(crate) fn apex_window(apex: usize, half_width: usize, len: usize) -> (usize, usize) {
+    // a very wide peak gives a half width near usize::MAX
+    let stop = apex.saturating_add(half_width).saturating_add(1).min(len);
+    (apex.saturating_sub(half_width).min(stop), stop)
 }
