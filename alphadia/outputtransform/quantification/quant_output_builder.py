@@ -14,6 +14,9 @@ from alphadia.outputtransform.quantification.fragment_accumulator import (
 from alphadia.outputtransform.quantification.intensity_drift_correction import (
     correct_precursor_intensity_drift,
 )
+from alphadia.outputtransform.quantification.local_run_shift import (
+    correct_local_run_shifts,
+)
 from alphadia.outputtransform.quantification.quant_builder import (
     DEFAULT_FEATURE_COLUMNS,
     INTENSITY_LIBRARY_COLUMN,
@@ -301,6 +304,10 @@ class QuantOutputBuilder:
         )
         if self._is_drift_corrected():
             precursor_df = correct_precursor_intensity_drift(
+                precursor_df, self._psm_no_decoys_df
+            )
+        if self.config["search_output"]["local_run_shift_correction"]:
+            precursor_df = correct_local_run_shifts(
                 precursor_df, self._psm_no_decoys_df
             )
 

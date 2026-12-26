@@ -72,6 +72,7 @@ def test_search_plan_output_integration(normalization_method, tmp_path):
             "fragment_censoring_correction": False,
             "fragment_reliability": 0.0,
             "fragment_reliability_prior": 6.0,
+            "local_run_shift_correction": False,
             "min_correlation": 0.25,
             "num_samples_quadratic": 50,
             "min_nonnan": 1,

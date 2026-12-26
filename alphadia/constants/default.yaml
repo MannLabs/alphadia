@@ -355,6 +355,9 @@ search_output:
   fragment_reliability: 1.5
   # weight of an average fragment in this estimate, in runs
   fragment_reliability_prior: 12.0
+  # varmodel_directlfq: correct run shifts of the intensity that change within seconds of retention time, after the
+  # intensity drift correction, from three runs
+  local_run_shift_correction: True
 
   # Correct intensity drifts along the gradient that differ between runs (e.g. a spray that weakens late in one run),
   # so that they do not show up as fold changes. The drift is corrected on the precursor intensities along the retention time
