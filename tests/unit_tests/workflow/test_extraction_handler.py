@@ -345,10 +345,9 @@ def test_perform_fdr_sets_the_features_and_folds_of_the_round(
     assert kwargs["train_on_best_candidate"] is final_round
 
 
-@pytest.mark.parametrize("fragment_isotopes", [False, True])
-def test_quantify_candidates_sets_the_fragment_isotopes_of_the_quantification(
-    fragment_isotopes,
-):
+@pytest.mark.parametrize("option", ["fragment_isotopes", "soft_tolerance"])
+@pytest.mark.parametrize("value", [False, True])
+def test_quantify_candidates_sets_the_options_of_the_quantification(option, value):
     # Given: a handler whose Rust quantification is patched
     handler = _create_handler({})
     module = "alphadia.workflow.peptidecentric.rust.extraction_handler"
@@ -361,15 +360,11 @@ def test_quantify_candidates_sets_the_fragment_isotopes_of_the_quantification(
         patch(f"{module}.CandidateScoring.merge_candidate_data"),
         patch.object(handler, "add_columns_from_library"),
     ):
-        # When: the handler quantifies candidates with or without the fragment isotopes
-        handler.quantify_candidates(
-            MagicMock(), None, fragment_isotopes=fragment_isotopes
-        )
+        # When: the handler quantifies candidates with or without the option
+        handler.quantify_candidates(MagicMock(), None, **{option: value})
 
     # Then: the quantification parameters get the value
-    mock_params_cls.return_value.update.assert_any_call(
-        {"fragment_isotopes": fragment_isotopes}
-    )
+    mock_params_cls.return_value.update.assert_any_call({option: value})
 
 
 HANDLER = "alphadia.workflow.peptidecentric.rust.extraction_handler"
