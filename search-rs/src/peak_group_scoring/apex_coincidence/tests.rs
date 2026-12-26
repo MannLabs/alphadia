@@ -1,5 +1,22 @@
+use numpy::ndarray::Array2;
+
 use super::*;
 use crate::peak_group_scoring::feature_block::FeatureBlock;
+use crate::peak_group_scoring::flank::*;
+use crate::peak_group_scoring::utils::apex_window;
+
+/// The features of the XICs `xic` with the apex at column `apex`
+fn features(
+    xic: &Array2<f32>,
+    apex: usize,
+    library: &[f32],
+    flank_min_distance: usize,
+) -> ApexCoincidenceFeatures {
+    calculate_apex_coincidence_features(
+        &ContextXic::new(xic.clone(), apex, flank_min_distance),
+        library,
+    )
+}
 
 /// XICs without signal over the full cycle range, and the column of the apex
 fn empty_xic(n_fragments: usize) -> (Array2<f32>, usize) {
@@ -38,8 +55,8 @@ fn test_apex_hits_on_quiet_traces_are_stronger_evidence_than_on_busy_traces() {
     let library = [1.0f32; 6];
 
     // When: the features of the two candidates are calculated
-    let quiet = calculate_apex_coincidence_features(&quiet_xic, apex, &library, FLANK_MIN_DISTANCE);
-    let busy = calculate_apex_coincidence_features(&busy_xic, apex, &library, FLANK_MIN_DISTANCE);
+    let quiet = features(&quiet_xic, apex, &library, FLANK_MIN_DISTANCE);
+    let busy = features(&busy_xic, apex, &library, FLANK_MIN_DISTANCE);
 
     // Then: only the quiet traces give evidence
     assert!(quiet.apex_coincidence > 4.0);
@@ -59,7 +76,7 @@ fn test_apex_lib_excess_weights_the_fragments_by_library_intensity() {
     let library = [4.0f32, 3.0, 2.0, 1.0];
 
     // When: the features are calculated
-    let features = calculate_apex_coincidence_features(&xic, apex, &library, FLANK_MIN_DISTANCE);
+    let features = features(&xic, apex, &library, FLANK_MIN_DISTANCE);
 
     // Then: the excess is the library share of the two fragments minus the share that chance predicts
     let chance = CHANCE_PSEUDO_HITS / (16.0 + 2.0 * CHANCE_PSEUDO_HITS);
@@ -70,15 +87,14 @@ fn test_apex_lib_excess_weights_the_fragments_by_library_intensity() {
 #[test]
 fn test_an_apex_in_the_first_cycle_of_the_run_gives_finite_features() {
     // Given: XICs without signal that start at the apex
-    let (cycle_start, cycle_stop) = cycle_range(0, HALF_WIDTH, 100);
-    let xic = Array2::<f32>::zeros((3, cycle_stop - cycle_start));
+    let (start, stop) = apex_window(0, HALF_WIDTH, 100);
+    let xic = Array2::<f32>::zeros((3, stop - start));
 
     // When: the features are calculated
-    let features =
-        calculate_apex_coincidence_features(&xic, 0, &[1.0, 1.0, 1.0], FLANK_MIN_DISTANCE);
+    let features = features(&xic, 0, &[1.0, 1.0, 1.0], FLANK_MIN_DISTANCE);
 
     // Then: no hits give no evidence, and every feature is finite
-    assert_eq!((cycle_start, cycle_stop), (0, HALF_WIDTH + 1));
+    assert_eq!((start, stop), (0, HALF_WIDTH + 1));
     assert!(features.apex_coincidence.abs() < 1e-6);
     assert!(features.values().iter().all(|value| value.is_finite()));
 }
@@ -89,13 +105,8 @@ fn test_inputs_that_do_not_match_give_the_default() {
     let (xic, apex) = empty_xic(2);
 
     // When: the library intensities have a different length, or the apex is outside the XICs
-    let wrong_length = calculate_apex_coincidence_features(&xic, apex, &[1.0], FLANK_MIN_DISTANCE);
-    let apex_outside = calculate_apex_coincidence_features(
-        &xic,
-        2 * HALF_WIDTH + 1,
-        &[1.0, 1.0],
-        FLANK_MIN_DISTANCE,
-    );
+    let wrong_length = features(&xic, apex, &[1.0], FLANK_MIN_DISTANCE);
+    let apex_outside = features(&xic, 2 * HALF_WIDTH + 1, &[1.0, 1.0], FLANK_MIN_DISTANCE);
 
     // Then: the features are the default
     assert_eq!(wrong_length, ApexCoincidenceFeatures::default());
@@ -153,18 +164,6 @@ fn test_a_peak_width_that_gives_infinite_cycles_panics() {
 }
 
 #[test]
-fn test_cycle_range_of_a_very_wide_peak_is_the_whole_run() {
-    // Given: a half width near the largest usize, as a very wide peak gives
-    let half_width = usize::MAX;
-
-    // When: the cycle range is calculated around a cycle in the middle of the run
-    let range = cycle_range(50, half_width, 100);
-
-    // Then: the range is the whole run, without an overflow
-    assert_eq!(range, (0, 100));
-}
-
-#[test]
 fn test_wider_flank_distance_leaves_out_the_tail_of_a_wide_peak() {
     // Given: a peak with signal in the apex and the three cycles on each side of it on all fragments, and one fragment with signal
     // in the apex only
@@ -178,10 +177,41 @@ fn test_wider_flank_distance_leaves_out_the_tail_of_a_wide_peak() {
     let library = [1.0f32; 4];
 
     // When: the chance rates are taken from 3 and from 4 cycles away
-    let near = calculate_apex_coincidence_features(&xic, apex, &library, 3);
-    let far = calculate_apex_coincidence_features(&xic, apex, &library, 4);
+    let near = features(&xic, apex, &library, 3);
+    let far = features(&xic, apex, &library, 4);
 
     // Then: with the flank beyond the peak, the peak's own tail does not count as chance
     assert!(far.flank_hit_rate < near.flank_hit_rate);
     assert!(far.apex_coincidence > near.apex_coincidence);
+}
+
+#[test]
+fn test_apex_hit_measures_count_the_hits_at_and_next_to_the_apex() {
+    // Given: fragment 0 with signal at the apex only, fragment 1 at the apex and next to it, fragment 2 next to it only
+    let (mut xic, apex) = empty_xic(4);
+    xic[[0, apex]] = 1.0;
+    xic[[1, apex]] = 1.0;
+    xic[[1, apex + 1]] = 1.0;
+    xic[[2, apex - 1]] = 1.0;
+    let library = [4.0f32, 3.0, 2.0, 1.0];
+
+    // When: the apex hits are measured
+    let hits = ApexHits::new(
+        &ContextXic::new(xic.clone(), apex, FLANK_MIN_DISTANCE),
+        &library,
+    )
+    .unwrap();
+    let measures = hits.measures();
+
+    // Then: two of four fragments with 70 % of the library intensity are at the apex, one persists, three are near
+    assert_eq!(measures.apex_fraction, 0.5);
+    assert!((measures.apex_lib_share - 0.7).abs() < 1e-6);
+    assert_eq!(measures.apex_num_persistent, 1.0);
+    assert_eq!(measures.apex_num_near, 3.0);
+    let chance = CHANCE_PSEUDO_HITS / (16.0 + 2.0 * CHANCE_PSEUDO_HITS);
+    assert!((measures.apex_surprise as f64 - 2.0 * -chance.ln()).abs() < 1e-4);
+    assert_eq!(
+        hits.features(),
+        features(&xic, apex, &library, FLANK_MIN_DISTANCE)
+    );
 }

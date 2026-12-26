@@ -18,7 +18,7 @@ pub struct QuantificationParameters {
     #[pyo3(get, set)]
     pub top_k_fragments: usize,
 
-    /// Whether each isotope-eligible fragment gets one more fragment row for its M+1 peak
+    /// Whether each isotope-eligible fragment gets an extra row for its M+1 peak
     #[pyo3(get, set)]
     pub fragment_isotopes: bool,
 }
@@ -36,12 +36,6 @@ impl QuantificationParameters {
             top_k_fragments: 10000,
             fragment_isotopes: true,
         }
-    }
-
-    #[setter]
-    pub fn set_mobility_tolerance(&mut self, value: f32) -> PyResult<()> {
-        self.mobility_tolerance = check_mobility_tolerance(value).map_err(PyValueError::new_err)?;
-        Ok(())
     }
 
     pub fn update(&mut self, config: &Bound<'_, PyDict>) -> PyResult<()> {

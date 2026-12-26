@@ -1,3 +1,4 @@
+use super::cross_fit;
 use super::network::{self, TrainConfig};
 use super::quantile::{self, test_access};
 use super::sklearn_fixture as sklearn;
@@ -483,4 +484,168 @@ fn test_mid_rank_bounds_maps_ties_at_the_highest_quantile_to_their_middle() {
         "{}",
         mid[0]
     );
+}
+
+/// The rows `rows` of `x`.
+fn rows_of(x: &[f32], n_features: usize, rows: &[usize]) -> Vec<f32> {
+    rows.iter()
+        .flat_map(|&r| x[r * n_features..(r + 1) * n_features].to_vec())
+        .collect()
+}
+
+/// The logits of `score_rows` and the parameters of one network fit on `fit_rows`.
+fn fit_and_predict(
+    x: &[f32],
+    n_features: usize,
+    y: &[f32],
+    fit_rows: &[usize],
+    score_rows: &[usize],
+    init: Option<Vec<f32>>,
+) -> (Vec<f32>, Vec<f32>) {
+    let y_fit: Vec<f32> = fit_rows.iter().map(|&r| y[r]).collect();
+    let x_fit = rows_of(x, n_features, fit_rows);
+    let params =
+        network::train(&x_fit, fit_rows.len(), n_features, &y_fit, &config(), init).unwrap();
+    let x_score = rows_of(x, n_features, score_rows);
+    let hidden_layers = config().hidden_layers;
+    let logits = network::predict(
+        &x_score,
+        score_rows.len(),
+        n_features,
+        &hidden_layers,
+        &params,
+    )
+    .unwrap();
+    (logits, params)
+}
+
+#[test]
+fn test_folds_of_groups_are_even_and_do_not_depend_on_the_other_rows() {
+    // Given 10,000 groups with two rows each, and a part of them in another order
+    let groups: Vec<i64> = (0..20_000).map(|r| r / 2).collect();
+    let part: Vec<i64> = (0..500).rev().map(|g| g * 7).collect();
+
+    // When assigning 5 folds
+    let folds = cross_fit::folds_of_groups(&groups, 5).unwrap();
+    let folds_of_part = cross_fit::folds_of_groups(&part, 5).unwrap();
+
+    // Then the rows of a group share a fold, each fold has about a fifth of the groups, and a
+    // group has the same fold in both calls
+    assert!(folds.chunks(2).all(|rows| rows[0] == rows[1]));
+    for fold in 0..5 {
+        let n_groups = folds.iter().filter(|&&f| f == fold).count() / 2;
+        assert!((1_850..=2_150).contains(&n_groups), "{n_groups} groups");
+    }
+    for (&group, &fold) in part.iter().zip(&folds_of_part) {
+        assert_eq!(fold, folds[2 * group as usize]);
+    }
+    assert!(cross_fit::folds_of_groups(&groups, 0).is_err());
+}
+
+#[test]
+fn test_cross_fit_matches_a_fit_per_fold_on_the_other_folds() {
+    // Given a separable problem in 3 folds, a fit mask without every fourth pair of rows, and
+    // the parameters of an earlier cross-fit
+    let mut rng = StdRng::seed_from_u64(10);
+    let (n_rows, n_features, n_folds) = (600, 12, 3);
+    let (x, y) = separable(&mut rng, n_rows, n_features);
+    let folds: Vec<usize> = (0..n_rows).map(|r| (r / 2) % n_folds).collect();
+    let fit_mask: Vec<bool> = (0..n_rows).map(|r| (r / 2) % 4 != 0).collect();
+    let cross_fit = |init: Option<&[f32]>| {
+        cross_fit::cross_fit(
+            &x,
+            n_features,
+            &y,
+            &folds,
+            n_folds,
+            &fit_mask,
+            &config(),
+            init,
+        )
+        .unwrap()
+    };
+    let (_, first_params) = cross_fit(None);
+    let n_params = first_params.len() / n_folds;
+
+    for init in [None, Some(first_params.as_slice())] {
+        // When cross-fitting from random weights and from these parameters
+        let (logits, params) = cross_fit(init);
+
+        // Then each fold has the logits and the parameters of a network fit without the fold
+        for fold in 0..n_folds {
+            let fit_rows: Vec<usize> = (0..n_rows)
+                .filter(|&r| folds[r] != fold && fit_mask[r])
+                .collect();
+            let score_rows: Vec<usize> = (0..n_rows).filter(|&r| folds[r] == fold).collect();
+            let of_fold = fold * n_params..(fold + 1) * n_params;
+            let (expected, expected_params) = fit_and_predict(
+                &x,
+                n_features,
+                &y,
+                &fit_rows,
+                &score_rows,
+                init.map(|p| p[of_fold.clone()].to_vec()),
+            );
+            let of_rows: Vec<f32> = score_rows.iter().map(|&r| logits[r]).collect();
+            assert_eq!(of_rows, expected, "fold {fold}");
+            assert_eq!(params[of_fold], expected_params, "fold {fold}");
+        }
+    }
+}
+
+#[test]
+fn test_cross_fit_with_one_fold_fits_and_scores_all_rows() {
+    // Given more rows than one score chunk, of which the first 512 are fit on
+    let mut rng = StdRng::seed_from_u64(13);
+    let (n_rows, n_features) = (70_000, 4);
+    let (x, y) = separable(&mut rng, n_rows, n_features);
+    let fit_mask: Vec<bool> = (0..n_rows).map(|r| r < 512).collect();
+
+    // When cross-fitting in one fold
+    let (logits, params) = cross_fit::cross_fit(
+        &x,
+        n_features,
+        &y,
+        &vec![0; n_rows],
+        1,
+        &fit_mask,
+        &config(),
+        None,
+    )
+    .unwrap();
+
+    // Then all rows have the logits of one network, also the rows it was fit on
+    let all_rows: Vec<usize> = (0..n_rows).collect();
+    let expected = fit_and_predict(&x, n_features, &y, &all_rows[..512], &all_rows, None);
+    assert_eq!((logits, params), expected);
+}
+
+#[test]
+fn test_cross_fit_rejects_invalid_input() {
+    // Given 8 rows in 2 folds
+    let mut rng = StdRng::seed_from_u64(14);
+    let (n_rows, n_features) = (8, 12);
+    let (x, y) = separable(&mut rng, n_rows, n_features);
+    let folds = [0, 0, 0, 0, 1, 1, 1, 1];
+    let all = [true; 8];
+    let cross_fit = |y: &[f32], folds: &[usize], mask: &[bool], init: Option<&[f32]>| {
+        cross_fit::cross_fit(&x, n_features, y, folds, 2, mask, &config(), init)
+    };
+    assert!(cross_fit(&y, &folds, &all, None).is_ok());
+
+    // When a fold has no rows, a fold has only targets to fit on, a fold does not exist, the labels or the mask miss a row, or the initial parameters have the wrong size
+    let only_targets_in_fold_1 = [true, true, true, true, true, false, true, false];
+    let cases = [
+        cross_fit(&y, &[0; 8], &all, None),
+        cross_fit(&y, &folds, &only_targets_in_fold_1, None),
+        cross_fit(&y, &[0, 0, 0, 0, 1, 1, 1, 2], &all, None),
+        cross_fit(&y[1..], &folds, &all, None),
+        cross_fit(&y, &folds, &all[1..], None),
+        cross_fit(&y, &folds, &all, Some(&[0.0; 3])),
+    ];
+
+    // Then every cross-fit fails
+    for (i, result) in cases.iter().enumerate() {
+        assert!(result.is_err(), "case {i}");
+    }
 }

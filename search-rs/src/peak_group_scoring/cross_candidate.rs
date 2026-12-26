@@ -1,7 +1,8 @@
 //! Cross-candidate features: fields of a feature block that compare a candidate with the other candidates of the
 //! run, so they can only be computed once every candidate is scored. Example: `ion_fisher_lib` scores a candidate's
 //! fragments against an ion-class noise model fitted on all non-best candidates, and the faint-detection terms of the
-//! detection block use a detection model fitted on all candidates.
+//! detection block use a detection model fitted on all candidates, and the mass-error ratios of the mass-accuracy
+//! block use a model of the fragment hits of all candidates.
 //!
 //! Every such block follows one pattern:
 //! 1. `score_candidate_generic` computes the block's per-candidate fields, leaves the cross-candidate fields at 0,
@@ -22,6 +23,7 @@ use crate::peak_group_scoring::detection::{self, DetectionEvidence};
 use crate::peak_group_scoring::feature_set::{FeatureBlockId, FeatureSet};
 use crate::peak_group_scoring::features::CandidateFeature;
 use crate::peak_group_scoring::ion_coverage::{self, IonEvidence};
+use crate::peak_group_scoring::mass_accuracy::{self, MassEvidence};
 use crate::peak_group_scoring::scan_context::{self, Peak};
 use crate::peak_group_scoring::window_share::{self, WindowShareEntry};
 
@@ -41,6 +43,9 @@ pub struct CrossCandidateInput {
     /// detection block: the fragments at the apex and in the flanks for the detection model (about 12 bytes per
     /// fragment); no fragments without the block
     pub detection: DetectionEvidence,
+    /// mass-accuracy block: the fragment hits at the apex scan for the mass-error model (3 bytes per hit); no hits
+    /// without the block
+    pub mass: MassEvidence,
 }
 
 /// Whether `feature_set` has a block with cross-candidate fields. Must list the same blocks as
@@ -50,6 +55,7 @@ pub fn has_cross_candidate_blocks(feature_set: FeatureSet) -> bool {
         || feature_set.has_block(FeatureBlockId::WindowShare)
         || feature_set.has_block(FeatureBlockId::Detection)
         || feature_set.has_block(FeatureBlockId::ScanContext)
+        || feature_set.has_block(FeatureBlockId::MassAccuracy)
 }
 
 /// Computes the cross-candidate fields of every block of `feature_set`, one block after the other. `features` and
@@ -79,5 +85,9 @@ pub fn set_cross_candidate_features(
 
     if feature_set.has_block(FeatureBlockId::ScanContext) {
         scan_context::set_cross_candidate_fields(features, &inputs);
+    }
+
+    if feature_set.has_block(FeatureBlockId::MassAccuracy) {
+        mass_accuracy::set_cross_candidate_fields(features, &inputs);
     }
 }

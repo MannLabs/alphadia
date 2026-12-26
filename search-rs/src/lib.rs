@@ -14,10 +14,12 @@ pub mod dia_data;
 mod fdr_classifier;
 pub mod fragment_competition;
 pub mod intensity_drift;
-pub mod isotope;
+pub mod isolation;
+mod isotope;
 mod kernel;
 mod mlp;
 mod mz_index;
+mod numeric;
 pub mod optimization_context;
 mod packed_observation;
 pub mod peak_group_quantification;
@@ -47,7 +49,7 @@ use crate::optimization_context::OptimizationContext;
 use crate::peak_group_quantification::{PeakGroupQuantification, QuantificationParameters};
 use crate::peak_group_scoring::features::CandidateFeatureCollection;
 use crate::peak_group_scoring::{FeatureSet, PeakGroupScoring, ScoringParameters};
-use crate::peak_group_selection::{PeakGroupSelection, SelectionParameters};
+use crate::peak_group_selection::{PeakGroupSelection, QValueSelection, SelectionParameters};
 use crate::speclib_flat::SpecLibFlat;
 use crate::speclib_flat_quantified::SpecLibFlatQuantified;
 use crate::tims_dia_data::TimsDIAData;
@@ -97,6 +99,7 @@ fn alphadia_search_rs(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<ScoringParameters>()?;
     m.add_class::<FeatureSet>()?;
     m.add_class::<PeakGroupSelection>()?;
+    m.add_class::<QValueSelection>()?;
     m.add_class::<SelectionParameters>()?;
     m.add_class::<OptimizationContext>()?;
     m.add_class::<PeakGroupQuantification>()?;
@@ -107,6 +110,7 @@ fn alphadia_search_rs(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<FragmentCompetition>()?;
     m.add_class::<PrecursorDriftCorrection>()?;
     m.add_class::<VarModelQuantification>()?;
+    m.add_function(wrap_pyfunction!(speclib_flat::decoy_precursors, m)?)?;
     m.add_function(wrap_pyfunction!(get_optimal_simd_backend, m)?)?;
     m.add_function(wrap_pyfunction!(set_simd_backend, m)?)?;
     m.add_function(wrap_pyfunction!(clear_simd_backend, m)?)?;
@@ -117,5 +121,7 @@ fn alphadia_search_rs(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(fdr_classifier::fdr_quantile_transform, m)?)?;
     m.add_function(wrap_pyfunction!(fdr_classifier::fdr_mlp_fit, m)?)?;
     m.add_function(wrap_pyfunction!(fdr_classifier::fdr_mlp_predict, m)?)?;
+    m.add_function(wrap_pyfunction!(fdr_classifier::fdr_cross_fit_folds, m)?)?;
+    m.add_function(wrap_pyfunction!(fdr_classifier::fdr_mlp_cross_fit, m)?)?;
     Ok(())
 }

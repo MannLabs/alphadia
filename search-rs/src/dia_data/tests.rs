@@ -42,13 +42,11 @@ fn run_of(windows: &[Option<usize>], cycle_idx: &[Option<u32>]) -> RunFixture {
 /// Checks the XIC within the precision of the intensity code.
 fn assert_xic(observation: &PackedObservation, mz: f32, expected: &[f32]) {
     let mut xic = Array1::<f32>::zeros(expected.len());
-    observation.fill_xic_slice(
-        MZIndex::global(),
-        &mut xic.view_mut(),
+    observation.for_each_peak(
+        MZIndex::global().tolerance_range(mz, 5.0),
         0,
         expected.len(),
-        5.0,
-        mz,
+        |cycle, intensity, _| xic[cycle] += intensity,
     );
     for (value, expected_value) in xic.iter().zip(expected) {
         assert!(
@@ -61,7 +59,7 @@ fn assert_xic(observation: &PackedObservation, mz: f32, expected: &[f32]) {
 #[test]
 fn test_new_is_empty() {
     let dia_data = DIAData::new();
-    assert_eq!(dia_data.num_observations(), 0);
+    assert_eq!(dia_data.quadrupole_observations.len(), 0);
     assert!(dia_data.rt_index.is_empty());
     assert_eq!(dia_data.get_valid_observations(100.0), Vec::<usize>::new());
     assert_eq!(dia_data.rt_range(), (0.0, 0.0));
@@ -72,7 +70,7 @@ fn test_new_is_empty() {
 fn test_build_makes_one_observation_per_scan_with_the_window_of_the_cycle() {
     let dia_data = two_cycles();
 
-    assert_eq!(dia_data.num_observations(), 3);
+    assert_eq!(dia_data.quadrupole_observations.len(), 3);
     for (observation, window) in dia_data.quadrupole_observations.iter().zip(WINDOWS) {
         assert_eq!(observation.isolation_window, window);
         assert_eq!(observation.num_cycles, 2);
@@ -362,7 +360,7 @@ fn test_from_cycle_drops_padding_and_ends_the_rt_index_at_the_trailing_padding()
     let dia_data = DIAData::from_cycle(&fixture.run(), &fixture.cycle_idx).unwrap();
 
     // Then: the padding is in no observation, and the MS1 scan 9 after the padding is in no cycle
-    assert_eq!(dia_data.num_observations(), 2);
+    assert_eq!(dia_data.quadrupole_observations.len(), 2);
     assert_eq!(dia_data.mz_range(), (400.0, 625.0));
     assert_eq!(dia_data.rt_values.to_vec(), vec![2.0, 3.0, 5.0, 6.0]);
     assert_xic(&dia_data.quadrupole_observations[0], 500.0, &[2.0, 5.0]);
@@ -403,7 +401,7 @@ fn test_from_cycle_makes_one_observation_per_window_of_several_cycles_per_patter
     let dia_data = DIAData::from_cycle(&fixture.run(), &fixture.cycle_idx).unwrap();
 
     // Then: W0 has a spectrum in every cycle, W1 and W2 in every other cycle
-    assert_eq!(dia_data.num_observations(), 3);
+    assert_eq!(dia_data.quadrupole_observations.len(), 3);
     assert_eq!(dia_data.num_cycles(), 4);
     assert_xic(
         &dia_data.quadrupole_observations[0],
@@ -453,7 +451,7 @@ fn test_from_run_detects_the_cycle() {
     assert_eq!(dia_data.num_cycles(), 6);
     assert_eq!(dia_data.pattern_len(), 2);
     assert_eq!(dia_data.cycles_per_pattern(), 1);
-    assert_eq!(dia_data.num_observations(), 2);
+    assert_eq!(dia_data.quadrupole_observations.len(), 2);
     assert_eq!(
         dia_data.rt_index.rt.to_vec(),
         vec![4.0, 7.0, 10.0, 13.0, 16.0, 19.0]

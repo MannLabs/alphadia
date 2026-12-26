@@ -6,11 +6,9 @@
 //!
 //! The words are sorted by (`mz_index`, `k`), so an XIC reads one contiguous range of words.
 
+use std::ops::Range;
 use std::sync::LazyLock;
 
-use numpy::ndarray::ArrayViewMut1;
-
-use crate::constants::PPM;
 use crate::mz_index::MZIndex;
 
 #[cfg(test)]
@@ -57,6 +55,22 @@ pub fn decode_intensity(code: u16) -> f32 {
 #[cfg(test)]
 pub(crate) fn stored_intensity(intensity: f32) -> f32 {
     decode_intensity(encode_intensity(intensity))
+}
+
+/// Adds a peak of `intensity` at `mz` to the XIC value `xic`, and updates `mean_mz` to the intensity-weighted mean m/z
+/// of the peaks added to `xic`.
+#[inline(always)]
+pub fn add_peak_with_mz(xic: &mut f32, mean_mz: &mut f32, intensity: f32, mz: f32) {
+    *xic += intensity;
+    // A peak without intensity must not move the mean, and the first peak with intensity replaces the 0 placeholder.
+    if intensity > 0.0 {
+        let previous_intensity = *xic - intensity;
+        *mean_mz = if previous_intensity == 0.0 {
+            mz
+        } else {
+            (*mean_mz * previous_intensity + mz * intensity) / *xic
+        };
+    }
 }
 
 /// The packed peaks of one isolation window.
@@ -178,7 +192,7 @@ impl PackedObservation {
 
     /// The words of `mz_idx` whose spectrum is in `[k0, k1)`, as a range of word positions.
     #[inline]
-    fn word_range(&self, mz_idx: usize, k0: u32, k1: u32) -> std::ops::Range<usize> {
+    fn word_range(&self, mz_idx: usize, k0: u32, k1: u32) -> Range<usize> {
         let block = mz_idx >> BLOCK_BITS;
         let start = self.block_starts[block] as usize;
         let block_words = &self.peaks[start..self.block_starts[block + 1] as usize];
@@ -191,13 +205,7 @@ impl PackedObservation {
 
     /// Calls `f(mz_idx, j)` for each word position `j` in `bins` whose spectrum is in `[k0, k1)`, in ascending order.
     #[inline(always)]
-    fn for_each_word(
-        &self,
-        bins: std::ops::Range<usize>,
-        k0: u32,
-        k1: u32,
-        mut f: impl FnMut(usize, usize),
-    ) {
+    fn for_each_word(&self, bins: Range<usize>, k0: u32, k1: u32, mut f: impl FnMut(usize, usize)) {
         if bins.is_empty() || k0 >= k1 {
             return;
         }
@@ -246,110 +254,27 @@ impl PackedObservation {
         }
     }
 
-    /// The `mz_index` range of `mz ± mass_tolerance` (ppm).
-    #[inline]
-    fn mz_range(mz_index: &MZIndex, mass_tolerance: f32, mz: f32) -> std::ops::Range<usize> {
-        let delta_mz = mz * mass_tolerance * PPM;
-        mz_index.mz_range_indices(mz - delta_mz, mz + delta_mz)
-    }
-
-    /// Adds the intensity of the peaks within `mass_tolerance` (ppm) of `mz` in each cycle of
-    /// `cycle_start_idx..cycle_stop_idx` to `dense_xic`, which has one element per cycle of that range.
-    pub fn fill_xic_slice(
+    /// Calls `add_peak(cycle - cycle_start_idx, intensity, mz_idx)` for every peak of the m/z indices `mz_indices`
+    /// in the cycles from `cycle_start_idx` to `cycle_stop_idx` (exclusive), in the order of the store.
+    #[inline(always)]
+    pub fn for_each_peak(
         &self,
-        mz_index: &MZIndex,
-        dense_xic: &mut ArrayViewMut1<f32>,
+        mz_indices: Range<usize>,
         cycle_start_idx: usize,
         cycle_stop_idx: usize,
-        mass_tolerance: f32,
-        mz: f32,
+        mut add_peak: impl FnMut(usize, f32, usize),
     ) {
         let (k0, k1) = self.spectrum_range(cycle_start_idx, cycle_stop_idx);
         let lut = &INTENSITY_OF_CODE;
         let cycles = &self.spectrum_cycle_idx;
-        self.for_each_word(
-            Self::mz_range(mz_index, mass_tolerance, mz),
-            k0,
-            k1,
-            |_, j| {
-                let k = self.peaks[j] & K_MASK;
-                dense_xic[cycles[k as usize] as usize - cycle_start_idx] +=
-                    lut[self.intensities[j] as usize];
-            },
-        );
-    }
-
-    /// Like `fill_xic_slice`, and updates `dense_mz` to the intensity-weighted mean m/z of the peaks of each cycle.
-    #[allow(clippy::too_many_arguments)]
-    pub fn fill_xic_and_mz_slice(
-        &self,
-        mz_index: &MZIndex,
-        dense_xic: &mut ArrayViewMut1<f32>,
-        dense_mz: &mut ArrayViewMut1<f32>,
-        cycle_start_idx: usize,
-        cycle_stop_idx: usize,
-        mass_tolerance: f32,
-        mz: f32,
-    ) {
-        let (k0, k1) = self.spectrum_range(cycle_start_idx, cycle_stop_idx);
-        if k0 >= k1 {
-            return;
-        }
-        let lut = &INTENSITY_OF_CODE;
-        let cycles = &self.spectrum_cycle_idx;
-        self.for_each_word(
-            Self::mz_range(mz_index, mass_tolerance, mz),
-            k0,
-            k1,
-            |mz_idx, j| {
-                let k = self.peaks[j] & K_MASK;
-                let relative_idx = cycles[k as usize] as usize - cycle_start_idx;
-                let intensity = lut[self.intensities[j] as usize];
-                dense_xic[relative_idx] += intensity;
-                if intensity > 0.0 {
-                    let previous = dense_xic[relative_idx] - intensity;
-                    dense_mz[relative_idx] = if previous == 0.0 {
-                        mz_index.mz[mz_idx]
-                    } else {
-                        (dense_mz[relative_idx] * previous + mz_index.mz[mz_idx] * intensity)
-                            / dense_xic[relative_idx]
-                    };
-                }
-            },
-        );
-    }
-
-    /// Writes the m/z of the peak closest to `mz` within `mass_tolerance` (ppm) to `closest_mz`, for each cycle of
-    /// `cycle_start_idx..cycle_stop_idx`. The value stays 0 for a cycle without a peak.
-    pub fn fill_closest_mz_slice(
-        &self,
-        mz_index: &MZIndex,
-        closest_mz: &mut ArrayViewMut1<f32>,
-        cycle_start_idx: usize,
-        cycle_stop_idx: usize,
-        mass_tolerance: f32,
-        mz: f32,
-    ) {
-        let (k0, k1) = self.spectrum_range(cycle_start_idx, cycle_stop_idx);
-        if k0 >= k1 {
-            return;
-        }
-        let cycles = &self.spectrum_cycle_idx;
-        self.for_each_word(
-            Self::mz_range(mz_index, mass_tolerance, mz),
-            k0,
-            k1,
-            |mz_idx, j| {
-                let actual_mz = mz_index.mz[mz_idx];
-                let current = &mut closest_mz
-                    [cycles[(self.peaks[j] & K_MASK) as usize] as usize - cycle_start_idx];
-                if self.intensities[j] > 0
-                    && (*current == 0.0 || (actual_mz - mz).abs() < (*current - mz).abs())
-                {
-                    *current = actual_mz;
-                }
-            },
-        );
+        self.for_each_word(mz_indices, k0, k1, |mz_idx, j| {
+            let k = self.peaks[j] & K_MASK;
+            add_peak(
+                cycles[k as usize] as usize - cycle_start_idx,
+                lut[self.intensities[j] as usize],
+                mz_idx,
+            );
+        });
     }
 
     /// The m/z index of the peak of `cycle_idx` closest to `mz` within `mass_tolerance` (ppm), or `None` without a
@@ -367,7 +292,7 @@ impl PackedObservation {
         }
         let mut closest: Option<(usize, f32)> = None;
         self.for_each_word(
-            Self::mz_range(mz_index, mass_tolerance, mz),
+            mz_index.tolerance_range(mz, mass_tolerance),
             k0,
             k1,
             |mz_idx, _| {
@@ -406,6 +331,7 @@ impl PackedObservation {
     }
 
     /// Memory footprint of this observation in bytes.
+    #[cfg(test)]
     pub fn memory_footprint_bytes(&self) -> usize {
         std::mem::size_of::<Self>()
             + self.peaks.len() * std::mem::size_of::<u32>()
@@ -429,45 +355,15 @@ impl crate::traits::QuadrupoleObservationTrait for PackedObservation {
         self.closest_peak_in_cycle(mz_index, cycle_idx, mass_tolerance, mz)
     }
 
-    fn fill_xic_slice(
+    #[inline(always)]
+    fn for_each_peak(
         &self,
-        mz_index: &MZIndex,
         _scan_filter: &(),
-        dense_xic: &mut ArrayViewMut1<f32>,
+        mz_indices: Range<usize>,
         cycle_start_idx: usize,
         cycle_stop_idx: usize,
-        mass_tolerance: f32,
-        mz: f32,
+        add_peak: impl FnMut(usize, f32, usize),
     ) {
-        self.fill_xic_slice(
-            mz_index,
-            dense_xic,
-            cycle_start_idx,
-            cycle_stop_idx,
-            mass_tolerance,
-            mz,
-        )
-    }
-
-    fn fill_xic_and_mz_slice(
-        &self,
-        mz_index: &MZIndex,
-        _scan_filter: &(),
-        dense_xic: &mut ArrayViewMut1<f32>,
-        dense_mz: &mut ArrayViewMut1<f32>,
-        cycle_start_idx: usize,
-        cycle_stop_idx: usize,
-        mass_tolerance: f32,
-        mz: f32,
-    ) {
-        self.fill_xic_and_mz_slice(
-            mz_index,
-            dense_xic,
-            dense_mz,
-            cycle_start_idx,
-            cycle_stop_idx,
-            mass_tolerance,
-            mz,
-        )
+        self.for_each_peak(mz_indices, cycle_start_idx, cycle_stop_idx, add_peak)
     }
 }

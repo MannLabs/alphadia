@@ -1,4 +1,6 @@
 use super::*;
+use crate::constants::PPM;
+use crate::traits::QuadrupoleObservationTrait;
 use numpy::ndarray::Array1;
 use rand::rngs::StdRng;
 use rand::{Rng, SeedableRng};
@@ -70,16 +72,65 @@ fn xic(
     tolerance: f32,
     mz: f32,
 ) -> Vec<f32> {
-    let mut xic = Array1::<f32>::zeros(cycle_stop - cycle_start);
-    observation.fill_xic_slice(
-        MZIndex::global(),
-        &mut xic.view_mut(),
+    let mut xic = vec![0.0; cycle_stop - cycle_start];
+    observation.for_each_peak(
+        MZIndex::global().tolerance_range(mz, tolerance),
         cycle_start,
         cycle_stop,
-        tolerance,
-        mz,
+        |cycle, intensity, _| xic[cycle] += intensity,
     );
-    xic.to_vec()
+    xic
+}
+
+/// Adds the peaks of `observation` within `tolerance` (ppm) of `mz` to `xic` and `mean_mz`, one element per cycle.
+fn add_xic_and_mz(
+    observation: &PackedObservation,
+    xic: &mut [f32],
+    mean_mz: &mut [f32],
+    tolerance: f32,
+    mz: f32,
+) {
+    let index = MZIndex::global();
+    observation.for_each_peak(
+        index.tolerance_range(mz, tolerance),
+        0,
+        xic.len(),
+        |cycle, intensity, mz_idx| {
+            add_peak_with_mz(
+                &mut xic[cycle],
+                &mut mean_mz[cycle],
+                intensity,
+                index.mz[mz_idx],
+            )
+        },
+    );
+}
+
+#[test]
+fn test_for_each_peak_gives_the_peaks_of_the_mz_indices_and_cycles() {
+    // Given: three m/z indices with peaks before, in and after the cycles 10 to 20
+    let cycles = vec![5, 10, 12, 19, 20];
+    let peaks = [
+        vec![(0, 1.0)],
+        vec![(0, 2.0)],
+        vec![(2, 5.0)],
+        vec![(0, 3.0)],
+        vec![(0, 4.0)],
+    ];
+    let observation = PackedObservation::new([0.0, 1.0], 100, cycles, &peaks).unwrap();
+
+    // When: the peaks of the m/z indices 0 to 2 in the cycles 10 to 20 are read
+    let mut read = Vec::new();
+    observation.for_each_peak(0..3, 10, 20, |cycle, intensity, mz_idx| {
+        read.push((cycle, intensity, mz_idx))
+    });
+
+    // Then: each peak has its cycle from the first cycle, its intensity and its m/z index
+    let expected = [(0, 2.0, 0), (9, 3.0, 0), (2, 5.0, 2)];
+    assert_eq!(
+        read,
+        expected.map(|(cycle, intensity, mz_idx)| (cycle, stored_intensity(intensity), mz_idx))
+    );
 }
 
 #[test]
@@ -147,22 +198,14 @@ fn test_fill_xic_and_mz_gives_the_xic_and_the_weighted_mean_mz() {
     // Given
     let (observation, cycles, peaks) = random_observation(4, 200, 80, 800.0, 6);
     let mz = 800.0f32;
-    let mut xic = Array1::<f32>::zeros(80);
-    let mut mean_mz = Array1::<f32>::zeros(80);
+    let mut xic = vec![0.0; 80];
+    let mut mean_mz = vec![0.0; 80];
 
     // When
-    observation.fill_xic_and_mz_slice(
-        MZIndex::global(),
-        &mut xic.view_mut(),
-        &mut mean_mz.view_mut(),
-        0,
-        80,
-        TOLERANCE_PPM,
-        mz,
-    );
+    add_xic_and_mz(&observation, &mut xic, &mut mean_mz, TOLERANCE_PPM, mz);
 
     // Then
-    assert_eq!(xic.to_vec(), reference_xic(&cycles, &peaks, 0, 80, mz));
+    assert_eq!(xic, reference_xic(&cycles, &peaks, 0, 80, mz));
     for (cycle, &m) in mean_mz.iter().enumerate() {
         if xic[cycle] > 0.0 {
             assert!((m - mz).abs() <= mz * TOLERANCE_PPM * PPM * 1.01, "{m}");
@@ -184,18 +227,10 @@ fn test_fill_xic_and_mz_of_two_observations_gives_the_mean_mz_of_all_peaks() {
         PackedObservation::new([0.0, 1.0], 1, vec![0], &[vec![(high as u32, 300.0)]]).unwrap();
 
     // When: both fill the same row
-    let mut xic = Array1::<f32>::zeros(1);
-    let mut mean_mz = Array1::<f32>::zeros(1);
+    let mut xic = [0.0];
+    let mut mean_mz = [0.0];
     for observation in [&first, &second] {
-        observation.fill_xic_and_mz_slice(
-            index,
-            &mut xic.view_mut(),
-            &mut mean_mz.view_mut(),
-            0,
-            1,
-            20.0,
-            600.0,
-        );
+        add_xic_and_mz(observation, &mut xic, &mut mean_mz, 20.0, 600.0);
     }
 
     // Then: the m/z is the mean of both peaks, weighted by their intensities
@@ -251,7 +286,7 @@ fn test_closest_peak_and_closest_mz_count_the_peaks_of_the_cycle() {
         None
     );
     let mut closest = Array1::<f32>::zeros(2);
-    observation.fill_closest_mz_slice(index, &mut closest.view_mut(), 0, 2, 20.0, 500.0);
+    observation.fill_closest_mz_slice(index, &(), &mut closest.view_mut(), 0, 2, 20.0, 500.0);
     assert_eq!(closest.to_vec(), vec![index.mz[far], 0.0]);
 }
 

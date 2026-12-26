@@ -1,5 +1,7 @@
+use crate::constants::PPM;
 use numpy::ndarray::Array1;
 use once_cell::sync::Lazy;
+use std::ops::Range;
 
 pub const RESOLUTION_PPM: f32 = 1.0;
 pub const MZ_START: f32 = 150.0;
@@ -118,10 +120,8 @@ impl MZIndex {
         }
     }
 
-    /// Returns an iterator over the indices of m/z values in the range [lower_mz, upper_mz]
-    ///
-    /// This finds the first index with m/z >= lower_mz and iterates until the last index with m/z <= upper_mz
-    pub fn mz_range_indices(&self, lower_mz: f32, upper_mz: f32) -> std::ops::Range<usize> {
+    /// The indices of the m/z values in the range [lower_mz, upper_mz].
+    pub fn mz_range_indices(&self, lower_mz: f32, upper_mz: f32) -> Range<usize> {
         let values = self.mz.as_slice().expect("an owned Array1 is contiguous");
         let start_idx = self.lower_bound(lower_mz);
         let end_idx = start_idx
@@ -130,6 +130,12 @@ impl MZIndex {
                 .take_while(|&&v| v <= upper_mz)
                 .count();
         start_idx..end_idx
+    }
+
+    /// The indices of the m/z values within `mass_tolerance` (ppm) of `mz`.
+    pub fn tolerance_range(&self, mz: f32, mass_tolerance: f32) -> Range<usize> {
+        let delta_mz = mz * mass_tolerance * PPM;
+        self.mz_range_indices(mz - delta_mz, mz + delta_mz)
     }
 }
 
