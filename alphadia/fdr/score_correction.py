@@ -1,6 +1,7 @@
 """FDR classifier that corrects the score of an earlier classifier."""
 
 import itertools
+import math
 
 import numpy as np
 import torch
@@ -11,8 +12,11 @@ from alphadia.fdr.utils import manage_torch_threads
 
 _HIDDEN_LAYERS = (32, 16)
 _EPOCHS = 10
-_BATCH_SIZE = 512
-_LEARNING_RATE = 0.001
+# The network is so small that the overhead of a step takes most of the time, so few large steps are fast. A high start
+# rate that decays makes up for their number: batches of 512 at a constant rate of 0.001 take about five times longer and
+# give the same identifications.
+_BATCH_SIZE = 4096
+_START_LEARNING_RATE = 0.02
 
 # Beyond this decoy logit a PSM is certain. The bound keeps the loss finite.
 _MAX_ABS_LOGIT = 30.0
@@ -91,7 +95,9 @@ class ScoreCorrectionClassifier:
     ) -> nn.Sequential:
         """Return a network fit to correct `earlier_logit`."""
         network = _new_network(features.shape[1], generator)
-        optimizer = torch.optim.Adam(network.parameters(), lr=_LEARNING_RATE)
+        optimizer = torch.optim.Adam(network.parameters(), lr=_START_LEARNING_RATE)
+        n_steps = _EPOCHS * math.ceil(len(labels) / _BATCH_SIZE)
+        decay = torch.optim.lr_scheduler.CosineAnnealingLR(optimizer, T_max=n_steps)
         loss_of = nn.BCEWithLogitsLoss()
         for _ in range(_EPOCHS):
             order = torch.randperm(len(labels), generator=generator)
@@ -100,6 +106,7 @@ class ScoreCorrectionClassifier:
                 logit = earlier_logit[rows] + network(features[rows])[:, 0]
                 loss_of(logit, labels[rows]).backward()
                 optimizer.step()
+                decay.step()
         return network
 
 
