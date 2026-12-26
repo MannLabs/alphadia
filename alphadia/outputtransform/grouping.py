@@ -125,6 +125,24 @@ def _restrict_to_masters(annotation: str, masters: set[str]) -> str:
     )
 
 
+def _name_indistinguishable(annotations: pd.Series) -> dict[str, str]:
+    """Map each protein to the sorted names of all proteins with exactly the same precursors, itself included."""
+    precursors_of_protein = {}
+    for i, annotation in enumerate(annotations):
+        for protein in set(annotation.split(PROTEIN_DELIMITER)):
+            precursors_of_protein.setdefault(protein, []).append(i)
+
+    proteins_of_precursors = {}
+    for protein, precursors in precursors_of_protein.items():
+        proteins_of_precursors.setdefault(tuple(precursors), []).append(protein)
+
+    return {
+        protein: PROTEIN_DELIMITER.join(sorted(proteins))
+        for proteins in proteins_of_precursors.values()
+        for protein in proteins
+    }
+
+
 def _group_decoy_class(
     unique_psm_df: pd.DataFrame,
     genes_or_proteins: str,
@@ -145,6 +163,10 @@ def _group_decoy_class(
         masters = set(grouped_df["pg_master"])
         grouped_df["pg"] = grouped_df[genes_or_proteins].apply(
             _restrict_to_masters, masters=masters
+        )
+    elif not return_parsimony_groups:
+        grouped_df["pg"] = grouped_df["pg_master"].map(
+            _name_indistinguishable(grouped_df[genes_or_proteins])
         )
 
     return grouped_df[["precursor_idx", "pg_master", "pg"]]
@@ -168,7 +190,8 @@ def perform_grouping(
     decoy_column : str
         Column to use for decoy annotation. Defaults to "decoy".
     group : bool
-        Whether to group proteins. Defaults to True.
+        Whether the peptides that several master proteins share form a group of their own. If False, each peptide belongs
+        to the group of its master protein, which names all proteins with the same peptides. Defaults to True.
 
     Returns
     -------
@@ -267,7 +290,7 @@ def count_library_peptides_per_group(
     a group and its library peptides count the same thing:
 
     - library: the peptides with the protein annotation of the group.
-    - maximum_parsimony: the peptides of the master protein.
+    - maximum_parsimony: the peptides of any protein of the group.
     - heuristic: the peptides whose proteins, restricted to the master proteins, are the proteins of the group. The
       group A;B of the peptides shared by A and B holds the shared peptides only, not all peptides of A and of B.
 
@@ -302,9 +325,17 @@ def count_library_peptides_per_group(
                 )
             )
         elif inference_strategy == InferenceStrategy.MAXIMUM_PARSIMONY:
-            # a gene annotation repeats the gene of two isoforms, which counts once
+            group_of_protein = {
+                protein: pg
+                for pg in class_df["pg"].unique()
+                for protein in pg.split(PROTEIN_DELIMITER)
+            }
+            # a peptide counts once for a group, also if several proteins of the group have it
             members = members.assign(
-                annotation=members["annotation"].str.split(PROTEIN_DELIMITER).map(set)
+                annotation=[
+                    {group_of_protein.get(protein) for protein in annotation}
+                    for annotation in members["annotation"].str.split(PROTEIN_DELIMITER)
+                ]
             ).explode("annotation")
         counts.append(
             members.groupby("annotation")["library_peptides"]

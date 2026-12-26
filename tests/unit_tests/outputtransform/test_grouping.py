@@ -414,7 +414,7 @@ def test_library_peptides_of_a_heuristic_group_are_the_peptides_that_can_belong_
     )
 
 
-def test_library_peptides_of_a_parsimony_group_are_the_peptides_of_its_master_protein():
+def test_library_peptides_of_a_parsimony_group_are_the_peptides_of_its_protein():
     # given: the shared peptide can go to A or to B, and its annotation repeats A as for two isoforms of a gene
     library_peptide_df = _library_peptides(["A"] * 4 + ["B"] * 2 + ["A;A;B"])
     psm_df = pd.DataFrame(
@@ -509,3 +509,75 @@ def test_library_peptides_of_a_library_group_are_the_peptides_with_its_annotatio
     # then
     library_peptides = counts.set_index(["pg", "decoy"])["library_peptides"].to_dict()
     assert library_peptides.items() >= {("A", 0): 4, ("A;B", 0): 1}.items()
+
+
+@pytest.mark.parametrize(
+    ("proteins", "expected"),
+    [
+        # no protein can be told apart from the other
+        (["A;B", "B;A"], ["A;B", "A;B"]),
+        # B has a peptide less, so it is not as good an explanation as A
+        (["A", "A;B", "A;B"], ["A", "A", "A"]),
+        # both have an own peptide, the shared one goes to the larger protein
+        (["A", "A;B", "A", "B"], ["A", "A", "A", "B"]),
+        # the shared peptide goes to the pair B;C, which has more peptides than A
+        (["A", "A;B;C", "B;C", "C;B"], ["A", "B;C", "B;C", "B;C"]),
+        # the example of the documentation
+        (
+            ["A", "A", "A;B", "A;B", "B", "C;D", "D;C"],
+            ["A", "A", "A", "A", "B", "C;D", "C;D"],
+        ),
+        # two isoforms with one gene name
+        (["G;G", "G"], ["G", "G"]),
+    ],
+)
+def test_maximum_parsimony_names_the_indistinguishable_proteins(proteins, expected):
+    """Each peptide is in one group, and proteins with the same peptides are named together."""
+    psm_df = pd.DataFrame(
+        {"precursor_idx": range(len(proteins)), "proteins": proteins, "decoy": 0}
+    )
+
+    result = grouping.perform_grouping(psm_df, group=False)
+
+    assert result["pg"].tolist() == expected
+
+
+def test_maximum_parsimony_groups_share_no_protein():
+    """No protein is in two groups, and each master protein has one group."""
+    rng = np.random.default_rng(0)
+    proteins = [
+        ";".join(rng.choice([f"P{i}" for i in range(60)], rng.integers(1, 5)))
+        for _ in range(300)
+    ]
+    psm_df = pd.DataFrame(
+        {"precursor_idx": range(300), "proteins": proteins, "decoy": [0, 1] * 150}
+    )
+
+    result = grouping.perform_grouping(psm_df, group=False)
+
+    for _, class_df in result.groupby("decoy"):
+        groups = class_df["pg"].unique()
+        members = [protein for pg in groups for protein in pg.split(";")]
+        assert len(members) == len(set(members))
+        assert class_df.groupby("pg")["pg_master"].nunique().eq(1).all()
+        assert class_df["pg_master"].nunique() == len(groups)
+
+
+def test_library_peptides_of_a_parsimony_group_are_the_peptides_of_all_its_proteins():
+    """A library peptide counts once for a group, also if several proteins of the group have it."""
+    psm_df = pd.DataFrame(
+        {"pg": ["A;B", "C"], "pg_master": ["A", "C"], "decoy": [0, 0]}
+    )
+    annotation_count_df = pd.DataFrame(
+        {
+            "annotation": ["A;B", "A", "B;C", "D"],
+            "decoy": 0,
+            "library_peptides": [5, 2, 1, 7],
+        }
+    )
+
+    counts = grouping.count_library_peptides_per_group(
+        psm_df, annotation_count_df, "maximum_parsimony"
+    )
+
+    assert counts.set_index("pg")["library_peptides"].to_dict() == {"A;B": 8, "C": 1}
