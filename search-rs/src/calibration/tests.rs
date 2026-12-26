@@ -1,22 +1,42 @@
 //! Unit tests for the LOESS calibration port.
 
 use crate::calibration::estimator::CalibrationEstimator;
-use crate::calibration::loess::{median, percentile, LoessRegression};
+use crate::calibration::loess::{median_abs, percentiles, LoessRegression};
 
-#[test]
-fn test_percentile_linear() {
-    let a: Vec<f32> = (0..=10).map(|i| i as f32).collect();
-    assert!((percentile(&a, 0.0) - 0.0).abs() < 1e-5);
-    assert!((percentile(&a, 100.0) - 10.0).abs() < 1e-5);
-    assert!((percentile(&a, 50.0) - 5.0).abs() < 1e-5);
-    // 25th percentile of 0..10 with linear interpolation = 2.5
-    assert!((percentile(&a, 25.0) - 2.5).abs() < 1e-5);
+/// The median, via the 50th percentile.
+fn median(a: &[f32]) -> f32 {
+    percentiles(a, &[50.0])[0]
 }
 
 #[test]
-fn test_median() {
-    assert!((median(&[3.0, 1.0, 2.0]) - 2.0).abs() < 1e-5);
-    assert!((median(&[1.0, 2.0, 3.0, 4.0]) - 2.5).abs() < 1e-5);
+fn test_percentiles_linear() {
+    // Given: the values 0 to 10 and percentiles at the ends, the middle and a quartile
+    let values: Vec<f32> = (0..=10).map(|i| i as f32).collect();
+    let quantiles = [0.0, 100.0, 50.0, 25.0];
+
+    // When: the percentiles are calculated
+    let result = percentiles(&values, &quantiles);
+
+    // Then: linear interpolation gives 2.5 for the 25th percentile
+    let expected = [0.0, 10.0, 5.0, 2.5];
+    for (value, expected) in result.iter().zip(expected) {
+        assert!((value - expected).abs() < 1e-5);
+    }
+}
+
+#[test]
+fn test_median_abs() {
+    // Given: an odd and an even number of values with negative signs
+    let odd_count = [3.0, -1.0, 2.0];
+    let even_count = [-1.0, 2.0, 3.0, -4.0];
+
+    // When: the medians of the absolute values are calculated
+    let odd_median = median_abs(&odd_count);
+    let even_median = median_abs(&even_count);
+
+    // Then: the even count gives the mean of the two middle values
+    assert!((odd_median - 2.0).abs() < 1e-5);
+    assert!((even_median - 2.5).abs() < 1e-5);
 }
 
 #[test]

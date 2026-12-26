@@ -22,10 +22,9 @@
 
 use numpy::ndarray::{Array1, Array2};
 
-use crate::isotope::ISOTOPE_SPACING;
+use crate::isotope::{isotope_mz, IsotopeOffset};
 use crate::peak_group_scoring::feature_block::feature_block;
 use crate::peak_group_scoring::utils::{apex_window, finite_or_zero};
-use crate::peak_group_scoring::window_share::apex_column;
 
 pub mod accuracy;
 pub mod fine;
@@ -88,7 +87,13 @@ feature_block! {
 /// m/z of the isotope traces M-ISOTOPES_BELOW .. M+(num_isotopes-1) of a precursor.
 pub fn isotope_trace_mz(mono_mz: f32, charge: u8, num_isotopes: usize) -> Vec<f32> {
     (0..ISOTOPES_BELOW + num_isotopes)
-        .map(|k| mono_mz + (k as f32 - ISOTOPES_BELOW as f32) * ISOTOPE_SPACING / charge as f32)
+        .map(|k| {
+            isotope_mz(
+                mono_mz,
+                charge,
+                (k as isize - ISOTOPES_BELOW as isize) as IsotopeOffset,
+            )
+        })
         .collect()
 }
 
@@ -133,22 +138,18 @@ pub fn sum_to_cycles(
 }
 
 /// The isotope intensities M0.. of `cycle_xic` ([trace, cycle], traces as in `isotope_trace_mz`) summed over the
-/// apex cycles `start..stop` of `fragment_profile`, the candidate's median fragment profile over the same cycles, with
-/// that window. None if the traces do not fit.
+/// apex cycles `start..stop` around `apex`, the apex of the candidate's median fragment profile over the same cycles,
+/// with that window. None if the traces do not fit.
 fn apex_isotope_sums(
     cycle_xic: &Array2<f32>,
     num_isotopes: usize,
-    fragment_profile: &[f32],
+    apex: usize,
 ) -> Option<(Vec<f32>, usize, usize)> {
     let n_cycles = cycle_xic.ncols();
-    if num_isotopes == 0
-        || n_cycles == 0
-        || cycle_xic.nrows() != ISOTOPES_BELOW + num_isotopes
-        || fragment_profile.len() != n_cycles
-    {
+    if num_isotopes == 0 || apex >= n_cycles || cycle_xic.nrows() != ISOTOPES_BELOW + num_isotopes {
         return None;
     }
-    let (start, stop) = apex_window(fragment_profile, APEX_HALF_WIDTH);
+    let (start, stop) = apex_window(apex, APEX_HALF_WIDTH, n_cycles);
     let apex_isotopes = (0..num_isotopes)
         .map(|k| {
             (start..stop)
@@ -164,10 +165,9 @@ fn apex_isotope_sums(
 fn apex_isotope_ratio_error(
     cycle_xic: &Array2<f32>,
     isotope_intensity: &[f32],
-    fragment_profile: &[f32],
+    apex: usize,
 ) -> f32 {
-    let Some((apex_isotopes, _, _)) =
-        apex_isotope_sums(cycle_xic, isotope_intensity.len(), fragment_profile)
+    let Some((apex_isotopes, _, _)) = apex_isotope_sums(cycle_xic, isotope_intensity.len(), apex)
     else {
         return 0.0;
     };
@@ -188,7 +188,7 @@ fn apex_isotope_ratio_error(
 /// The MS1 apex block of one candidate from its MS1 observation's arrays (`dense_xic`, `dense_mz`: [isotope, scan]
 /// over the MS1 scans at `scan_rt`), summed over the scans of each of the candidate's cycles (`cycle_rt`).
 /// `mono_mz` and `isotope_intensity` are the precursor's search m/z and library isotope abundances,
-/// `fragment_profile` its median fragment profile. The M0 m/z is that of the peak closest to M0 in each scan
+/// `fragment_apex` the apex of its median fragment profile over the candidate's cycles. The M0 m/z is that of the peak closest to M0 in each scan
 /// (`m0_closest_mz`), so that another peak in the MS1 tolerance does not shift the mass error. All 0 without MS1
 /// scans or library isotopes.
 #[allow(clippy::too_many_arguments)]
@@ -200,7 +200,7 @@ pub fn calculate_ms1_apex_features(
     cycle_rt: &[f32],
     mono_mz: f32,
     isotope_intensity: &[f32],
-    fragment_profile: &[f32],
+    fragment_apex: usize,
 ) -> Ms1ApexFeatures {
     let scan_cycle = scan_cycles(scan_rt, cycle_rt);
     let mut dense_mz = dense_mz.clone();
@@ -211,7 +211,7 @@ pub fn calculate_ms1_apex_features(
     }
     let (cycle_xic, cycle_mz) = sum_to_cycles(dense_xic, &dense_mz, &scan_cycle, cycle_rt.len());
     let Some((apex_isotopes, start, stop)) =
-        apex_isotope_sums(&cycle_xic, isotope_intensity.len(), fragment_profile)
+        apex_isotope_sums(&cycle_xic, isotope_intensity.len(), fragment_apex)
     else {
         return Ms1ApexFeatures::default();
     };
@@ -258,7 +258,7 @@ pub fn calculate_ms1_apex_features(
 /// * `dense_xic_accurate` - M0 and M+1 at ACCURATE_PPM: [2, scan], or empty
 /// * `cycle_rt` - RT of the candidate's cycles; each scan belongs to the last cycle that starts at or before it
 /// * `isotope_intensity` - the precursor's library isotope abundances M0..
-/// * `fragment_profile` - the median fragment profile over the candidate's cycles, `cycle_center` the fallback apex
+/// * `fragment_profile` - the median fragment profile over the candidate's cycles, `apex` the column of its apex
 /// * `fragment_position` - position of the precursor's MS2 windows within the cycle (fraction of the cycle)
 /// * `fwhm_rt` - FWHM of the fragment profile in RT
 ///
@@ -275,7 +275,7 @@ pub fn calculate_ms1_features(
     cycle_rt: &[f32],
     isotope_intensity: &[f32],
     fragment_profile: &[f32],
-    cycle_center: usize,
+    apex: usize,
     fragment_position: f32,
     fwhm_rt: f32,
 ) -> Ms1Features {
@@ -285,7 +285,6 @@ pub fn calculate_ms1_features(
     }
     let scan_cycle = scan_cycles(scan_rt, cycle_rt);
     let (cycle_xic, _) = sum_to_cycles(dense_xic, dense_mz, &scan_cycle, cycle_rt.len());
-    let apex = apex_column(fragment_profile, cycle_center);
     set_profile_features(
         &mut features,
         &cycle_xic,
@@ -293,15 +292,9 @@ pub fn calculate_ms1_features(
         fragment_profile,
         apex,
     );
-    features.ms1_iso_m1_err =
-        apex_isotope_ratio_error(&cycle_xic, isotope_intensity, fragment_profile);
+    features.ms1_iso_m1_err = apex_isotope_ratio_error(&cycle_xic, isotope_intensity, apex);
 
-    set_accuracy_features(
-        &mut features,
-        dense_xic_accurate,
-        &scan_cycle,
-        fragment_profile,
-    );
+    set_accuracy_features(&mut features, dense_xic_accurate, &scan_cycle, apex);
     if dense_xic.nrows() >= ISOTOPES_BELOW + 2 {
         set_fine_features(
             &mut features,
@@ -311,6 +304,7 @@ pub fn calculate_ms1_features(
             cycle_rt,
             fragment_position,
             fragment_profile,
+            apex,
             fwhm_rt,
         );
     }

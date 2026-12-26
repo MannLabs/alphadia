@@ -1,7 +1,7 @@
 use rayon::prelude::*;
 
 use super::algorithm::{Group, State};
-use super::numeric::{expit, log_normal_cdf, logit, nelder_mead, quantile};
+use crate::numeric::functions::{expit, log_normal_cdf, logit, nelder_mead, quantile};
 
 pub const CURVE_ROUNDS: usize = 2;
 /// Precursor runs with this many observed fragments have a trustworthy expected intensity for

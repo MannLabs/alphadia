@@ -1,7 +1,6 @@
 mod algorithm;
 mod dropout;
 mod noise;
-mod numeric;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]

@@ -2,6 +2,13 @@ use numpy::{ndarray::Array1, IntoPyArray};
 use pyo3::prelude::*;
 use rayon::prelude::*;
 use std::collections::HashSet;
+use std::ops::Range;
+
+use crate::precursor::Precursor;
+use crate::traits::{DIADataTrait, MobilityFilter};
+
+/// Steps by which the mobility window of a candidate moves to the observed mobility of its fragments.
+const CENTRING_STEPS: usize = 2;
 
 #[derive(Clone, Debug)]
 pub struct Candidate {
@@ -36,6 +43,65 @@ impl Candidate {
             cycle_center,
             cycle_stop,
         }
+    }
+
+    /// The candidate with the ion mobility window of the scans `scans`, which selection chose for it.
+    pub fn with_scans(mut self, scans: Range<usize>) -> Self {
+        self.scan_center = (scans.start + scans.end) / 2;
+        self.scan_start = scans.start;
+        self.scan_stop = scans.end;
+        self
+    }
+
+    /// The ion mobility window of the candidate: that of its scans, or `search` if it has none.
+    ///
+    /// Selection chooses the scans of a candidate on data with ion mobility. Their window is about one mobility peak
+    /// wide. It thus holds less signal of co-isolated ions than the search window around the library mobility.
+    pub fn mobility_filter<T: DIADataTrait>(
+        &self,
+        dia_data: &T,
+        search: MobilityFilter,
+    ) -> MobilityFilter {
+        dia_data
+            .scans_mobility_filter(self.scan_start..self.scan_stop)
+            .unwrap_or(search)
+    }
+
+    /// The mobility window of the candidate, see `mobility_filter`, moved to the observed mobility of `precursor`.
+    ///
+    /// Selection places the window on the mobility bins, so it can cut the mobility peak. The window keeps its width.
+    /// Its centre moves `CENTRING_STEPS` times to the intensity-weighted mean mobility of the fragment peaks in the
+    /// cycles of the candidate.
+    pub fn centred_mobility_filter<T: DIADataTrait>(
+        &self,
+        dia_data: &T,
+        precursor: &Precursor,
+        search: MobilityFilter,
+        mass_tolerance: f32,
+    ) -> MobilityFilter {
+        let mut window = self.mobility_filter(dia_data, search);
+        let MobilityFilter::Window { tolerance, .. } = window else {
+            return window;
+        };
+        for _ in 0..CENTRING_STEPS {
+            match dia_data.observed_mobility(
+                precursor.mz,
+                window,
+                &precursor.fragment_mz,
+                self.cycle_start,
+                self.cycle_stop,
+                mass_tolerance,
+            ) {
+                Some(mobility) => {
+                    window = MobilityFilter::Window {
+                        mobility,
+                        tolerance,
+                    }
+                }
+                None => break,
+            }
+        }
+        window
     }
 }
 
