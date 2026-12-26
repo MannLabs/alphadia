@@ -1,5 +1,6 @@
 import os
 import tempfile
+import weakref
 from unittest.mock import MagicMock, patch
 
 import numpy as np
@@ -13,6 +14,7 @@ from alphadia_search_rs import (
     fdr_quantile_fit,
     fdr_quantile_transform,
 )
+from sklearn.preprocessing import StandardScaler
 
 from alphadia.constants.keys import FeatureTransform
 from alphadia.fdr import fdr
@@ -498,6 +500,37 @@ def test_perform_fdr_competes_for_the_given_fragments():
 
     # Then: they go to the competition
     assert mock_compete.call_args.args[1] is df_fragments
+
+
+def test_feature_matrix_has_contiguous_rows_in_the_given_order():
+    psm_df = pd.DataFrame(
+        {"a": [1.0, 2.0, 3.0], "b": [4.0, 5.0, 6.0], "other": ["x", "y", "z"]}
+    )
+
+    x = fdr._feature_matrix(psm_df, ["b", "a"], np.array([2, 0]))
+
+    np.testing.assert_array_equal(x, np.array([[6, 3], [4, 1]], dtype=np.float32))
+    assert x.dtype == np.float32
+    assert x.flags.c_contiguous
+
+
+def test_best_candidate_mask_does_not_keep_the_scaled_features():
+    scaled = []
+
+    class Scaler(StandardScaler):
+        def transform(self, x):
+            x_scaled = super().transform(x)
+            scaled.append(weakref.ref(x_scaled))
+            return x_scaled
+
+    rng = np.random.default_rng(0)
+    y = np.repeat([0.0, 1.0], 100)
+    x = (rng.normal(size=(200, 3)) + y[:, None]).astype(np.float32)
+
+    with patch.object(fdr, "StandardScaler", Scaler):
+        fdr._best_candidate_mask(x, y, np.arange(200) // 2, random_state=0)
+
+    assert [copy() for copy in scaled] == [None]
 
 
 def test_best_candidate_mask_picks_the_most_target_like_row_of_each_group():

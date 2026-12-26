@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import gc
 import logging
 from collections.abc import Callable
 from typing import TYPE_CHECKING
@@ -9,7 +10,6 @@ from typing import TYPE_CHECKING
 import numpy as np
 from alphadia_search_rs import fdr_cross_fit_folds
 from sklearn.linear_model import LogisticRegression
-from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import StandardScaler
 
 from alphadia.exceptions import TooFewPSMError
@@ -41,6 +41,7 @@ _MAX_FDR_CLASSIFIER_REINITS = 3
 # With `train_on_best_candidate`, the classifier trains on the best candidate of each of these groups.
 BEST_CANDIDATE_GROUP_COLUMN = "precursor_idx"
 _BEST_CANDIDATE_MAX_ITER = 100
+_SCALER_CHUNK_ROWS = 500_000
 
 # Cross-fitting keeps the rows of each of these groups in one fold. An elution group holds a target, its decoy and all
 # their candidates, which share the peak group and are too similar to count as unseen for each other.
@@ -57,14 +58,21 @@ def _best_candidate_mask(
     x: np.ndarray, y: np.ndarray, groups: np.ndarray, random_state: int | None
 ) -> np.ndarray:
     """Whether a row has the lowest decoy logit of its group, from a logistic regression fit on all rows."""
-    logistic_regression = make_pipeline(
-        StandardScaler(),
-        LogisticRegression(
-            max_iter=_BEST_CANDIDATE_MAX_ITER, random_state=random_state
-        ),
+    # Fit on all rows at once, the scaler holds a float64 copy of the features.
+    scaler = StandardScaler()
+    for start in range(0, len(x), _SCALER_CHUNK_ROWS):
+        scaler.partial_fit(x[start : start + _SCALER_CHUNK_ROWS])
+    x_scaled = scaler.transform(x)
+
+    logistic_regression = LogisticRegression(
+        max_iter=_BEST_CANDIDATE_MAX_ITER, random_state=random_state
     )
-    logistic_regression.fit(x, y)
-    decoy_logit = logistic_regression.decision_function(x)
+    logistic_regression.fit(x_scaled, y)
+    decoy_logit = logistic_regression.decision_function(x_scaled)
+    # The optimizer leaves a reference cycle that keeps the scaled features in memory.
+    del x_scaled, logistic_regression
+    gc.collect()
+
     order = np.lexsort((decoy_logit, groups))
     is_first_of_group = np.ones(len(order), dtype=bool)
     is_first_of_group[1:] = groups[order][1:] != groups[order][:-1]
@@ -109,6 +117,20 @@ def _target_decoy_order(
     row_order = np.concatenate([target_rows, decoy_rows])
     y = np.concatenate([np.zeros(n_target), np.ones(n_decoy)])
     return row_order, y
+
+
+def _feature_matrix(
+    psm_df: pd.DataFrame, available_columns: list[str], row_order: np.ndarray
+) -> np.ndarray:
+    """The features of the PSMs in `row_order`, of shape (n_samples, n_features).
+
+    The rows are contiguous, as the classifiers need them. `DataFrame.to_numpy` returns contiguous columns, so every
+    classifier would hold a second copy of the features: 21 GB for the 63 million candidates of a large search.
+    """
+    x = np.empty((len(row_order), len(available_columns)), dtype=np.float32)
+    for i, column in enumerate(available_columns):
+        x[:, i] = psm_df[column].to_numpy()[row_order]
+    return x
 
 
 def _assign_q_values(  # noqa: PLR0913 # too many arguments
@@ -413,7 +435,7 @@ def perform_cross_fit_fdr(  # noqa: PLR0913 # too many arguments
         fit_mask[len(idxs_train) :] = False
 
     # The full table is reordered after the classifier is fit, so it is not held together with X.
-    X = psm_df[available_columns].take(row_order).to_numpy()
+    X = _feature_matrix(psm_df, available_columns, row_order)
     folds = fdr_cross_fit_folds(
         psm_df[CROSS_FIT_GROUP_COLUMN].to_numpy(dtype=np.int64)[row_order], n_folds
     )
