@@ -54,6 +54,8 @@ SPLIT_MAX_QVAL = 0.5
 SPLIT_CLAIM_MAX_QVAL = 0.1
 # The feature of the split with the decoy logit of the first FDR.
 SPLIT_LOGIT = "split_logit"
+# PSMs of the same ions are on the same peak if their retention times are less than this many seconds apart.
+SAME_PEAK_SECONDS = 3.0
 
 
 class RustExtractionHandler(ExtractionHandler):
@@ -391,7 +393,7 @@ class RustExtractionHandler(ExtractionHandler):
         score of the first one by how well the part of each PSM fits its library spectrum, see
         `alphadia_search_rs.SignalSplit`.
         """
-        psm_df = psm_df.reset_index(drop=True)
+        psm_df = self._best_of_same_ions(psm_df)
         signal_split = self._signal_deconvolution().split(
             self._dia_data,
             self._spectral_library.speclib,
@@ -405,12 +407,14 @@ class RustExtractionHandler(ExtractionHandler):
         psm_df[feature_names] = signal_split.features()
 
         def resolve(psm_df: pd.DataFrame) -> pd.DataFrame:
-            psm_df = self._resolve_twins(signal_split, psm_df)
+            stays, explains = self._resolve_twins(signal_split, psm_df)
             # The limits of the own evidence were set on data without ion mobility. On diaPASEF data they remove mostly
             # confident targets: 4 % of the precursors of an MBR step.
             if self._dia_data.has_mobility:
-                return psm_df
-            return self._resolve_shared_signal(candidates, psm_df)
+                return psm_df[stays]
+            return self._resolve_shared_signal(
+                candidates, psm_df[explains], stays[explains]
+            )
 
         return self._fdr_manager.cross_fit_predict(
             psm_df,
@@ -433,43 +437,75 @@ class RustExtractionHandler(ExtractionHandler):
             else None,
         )
 
-    def _resolve_twins(
-        self, signal_split: SignalSplit, psm_df: pd.DataFrame
-    ) -> pd.DataFrame:
-        """Remove the PSMs that cannot be told from another one, see `alphadia_search_rs.SignalSplit.resolve`.
+    def _peptides_of(self, psm_df: pd.DataFrame) -> pd.DataFrame:
+        """Return the sequence, charge and modifications of each PSM, with leucine in place of isoleucine.
 
-        The index of `psm_df` holds the rows of `signal_split`.
+        Both have the same mass, so peptides that differ only by them have the same ions.
         """
         library_df = (
             self._spectral_library.get_precursor_df(
                 psm_df["precursor_idx"].to_numpy(),
-                columns=["sequence", "charge", "mods"],
+                columns=["sequence", "charge", "mods", "mod_sites"],
             )
             .set_index("precursor_idx")
             .loc[psm_df["precursor_idx"]]
         )
+        return library_df.assign(sequence=library_df["sequence"].str.replace("I", "L"))
+
+    def _best_of_same_ions(self, psm_df: pd.DataFrame) -> pd.DataFrame:
+        """Keep the best one of the PSMs that have the same ions on the same peak, and number the rows.
+
+        The split would give each of them a part of the signal, and find no evidence for any.
+        """
+        psm_df = psm_df.reset_index(drop=True)
+        peptide = self._peptides_of(psm_df).groupby(
+            ["sequence", "charge", "mods", "mod_sites"], sort=False, dropna=False
+        )
+        ranked_df = (
+            psm_df[["proba", "precursor_idx", "rt_observed"]]
+            .assign(peptide=peptide.ngroup().to_numpy())
+            .sort_values(["proba", "precursor_idx"])
+        )
+        best_rt = ranked_df.groupby("peptide")["rt_observed"].transform("first")
+        is_worse = ranked_df.duplicated("peptide") & (
+            (ranked_df["rt_observed"] - best_rt).abs() < SAME_PEAK_SECONDS
+        )
+        self._reporter.log_string(
+            f"Removed {is_worse.sum():,} of {len(psm_df):,} PSMs that differ from a better PSM only by I and L"
+        )
+        return psm_df[~is_worse.sort_index()].reset_index(drop=True)
+
+    def _resolve_twins(
+        self, signal_split: SignalSplit, psm_df: pd.DataFrame
+    ) -> tuple[np.ndarray, np.ndarray]:
+        """Return which PSMs can be told from the others, and which can explain signal of others.
+
+        See `alphadia_search_rs.SignalSplit.resolve`. The index of `psm_df` holds the rows of `signal_split`.
+        """
+        library_df = self._peptides_of(psm_df)
         mods = library_df["mods"].fillna("").astype(str)
         library_df["mods"] = mods.map(
             {m: ";".join(sorted(m.split(";"))) for m in mods.unique()}
         )
         form = library_df.groupby(["sequence", "charge", "mods"], sort=False).ngroup()
-        is_kept = signal_split.resolve(
+        stays, explains = signal_split.resolve(
             psm_df.index.to_numpy(dtype=np.uint64),
             pd.factorize(library_df["sequence"])[0].astype(np.uint64),
             form.to_numpy(dtype=np.uint64),
         )
         self._reporter.log_string(
-            f"Removed {(~is_kept).sum():,} of {len(psm_df):,} PSMs that share their signal with another PSM"
+            f"Removed {(~stays).sum():,} of {len(psm_df):,} PSMs that share their signal with another PSM"
         )
-        return psm_df[is_kept]
+        return stays, explains
 
     def _resolve_shared_signal(
-        self, candidates: CandidateCollection, psm_df: pd.DataFrame
+        self, candidates: CandidateCollection, psm_df: pd.DataFrame, stays: np.ndarray
     ) -> pd.DataFrame:
         """Keep the PSMs with fragment signal of their own next to the PSMs with a lower `proba`, and raise the `proba`
         of those that share part of it.
 
-        `candidates` holds at least the candidates of the PSMs. See `alphadia_search_rs.SignalDeconvolution`.
+        `candidates` holds at least the candidates of the PSMs. PSMs that are not in the mask `stays` only explain signal
+        of the others. See `alphadia_search_rs.SignalDeconvolution`.
         """
         share = self._signal_deconvolution().own_evidence(
             self._dia_data,
@@ -479,9 +515,9 @@ class RustExtractionHandler(ExtractionHandler):
             psm_df["rank"].to_numpy(dtype=np.uint64),
             psm_df["proba"].to_numpy(dtype=np.float64),
         )
-        is_kept = share > MIN_OWN_EVIDENCE
+        is_kept = stays & (share > MIN_OWN_EVIDENCE)
         self._reporter.log_string(
-            f"Removed {(~is_kept).sum():,} of {len(psm_df):,} PSMs whose signal better PSMs explain"
+            f"Removed {stays.sum() - is_kept.sum():,} of {stays.sum():,} PSMs whose signal better PSMs explain"
         )
         proba = psm_df["proba"].to_numpy()
         odds_factor = np.minimum(share, 1.0)[is_kept] ** -OWN_EVIDENCE_WEIGHT

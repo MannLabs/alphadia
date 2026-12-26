@@ -321,7 +321,10 @@ def test_perform_fdr_scores_the_divided_signal_in_the_final_round(
     names = SignalSplit.feature_names()
     signal_split = mock_deconvolution.return_value.split.return_value
     signal_split.features.return_value = np.arange(3.0 * len(names)).reshape(3, -1)
-    signal_split.resolve.return_value = np.array([True, False, True])
+    signal_split.resolve.return_value = (
+        np.array([True, False, True]),
+        np.array([True, False, True]),
+    )
     own_evidence = mock_deconvolution.return_value.own_evidence
     own_evidence.return_value = np.array([0.8, 0.5])
     calls = []
@@ -344,9 +347,12 @@ def test_perform_fdr_scores_the_divided_signal_in_the_final_round(
             "sequence": ["PEPTMIDE", "PEPTMIDE", "PEPTIDE"],
             "charge": [2, 2, 2],
             "mods": ["A@M;B@T", "B@T;A@M", ""],
+            "mod_sites": ["5;4", "4;5", ""],
         }
     )
-    features_df = pd.DataFrame({"precursor_idx": [1, 2, 3, 4], "rank": [0, 0, 1, 0]})
+    features_df = pd.DataFrame(
+        {"precursor_idx": [1, 2, 3, 4], "rank": [0, 0, 1, 0], "rt_observed": 60.0}
+    )
     candidates = MagicMock(name="candidates")
 
     # When: the handler performs the FDR of the final round
@@ -396,7 +402,10 @@ def test_perform_fdr_keeps_psms_without_own_evidence_with_ion_mobility(
     names = SignalSplit.feature_names()
     signal_split = mock_deconvolution.return_value.split.return_value
     signal_split.features.return_value = np.zeros((2, len(names)))
-    signal_split.resolve.return_value = np.array([True, False])
+    signal_split.resolve.return_value = (
+        np.array([True, False]),
+        np.array([True, True]),
+    )
 
     def fit_predict(psm_df, **kwargs):
         psm_df = psm_df.assign(proba=[0.1, 0.2], qval=0.0)
@@ -405,9 +414,15 @@ def test_perform_fdr_keeps_psms_without_own_evidence_with_ion_mobility(
 
     handler, _ = _fdr_handler(fit_predict, has_mobility=True)
     handler._spectral_library.get_precursor_df.return_value = pd.DataFrame(
-        {"precursor_idx": [1, 2], "sequence": ["A", "B"], "charge": 2, "mods": ""}
+        {
+            "precursor_idx": [1, 2],
+            "sequence": ["A", "B"],
+            "charge": 2,
+            "mods": "",
+            "mod_sites": "",
+        }
     )
-    features_df = pd.DataFrame({"precursor_idx": [1, 2], "rank": 0})
+    features_df = pd.DataFrame({"precursor_idx": [1, 2], "rank": 0, "rt_observed": 1.0})
 
     # When: the handler performs the FDR of the final round
     precursor_fdr_df = handler.perform_fdr(features_df, MagicMock(), final_round=True)
@@ -417,6 +432,76 @@ def test_perform_fdr_keeps_psms_without_own_evidence_with_ion_mobility(
     assert precursor_fdr_df["precursor_idx"].tolist() == [1]
     assert precursor_fdr_df["proba"].tolist() == [0.1]
     mock_deconvolution.return_value.own_evidence.assert_not_called()
+
+
+@patch(f"{HANDLER}.SignalDeconvolution")
+def test_perform_fdr_keeps_undecided_twins_as_competitors(mock_deconvolution):
+    # Given: two twins that the signal does not tell apart, and a worse PSM whose signal they explain
+    names = SignalSplit.feature_names()
+    signal_split = mock_deconvolution.return_value.split.return_value
+    signal_split.features.return_value = np.zeros((4, len(names)))
+    signal_split.resolve.return_value = (
+        np.array([False, False, True, True]),
+        np.array([True, True, True, True]),
+    )
+    own_evidence = mock_deconvolution.return_value.own_evidence
+    own_evidence.return_value = np.array([1.0, 0.1, 0.1, 1.0])
+
+    def fit_predict(psm_df, **kwargs):
+        psm_df = psm_df.assign(proba=[0.1, 0.2, 0.3, 0.4], qval=0.0)
+        resolve = kwargs.get("resolve_shared_signal")
+        return psm_df if resolve is None else resolve(psm_df)
+
+    handler, _ = _fdr_handler(fit_predict)
+    handler._spectral_library.get_precursor_df.return_value = pd.DataFrame(
+        {
+            "precursor_idx": [1, 2, 3, 4],
+            "sequence": ["A", "B", "C", "D"],
+            "charge": 2,
+            "mods": "",
+            "mod_sites": "",
+        }
+    )
+    features_df = pd.DataFrame(
+        {"precursor_idx": [1, 2, 3, 4], "rank": 0, "rt_observed": 1.0}
+    )
+
+    # When: the handler performs the FDR of the final round
+    precursor_fdr_df = handler.perform_fdr(features_df, MagicMock(), final_round=True)
+
+    # Then: the twins are competitors, but only the PSM with signal of its own is reported
+    assert own_evidence.call_args.args[3].tolist() == [1, 2, 3, 4]
+    assert precursor_fdr_df["precursor_idx"].tolist() == [4]
+
+
+def test_best_of_same_ions_keeps_one_of_the_leucine_and_isoleucine_variants():
+    # Given: PSMs that differ from the best one, precursor 5, only by I / L at the same time (1) and at another time (2),
+    # by the charge (3), by the site of the modification (4) and by another amino acid (6)
+    handler, _ = _fdr_handler(None)
+    handler._spectral_library.get_precursor_df.return_value = pd.DataFrame(
+        {
+            "precursor_idx": [1, 2, 3, 4, 5, 6],
+            "sequence": ["MIMK", "MIMK", "MIMK", "MIMK", "MLMK", "MVMK"],
+            "charge": [2, 2, 3, 2, 2, 2],
+            "mods": "Oxidation@M",
+            "mod_sites": ["1", "1", "1", "3", "1", "1"],
+        }
+    )
+    psm_df = pd.DataFrame(
+        {
+            "precursor_idx": [1, 2, 3, 4, 5, 6],
+            "proba": [0.2, 0.3, 0.2, 0.2, 0.1, 0.2],
+            "rt_observed": [62.9, 63.1, 60.0, 60.0, 60.0, 60.0],
+        },
+        index=[9, 8, 7, 6, 5, 4],
+    )
+
+    # When
+    best_df = handler._best_of_same_ions(psm_df)
+
+    # Then: only the variant on the same peak goes, and the rows are numbered
+    assert best_df["precursor_idx"].tolist() == [2, 3, 4, 5, 6]
+    assert best_df.index.tolist() == [0, 1, 2, 3, 4]
 
 
 def test_perform_fdr_uses_given_fragments():
