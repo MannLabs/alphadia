@@ -276,6 +276,8 @@ def varmodel_precursor_table(
     intensity_df: pd.DataFrame,
     correlation_df: pd.DataFrame,
     fragment_censoring_correction: bool,
+    fragment_reliability: float = 0.0,
+    fragment_reliability_prior: float = 6.0,
 ) -> pd.DataFrame:
     """Estimate the precursor quantities with the variance-model fit.
 
@@ -291,6 +293,10 @@ def varmodel_precursor_table(
     fragment_censoring_correction: bool
         With at least two runs, a fragment missing in a run where its precursor is quantified counts as below that
         run's detection limit instead of being dropped, and fragment values are weighted by their XIC correlation
+    fragment_reliability: float
+        Weight of the residuals above the fit in the reliability weight of each fragment, 0 for no such weight
+    fragment_reliability_prior: float
+        Weight of an average reliability, in runs
 
     Returns
     -------
@@ -327,6 +333,8 @@ def varmodel_precursor_table(
         np.ascontiguousarray(correlation.T),
         fragment_censoring_correction=fragment_censoring_correction
         and len(run_columns) >= MIN_RUNS_FOR_FRAGMENT_CENSORING_CORRECTION,
+        reliability_asymmetry=fragment_reliability,
+        reliability_prior=fragment_reliability_prior,
     )
     logger.info(
         f"Variance-model fit: residual scale {result['residual_scale']:.3f} log2, "

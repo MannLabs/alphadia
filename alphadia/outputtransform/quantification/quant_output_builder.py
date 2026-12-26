@@ -294,6 +294,10 @@ class QuantOutputBuilder:
             fragment_censoring_correction=self.config["search_output"][
                 "fragment_censoring_correction"
             ],
+            fragment_reliability=self.config["search_output"]["fragment_reliability"],
+            fragment_reliability_prior=self.config["search_output"][
+                "fragment_reliability_prior"
+            ],
         )
         if self._is_drift_corrected():
             precursor_df = correct_precursor_intensity_drift(

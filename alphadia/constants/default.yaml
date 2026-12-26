@@ -350,6 +350,11 @@ search_output:
   # below that run's detection limit instead of being dropped, and fragments with a poor XIC correlation in a run are
   # down-weighted in that run. Trades replicate precision of faint precursors for ratio accuracy.
   fragment_censoring_correction: True
+  # varmodel_directlfq: weight each fragment by how well it follows the other fragments of its precursor over the runs, from
+  # three runs. Residuals above the fit, as from interference, count this much and those below it 2 minus this much. 0: off
+  fragment_reliability: 1.5
+  # weight of an average fragment in this estimate, in runs
+  fragment_reliability_prior: 12.0
 
   # Correct intensity drifts along the gradient that differ between runs (e.g. a spray that weakens late in one run),
   # so that they do not show up as fold changes. The drift is corrected on the precursor intensities along the retention time

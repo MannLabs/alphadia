@@ -126,7 +126,11 @@ def test_several_runs_correct_censoring_and_pass_the_correlation_by_run():
 
     # Then the correlation is laid out like the intensity, one row per run, within [0, 1]
     intensity_arg, correlation_arg = args[0], args[4]
-    assert options == {"fragment_censoring_correction": True}
+    assert options == {
+        "fragment_censoring_correction": True,
+        "reliability_asymmetry": 0.0,
+        "reliability_prior": 6.0,
+    }
     assert correlation_arg.shape == intensity_arg.shape
     assert correlation_arg.flags["C_CONTIGUOUS"]
     np.testing.assert_allclose(
@@ -148,7 +152,11 @@ def test_without_the_fragment_censoring_correction_the_plain_fit_is_used():
     )
 
     # Then
-    assert options == {"fragment_censoring_correction": False}
+    assert options == {
+        "fragment_censoring_correction": False,
+        "reliability_asymmetry": 0.0,
+        "reliability_prior": 6.0,
+    }
 
 
 def test_a_single_run_uses_the_plain_fit():
@@ -165,4 +173,8 @@ def test_a_single_run_uses_the_plain_fit():
     )
 
     # Then
-    assert options == {"fragment_censoring_correction": False}
+    assert options == {
+        "fragment_censoring_correction": False,
+        "reliability_asymmetry": 0.0,
+        "reliability_prior": 6.0,
+    }

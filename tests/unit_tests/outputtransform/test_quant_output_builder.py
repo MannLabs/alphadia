@@ -29,6 +29,8 @@ def config():
     return {
         "general": {"thread_count": 4},
         "search_output": {
+            "fragment_reliability": 0.0,
+            "fragment_reliability_prior": 6.0,
             "precursor_level_lfq": True,
             "peptide_level_lfq": True,
             "protein_level_lfq": True,
