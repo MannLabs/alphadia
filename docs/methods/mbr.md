@@ -9,6 +9,10 @@ Most false identifications of the MBR step are transfers. A q-value over all pre
 3. **Transfers over all runs.** A transferred precursor also needs a q-value among the transferred precursors of all runs. The score is its best score over the runs.
 4. **Protein groups.** A protein group needs a q-value among the groups of the run. If it has only transfers in the run, it also needs a q-value among all such groups of all runs. The protein q-value over all runs (`pg.qval`) is the one of the first search.
 
+5. **Protein groups need a confident precursor.** A protein group stays in a run only if one of its precursors there passes a q-value over all runs. The q-value is the one of the first search, from the best score of each precursor over the runs. *Example:* a single peptide passes 1 % in run 3 and gives run 3 a protein group. No other run finds it, and over all runs it fails. The group is removed from run 3. Each run adds other false precursors while the true ones repeat, so such groups are often false.
+
+The last filter is also used in the first search and in a search without MBR. It removes nothing if there is only one run.
+
 A precursor or protein group that is rejected in a run has no quantity in this run, also in the matrices.
 
 With multiplexing, the channels get new q-values after the search. Filter 1 then only selects the precursors for this step.

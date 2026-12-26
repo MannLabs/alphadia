@@ -702,8 +702,9 @@ class SearchStep:
         if isinstance(self.spectral_library, RustSpectralLibrary):
             if "pg_qval" not in self.spectral_library.columns:
                 return None
+            columns = ["proteins", "decoy", "pg_qval", "global_qval"]
             return self.spectral_library.get_precursor_df(
-                columns=["proteins", "decoy", "pg_qval"]
+                columns=[c for c in columns if c in self.spectral_library.columns]
             )
         return self.spectral_library.precursor_df
 

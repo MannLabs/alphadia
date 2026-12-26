@@ -674,7 +674,7 @@ def test_run_passes_the_rust_library_to_the_rust_workflow(mock_output_cls, tmp_p
         },
     )
     step.spectral_library = library = MagicMock(spec=RustSpectralLibrary)
-    library.columns = ["proteins", "decoy", "pg_qval"]
+    library.columns = ["proteins", "decoy", "pg_qval", "global_qval"]
     mock_workflow = MagicMock(spec=RustPeptideCentricWorkflow)
     mock_workflow.path = str(tmp_path / "output" / "quant" / "raw")
     mock_workflow.instance_name = "raw"
@@ -693,7 +693,7 @@ def test_run_passes_the_rust_library_to_the_rust_workflow(mock_output_cls, tmp_p
     for load_call in mock_workflow.load.call_args_list:
         assert load_call.args[1] is library
     library.get_precursor_df.assert_called_once_with(
-        columns=["proteins", "decoy", "pg_qval"]
+        columns=["proteins", "decoy", "pg_qval", "global_qval"]
     )
     assert (
         mock_output_cls.return_value.build.call_args.args[2]

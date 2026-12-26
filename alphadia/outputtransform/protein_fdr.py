@@ -142,3 +142,52 @@ def apply_library_pg_qval(
         .to_numpy()
     )
     return psm_df.assign(pg_qval=pg_qval)
+
+
+def add_global_precursor_q(psm_df: pd.DataFrame) -> pd.DataFrame:
+    """Add the column `global_qval`, the q-value of each row's precursor over all runs, from its best `proba`."""
+    precursor_columns = ["precursor_idx", "decoy"]
+    best = psm_df.groupby(precursor_columns, as_index=False)["proba"].min()
+    best = fdr.get_q_values(
+        best, decoy_column="decoy", qval_column="global_qval", extra_sort_columns=[]
+    )
+    return psm_df.merge(
+        best[[*precursor_columns, "global_qval"]], on=precursor_columns, how="left"
+    )
+
+
+def apply_library_global_q(
+    psm_df: pd.DataFrame, library_precursor_df: pd.DataFrame
+) -> pd.DataFrame:
+    """Add the column `global_qval` from the MBR library: the q-value that `add_global_precursor_q` gave the precursor in
+    the first search, NaN if the first search did not identify it.
+
+    Nearly all precursors of the MBR library are true, so the MBR step cannot calculate a q-value that tells more.
+    """
+    return psm_df.merge(
+        library_precursor_df[["precursor_idx", "global_qval"]].astype(
+            {"precursor_idx": psm_df["precursor_idx"].dtype}
+        ),
+        on="precursor_idx",
+        how="left",
+    )
+
+
+def filter_groups_by_global_precursor_q(
+    psm_df: pd.DataFrame, fdr_threshold: float
+) -> pd.DataFrame:
+    """Keep a protein group in a run only if one of its precursors there has a `global_qval` <= `fdr_threshold`.
+
+    Every run adds its own false precursors, while the true ones repeat. A group that a run has only from a precursor
+    that fails over all runs is therefore often false, although the group itself is in the experiment.
+    """
+    is_kept = (
+        (psm_df["global_qval"] <= fdr_threshold)
+        .groupby([psm_df["run"], psm_df["pg"], psm_df["decoy"]])
+        .transform("any")
+    )
+    logger.info(
+        f"Protein groups with a precursor at a q-value <= {fdr_threshold} over all runs: "
+        f"{is_kept.sum():,} of {len(psm_df):,} precursors stay"
+    )
+    return psm_df[is_kept]

@@ -162,6 +162,7 @@ class TestMbrLibraryBuilder:
                 "decoy": [0, 1, 0, 0],
                 "qval": [0.001, 0.005, 0.002, 0.5],
                 "pg_qval": [0.001, 0.001, 0.001, 0.001],
+                "global_qval": [0.001, 0.002, 0.003, 0.004],
                 "run": ["run_a", "run_a", "run_b", "run_b"],
                 "rt_observed": [10.0, 11.0, 20.0, 30.0],
                 "pg": ["PG_A", "PG_A", "PG_B", "PG_C"],
@@ -212,6 +213,19 @@ class TestMbrLibraryBuilder:
         df = result.precursor_df.sort_values(["elution_group_idx", "decoy"])
         np.testing.assert_array_equal(
             df["pg_qval"].values, [0.001, 0.004, 0.002, np.nan]
+        )
+
+    def test_identified_precursors_get_their_q_value_over_all_runs(
+        self, base_library, psm_df
+    ):
+        """Test a precursor that the first search did not identify has no q-value over all runs."""
+        # when
+        result = MbrLibraryBuilder(fdr=0.01, keep_decoys=True)(psm_df, base_library)
+
+        # then: neither decoy has the hash of an identified one
+        df = result.precursor_df.sort_values(["elution_group_idx", "decoy"])
+        np.testing.assert_array_equal(
+            df["global_qval"].values, [0.001, np.nan, 0.003, np.nan]
         )
 
     def test_rt_is_the_mean_over_the_runs(self, base_library, psm_df):
@@ -286,6 +300,7 @@ class TestMbrLibraryBuilder:
                 "decoy": [0, 1],
                 "qval": [0.001, 0.005],
                 "pg_qval": [0.001, 0.001],
+                "global_qval": [0.001, 0.001],
                 "run": ["run_a", "run_a"],
                 "rt_observed": [10.0, 20.0],
                 "pg": ["PG_A", "PG_B"],

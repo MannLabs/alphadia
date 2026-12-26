@@ -29,7 +29,10 @@ from alphadia.outputtransform.outputaccumulator import (
     TransferLearningAccumulator,
 )
 from alphadia.outputtransform.protein_fdr import (
+    add_global_precursor_q,
+    apply_library_global_q,
     apply_library_pg_qval,
+    filter_groups_by_global_precursor_q,
     perform_protein_fdr,
 )
 from alphadia.outputtransform.quantification import (
@@ -369,6 +372,14 @@ class SearchPlanOutput:
             self.config["fdr"]["group_level"],
         )
 
+        # before the filters, which remove most decoys
+        psm_df = (
+            apply_library_global_q(psm_df, library_precursor_df)
+            if library_precursor_df is not None
+            and "global_qval" in library_precursor_df.columns
+            else add_global_precursor_q(psm_df)
+        )
+
         if self.config["fdr"]["mbr_first_step_folder"] is not None:
             psm_df = filter_transfers(psm_df, self.config["fdr"]["fdr"])
 
@@ -398,6 +409,7 @@ class SearchPlanOutput:
             )
             psm_df = perform_protein_fdr(psm_df, group_size_df)
         psm_df = psm_df[psm_df["pg_qval"] <= self.config["fdr"]["fdr"]]
+        psm_df = filter_groups_by_global_precursor_q(psm_df, self.config["fdr"]["fdr"])
 
         log_protein_fdr_summary(psm_df)
 
