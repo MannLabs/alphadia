@@ -47,6 +47,39 @@ def test_to_features_df_sets_the_library_mz_as_observed_mz():
     ]
 
 
+def test_to_features_df_is_the_left_merge_of_the_features_and_the_library():
+    # Given: scored candidates, with two candidates of one precursor, and their library precursors
+    features = {
+        "precursor_idx": np.array([5, 3, 5, 9], dtype=np.uint64),
+        "rank": np.array([0, 0, 1, 0], dtype=np.int64),
+        "score": np.array([1.0, 2.0, 3.0, 4.0], dtype=np.float32),
+    }
+    library_df = pd.DataFrame(
+        {
+            "precursor_idx": np.array([3, 5, 9], dtype=np.int64),
+            "decoy": np.array([0, 1, 0], dtype=np.int8),
+            "elution_group_idx": np.array([7, 8, 9], dtype=np.int64),
+            "channel": np.array([0, 0, 4], dtype=np.int64),
+            "proteins": ["P3", "P5", None],
+            "mz_library": np.array([503.0, 505.0, 509.0]),
+        }
+    )
+    candidate_features = MagicMock()
+    candidate_features.to_dict_arrays.return_value = {
+        k: v.copy() for k, v in features.items()
+    }
+    spectral_library = MagicMock()
+    spectral_library.get_precursor_df.return_value = library_df
+
+    # When: the features are converted to a DataFrame
+    features_df = to_features_df(candidate_features, spectral_library)
+
+    # Then: the table is the left merge on precursor_idx, with the observed m/z
+    expected = pd.DataFrame(features).merge(library_df, on="precursor_idx", how="left")
+    expected["mz_observed"] = expected["mz_library"]
+    pd.testing.assert_frame_equal(features_df, expected)
+
+
 def test_parse_quantification_leaves_out_the_peak_group():
     import numpy as np
 
@@ -69,10 +102,9 @@ def test_parse_quantification_leaves_out_the_peak_group():
     # When: the quantification is converted to DataFrames
     precursor_df, fragments_df = parse_quantification(quantified)
 
-    # Then: the scan columns are constant, and neither cycle nor frame columns are written
+    # Then: no cycle, frame or scan columns are written
     row = precursor_df.iloc[0]
-    assert not any(c.startswith("frame_") for c in precursor_df.columns)
-    assert (row["scan_start"], row["scan_center"], row["scan_stop"]) == (0, 0, 1)
+    assert not any(c.startswith(("frame_", "scan_")) for c in precursor_df.columns)
     assert row["score"] == 1.5
     assert not any(c.startswith("cycle_") for c in precursor_df.columns)
     assert "correlation" in fragments_df.columns

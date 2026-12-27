@@ -5,6 +5,7 @@ import numpy as np
 import pandas as pd
 import pytest
 from alphadia_search_rs import DIAData as DiaDataRust
+from alphadia_search_rs import TimsDIAData
 
 from alphadia.constants.keys import ExtractionBackend
 from alphadia.exceptions import NotValidDiaDataError
@@ -346,8 +347,8 @@ def test_raw_file_manager_calculates_the_stats_of_the_rust_dia_data():
         spec=DiaDataRust,
         rt_range=(60.0, 600.0),
         mz_range=(380.0, 980.0),
-        cycle_len=100.0,
-        num_segments=1,
+        pattern_len=301,
+        cycles_per_pattern=2,
         cycle_duration=0.5,
         num_cycles=1080,
     )
@@ -360,9 +361,55 @@ def test_raw_file_manager_calculates_the_stats_of_the_rust_dia_data():
     assert manager.stats == {
         "rt_limit_min": 60.0,
         "rt_limit_max": 600.0,
-        "cycle_length": 100,
+        "cycle_length": 150.5,
         "cycle_duration": 0.5,
         "cycle_number": 1080,
         "ms2_range_min": 380.0,
         "ms2_range_max": 980.0,
     }
+
+
+def test_raw_file_manager_calculates_the_stats_of_timstof_data_on_the_rust_backend():
+    # given: three cycles of two frames, the first an MS1 frame without an isolation window
+    cycle = np.array([[-1.0, -1.0], [400.0, 600.0]], dtype=np.float32)
+    dia_data = MagicMock(
+        spec=TimsDIAData,
+        rt_values=np.array([0.0, 1.0, 2.0, 3.0, 4.0, 5.0], dtype=np.float32),
+        cycle=cycle.reshape(1, 2, 1, 2),
+    )
+    manager = RawFileManager({}, reporter=MagicMock())
+
+    # when
+    manager.calc_stats(dia_data)
+
+    # then
+    assert manager.stats == {
+        "rt_limit_min": 0.0,
+        "rt_limit_max": 5.0,
+        "cycle_length": 2,
+        "cycle_duration": 2.0,
+        "cycle_number": 3,
+        "ms2_range_min": 400.0,
+        "ms2_range_max": 600.0,
+    }
+
+
+@patch("alphadia.workflow.managers.raw_file_manager.TimsTOFTranspose")
+@patch("alphadia.workflow.managers.raw_file_manager.TimsDIAData")
+def test_raw_file_manager_reads_bruker_data_with_the_reader_of_the_backend(
+    mock_tims_rust, mock_tims_python
+):
+    for backend, reader in [
+        (ExtractionBackend.RUST, mock_tims_rust.from_bruker),
+        (ExtractionBackend.PYTHON, mock_tims_python),
+    ]:
+        # given
+        config = {"search": {"extraction_backend": backend}}
+        manager = RawFileManager(config, reporter=MagicMock())
+
+        # when
+        dia_data = manager.get_dia_data_object("run.d")
+
+        # then
+        reader.assert_called_once_with("run.d")
+        assert dia_data is reader.return_value

@@ -211,6 +211,46 @@ def test_fit_with_background_recovers_the_true_matches_and_the_background_share(
     assert fitted_share == pytest.approx(background_share, abs=0.03)
 
 
+def test_fit_with_background_converges_on_residuals_that_need_many_evaluations():
+    """Test that the fit converges on MS1-like residuals, each of which ends the default 400 evaluations of
+    Nelder-Mead before it converged."""
+    for seed in (0, 1, 11, 18, 20):
+        # Given: 1500 residuals in a window of 30, 19% of them false matches
+        rng = np.random.default_rng(seed)
+        n_false = rng.binomial(1500, 0.19)
+        residuals = np.concatenate(
+            [rng.normal(0, 0.7, 1500 - n_false), rng.uniform(-30, 30, n_false)]
+        )
+
+        # When: the distribution is fitted with a background share
+        fit = TrueMatchDistribution.fit_with_background(residuals, 30.0)
+
+        # Then: the fit converged on the true matches
+        assert fit is not None
+        distribution, fitted_share = fit
+        assert distribution.scale == pytest.approx(0.7, rel=0.1)
+        assert fitted_share == pytest.approx(0.19, abs=0.04)
+
+
+def test_fit_starts_again_when_the_first_fit_did_not_converge():
+    """Test that an unconverged likelihood fit is started once more from where it ended."""
+    # Given: a first fit that does not converge and a second that does
+    unconverged = SimpleNamespace(success=False, x=np.array([0.0, 0.0]))
+    converged = SimpleNamespace(success=True, x=np.array([np.log(2.0), 0.0]))
+
+    # When: the distribution is fitted
+    with patch(
+        "alphadia.calibration.tolerance.optimize.minimize",
+        side_effect=[unconverged, converged],
+    ) as minimize:
+        distribution, _ = TrueMatchDistribution.fit_with_background(np.ones(10), 30.0)
+
+    # Then: the second fit starts at the end of the first and gives the result
+    assert minimize.call_count == 2
+    assert minimize.call_args.args[1] is unconverged.x
+    assert distribution.scale == pytest.approx(2.0)
+
+
 def test_fit_with_background_needs_residuals_in_the_window():
     # Given: residuals outside the window of 30
     residuals = np.array([40.0, 50.0])

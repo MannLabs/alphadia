@@ -1,8 +1,12 @@
 """Some utility functions for the whole alphadia package."""
 
+import contextlib
+import ctypes
+import gc
 import logging
 import os
 import platform
+import sys
 from pathlib import Path
 
 import numpy as np
@@ -69,3 +73,21 @@ def get_isotope_columns(colnames):
         logging.warning("Isotopes are not consecutive")
 
     return isotopes
+
+
+def release_memory() -> None:
+    """Free unreachable Python objects and give free heap memory back to the operating system.
+
+    glibc keeps the memory of freed small objects, for example the strings of a large DataFrame, in its heap. Without
+    `malloc_trim`, the process keeps this memory after a large table is released. On other platforms only the garbage
+    collection runs.
+    """
+    gc.collect()
+    trim_heap()
+
+
+def trim_heap() -> None:
+    """Give free heap memory back to the operating system, see `release_memory`. On other platforms it does nothing."""
+    if sys.platform.startswith("linux"):
+        with contextlib.suppress(OSError, AttributeError):
+            ctypes.CDLL("libc.so.6").malloc_trim(0)

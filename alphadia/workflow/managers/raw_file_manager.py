@@ -6,6 +6,7 @@ import os
 import h5py
 import numpy as np
 from alphadia_search_rs import DIAData as DiaDataRust
+from alphadia_search_rs import TimsDIAData
 
 from alphadia.constants.keys import ExtractionBackend
 from alphadia.exceptions import NotValidDiaDataError
@@ -65,7 +66,7 @@ class RawFileManager(BaseManager):
 
         # deliberately not storing the dia_data object as an instance variable to avoid the saved manager file being too large
 
-    def get_dia_data_object(self, dia_data_path: str) -> DiaData:
+    def get_dia_data_object(self, dia_data_path: str) -> DiaData | TimsDIAData:
         """Get the correct data class depending on the file extension of the DIA data file.
 
         Parameters
@@ -87,7 +88,13 @@ class RawFileManager(BaseManager):
             self._config["search"]["extraction_backend"] != ExtractionBackend.RUST
         )
 
-        if file_extension.lower() == ".d":
+        if file_extension.lower() == ".d" and not preprocess:
+            # The Rust backend reads Bruker data with alphadia-search-rs, which keeps the MS1 frames on their own time
+            # axis, as for the other formats.
+            raw_data_type = "bruker"
+            dia_data = TimsDIAData.from_bruker(dia_data_path)
+
+        elif file_extension.lower() == ".d":
             raw_data_type = "bruker"
             dia_data = TimsTOFTranspose(
                 dia_data_path,
@@ -129,7 +136,7 @@ class RawFileManager(BaseManager):
 
         return dia_data
 
-    def calc_stats(self, dia_data: "DiaData | DiaDataRust") -> None:
+    def calc_stats(self, dia_data: "DiaData | DiaDataRust | TimsDIAData") -> None:
         """Calculate and log the statistics of the DIA data, after it is converted for the extraction backend."""
         if isinstance(dia_data, DiaDataRust):
             self._calc_stats_rust(dia_data)
@@ -145,16 +152,17 @@ class RawFileManager(BaseManager):
         self.stats = {
             "rt_limit_min": rt_min,
             "rt_limit_max": rt_max,
-            "cycle_length": dia_data.cycle_len,
+            # the number of MS2 spectra can differ between the cycles of a pattern, so this is their mean
+            "cycle_length": dia_data.pattern_len / dia_data.cycles_per_pattern,
             "cycle_duration": dia_data.cycle_duration,
             "cycle_number": dia_data.num_cycles,
             "ms2_range_min": mz_min,
             "ms2_range_max": mz_max,
         }
-        logger.info(f"{'Segments':<20}: {dia_data.num_segments}")
+        logger.info(f"{'Cycles per pattern':<20}: {dia_data.cycles_per_pattern}")
 
-    def _calc_stats(self, dia_data: DiaData):
-        """Calculate statistics from the DIA data of the Python backend."""
+    def _calc_stats(self, dia_data: DiaData | TimsDIAData):
+        """Calculate statistics from DIA data that carries its cycle: the Python backend and timsTOF data."""
         rt_values = dia_data.rt_values
         cycle = dia_data.cycle
 
