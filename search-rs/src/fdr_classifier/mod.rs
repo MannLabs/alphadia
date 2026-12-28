@@ -5,6 +5,7 @@
 //! object, and a warm start gives the previous parameters back to the training. Computation runs
 //! on the rayon thread pool (`set_num_threads`) with the GIL released.
 
+mod cross_fit;
 mod network;
 pub(crate) mod quantile;
 #[cfg(test)]
@@ -171,4 +172,103 @@ pub fn fdr_mlp_predict<'py>(
         .detach(|| network::predict(values, n_rows, n_features, &hidden_layers, params))
         .map_err(PyValueError::new_err)?;
     Ok(logits.into_pyarray(py))
+}
+
+/// The cross-fit fold (int64) of every row from its group id `groups` (int64). All rows of a
+/// group get the same fold, so rows that are too similar to count as unseen for each other
+/// belong in one group (for alphaDIA an elution group: a target, its decoy and all their
+/// candidates). A group has the same fold in every call with the same `n_folds`.
+#[pyfunction]
+pub fn fdr_cross_fit_folds<'py>(
+    py: Python<'py>,
+    groups: PyReadonlyArray1<'py, i64>,
+    n_folds: usize,
+) -> PyResult<Bound<'py, PyArray1<i64>>> {
+    let groups = groups.as_slice()?;
+    let folds = py
+        .detach(|| cross_fit::folds_of_groups(groups, n_folds))
+        .map_err(PyValueError::new_err)?;
+    let folds: Vec<i64> = folds.into_iter().map(|fold| fold as i64).collect();
+    Ok(folds.into_pyarray(py))
+}
+
+/// Fits one FDR network per fold and scores every row with the network that was not fit on its
+/// fold.
+///
+/// Returns the output logits (float32) and the parameters of the networks (float32
+/// `[n_folds, parameters]`). The network of a fold is trained as by `fdr_mlp_fit` on the rows in
+/// `fit_mask` (bool) of the other `folds` (int64, from `fdr_cross_fit_folds`). With one fold, one
+/// network is trained on all rows in `fit_mask` and scores all rows. With `params` from an earlier
+/// call, every network is trained further. Raises `ValueError` if a fold has no rows, or no targets
+/// or no decoys to fit on.
+#[pyfunction]
+#[pyo3(signature = (
+    x,
+    y,
+    folds,
+    n_folds,
+    fit_mask,
+    hidden_layers,
+    epochs = DEFAULT_EPOCHS,
+    batch_size = DEFAULT_BATCH_SIZE,
+    learning_rate = DEFAULT_LEARNING_RATE,
+    weight_decay = DEFAULT_WEIGHT_DECAY,
+    seed = 0,
+    params = None,
+    cosine_schedule = false,
+    average_last_epoch = false,
+))]
+#[allow(clippy::too_many_arguments, clippy::type_complexity)]
+pub fn fdr_mlp_cross_fit<'py>(
+    py: Python<'py>,
+    x: PyReadonlyArray2<'py, f32>,
+    y: PyReadonlyArray1<'py, f32>,
+    folds: PyReadonlyArray1<'py, i64>,
+    n_folds: usize,
+    fit_mask: PyReadonlyArray1<'py, bool>,
+    hidden_layers: Vec<usize>,
+    epochs: usize,
+    batch_size: usize,
+    learning_rate: f32,
+    weight_decay: f32,
+    seed: u64,
+    params: Option<PyReadonlyArray2<'py, f32>>,
+    cosine_schedule: bool,
+    average_last_epoch: bool,
+) -> PyResult<(Bound<'py, PyArray1<f32>>, Bound<'py, PyArray2<f32>>)> {
+    let (values, n_rows, n_features) = matrix(&x, "x")?;
+    let (labels, fit_mask) = (y.as_slice()?, fit_mask.as_slice()?);
+    let folds: Vec<usize> = folds
+        .as_slice()?
+        .iter()
+        .map(|&fold| usize::try_from(fold))
+        .collect::<Result<_, _>>()
+        .map_err(|_| PyValueError::new_err("folds must not be negative"))?;
+    if folds.len() != n_rows {
+        return Err(PyValueError::new_err(format!(
+            "folds are given for {} rows, x has {n_rows}",
+            folds.len()
+        )));
+    }
+    let init = params.as_ref().map(|p| p.as_slice()).transpose()?;
+    let config = network::TrainConfig {
+        hidden_layers,
+        epochs,
+        batch_size,
+        learning_rate,
+        weight_decay,
+        seed,
+        cosine_schedule,
+        average_last_epoch,
+    };
+    let (logits, params) = py
+        .detach(|| {
+            cross_fit::cross_fit(
+                values, n_features, labels, &folds, n_folds, fit_mask, &config, init,
+            )
+        })
+        .map_err(PyValueError::new_err)?;
+    let params = Array2::from_shape_vec((n_folds, params.len() / n_folds), params)
+        .map_err(|e| PyValueError::new_err(e.to_string()))?;
+    Ok((logits.into_pyarray(py), params.into_pyarray(py)))
 }

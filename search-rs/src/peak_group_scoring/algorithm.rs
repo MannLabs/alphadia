@@ -15,6 +15,7 @@ use crate::peak_group_scoring::features::{CandidateFeature, CandidateFeatureColl
 use crate::peak_group_scoring::fragment_isotope::calculate_fragment_isotope_features;
 use crate::peak_group_scoring::ion_coverage::calculate_ion_coverage_features;
 use crate::peak_group_scoring::library_agreement::calculate_library_agreement_features;
+use crate::peak_group_scoring::mass_accuracy::calculate_mass_accuracy_features;
 use crate::peak_group_scoring::mobility::{
     apex_cycles, calculate_mobility_features, observed_fwhm, MobilityFeatures,
 };
@@ -53,7 +54,7 @@ impl RunInputs {
             || feature_set.has_block(FeatureBlockId::ScanContext))
         .then(|| WindowShareRunInputs::new(dia_data.quadrupole_observations()));
         let observation_positions = if feature_set.has_block(FeatureBlockId::Ms1) {
-            observation_positions(dia_data)
+            dia_data.observation_positions.clone()
         } else {
             Vec::new()
         };
@@ -78,14 +79,6 @@ impl RunInputs {
             observation_positions,
         }
     }
-}
-
-/// Position of each quadrupole observation within the DIA cycle: its scan over the number of scans.
-fn observation_positions(dia_data: &DIAData) -> Vec<f32> {
-    let num_scans = dia_data.quadrupole_observations.len();
-    (0..num_scans)
-        .map(|scan| scan as f32 / num_scans as f32)
-        .collect()
 }
 
 /// Scores the candidates of `dia_data` with the blocks of `params.feature_set`, after computing the whole-run inputs
@@ -332,6 +325,21 @@ fn score_candidate_generic<T: DIADataTrait + Sync>(
                 features
             });
 
+    let mass_accuracy = observation.apex_wide_peaks.as_ref().map(|wide_peaks| {
+        let (features, evidence) = calculate_mass_accuracy_features(
+            observation.monoisotopic_xic(),
+            &observation.dense_mz,
+            observation.apex_col,
+            wide_peaks,
+            &precursor.fragment_mz,
+            &precursor.fragment_number,
+            params.mass_tolerance,
+            candidate.score,
+        );
+        cross_candidate_input.mass = evidence;
+        features
+    });
+
     let mobilograms = apex_mobilograms(params, dia_data, precursor, candidate);
     let mobility = feature_set.has_block(FeatureBlockId::Mobility).then(|| {
         mobilograms
@@ -369,6 +377,8 @@ fn score_candidate_generic<T: DIADataTrait + Sync>(
         // set with the whole block by set_cross_candidate_features
         scan_context: None,
         mobility,
+        // model values set by set_cross_candidate_features
+        mass_accuracy,
     };
     Some((feature, cross_candidate_input))
 }

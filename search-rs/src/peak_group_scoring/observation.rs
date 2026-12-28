@@ -9,11 +9,13 @@ use crate::dense_xic_observation::XicExtractor;
 use crate::dia_data::Ms1Data;
 use crate::isotope::{isotope_mz, IsotopeOffset, MMINUS1, MPLUS1};
 use crate::mz_index::MZIndex;
+use crate::packed_observation::add_peak_with_mz;
 use crate::peak_group_scoring::detection::shadow::{shadow_mz, SHADOW_CHARGES};
 use crate::peak_group_scoring::features::FeatureBlockId;
 use crate::peak_group_scoring::flank::{fwhm_cycles, ContextWindow, ContextXic};
 use crate::peak_group_scoring::fragment_isotope::counts_for_isotope_features;
 use crate::peak_group_scoring::library_agreement::fit_to_profile;
+use crate::peak_group_scoring::mass_accuracy::WIDE_TOLERANCE_FACTOR;
 use crate::peak_group_scoring::ms1::{isotope_trace_mz, ACCURATE_PPM, ISOTOPES_BELOW};
 use crate::peak_group_scoring::utils::{
     apex_window, coeluting, correlation_axis_0, filter_non_zero, median_axis_0, normalize_profiles,
@@ -21,7 +23,7 @@ use crate::peak_group_scoring::utils::{
 };
 use crate::peak_group_scoring::ScoringParameters;
 use crate::precursor::Precursor;
-use crate::quadrupole_observation::add_peak_with_mz;
+use crate::rt_index::RTIndex;
 use crate::traits::{DIADataTrait, MobilityFilter, QuadrupoleObservationTrait};
 use crate::utils::calculate_fragment_mz_and_errors;
 
@@ -45,6 +47,8 @@ pub struct PeakGroupObservation {
     /// fragment XICs: fragments x cycles. With isotope XICs, the M+1 XIC of each isotope-eligible fragment is added
     /// to its monoisotopic XIC.
     pub dense_xic: Array2<f32>,
+    /// observed m/z of the monoisotopic fragment XICs: fragments x cycles
+    pub dense_mz: Array2<f32>,
     /// mass error (ppm) of each fragment, `None` without a monoisotopic peak
     pub mass_errors: FragmentValues<Option<f32>>,
     /// median of the normalized XICs
@@ -86,6 +90,9 @@ pub struct PeakGroupObservation {
     /// fragment XICs over the context window, summed like `dense_xic`: only with the detection or the
     /// apex-coincidence block in the feature set
     pub context_xic: Option<ContextXic>,
+    /// number of peaks within `WIDE_TOLERANCE_FACTOR` times the mass tolerance of each fragment at `apex_col`:
+    /// only with the mass-accuracy block in the feature set
+    pub apex_wide_peaks: Option<Vec<u32>>,
 }
 
 impl PeakGroupObservation {
@@ -140,6 +147,19 @@ impl PeakGroupObservation {
             ));
         }
 
+        if feature_set.has_block(FeatureBlockId::MassAccuracy) {
+            let apex = candidate.cycle_start + observation.apex_col;
+            let extractor = XicExtractor::new(
+                dia_data,
+                precursor.mz,
+                mobility,
+                apex,
+                apex + 1,
+                WIDE_TOLERANCE_FACTOR * params.mass_tolerance,
+            );
+            observation.apex_wide_peaks = Some(extractor.count_peaks(&precursor.fragment_mz));
+        }
+
         let has_ms1_block = feature_set.has_block(FeatureBlockId::Ms1);
         let has_ms1_apex_block = feature_set.has_block(FeatureBlockId::Ms1Apex);
         if has_ms1_block || has_ms1_apex_block {
@@ -152,7 +172,7 @@ impl PeakGroupObservation {
                     precursor.charge,
                     abundance.len(),
                     candidate,
-                    &dia_data.rt_index().rt,
+                    dia_data.rt_index(),
                     params.ms1_mass_tolerance,
                     has_ms1_block,
                     has_ms1_apex_block,
@@ -289,6 +309,7 @@ impl PeakGroupObservation {
             coeluting,
             mass_errors,
             dense_xic,
+            dense_mz,
             median_profile,
             median_profile_filtered,
             apex_col,
@@ -302,7 +323,15 @@ impl PeakGroupObservation {
             ms1: None,
             shadow_xic: None,
             context_xic,
+            apex_wide_peaks: None,
         }
+    }
+
+    /// The monoisotopic fragment XICs, which `dense_mz` belongs to.
+    pub fn monoisotopic_xic(&self) -> &Array2<f32> {
+        self.isotope_xics
+            .as_ref()
+            .map_or(&self.dense_xic, |isotopes| &isotopes.monoisotopic)
     }
 }
 
@@ -327,9 +356,8 @@ pub struct Ms1Observation {
 
 impl Ms1Observation {
     /// The isotope XICs of a precursor at `mono_mz` over the MS1 scans of the cycles of `candidate`, at
-    /// `ms1_mass_tolerance`. Only the peaks in `scan_filter` count. `cycle_rt` is the RT of every cycle of the run.
-    /// With `accurate`, the slice also holds M0 and M+1 at ACCURATE_PPM. With `closest`, it also holds the m/z of the
-    /// peak closest to M0 in each scan.
+    /// `ms1_mass_tolerance`. Only the peaks in `scan_filter` count. With `accurate`, the slice also holds M0 and M+1 at
+    /// ACCURATE_PPM. With `closest`, it also holds the m/z of the peak closest to M0 in each scan.
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn new<O: QuadrupoleObservationTrait>(
         ms1: &Ms1Data<O>,
@@ -338,16 +366,13 @@ impl Ms1Observation {
         charge: u8,
         num_isotopes: usize,
         candidate: &Candidate,
-        cycle_rt: &Array1<f32>,
+        rt_index: &RTIndex,
         ms1_mass_tolerance: f32,
         accurate: bool,
         closest: bool,
     ) -> Self {
-        let rt_start = cycle_rt[candidate.cycle_start];
-        let rt_stop = cycle_rt
-            .get(candidate.cycle_stop)
-            .copied()
-            .unwrap_or(f32::INFINITY);
+        let rt_start = rt_index.rt[candidate.cycle_start];
+        let rt_stop = rt_index.cycle_start_rt(candidate.cycle_stop);
         let (scan_start_idx, scan_stop_idx) = ms1.scan_range(rt_start, rt_stop);
         let n_scans = scan_stop_idx - scan_start_idx;
         let observation = &ms1.quadrupole_observation;

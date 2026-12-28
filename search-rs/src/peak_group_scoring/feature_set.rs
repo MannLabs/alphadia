@@ -31,6 +31,7 @@ impl FeatureSet {
                 FeatureBlockId::ApexCoincidence,
                 FeatureBlockId::ScanContext,
                 FeatureBlockId::Mobility,
+                FeatureBlockId::MassAccuracy,
             ],
         }
     }
