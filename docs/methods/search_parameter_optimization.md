@@ -32,11 +32,11 @@ AlphaDIA sets the tolerances as follows:
 
 Each round that searched with a calibration is a checkpoint. The identification rate of a checkpoint is its number of precursors at 1% FDR per searched elution group. This rate compares across lock sizes. Optimization stops in these cases:
 - no tolerance changes by more than 10% between converge rounds
-- the identification rate of a round is more than 5% below the best checkpoint
+- the identification rate of a round is more than 5% below the best checkpoint, by more than two standard deviations of the counting noise of the two rates
 - the loop reaches the maximum number of calibrations
 - the library has no batches left before the target
 
-In every case, the main search uses the tolerances and the classifier of the best checkpoint, and the latest calibration. If no checkpoint exists, AlphaDIA keeps the initial tolerances.
+A round whose tolerances converged becomes the best checkpoint. In every case, the main search uses the tolerances and the classifier of the best checkpoint, and the latest calibration. If no checkpoint exists, AlphaDIA keeps the initial tolerances.
 
 With the `rust` extraction backend, the rounds do not calibrate the precursor m/z or set the MS1 tolerance. After the loop, an MS1 calibration does both on the precursors identified in the last search. It scores their MS1 at the current tolerance, calibrates the precursor m/z on those with a monoisotopic peak and sets the MS1 tolerance, and repeats until the tolerance changes by less than 10%. The MS1 peak closest to an identified precursor can belong to another precursor, so the residuals spread over the whole tolerance window. An automatic MS1 tolerance is therefore a fixed multiple of the 99% interval of the true matches only: a normal distribution fitted together with a uniform background of false matches.
 

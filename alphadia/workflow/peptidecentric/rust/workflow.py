@@ -5,7 +5,12 @@ import time
 import numpy as np
 import pandas as pd
 from alphabase.spectral_library.flat import SpecLibFlat
-from alphadia_search_rs import CandidateCollection, FeatureSet, QValueSelection
+from alphadia_search_rs import (
+    CandidateCollection,
+    FeatureSet,
+    QValueSelection,
+    TimsDIAData,
+)
 from alphadia_search_rs import DIAData as DiaDataRust
 
 from alphadia.constants.settings import CandidateSelection
@@ -113,7 +118,10 @@ class RustPeptideCentricWorkflow(PeptideCentricWorkflow):
         """The candidates of the PSMs of `extraction`. The transfer library requantification gets exactly these PSMs."""
         return self._identified_candidates
 
-    def _fragment_competition_dia_data(self) -> DiaDataRust:
+    def _fragment_competition_dia_data(self) -> DiaDataRust | None:
+        """The DIA data for fragment competition, None for timsTOF data, which has none, as in the Python backend."""
+        if isinstance(self.dia_data, TimsDIAData):
+            return None
         return self.dia_data
 
     def _create_classifier_base(self) -> RustMLPClassifier:
@@ -161,7 +169,12 @@ class RustPeptideCentricWorkflow(PeptideCentricWorkflow):
             ),
         )
 
-    def _convert_dia_data(self, dia_data: DiaData) -> DiaDataRust:
+    def _convert_dia_data(
+        self, dia_data: DiaData | TimsDIAData
+    ) -> DiaDataRust | TimsDIAData:
+        if isinstance(dia_data, TimsDIAData):
+            return dia_data
+
         if isinstance(dia_data, TimsTOFTranspose):
             raise GenericUserError(
                 "NOT_SUPPORTED_BY_RUST",
@@ -175,12 +188,15 @@ class RustPeptideCentricWorkflow(PeptideCentricWorkflow):
 
         dia_data_rust = dia_data_to_rust(dia_data)
 
-        # TODO: remove these asserts
-        assert dia_data.cycle.shape[1] == dia_data_rust.cycle.shape[1]
-        assert all(dia_data.rt_values == dia_data_rust.rt_values)
-
         self.reporter.log_string(
             f"Converting DIA data for alphadia-search-rs took: {time.time() - time_start}"
+        )
+        rt_min, rt_max = dia_data_rust.rt_range
+        mz_min, mz_max = dia_data_rust.mz_range
+        self.reporter.log_string(
+            f"DIA cycle: RT {rt_min / 60:.2f} - {rt_max / 60:.2f} min, m/z {mz_min:.1f} - {mz_max:.1f}, "
+            f"{dia_data_rust.num_cycles} cycles of {dia_data_rust.cycle_duration:.3f} s, pattern of "
+            f"{dia_data_rust.pattern_len} MS2 spectra in {dia_data_rust.cycles_per_pattern} cycle(s)"
         )
 
         return dia_data_rust
@@ -207,7 +223,6 @@ class RustPeptideCentricWorkflow(PeptideCentricWorkflow):
             precursor_w_features_df,
             candidates,
             final_round=True,
-            train_on_best_candidate=True,
         )
 
         self._identified_candidates = candidates_of(candidates, precursor_fdr_df)

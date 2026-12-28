@@ -47,12 +47,45 @@ def test_to_features_df_sets_the_library_mz_as_observed_mz():
     ]
 
 
-def test_parse_quantification_reports_the_peak_group_in_frames():
+def test_to_features_df_is_the_left_merge_of_the_features_and_the_library():
+    # Given: scored candidates, with two candidates of one precursor, and their library precursors
+    features = {
+        "precursor_idx": np.array([5, 3, 5, 9], dtype=np.uint64),
+        "rank": np.array([0, 0, 1, 0], dtype=np.int64),
+        "score": np.array([1.0, 2.0, 3.0, 4.0], dtype=np.float32),
+    }
+    library_df = pd.DataFrame(
+        {
+            "precursor_idx": np.array([3, 5, 9], dtype=np.int64),
+            "decoy": np.array([0, 1, 0], dtype=np.int8),
+            "elution_group_idx": np.array([7, 8, 9], dtype=np.int64),
+            "channel": np.array([0, 0, 4], dtype=np.int64),
+            "proteins": ["P3", "P5", None],
+            "mz_library": np.array([503.0, 505.0, 509.0]),
+        }
+    )
+    candidate_features = MagicMock()
+    candidate_features.to_dict_arrays.return_value = {
+        k: v.copy() for k, v in features.items()
+    }
+    spectral_library = MagicMock()
+    spectral_library.get_precursor_df.return_value = library_df
+
+    # When: the features are converted to a DataFrame
+    features_df = to_features_df(candidate_features, spectral_library)
+
+    # Then: the table is the left merge on precursor_idx, with the observed m/z
+    expected = pd.DataFrame(features).merge(library_df, on="precursor_idx", how="left")
+    expected["mz_observed"] = expected["mz_library"]
+    pd.testing.assert_frame_equal(features_df, expected)
+
+
+def test_parse_quantification_leaves_out_the_peak_group():
     import numpy as np
 
     from alphadia.workflow.peptidecentric.rust.mapper import parse_quantification
 
-    # Given: a quantified precursor whose peak group is cycles 2 to 6, in DIA data with 4 spectra per cycle
+    # Given: a quantified precursor whose peak group is cycles 2 to 6
     quantified = MagicMock()
     quantified.to_dict_arrays.return_value = (
         {
@@ -65,15 +98,13 @@ def test_parse_quantification_reports_the_peak_group_in_frames():
         },
         {"precursor_idx": np.array([7]), "correlation_observed": np.array([0.9])},
     )
-    dia_data = MagicMock(cycle_len=4)
 
     # When: the quantification is converted to DataFrames
-    precursor_df, fragments_df = parse_quantification(quantified, dia_data)
+    precursor_df, fragments_df = parse_quantification(quantified)
 
-    # Then: frames are cycles times the cycle length, the scan columns are constant and the cycle columns are removed
+    # Then: no cycle, frame or scan columns are written
     row = precursor_df.iloc[0]
-    assert (row["frame_start"], row["frame_center"], row["frame_stop"]) == (8, 16, 24)
-    assert (row["scan_start"], row["scan_center"], row["scan_stop"]) == (0, 0, 1)
+    assert not any(c.startswith(("frame_", "scan_")) for c in precursor_df.columns)
     assert row["score"] == 1.5
     assert not any(c.startswith("cycle_") for c in precursor_df.columns)
     assert "correlation" in fragments_df.columns
@@ -102,9 +133,8 @@ def test_candidates_of_selects_the_candidates_of_the_psms():
 
 
 def _dia_data() -> MagicMock:
-    """Raw data with one MS2 window per cycle and two cycles."""
+    """Raw data with one MS2 window per cycle and two cycles, as alpharaw reads it."""
     dia_data = MagicMock(name="dia_data")
-    dia_data.cycle = np.array([[[[400.0, 600.0]]]], dtype=np.float32)
     dia_data.spectrum_df = pd.DataFrame(
         {
             "isolation_lower_mz": [400.0, 400.0],
@@ -130,7 +160,7 @@ def test_dia_data_to_rust_passes_the_alpharaw_columns(mock_dia_data_rust):
 
     # Then: the spectrum and peak columns are passed with the types of alphadia-search-rs, the RT in minutes
     assert dia_data_rust is mock_dia_data_rust.from_alpharaw.return_value
-    spectra, peaks, cycle = mock_dia_data_rust.from_alpharaw.call_args.args
+    spectra, peaks = mock_dia_data_rust.from_alpharaw.call_args.args
     assert set(spectra) == {
         "rt",
         "isolation_lower_mz",
@@ -145,8 +175,6 @@ def test_dia_data_to_rust_passes_the_alpharaw_columns(mock_dia_data_rust):
     assert set(peaks) == {"mz", "intensity"}
     assert peaks["mz"].tolist() == [300.0, 300.0, 500.0, 500.0]
     assert peaks["intensity"].dtype == np.float32
-    assert cycle.dtype == np.float32
-    np.testing.assert_array_equal(cycle, dia_data.cycle)
 
 
 def test_observed_ms1_mz_shifts_the_search_mz_by_the_ms1_mass_error():

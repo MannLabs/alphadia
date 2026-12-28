@@ -1,5 +1,6 @@
 import logging
 import os
+from collections.abc import Callable
 from typing import TYPE_CHECKING
 
 import pandas as pd
@@ -10,11 +11,9 @@ from alphabase.spectral_library.base import SpecLibBase
 from alphadia import utils
 from alphadia.constants.keys import (
     INTERNAL_TO_OUTPUT_MAPPING,
-    ConfigKeys,
     NormalizationMethods,
     SearchPlanFiles,
 )
-from alphadia.constants.settings import FIGURES_FOLDER_NAME
 from alphadia.exceptions import NoPSMFilesFoundError, NoPSMFoundError
 from alphadia.libtransform.mbr import MbrLibraryBuilder
 from alphadia.outputtransform.df_builders import (
@@ -23,6 +22,7 @@ from alphadia.outputtransform.df_builders import (
     log_stat_df,
     transfer_library_stat_df,
 )
+from alphadia.outputtransform.grouping import count_library_peptides_per_group
 from alphadia.outputtransform.outputaccumulator import (
     AccumulationBroadcaster,
     TransferLearningAccumulator,
@@ -84,19 +84,12 @@ class SearchPlanOutput:
         self.config = config
         self.output_folder = output_folder
 
-        self._figure_path = (
-            os.path.join(self.output_folder, FIGURES_FOLDER_NAME)
-            if self.config[ConfigKeys.GENERAL][ConfigKeys.GENERAL.SAVE_FIGURES]
-            else None
-        )
-        if self._figure_path and not os.path.exists(self._figure_path):
-            os.makedirs(self._figure_path)
-
     def build(
         self,
         folder_list: list[str],
-        base_spec_lib: base.SpecLibBase | None,
+        base_spec_lib: base.SpecLibBase | Callable[[], base.SpecLibBase] | None,
         library_precursor_df: pd.DataFrame | None = None,
+        annotation_count_df: pd.DataFrame | None = None,
     ):
         """Build output from a list of search outputs.
 
@@ -114,18 +107,25 @@ class SearchPlanOutput:
         folder_list: List[str]
             List of folders containing the search outputs
 
-        base_spec_lib: base.SpecLibBase, optional
-            Base spectral library
+        base_spec_lib: base.SpecLibBase | Callable[[], base.SpecLibBase], optional
+            Base spectral library, or a function that loads it. A loaded library is released after the MBR library is
+            built, so that it is not in memory during the label-free quantification.
 
         library_precursor_df: pd.DataFrame, optional
             Precursor table of the searched library. If it has the column `pg_qval` (an MBR library), the protein
             groups take their q-values from it instead of from a protein FDR.
 
+        annotation_count_df: pd.DataFrame, optional
+            Library peptides of each protein annotation of the targets and of the decoys, from
+            `count_library_peptides_per_annotation`. The protein FDR needs it.
+
         """
         logger.progress("Processing search outputs")
         # the decoys stay in until the precursor table is written: the MBR library takes the first search's accepted
         # decoys whether the outputs keep decoys or not
-        psm_df = self._build_precursor_table(folder_list, library_precursor_df)
+        psm_df = self._build_precursor_table(
+            folder_list, library_precursor_df, annotation_count_df
+        )
 
         # every output is written as soon as it is built, so a later failure does not
         # discard the outputs already on disk
@@ -141,9 +141,14 @@ class SearchPlanOutput:
                 raise ValueError(
                     "Passing base spectral library is required for MBR library building."
                 )
+            if callable(base_spec_lib):
+                base_spec_lib = base_spec_lib()
             mbr_spec_lib = self._build_mbr_library(base_spec_lib, psm_df)
             if mbr_spec_lib is not None:
                 self._write_library(mbr_spec_lib, SearchPlanFiles.MBR_LIBRARY_FILE_NAME)
+            del mbr_spec_lib
+        base_spec_lib = None
+        utils.release_memory()
 
         if self.config["transfer_library"]["enabled"]:
             self._write_library(
@@ -317,6 +322,7 @@ class SearchPlanOutput:
         self,
         folder_list: list[str],
         library_precursor_df: pd.DataFrame | None = None,
+        annotation_count_df: pd.DataFrame | None = None,
     ) -> pd.DataFrame:
         """Build precursor table from a list of search outputs
 
@@ -329,6 +335,10 @@ class SearchPlanOutput:
         library_precursor_df: pd.DataFrame, optional
             Precursor table of the searched library. If it has the column `pg_qval` (an MBR library), the protein
             groups take their q-values from it instead of from a protein FDR.
+
+        annotation_count_df: pd.DataFrame, optional
+            Library peptides of each protein annotation of the targets and of the decoys, from
+            `count_library_peptides_per_annotation`. The protein FDR needs it.
 
         Returns
         -------
@@ -373,7 +383,16 @@ class SearchPlanOutput:
             )
         else:
             logger.info("Performing protein FDR")
-            psm_df = perform_protein_fdr(psm_df, self._figure_path)
+            if annotation_count_df is None:
+                raise ValueError(
+                    "The protein FDR needs the peptide counts of the searched library."
+                )
+            group_size_df = count_library_peptides_per_group(
+                psm_df,
+                annotation_count_df,
+                self.config["fdr"]["inference_strategy"],
+            )
+            psm_df = perform_protein_fdr(psm_df, group_size_df)
         psm_df = psm_df[psm_df["pg_qval"] <= self.config["fdr"]["fdr"]]
 
         log_protein_fdr_summary(psm_df)

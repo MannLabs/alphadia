@@ -1,8 +1,13 @@
+import heapq
 from typing import Any
 
 import numpy as np
 import pandas as pd
 from numpy.typing import NDArray
+
+from alphadia.constants.keys import InferenceStrategy
+
+PROTEIN_DELIMITER = ";"
 
 
 def _group_and_parsimony(
@@ -34,32 +39,48 @@ def _group_and_parsimony(
                 id_dict[id] = set()
             id_dict[id].add(precursor)
 
-    # perform greedy set cover on protein_dict: if two ids share a precursor, the precorsor is deleted from the id with fewer precursors. If this removes all precursors from an id, it is added to the larger id's group.
+    # perform greedy set cover on protein_dict: the id with the most precursors is the next master protein and takes
+    # its precursors from all other ids. An id that loses all its precursors this way can join the group of the master.
+    # The ids wait in a heap, the largest first and on a tie the one that came first in the input. An id only ever
+    # loses precursors, so its entry in the heap can be too large but never too small: an entry that is out of date
+    # goes back with its current size, and the first entry that is up to date is the largest id.
+    position = {id: i for i, id in enumerate(id_dict)}
+    ids_of_precursor = {}
+    for id, precursors in id_dict.items():
+        for precursor in precursors:
+            ids_of_precursor.setdefault(precursor, []).append(id)
+    heap = [(-len(precursors), position[id], id) for id, precursors in id_dict.items()]
+    heapq.heapify(heap)
+
     id_group = []
     id_master = []
     precursor_set = []
 
-    # loop bounds max iterations
-    for _ in range(len(id_dict)):
-        # remove longest set from dict as query & remove query peptide from all other sets
-        query_id = max(id_dict.keys(), key=lambda x: len(id_dict[x]))
-        query_peptides = id_dict.pop(query_id)
+    while heap:
+        negative_size, _, query_id = heapq.heappop(heap)
+        query_peptides = id_dict[query_id]
+        if len(query_peptides) != -negative_size:
+            if query_peptides:
+                heapq.heappush(
+                    heap, (-len(query_peptides), position[query_id], query_id)
+                )
+            continue
+        del id_dict[query_id]
+
+        # remove the query's precursors from all other ids
+        depleted = []
+        for precursor in query_peptides:
+            for subject_protein in ids_of_precursor[precursor]:
+                if subject_protein == query_id:
+                    continue
+                subject_peptides = id_dict[subject_protein]
+                subject_peptides.discard(precursor)
+                if not subject_peptides:
+                    depleted.append(subject_protein)
+
         query_group = [query_id]
-
-        # break if query is empty. Sorting step means that all remaining sets are empty
-        if len(query_peptides) == 0:
-            break
-
-        # update peptides & add to group if depleted
-        for subject_protein, subject_peptides in id_dict.items():
-            if not subject_peptides:
-                continue
-            new_subject_set = subject_peptides - query_peptides
-            id_dict[subject_protein] = new_subject_set
-            # With the following lines commented out, the query will only eliminate peptides from
-            # respective subject proteins, but we will not add them to the query group
-            if return_parsimony_groups and len(new_subject_set) == 0:
-                query_group.append(subject_protein)
+        if return_parsimony_groups:
+            query_group += sorted(depleted, key=position.get)
 
         # save query to output lists
         id_group.append(query_group)
@@ -97,6 +118,13 @@ def _group_and_parsimony(
     return ids, groups
 
 
+def _restrict_to_masters(annotation: str, masters: set[str]) -> str:
+    """Drop the proteins of a protein annotation that are no master protein."""
+    return PROTEIN_DELIMITER.join(
+        sorted(set(annotation.split(PROTEIN_DELIMITER)) & masters)
+    )
+
+
 def _group_decoy_class(
     unique_psm_df: pd.DataFrame,
     genes_or_proteins: str,
@@ -114,18 +142,10 @@ def _group_decoy_class(
     # heuristic grouping: from each initial precursor's protein ID set, filter out proteins that
     # are never master proteins within this decoy class
     if group:
-        # select all master protein groups, which are the first in the semicolon separated list
-        allowed_pg = grouped_df["pg"].str.split(";", expand=True)[0].unique()
-        allowed_set_pg = set(allowed_pg)
-
-        def filter_allowed_pg(pg):
-            pg_set = set(pg.split(";")) & allowed_set_pg
-            pg_list = list(pg_set)
-            pg_list.sort()
-
-            return ";".join(pg_list)
-
-        grouped_df["pg"] = grouped_df[genes_or_proteins].apply(filter_allowed_pg)
+        masters = set(grouped_df["pg_master"])
+        grouped_df["pg"] = grouped_df[genes_or_proteins].apply(
+            _restrict_to_masters, masters=masters
+        )
 
     return grouped_df[["precursor_idx", "pg_master", "pg"]]
 
@@ -200,3 +220,97 @@ def perform_grouping(
         unique_psm_df = pd.concat([target_df, decoy_df])
 
     return psm_df.merge(unique_psm_df, on="precursor_idx", how="left")
+
+
+def count_library_peptides_per_annotation(
+    library_precursor_df: pd.DataFrame, group_level: str
+) -> pd.DataFrame:
+    """Count the peptides of the library for each protein annotation, the targets and the decoys apart.
+
+    The protein FDR needs only these counts, so the library does not stay in memory during the output.
+
+    The decoys are counted under their own annotation. Decoys that alphaDIA generates keep the annotation of their
+    target, but the decoys of a library that brings its own can be annotated differently, for example with the
+    proteins of a reversed proteome.
+
+    Parameters
+    ----------
+    library_precursor_df : pd.DataFrame
+        Library precursors with the columns `decoy`, `sequence` and `group_level`.
+    group_level : str
+        Column of the protein annotation, `proteins` or `genes`.
+
+    Returns
+    -------
+    pd.DataFrame
+        One row per annotation of the targets and of the decoys, with the columns `annotation`, `decoy` and
+        `library_peptides`.
+    """
+    return (
+        library_precursor_df.groupby([group_level, "decoy"], observed=True)["sequence"]
+        .nunique()
+        .rename_axis(["annotation", "decoy"])
+        .rename("library_peptides")
+        .reset_index()
+        .astype({"annotation": str})
+    )
+
+
+def count_library_peptides_per_group(
+    psm_df: pd.DataFrame,
+    annotation_count_df: pd.DataFrame,
+    inference_strategy: str,
+) -> pd.DataFrame:
+    """Count for each protein group of `psm_df` the library peptides of its class that can belong to it.
+
+    A library peptide is given its group by the rule that formed the groups of `psm_df`, so the identified peptides of
+    a group and its library peptides count the same thing:
+
+    - library: the peptides with the protein annotation of the group.
+    - maximum_parsimony: the peptides of the master protein.
+    - heuristic: the peptides whose proteins, restricted to the master proteins, are the proteins of the group. The
+      group A;B of the peptides shared by A and B holds the shared peptides only, not all peptides of A and of B.
+
+    Targets and decoys are grouped apart, so they have their own master proteins. A target group is held against
+    the target peptides of the library and a decoy group against the decoy peptides, so the decoys of a library need
+    not carry the protein names of the targets.
+
+    Parameters
+    ----------
+    psm_df : pd.DataFrame
+        Precursors after `apply_protein_inference`, with the columns `pg`, `pg_master` and `decoy`.
+    annotation_count_df : pd.DataFrame
+        Result of `count_library_peptides_per_annotation`.
+    inference_strategy : str
+        The `InferenceStrategy` that formed the groups of `psm_df`.
+
+    Returns
+    -------
+    pd.DataFrame
+        The columns `pg`, `decoy` and `library_peptides`. It can hold groups that are not in `psm_df`.
+    """
+    counts = []
+    for decoy, class_df in psm_df.groupby("decoy"):
+        # library strategy: the annotation is the group
+        members = annotation_count_df.loc[
+            annotation_count_df["decoy"] == decoy, ["annotation", "library_peptides"]
+        ]
+        if inference_strategy == InferenceStrategy.HEURISTIC:
+            members = members.assign(
+                annotation=members["annotation"].apply(
+                    _restrict_to_masters, masters=set(class_df["pg_master"])
+                )
+            )
+        elif inference_strategy == InferenceStrategy.MAXIMUM_PARSIMONY:
+            # a gene annotation repeats the gene of two isoforms, which counts once
+            members = members.assign(
+                annotation=members["annotation"].str.split(PROTEIN_DELIMITER).map(set)
+            ).explode("annotation")
+        counts.append(
+            members.groupby("annotation")["library_peptides"]
+            .sum()
+            .rename_axis("pg")
+            .reset_index()
+            .assign(decoy=decoy)
+        )
+    return pd.concat(counts, ignore_index=True)

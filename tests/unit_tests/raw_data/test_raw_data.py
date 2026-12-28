@@ -4,6 +4,8 @@ import h5py
 import numpy as np
 import pandas as pd
 import pytest
+from alphadia_search_rs import DIAData as DiaDataRust
+from alphadia_search_rs import TimsDIAData
 
 from alphadia.constants.keys import ExtractionBackend
 from alphadia.exceptions import NotValidDiaDataError
@@ -315,14 +317,14 @@ def test_is_alphatims_hdf_unknown_group_raises(tmp_path):
 
 
 @pytest.mark.parametrize(
-    ("extraction_backend", "keep_ms1"),
-    [(ExtractionBackend.RUST, True), (ExtractionBackend.PYTHON, False)],
+    ("extraction_backend", "preprocess"),
+    [(ExtractionBackend.RUST, False), (ExtractionBackend.PYTHON, True)],
 )
 @patch.object(RawFileManager, "_log_stats")
 @patch.object(RawFileManager, "_calc_stats")
 @patch("alphadia.workflow.managers.raw_file_manager.Thermo")
-def test_raw_file_manager_keeps_ms1_for_the_rust_backend_only(
-    mock_thermo, _calc_stats, _log_stats, extraction_backend, keep_ms1
+def test_raw_file_manager_preprocesses_for_the_python_backend_only(
+    mock_thermo, _calc_stats, _log_stats, extraction_backend, preprocess
 ):
     # given
     config = {
@@ -334,5 +336,80 @@ def test_raw_file_manager_keeps_ms1_for_the_rust_backend_only(
     # when
     manager.get_dia_data_object("run.raw")
 
+    # then: the stats are calculated after the conversion for the backend, not while loading
+    assert mock_thermo.call_args.kwargs["preprocess"] is preprocess
+    _calc_stats.assert_not_called()
+
+
+def test_raw_file_manager_calculates_the_stats_of_the_rust_dia_data():
+    # given
+    dia_data = MagicMock(
+        spec=DiaDataRust,
+        rt_range=(60.0, 600.0),
+        mz_range=(380.0, 980.0),
+        pattern_len=301,
+        cycles_per_pattern=2,
+        cycle_duration=0.5,
+        num_cycles=1080,
+    )
+    manager = RawFileManager({}, reporter=MagicMock())
+
+    # when
+    manager.calc_stats(dia_data)
+
     # then
-    assert mock_thermo.call_args.kwargs["keep_ms1"] is keep_ms1
+    assert manager.stats == {
+        "rt_limit_min": 60.0,
+        "rt_limit_max": 600.0,
+        "cycle_length": 150.5,
+        "cycle_duration": 0.5,
+        "cycle_number": 1080,
+        "ms2_range_min": 380.0,
+        "ms2_range_max": 980.0,
+    }
+
+
+def test_raw_file_manager_calculates_the_stats_of_timstof_data_on_the_rust_backend():
+    # given: three cycles of two frames, the first an MS1 frame without an isolation window
+    cycle = np.array([[-1.0, -1.0], [400.0, 600.0]], dtype=np.float32)
+    dia_data = MagicMock(
+        spec=TimsDIAData,
+        rt_values=np.array([0.0, 1.0, 2.0, 3.0, 4.0, 5.0], dtype=np.float32),
+        cycle=cycle.reshape(1, 2, 1, 2),
+    )
+    manager = RawFileManager({}, reporter=MagicMock())
+
+    # when
+    manager.calc_stats(dia_data)
+
+    # then
+    assert manager.stats == {
+        "rt_limit_min": 0.0,
+        "rt_limit_max": 5.0,
+        "cycle_length": 2,
+        "cycle_duration": 2.0,
+        "cycle_number": 3,
+        "ms2_range_min": 400.0,
+        "ms2_range_max": 600.0,
+    }
+
+
+@patch("alphadia.workflow.managers.raw_file_manager.TimsTOFTranspose")
+@patch("alphadia.workflow.managers.raw_file_manager.TimsDIAData")
+def test_raw_file_manager_reads_bruker_data_with_the_reader_of_the_backend(
+    mock_tims_rust, mock_tims_python
+):
+    for backend, reader in [
+        (ExtractionBackend.RUST, mock_tims_rust.from_bruker),
+        (ExtractionBackend.PYTHON, mock_tims_python),
+    ]:
+        # given
+        config = {"search": {"extraction_backend": backend}}
+        manager = RawFileManager(config, reporter=MagicMock())
+
+        # when
+        dia_data = manager.get_dia_data_object("run.d")
+
+        # then
+        reader.assert_called_once_with("run.d")
+        assert dia_data is reader.return_value

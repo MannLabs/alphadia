@@ -8,6 +8,7 @@ from alphabase.io.hdf import HDF_File
 from alphabase.spectral_library.flat import SpecLibFlat
 from alphadia_search_rs import DIAData as DiaDataRust
 from alphadia_search_rs import SpecLibFlat as SpecLibFlatRust
+from alphadia_search_rs import TimsDIAData
 
 from alphadia.constants.keys import CalibCols
 from alphadia.utils import get_isotope_columns
@@ -35,15 +36,27 @@ RUST_PRECURSOR_COLUMNS = {
     "flat_frag_stop_idx": np.uint64,
 }
 
+# The calibrated search columns, which the Rust library computes for each view.
+CALIBRATED_SEARCH_COLUMNS = (
+    CalibCols.RT_CALIBRATED,
+    CalibCols.MZ_CALIBRATED,
+    CalibCols.MOBILITY_CALIBRATED,
+)
+
 
 def build_rust_precursor_columns(precursor_df: pd.DataFrame) -> dict[str, np.ndarray]:
     """Return the precursor columns of `precursor_df` that `SpecLibFlatRust.from_columns` takes.
 
-    These are the columns of `RUST_PRECURSOR_COLUMNS` and the optional isotope abundances `i_0`, `i_1`, ... for the
-    MS1 features, which are 0 without them.
+    These are the columns of `RUST_PRECURSOR_COLUMNS`, the optional library ion mobility, and the optional isotope
+    abundances `i_0`, `i_1`, ... for the MS1 features, which are 0 without them.
     """
     dtypes = {
         **RUST_PRECURSOR_COLUMNS,
+        **(
+            {CalibCols.MOBILITY_LIBRARY: np.float32}
+            if CalibCols.MOBILITY_LIBRARY in precursor_df.columns
+            else {}
+        ),
         **{f"i_{i}": np.float32 for i in get_isotope_columns(precursor_df.columns)},
     }
     return {
@@ -145,13 +158,34 @@ class RustSpectralLibrary:
         )
 
     @property
+    def mobility_column(self) -> str:
+        """Name of the search ion mobility column.
+
+        It is `CalibCols.MOBILITY_CALIBRATED` if `calibrated` calibrated the mobility, else
+        `CalibCols.MOBILITY_LIBRARY`.
+        """
+        return (
+            CalibCols.MOBILITY_CALIBRATED
+            if self._speclib.is_mobility_calibrated
+            else CalibCols.MOBILITY_LIBRARY
+        )
+
+    def _search_columns(self) -> dict[str, str]:
+        """The calibrated search columns of the view, with the names of their Rust search values."""
+        return {
+            name: rust_name
+            for name, rust_name in [
+                (self.rt_column, "rt"),
+                (self.precursor_mz_column, "mz"),
+                (self.mobility_column, "mobility"),
+            ]
+            if name in CALIBRATED_SEARCH_COLUMNS
+        }
+
+    @property
     def columns(self) -> list[str]:
         """Names of the precursor columns that `get_precursor_df` can return."""
-        search_columns = [
-            c
-            for c in [self.rt_column, self.precursor_mz_column]
-            if c not in RUST_PRECURSOR_COLUMNS
-        ]
+        search_columns = list(self._search_columns())
         return [*RUST_PRECURSOR_COLUMNS, *search_columns, *self._annotations.columns]
 
     @property
@@ -187,13 +221,8 @@ class RustSpectralLibrary:
         library RT is scaled to the range from the first to the last RT of `dia_data`. The search values are the
         library values.
         """
-        return self._view(
-            self._speclib.for_run(
-                dia_data.rt_range,
-                dia_data.mz_range,
-                channels,
-            )
-        )
+        rt_range, mz_range = _run_ranges(dia_data)
+        return self._view(self._speclib.for_run(rt_range, mz_range, channels))
 
     def subset(self, precursor_idx: np.ndarray) -> "RustSpectralLibrary":
         """Return the view with only the precursors in `precursor_idx`. The search values are kept."""
@@ -209,7 +238,7 @@ class RustSpectralLibrary:
         """Return the view with the search values of the current calibration.
 
         A value is calibrated only if `column_name_handler` selects the calibrated column, as for the Python library.
-        `rt_column` and `precursor_mz_column` of the view give the names of the search columns.
+        `rt_column`, `precursor_mz_column` and `mobility_column` of the view give the names of the search columns.
         """
 
         def estimator_if(is_calibrated: bool, group: str, name: str):  # noqa: FBT001
@@ -234,6 +263,12 @@ class RustSpectralLibrary:
                 CalibrationGroups.FRAGMENT,
                 CalibrationEstimators.MZ,
             ),
+            mobility=estimator_if(
+                column_name_handler.get_mobility_column()
+                == CalibCols.MOBILITY_CALIBRATED,
+                CalibrationGroups.PRECURSOR,
+                CalibrationEstimators.MOBILITY,
+            ),
         )
         return self._view(speclib)
 
@@ -255,8 +290,8 @@ class RustSpectralLibrary:
         -------
         pd.DataFrame
             One row per precursor, ordered by `precursor_idx`. The columns are the columns of `RUST_PRECURSOR_COLUMNS`
-            and the annotation columns. If the search RT and m/z are calibrated, the table also has the columns
-            `rt_column` and `precursor_mz_column`. The integer Rust columns are int64.
+            and the annotation columns. If the search RT, m/z or mobility is calibrated, the table also has its column
+            `rt_column`, `precursor_mz_column` or `mobility_column`. The integer Rust columns are int64.
 
         Raises
         ------
@@ -270,14 +305,7 @@ class RustSpectralLibrary:
                     f"The spectral library does not have the columns {missing_columns}"
                 )
         view = self if precursor_idx is None else self.subset(np.unique(precursor_idx))
-        search_columns = {
-            name: rust_name
-            for name, rust_name in [
-                (self.rt_column, "rt"),
-                (self.precursor_mz_column, "mz"),
-            ]
-            if name not in RUST_PRECURSOR_COLUMNS
-        }
+        search_columns = self._search_columns()
 
         def is_requested(column: str) -> bool:
             return columns is None or column in columns
@@ -338,11 +366,31 @@ def _annotations(precursor_df: pd.DataFrame) -> pd.DataFrame:
     columns = [
         c
         for c in precursor_df.columns
-        if c not in RUST_PRECURSOR_COLUMNS
-        and c not in (CalibCols.RT_CALIBRATED, CalibCols.MZ_CALIBRATED)
+        if c not in RUST_PRECURSOR_COLUMNS and c not in CALIBRATED_SEARCH_COLUMNS
     ]
     annotations = precursor_df[columns].copy()
     annotations.index = pd.Index(
         precursor_df["precursor_idx"].to_numpy(dtype=np.int64), name="precursor_idx"
     )
     return annotations
+
+
+def _run_ranges(
+    dia_data: "DiaDataRust | TimsDIAData",
+) -> tuple[tuple[float, float], tuple[float, float]]:
+    """The retention time and precursor m/z range of a run, for `SpecLibFlatRust.for_run`.
+
+    `TimsDIAData` does not carry the two ranges, so they are taken from its RT values and from the
+    isolation windows of its cycle, where an upper limit above the lower limit marks an MS2 window.
+    """
+    if not isinstance(dia_data, TimsDIAData):
+        return dia_data.rt_range, dia_data.mz_range
+
+    rt_values = np.asarray(dia_data.rt_values)
+    cycle = np.asarray(dia_data.cycle)
+    lower, upper = cycle[..., 0], cycle[..., 1]
+    is_ms2_window = upper > lower
+    return (
+        (float(rt_values[0]), float(rt_values[-1])),
+        (float(lower[is_ms2_window].min()), float(upper[is_ms2_window].max())),
+    )

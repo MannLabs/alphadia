@@ -33,9 +33,25 @@ def test_peak_parameters_take_the_median_widths_and_a_low_score_percentile(
     )
 
     # When: the peak parameters are derived
-    parameters = peak_parameters(identifications, memory_saving)
+    parameters = peak_parameters(identifications, memory_saving, has_mobility=True)
 
     # Then: the widths are the medians and the cutoff the factor times the percentile score
     assert parameters.fwhm_rt == 6.0
     assert parameters.fwhm_mobility == 0.01
     assert parameters.score_cutoff == pytest.approx(factor * percentile)
+
+
+def test_peak_parameters_of_a_run_without_ion_mobility_have_no_mobility_peak_width():
+    """Test that a run without ion mobility measures no mobility peak width, whatever the identifications hold."""
+    # Given: identifications with the placeholder mobility peak width of a run without ion mobility
+    identifications = pd.DataFrame(
+        {"fwhm_rt": [5.0] * 3, "fwhm_mobility": [-1.0] * 3, "score": [1.0, 2.0, 3.0]}
+    )
+
+    # When: the peak parameters are derived for a run without ion mobility
+    parameters = peak_parameters(
+        identifications, memory_saving=False, has_mobility=False
+    )
+
+    # Then: there is no mobility peak width, so the current one stays
+    assert parameters.fwhm_mobility is None

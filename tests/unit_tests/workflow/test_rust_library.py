@@ -62,8 +62,13 @@ def _flat_library(n_precursors: int = 40, n_fragments: int = 5) -> SpecLibFlat:
     return speclib
 
 
-def _dia_data(rt_start: float, rt_stop: float, windows: list[tuple[float, float]]):
-    """DIA data in the alphadia-search-rs format with one spectrum per window and cycle, RT in seconds."""
+def _dia_data(
+    rt_start: float, rt_stop: float, windows: list[tuple[float, float]]
+) -> tuple[DIAData, np.ndarray]:
+    """DIA data in the alphadia-search-rs format with one spectrum per window and cycle, RT in seconds, and the
+    cycle of the windows in the format of the Python backend. alphadia-search-rs detects the cycle, so it needs at
+    least two windows.
+    """
     n_windows = len(windows)
     n_cycles = 10
     n_spectra = n_windows * n_cycles
@@ -82,8 +87,7 @@ def _dia_data(rt_start: float, rt_stop: float, windows: list[tuple[float, float]
             "mz": np.tile(cycle[0, :, 0, 0], n_cycles) + 1.0,
             "intensity": np.ones(n_spectra, dtype=np.float32),
         },
-        cycle,
-    )
+    ), cycle
 
 
 def _fitted_estimators(batch: pd.DataFrame) -> dict[str, CalibrationEstimator]:
@@ -217,14 +221,14 @@ def test_uncalibrated_view_has_no_calibrated_columns_of_the_input_library():
 def test_for_run_is_the_same_as_init_spectral_library(channel_filter):
     # Given: a library and DIA data that isolate only a part of the precursor m/z range
     speclib = _flat_library()
-    dia_data = _dia_data(30.0, 1800.0, [(500.0, 650.0), (650.0, 800.5)])
+    dia_data, cycle = _dia_data(30.0, 1800.0, [(500.0, 650.0), (650.0, 800.5)])
     library = RustSpectralLibrary.from_speclib(speclib)
     channels = None if channel_filter is None else [int(channel_filter)]
 
     # When: the Python library and the Rust library are prepared for the run
     run_library = library.for_run(dia_data, channels)
     init_spectral_library(
-        dia_data.cycle, dia_data.rt_values, MagicMock(), speclib, channel_filter
+        cycle, dia_data.rt_values, MagicMock(), speclib, channel_filter
     )
 
     # Then: both have the same precursors with the same RT, and the library is not changed
@@ -244,9 +248,9 @@ def test_for_run_is_the_same_as_init_spectral_library(channel_filter):
 def test_calibrated_is_the_same_as_the_python_calibration(is_calibrated):
     # Given: a run library, a batch of it and calibration estimators fitted on the batch
     speclib = _flat_library(n_precursors=400)
-    dia_data = _dia_data(30.0, 1800.0, [(400.0, 1000.0)])
+    dia_data, cycle = _dia_data(30.0, 1800.0, [(400.0, 700.0), (700.0, 1000.0)])
     run_library = RustSpectralLibrary.from_speclib(speclib).for_run(dia_data)
-    init_spectral_library(dia_data.cycle, dia_data.rt_values, MagicMock(), speclib)
+    init_spectral_library(cycle, dia_data.rt_values, MagicMock(), speclib)
     batch = speclib.precursor_df.sample(100, random_state=0).copy()
     estimators = _fitted_estimators(batch)
 
@@ -315,3 +319,53 @@ def test_from_speclib_and_from_hdf_take_the_isotope_abundances(tmp_path):
     assert RustSpectralLibrary.from_speclib(with_isotopes).has_isotopes
     assert RustSpectralLibrary.from_hdf(path).has_isotopes
     assert not RustSpectralLibrary.from_speclib(_flat_library()).has_isotopes
+
+
+def test_calibrated_mobility_is_the_python_calibration_of_the_library_mobility():
+    # Given: a library with ion mobility and a mobility estimator fitted on simulated deviations
+    rng = np.random.default_rng(2)
+    speclib = _flat_library(n_precursors=200)
+    speclib._precursor_df[CalibCols.MOBILITY_LIBRARY] = rng.uniform(
+        0.7, 1.3, len(speclib.precursor_df)
+    )
+    library = RustSpectralLibrary.from_speclib(speclib)
+    estimator = CalibrationEstimator(
+        "mobility",
+        2,
+        None,
+        CalibCols.MOBILITY_LIBRARY,
+        "observed",
+        CalibCols.MOBILITY_CALIBRATED,
+    )
+    mobility = speclib.precursor_df[CalibCols.MOBILITY_LIBRARY].to_numpy()
+    estimator.fit(
+        pd.DataFrame(
+            {
+                CalibCols.MOBILITY_LIBRARY: mobility,
+                "observed": mobility + 0.02 + rng.normal(0, 0.005, len(mobility)),
+            }
+        ),
+        plot=False,
+    )
+    column_name_handler = MagicMock()
+    column_name_handler.get_rt_column.return_value = CalibCols.RT_LIBRARY
+    column_name_handler.get_precursor_mz_column.return_value = CalibCols.MZ_LIBRARY
+    column_name_handler.get_fragment_mz_column.return_value = CalibCols.MZ_LIBRARY
+    column_name_handler.get_mobility_column.return_value = CalibCols.MOBILITY_CALIBRATED
+    calibration_manager = MagicMock()
+    calibration_manager.get_estimator.return_value = estimator
+
+    # When: the library mobility is calibrated
+    calibrated = library.calibrated(calibration_manager, column_name_handler)
+
+    # Then: the search mobility is the value that the calibration manager writes to the Python library
+    assert library.mobility_column == CalibCols.MOBILITY_LIBRARY
+    assert calibrated.mobility_column == CalibCols.MOBILITY_CALIBRATED
+    precursor_df = calibrated.get_precursor_df(columns=[CalibCols.MOBILITY_CALIBRATED])
+    expected_df = speclib.precursor_df.sort_values("precursor_idx").copy()
+    estimator.predict(expected_df)
+    np.testing.assert_allclose(
+        precursor_df[CalibCols.MOBILITY_CALIBRATED],
+        expected_df[CalibCols.MOBILITY_CALIBRATED],
+        rtol=1e-5,
+    )

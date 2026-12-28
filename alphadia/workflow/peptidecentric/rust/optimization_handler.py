@@ -1,7 +1,7 @@
 """Optimization handler of the Rust (alphadia-search-rs) backend."""
 
 import pandas as pd
-from alphadia_search_rs import FeatureSet
+from alphadia_search_rs import FeatureSet, TimsDIAData
 
 from alphadia.constants.keys import CalibCols
 from alphadia.workflow.peptidecentric.optimization_handler import (
@@ -29,6 +29,15 @@ class RustOptimizationHandler(OptimizationHandler[RustExtractionHandler]):
     """
 
     CALIBRATES_MS1_AFTER_LOOP = True
+
+    def _cycle_duration(self) -> float:
+        """Return the mean duration of a DIA cycle in seconds.
+
+        `TimsDIAData` carries its cycle, not the duration, so the duration is calculated from the RT values.
+        """
+        if isinstance(self._dia_data, TimsDIAData):
+            return super()._cycle_duration()
+        return float(self._dia_data.cycle_duration)
 
     def _create_optimization_lock(self) -> RustOptimizationLock:
         return RustOptimizationLock(self._spectral_library, self._config)
@@ -95,13 +104,14 @@ class RustOptimizationHandler(OptimizationHandler[RustExtractionHandler]):
         spectral_library = self._spectral_library.subset(
             identifications["precursor_idx"].to_numpy()
         )
-        features_df = self._create_extraction_handler(
-            spectral_library
-        ).score_candidates(
+        extraction_handler = self._create_extraction_handler(spectral_library)
+        features_df = extraction_handler.score_candidates(
             candidates_of(search.batch.candidates, identifications),
             FeatureSet.Ms1Calibration,
         )
+        # `ms1_ppm_signed` is relative to the m/z that was searched, which is calibrated from the second round on.
+        # Shifting the uncalibrated library m/z by it would leave only the residual error for the next fit.
         features_df[CalibCols.MZ_OBSERVED] = observed_ms1_mz(
-            features_df, spectral_library
+            features_df, extraction_handler.spectral_library
         )
         return features_df
