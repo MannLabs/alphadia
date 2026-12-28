@@ -285,6 +285,10 @@ impl CandidateCollection {
         Self { candidates }
     }
 
+    pub fn as_slice(&self) -> &[Candidate] {
+        &self.candidates
+    }
+
     pub fn iter(&self) -> std::slice::Iter<'_, Candidate> {
         self.candidates.iter()
     }
