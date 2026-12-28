@@ -36,17 +36,7 @@ fn numbered_calibration_feature() -> CandidateFeature {
         mobility_observed: 0.9,
         fwhm_mobility: 0.02,
         core: numbered_core(),
-        ion_coverage: None,
-        library_agreement: None,
-        window_share: None,
-        fragment_isotope: None,
-        ms1: None,
-        detection: None,
-        ms1_apex: None,
-        apex_coincidence: None,
-        scan_context: None,
-        mobility: None,
-        mass_accuracy: None,
+        ..Default::default()
     }
 }
 
@@ -58,7 +48,6 @@ fn numbered_full_feature() -> CandidateFeature {
         mobility_observed: 0.9,
         fwhm_mobility: 0.02,
         core: numbered_core(),
-        ms1_apex: None,
         ion_coverage: Some(IonCoverageFeatures {
             ion_position_mean: 21.0,
             short_ion_intensity_share: 22.0,
@@ -142,6 +131,7 @@ fn numbered_full_feature() -> CandidateFeature {
             mass_hit_excess: 82.0,
             mass_hit_surprise: 83.0,
         }),
+        ..Default::default()
     }
 }
 
