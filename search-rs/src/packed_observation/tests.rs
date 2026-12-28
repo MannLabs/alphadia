@@ -172,7 +172,7 @@ fn test_the_intensity_code_keeps_zero_and_clamps() {
 
 #[test]
 fn test_fill_xic_sums_the_peaks_in_the_order_of_the_store() {
-    // Given: observations on both sides of SHORT_RUN, because the two sides read the words differently
+    // Given: observations on both sides of MAX_SCANNED_WORDS, because the two sides read the words differently
     for (seed, peaks_per_spectrum) in [(1, 1), (2, 4), (3, 40)] {
         let (observation, cycles, peaks) =
             random_observation(seed, 300, 120, 650.0, peaks_per_spectrum);

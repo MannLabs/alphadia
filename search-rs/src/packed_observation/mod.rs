@@ -20,8 +20,8 @@ const K_MASK: u32 = (1 << K_BITS) - 1;
 /// Bits of the `mz_index` in a word. A block is the 64 `mz_index` that these bits can tell apart.
 const BLOCK_BITS: u32 = 6;
 const BLOCK_MASK: usize = (1 << BLOCK_BITS) - 1;
-/// Up to this many words, a scan of all words is faster than a binary search per `mz_index`.
-const SHORT_RUN: usize = 48;
+/// Up to about this many words in the requested bins of a block, a scan is faster than a binary search per bin.
+const MAX_SCANNED_WORDS: usize = 256;
 
 /// Larger intensities get the largest code.
 const MAX_INTENSITY: f64 = 1e10;
@@ -65,6 +65,12 @@ pub fn add_peak_with_mz(xic: &mut f32, mean_mz: &mut f32, intensity: f32, mz: f3
             (*mean_mz * previous_intensity + mz * intensity) / *xic
         };
     }
+}
+
+/// The smallest value of a word of `mz_idx` with the spectrum `k`, within its block.
+#[inline(always)]
+fn word_bound(mz_idx: usize, k: u32) -> u64 {
+    (((mz_idx & BLOCK_MASK) as u64) << K_BITS) + u64::from(k)
 }
 
 /// The packed peaks of one isolation window.
@@ -184,16 +190,23 @@ impl PackedObservation {
         (below(cycle_start), below(cycle_stop))
     }
 
+    /// The words of `block`, and the position of its first word.
+    #[inline(always)]
+    fn block_words(&self, block: usize) -> (&[u32], usize) {
+        let start = self.block_starts[block] as usize;
+        (
+            &self.peaks[start..self.block_starts[block + 1] as usize],
+            start,
+        )
+    }
+
     /// The words of `mz_idx` whose spectrum is in `[k0, k1)`, as a range of word positions.
     #[inline]
     fn word_range(&self, mz_idx: usize, k0: u32, k1: u32) -> Range<usize> {
-        let block = mz_idx >> BLOCK_BITS;
-        let start = self.block_starts[block] as usize;
-        let block_words = &self.peaks[start..self.block_starts[block + 1] as usize];
-        let base = ((mz_idx & BLOCK_MASK) as u64) << K_BITS;
-        let first = block_words.partition_point(|&w| u64::from(w) < base + u64::from(k0));
-        let last =
-            first + block_words[first..].partition_point(|&w| u64::from(w) < base + u64::from(k1));
+        let (words, start) = self.block_words(mz_idx >> BLOCK_BITS);
+        let (lower, upper) = (word_bound(mz_idx, k0), word_bound(mz_idx, k1));
+        let first = words.partition_point(|&w| u64::from(w) < lower);
+        let last = first + words[first..].partition_point(|&w| u64::from(w) < upper);
         start + first..start + last
     }
 
@@ -203,47 +216,36 @@ impl PackedObservation {
         if bins.is_empty() || k0 >= k1 {
             return;
         }
-        let (first_bin, last_bin) = (bins.start, bins.end - 1);
-        let (first_block, last_block) = (first_bin >> BLOCK_BITS, last_bin >> BLOCK_BITS);
-        let num_words =
-            (self.block_starts[last_block + 1] - self.block_starts[first_block]) as usize;
-        if num_words <= SHORT_RUN {
-            for j in
-                self.block_starts[first_block] as usize..self.block_starts[last_block + 1] as usize
-            {
-                let word = self.peaks[j];
-                let k = word & K_MASK;
-                if k < k0 || k >= k1 {
-                    continue;
+        let last_bin = bins.end - 1;
+        for block in (bins.start >> BLOCK_BITS)..=(last_bin >> BLOCK_BITS) {
+            let block_start_bin = block << BLOCK_BITS;
+            let first = bins.start.max(block_start_bin);
+            let last = last_bin.min(block_start_bin | BLOCK_MASK);
+            let (words, start) = self.block_words(block);
+            let expected_words = (words.len() * (last - first + 1)) >> BLOCK_BITS;
+
+            if expected_words <= MAX_SCANNED_WORDS {
+                let (lower, upper) = (word_bound(first, k0), word_bound(last, k1));
+                let mut pos = words.partition_point(|&w| u64::from(w) < lower);
+                while pos < words.len() && u64::from(words[pos]) < upper {
+                    if (k0..k1).contains(&(words[pos] & K_MASK)) {
+                        f(
+                            block_start_bin | (words[pos] >> K_BITS) as usize,
+                            start + pos,
+                        );
+                    }
+                    pos += 1;
                 }
-                let mut block = first_block;
-                while self.block_starts[block + 1] as usize <= j {
-                    block += 1;
+            } else {
+                let mut pos = 0;
+                for mz_idx in first..=last {
+                    let (lower, upper) = (word_bound(mz_idx, k0), word_bound(mz_idx, k1));
+                    pos += words[pos..].partition_point(|&w| u64::from(w) < lower);
+                    while pos < words.len() && u64::from(words[pos]) < upper {
+                        f(mz_idx, start + pos);
+                        pos += 1;
+                    }
                 }
-                let mz_idx = (block << BLOCK_BITS) | (word >> K_BITS) as usize;
-                if (first_bin..=last_bin).contains(&mz_idx) {
-                    f(mz_idx, j);
-                }
-            }
-            return;
-        }
-        let mut block = usize::MAX;
-        let mut start = 0;
-        let mut words: &[u32] = &[];
-        let mut pos = 0;
-        for mz_idx in bins {
-            if mz_idx >> BLOCK_BITS != block {
-                block = mz_idx >> BLOCK_BITS;
-                start = self.block_starts[block] as usize;
-                words = &self.peaks[start..self.block_starts[block + 1] as usize];
-                pos = 0;
-            }
-            let base = ((mz_idx & BLOCK_MASK) as u64) << K_BITS;
-            let (lower, upper) = (base + u64::from(k0), base + u64::from(k1));
-            pos += words[pos..].partition_point(|&w| u64::from(w) < lower);
-            while pos < words.len() && u64::from(words[pos]) < upper {
-                f(mz_idx, start + pos);
-                pos += 1;
             }
         }
     }
