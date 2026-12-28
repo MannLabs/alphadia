@@ -5,7 +5,8 @@ from unittest.mock import MagicMock, patch
 import numpy as np
 import pandas as pd
 import pytest
-from alphadia_search_rs import FeatureSet
+from alphadia_search_rs import DIAData as DiaDataRust
+from alphadia_search_rs import FeatureSet, TimsDIAData
 
 from alphadia.constants.keys import SearchTolerance
 from alphadia.exceptions import GenericUserError
@@ -221,11 +222,15 @@ def test_rust_workflow_converts_dia_data(
 ):
     # given
     workflow = _create_workflow(RustPeptideCentricWorkflow, tmp_path)
-    dia_data = MagicMock(
-        name="dia_data", cycle=np.zeros((1, 4)), rt_values=np.arange(3)
-    )
+    dia_data = MagicMock(name="dia_data")
     mock_dia_data_to_rust.return_value = MagicMock(
-        cycle=dia_data.cycle, rt_values=dia_data.rt_values
+        spec=DiaDataRust,
+        rt_range=(0.0, 60.0),
+        mz_range=(400.0, 600.0),
+        pattern_len=4,
+        cycles_per_pattern=1,
+        num_cycles=10,
+        cycle_duration=6.0,
     )
 
     # when
@@ -235,6 +240,24 @@ def test_rust_workflow_converts_dia_data(
     mock_set_thread_count.assert_called_once_with(THREAD_COUNT)
     mock_dia_data_to_rust.assert_called_once_with(dia_data)
     assert prepared is mock_dia_data_to_rust.return_value
+
+
+def test_rust_cycle_duration_of_each_dia_data_type():
+    """Test that the cycle duration is read from `DIAData` and calculated for `TimsDIAData`, which does not have it."""
+    # Given: a handler without its other parts, and both types of DIA data
+    handler = RustOptimizationHandler.__new__(RustOptimizationHandler)
+    thermo_data = MagicMock(spec=DiaDataRust, cycle_duration=1.5)
+    timstof_data = MagicMock(
+        spec=TimsDIAData,
+        rt_values=np.array([0.0, 1.0, 2.0, 3.0], dtype=np.float32),
+        cycle=np.zeros((1, 2, 1, 2), dtype=np.float32),
+    )
+
+    # When / Then
+    handler._dia_data = thermo_data
+    assert handler._cycle_duration() == 1.5
+    handler._dia_data = timstof_data
+    assert handler._cycle_duration() == 2.0
 
 
 def test_rust_workflow_rejects_timstof_data(tmp_path):

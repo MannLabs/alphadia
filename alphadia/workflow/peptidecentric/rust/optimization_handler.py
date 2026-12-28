@@ -1,7 +1,7 @@
 """Optimization handler of the Rust (alphadia-search-rs) backend."""
 
 import pandas as pd
-from alphadia_search_rs import FeatureSet
+from alphadia_search_rs import FeatureSet, TimsDIAData
 
 from alphadia.constants.keys import CalibCols
 from alphadia.workflow.peptidecentric.optimization_handler import (
@@ -29,6 +29,15 @@ class RustOptimizationHandler(OptimizationHandler[RustExtractionHandler]):
     """
 
     CALIBRATES_MS1_AFTER_LOOP = True
+
+    def _cycle_duration(self) -> float:
+        """Return the mean duration of a DIA cycle in seconds.
+
+        `TimsDIAData` carries its cycle, not the duration, so the duration is calculated from the RT values.
+        """
+        if isinstance(self._dia_data, TimsDIAData):
+            return super()._cycle_duration()
+        return float(self._dia_data.cycle_duration)
 
     def _create_optimization_lock(self) -> RustOptimizationLock:
         return RustOptimizationLock(self._spectral_library, self._config)
