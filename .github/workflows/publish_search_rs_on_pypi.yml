@@ -1,0 +1,98 @@
+# Build the wheels of the Rust backend (search-rs/) and publish them.
+# Run this before "Create Release": the installers and the Docker image get alphadia-search-rs from PyPI.
+name: Publish alphadia-search-rs on PyPI
+
+on:
+  workflow_dispatch:
+    inputs:
+      commitish_to_release:
+        type: string
+        description: 'Enter commit hash or branch to release (default: main).'
+        default: "main"
+      pypi_target:
+        description: 'PyPI target'
+        required: true
+        default: 'testpypi_and_pypi'
+        type: choice
+        options:
+        - testpypi
+        - testpypi_and_pypi
+
+permissions:
+  contents: read
+
+jobs:
+  wheels:
+    name: Wheels ${{ matrix.name }}
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      matrix:
+        include:
+          - { name: linux-x86_64, runner: ubuntu-22.04, target: x86_64, python: "3.11" }
+          - { name: linux-aarch64, runner: ubuntu-22.04, target: aarch64, python: "3.11" }
+          - { name: windows-x64, runner: windows-latest, target: x64, python: "3.x" }
+          - { name: macos-x86_64, runner: macos-26, target: x86_64, python: "3.x" }
+          - { name: macos-aarch64, runner: macos-26, target: aarch64, python: "3.x" }
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          ref: ${{ inputs.commitish_to_release }}
+      - uses: actions/setup-python@v7
+        with:
+          python-version: ${{ matrix.python }}
+      - name: Build wheels
+        uses: PyO3/maturin-action@v1
+        env:
+          # ring (via timsrust) needs __ARM_ARCH, which the manylinux2014 aarch64 cross gcc doesn't define
+          CFLAGS_aarch64_unknown_linux_gnu: "-D__ARM_ARCH=8"
+        with:
+          working-directory: search-rs
+          target: ${{ matrix.target }}
+          args: --release --out dist --find-interpreter
+          sccache: 'true'
+          manylinux: auto
+      - uses: actions/upload-artifact@v4
+        with:
+          name: wheels-${{ matrix.name }}
+          path: search-rs/dist
+          if-no-files-found: error
+
+  sdist:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          ref: ${{ inputs.commitish_to_release }}
+      - name: Build sdist
+        uses: PyO3/maturin-action@v1
+        with:
+          working-directory: search-rs
+          command: sdist
+          args: --out dist
+      - uses: actions/upload-artifact@v4
+        with:
+          name: wheels-sdist
+          path: search-rs/dist
+          if-no-files-found: error
+
+  publish:
+    needs: [wheels, sdist]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: wheels-*
+          merge-multiple: true
+          path: dist
+      - name: Publish to Test-PyPI
+        uses: pypa/gh-action-pypi-publish@release/v1
+        with:
+          repository-url: https://test.pypi.org/legacy/
+          password: ${{ secrets.TEST_PYPI_API_TOKEN }}
+          skip-existing: true
+      - name: Publish to PyPI
+        if: ${{ inputs.pypi_target == 'testpypi_and_pypi' }}
+        uses: pypa/gh-action-pypi-publish@release/v1
+        with:
+          password: ${{ secrets.PYPI_API_TOKEN }}
+          skip-existing: true
