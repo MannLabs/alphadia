@@ -404,7 +404,7 @@
                     "id": "inference_strategy",
                     "name": "Inference Strategy",
                     "default": "heuristic",
-                    "description": "Inference strategy for protein groups. \n library: Protein groups are used as reported in the library. \n maximum_parsimony: Protein groups are inferred using the maximum parsimony principle. \n heursitic: Protein groups are inferred using maximum parsimony with grouping.",
+                    "description": "Inference strategy for protein groups. \n library: Protein groups are used as reported in the library. \n maximum_parsimony: Each peptide belongs to one protein group, which names all proteins with the same identified peptides. \n heuristic: Peptides that several proteins share form a protein group of their own.",
                     "type": "dropdown",
                     "options": [
                         "library",

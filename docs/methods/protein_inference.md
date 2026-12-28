@@ -31,6 +31,18 @@ The publication lists six cases of protein grouping which must be resolved. Toge
 
 Adapted from: Nesvizhskii, Alexey I., and Ruedi Aebersold. "Interpretation of shotgun proteomic data." Molecular & cellular proteomics 4.10 (2005): 1419-1440. Figure 5.
 
+# Inference strategies
+
+`fdr.inference_strategy` sets how the protein groups are formed. In the example, A has the peptides 1 to 4, B the peptides 3 to 5, and C and D both have the peptides 6 and 7.
+
+| Strategy | Groups | Meaning of "X;Y" |
+|---|---|---|
+| `maximum_parsimony` | A: 1, 2, 3, 4; B: 5; C;D: 6, 7 | the identified peptides cannot tell X and Y apart |
+| `heuristic` (default) | A: 1, 2; A;B: 3, 4; B: 5; C: 6, 7 | the peptides that X and Y share |
+| `library` | the groups of the library | as in the library |
+
+With `maximum_parsimony`, each peptide belongs to exactly one group and each protein to at most one. A protein whose identified peptides are only a part of those of another protein is not named.
+
 # Algorithmic implementation
 
 The above cases are implemented in a jupyter notebook: protein_grouping_tutorial.ipynb (available in the nbs/tutorial_nbs folder).
