@@ -577,7 +577,7 @@ mod ms1 {
             2,
             2,
             &candidate,
-            &data.rt_index.rt,
+            &data.rt_index,
             10.0,
             true,
             true,

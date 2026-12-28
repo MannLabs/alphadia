@@ -108,7 +108,10 @@ fn test_monoisotopic_fragment_in_the_next_window_comes_from_heavy_atoms_off_the_
 #[test]
 fn test_new_groups_the_precursor_peaks_by_the_window_that_isolates_them() {
     // Given: a run with the windows 499 to 500.3 and 500.3 to 502, and a precursor at m/z 500 with charge 2
-    let run = DIAData::from_spectra(&[[499.0, 500.3], [500.3, 502.0]], &[]);
+    let run = DIAData::from_spectra(
+        &[[499.0, 500.3], [500.3, 502.0]],
+        &[(0.0, vec![]), (1.0, vec![])],
+    );
 
     // When: the precursor and a precursor outside both windows are isolated
     let isolation = IsolatedPrecursor::new(&run, 500.0, 2, MobilityFilter::Any).unwrap();

@@ -2,11 +2,11 @@
 
 use numpy::ndarray::Array1;
 
-use crate::quadrupole_observation::QuadrupoleObservation;
+use crate::packed_observation::PackedObservation;
 
 /// The MS1 survey scans of a run, on their own time axis, so they do not need to follow the MS2 cycle. On timsTOF
 /// data, there is one MS1 frame per cycle.
-pub struct Ms1Data<O = QuadrupoleObservation> {
+pub struct Ms1Data<O = PackedObservation> {
     /// all MS1 scans in one observation; peaks indexed by MS1 scan, not by MS2 cycle
     pub quadrupole_observation: O,
     /// retention time of each MS1 scan in seconds, ascending, [n_ms1_scans]
@@ -17,7 +17,7 @@ impl Ms1Data {
     /// Fails if the observation and the RT values do not cover the same MS1 scans, or if the RT values are not
     /// ascending.
     pub fn new(
-        quadrupole_observation: QuadrupoleObservation,
+        quadrupole_observation: PackedObservation,
         rt_values: Array1<f32>,
     ) -> Result<Self, String> {
         if quadrupole_observation.num_cycles != rt_values.len() {
