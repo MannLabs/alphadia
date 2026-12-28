@@ -27,7 +27,7 @@ repos:
       args: [ '--fix' ]
 - repo: local
   hooks:
-    # run in search-rs/, so that rustup uses the toolchain of its rust-toolchain.toml
+    # rustup reads rust-toolchain.toml from the current folder
     - id: cargo-fmt
       name: cargo fmt
       entry: bash -c 'cd search-rs && cargo fmt --all'

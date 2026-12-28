@@ -1,5 +1,4 @@
-# Build the wheels of the Rust backend (search-rs/) and publish them.
-# Run this before "Create Release": the installers and the Docker image get alphadia-search-rs from PyPI.
+# Publish the Rust backend on PyPI. Run this before "Create Release", which installs it from there.
 name: Publish alphadia-search-rs on PyPI
 
 on:
@@ -43,7 +42,7 @@ jobs:
       - name: Build wheels
         uses: PyO3/maturin-action@v1
         env:
-          # ring (via timsrust) needs __ARM_ARCH, which the manylinux2014 aarch64 cross gcc doesn't define
+          # required by ring, not set by the manylinux2014 cross compiler
           CFLAGS_aarch64_unknown_linux_gnu: "-D__ARM_ARCH=8"
         with:
           working-directory: search-rs

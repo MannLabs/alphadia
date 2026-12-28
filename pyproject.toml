@@ -47,7 +47,7 @@ publication = "https://doi.org/10.1038/s41587-025-02791-w"
 documentation = "https://alphadia.readthedocs.io/en/latest/"
 
 [tool.setuptools.packages.find]
-# search-rs/ is a package of its own
+# separate package
 exclude = ["search-rs*"]
 
 [tool.setuptools.dynamic]
