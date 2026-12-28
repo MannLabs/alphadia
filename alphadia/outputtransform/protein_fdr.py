@@ -176,18 +176,23 @@ def apply_library_global_q(
 def filter_groups_by_global_precursor_q(
     psm_df: pd.DataFrame, fdr_threshold: float
 ) -> pd.DataFrame:
-    """Keep a protein group in a run only if one of its precursors there has a `global_qval` <= `fdr_threshold`.
+    """Keep a protein group in a run if one of its precursors there has a `global_qval` <= `fdr_threshold`, or if the
+    group is in more than half of the runs.
 
     Every run adds its own false precursors, while the true ones repeat. A group that a run has only from a precursor
-    that fails over all runs is therefore often false, although the group itself is in the experiment.
+    that fails over all runs is therefore often false, although the group itself is in the experiment. A group that most
+    runs have is not such a case.
     """
-    is_kept = (
+    group_columns = ["pg", "decoy"]
+    has_confident_precursor = (
         (psm_df["global_qval"] <= fdr_threshold)
         .groupby([psm_df["run"], psm_df["pg"], psm_df["decoy"]])
         .transform("any")
     )
+    n_runs = psm_df.groupby(group_columns)["run"].transform("nunique")
+    is_kept = has_confident_precursor | (n_runs > psm_df["run"].nunique() / 2)
     logger.info(
-        f"Protein groups with a precursor at a q-value <= {fdr_threshold} over all runs: "
-        f"{is_kept.sum():,} of {len(psm_df):,} precursors stay"
+        f"Protein groups with a precursor at a q-value <= {fdr_threshold} over all runs, or in more than half of the "
+        f"runs: {is_kept.sum():,} of {len(psm_df):,} precursors stay"
     )
     return psm_df[is_kept]

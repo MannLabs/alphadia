@@ -312,14 +312,14 @@ def test_the_library_gives_the_global_precursor_q_value():
     np.testing.assert_array_equal(result["global_qval"], [np.nan, 0.002, np.nan])
 
 
-def test_a_group_needs_a_precursor_that_passes_over_all_runs_in_the_same_run():
-    # Given: group A has a passing precursor in run_0 only, and its decoy group never
+def test_a_group_of_few_runs_needs_a_precursor_that_passes_over_all_runs_in_the_same_run():
+    # Given: of four runs, group A is in two and has a passing precursor in run_0 only, and its decoy group never
     psm_df = pd.DataFrame(
         {
-            "run": ["run_0", "run_0", "run_1", "run_1", "run_1"],
-            "pg": ["A", "A", "A", "B", "A"],
-            "decoy": [0, 0, 0, 0, 1],
-            "global_qval": [0.001, 0.2, 0.2, 0.01, np.nan],
+            "run": ["run_0", "run_0", "run_1", "run_1", "run_1", "run_2", "run_3"],
+            "pg": ["A", "A", "A", "B", "A", "C", "C"],
+            "decoy": [0, 0, 0, 0, 1, 0, 0],
+            "global_qval": [0.001, 0.2, 0.2, 0.01, np.nan, 0.001, 0.001],
         }
     )
 
@@ -327,4 +327,26 @@ def test_a_group_needs_a_precursor_that_passes_over_all_runs_in_the_same_run():
     result = filter_groups_by_global_precursor_q(psm_df, 0.01)
 
     # Then: in run_0, the other precursor of the group stays too
-    assert result.index.tolist() == [0, 1, 3]
+    assert result.index.tolist() == [0, 1, 3, 5, 6]
+
+
+@pytest.mark.parametrize(("n_runs_of_group", "stays"), [(2, False), (3, True)])
+def test_a_group_in_more_than_half_of_the_runs_needs_no_precursor_that_passes_over_all_runs(
+    n_runs_of_group, stays
+):
+    # Given: four runs with a sure group, and a group without a passing precursor in some of them
+    runs = [f"run_{i}" for i in range(4)]
+    psm_df = pd.DataFrame(
+        {
+            "run": runs + runs[:n_runs_of_group],
+            "pg": ["sure"] * 4 + ["A"] * n_runs_of_group,
+            "decoy": 0,
+            "global_qval": [0.001] * 4 + [0.2] * n_runs_of_group,
+        }
+    )
+
+    # When
+    result = filter_groups_by_global_precursor_q(psm_df, 0.01)
+
+    # Then
+    assert (result["pg"] == "A").sum() == (n_runs_of_group if stays else 0)
