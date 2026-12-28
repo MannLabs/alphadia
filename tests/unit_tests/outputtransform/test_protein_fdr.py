@@ -9,10 +9,7 @@ from alphadia.outputtransform.protein_fdr import (
     MIN_COVERAGE,
     NO_EVIDENCE_QVAL,
     _score_protein_groups,
-    add_global_precursor_q,
-    apply_library_global_q,
     apply_library_pg_qval,
-    filter_groups_by_global_precursor_q,
     perform_protein_fdr,
 )
 
@@ -263,90 +260,3 @@ def test_apply_library_pg_qval():
         result["pg_qval"].values,
         [0.002, 0.002, 0.003, NO_EVIDENCE_QVAL, NO_EVIDENCE_QVAL, 0.001],
     )
-
-
-def test_the_global_precursor_q_value_counts_each_precursor_once():
-    # Given: 200 true precursors in both runs, and one false target and one decoy that are each in one run only
-    n_true = 200
-    true_df = pd.DataFrame(
-        {"precursor_idx": np.arange(n_true), "decoy": 0, "proba": 0.001, "pg": "A"}
-    )
-    psm_df = pd.concat(
-        [
-            true_df.assign(run="run_0"),
-            true_df.assign(run="run_1", proba=0.002),
-            pd.DataFrame(
-                {
-                    "precursor_idx": [n_true, n_true + 1],
-                    "decoy": [1, 0],
-                    "proba": [0.01, 0.02],
-                    "pg": "B",
-                    "run": "run_0",
-                }
-            ),
-        ],
-        ignore_index=True,
-    )
-
-    # When
-    result = add_global_precursor_q(psm_df)
-
-    # Then: the rows of a precursor share the q-value of its best row, and the false target ranks behind the decoy
-    pd.testing.assert_frame_equal(result[psm_df.columns], psm_df)
-    assert (result.loc[result["pg"] == "A", "global_qval"] == 0).all()
-    false_target = result[(result["pg"] == "B") & (result["decoy"] == 0)]
-    np.testing.assert_allclose(false_target["global_qval"], 1 / (n_true + 1))
-
-
-def test_the_library_gives_the_global_precursor_q_value():
-    # Given: precursor 7 is in the library, but the first search did not identify it
-    psm_df = pd.DataFrame({"precursor_idx": np.array([7, 3, 7], dtype=np.uint64)})
-    library_df = pd.DataFrame(
-        {"precursor_idx": [3, 5, 7], "global_qval": [0.002, 0.5, np.nan]}
-    )
-
-    # When
-    result = apply_library_global_q(psm_df, library_df)
-
-    # Then
-    np.testing.assert_array_equal(result["global_qval"], [np.nan, 0.002, np.nan])
-
-
-def test_a_group_of_few_runs_needs_a_precursor_that_passes_over_all_runs_in_the_same_run():
-    # Given: of four runs, group A is in two and has a passing precursor in run_0 only, and its decoy group never
-    psm_df = pd.DataFrame(
-        {
-            "run": ["run_0", "run_0", "run_1", "run_1", "run_1", "run_2", "run_3"],
-            "pg": ["A", "A", "A", "B", "A", "C", "C"],
-            "decoy": [0, 0, 0, 0, 1, 0, 0],
-            "global_qval": [0.001, 0.2, 0.2, 0.01, np.nan, 0.001, 0.001],
-        }
-    )
-
-    # When
-    result = filter_groups_by_global_precursor_q(psm_df, 0.01)
-
-    # Then: in run_0, the other precursor of the group stays too
-    assert result.index.tolist() == [0, 1, 3, 5, 6]
-
-
-@pytest.mark.parametrize(("n_runs_of_group", "stays"), [(2, False), (3, True)])
-def test_a_group_in_more_than_half_of_the_runs_needs_no_precursor_that_passes_over_all_runs(
-    n_runs_of_group, stays
-):
-    # Given: four runs with a sure group, and a group without a passing precursor in some of them
-    runs = [f"run_{i}" for i in range(4)]
-    psm_df = pd.DataFrame(
-        {
-            "run": runs + runs[:n_runs_of_group],
-            "pg": ["sure"] * 4 + ["A"] * n_runs_of_group,
-            "decoy": 0,
-            "global_qval": [0.001] * 4 + [0.2] * n_runs_of_group,
-        }
-    )
-
-    # When
-    result = filter_groups_by_global_precursor_q(psm_df, 0.01)
-
-    # Then
-    assert (result["pg"] == "A").sum() == (n_runs_of_group if stays else 0)
