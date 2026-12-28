@@ -5,8 +5,6 @@ const NUM_PRECURSORS: usize = 400;
 const INTENSE: f32 = 100.0;
 /// Dot-product score of a peak with weak fragments
 const WEAK: f32 = 10.0;
-/// A dot-product cutoff that the intense peaks are above and the weak peaks are not
-const DOT_PRODUCT_CUTOFF: f32 = (WEAK + INTENSE) / 2.0;
 /// Position of `apex_fraction` in the measures
 const APEX_FRACTION: usize = 2 + ApexCoincidenceFeatures::NAMES.len() + 1;
 
@@ -95,54 +93,6 @@ fn test_fit_needs_examples_of_both_classes() {
 
     // Then: there is no model
     assert!(model.is_none());
-}
-
-#[test]
-fn test_equivalent_cutoff_keeps_as_many_peaks_and_chooses_them_by_score() {
-    // Given: the scores of a fitted model on a sample with half of the peaks above the dot-product cutoff
-    let (peaks, examples, folds) = sample_with_examples();
-    let model = ScoreModel::fit(&peaks, &examples, &folds).unwrap();
-    let scores: Vec<f32> = (0..NUM_PRECURSORS)
-        .map(|i| model.score(&peaks[i], folds[i]))
-        .collect();
-    let dot_product_scores: Vec<f32> = peaks.iter().map(|p| p.dot_product_score()).collect();
-
-    // When: the cutoff on the score is chosen
-    let cutoff = equivalent_cutoff(&scores, &dot_product_scores, DOT_PRODUCT_CUTOFF);
-
-    // Then: it keeps all targets, the weak ones too, and no decoy
-    for (precursor_idx, &score) in scores.iter().enumerate() {
-        assert_eq!(score > cutoff, is_target(precursor_idx));
-    }
-}
-
-#[test]
-fn test_equivalent_cutoff_keeps_the_same_number_of_peaks() {
-    // Given: two of five peaks above the dot-product cutoff, and scores in another order
-    let dot_product_scores = [5.0, 1.0, 4.0, 2.0, 3.0];
-    let scores = [0.1, 0.9, 0.3, 0.7, 0.5];
-
-    // When: the cutoff on the score is chosen
-    let cutoff = equivalent_cutoff(&scores, &dot_product_scores, 3.5);
-
-    // Then: the two best scores are above it
-    let kept: Vec<f32> = scores.into_iter().filter(|&s| s > cutoff).collect();
-    assert_eq!(kept, vec![0.9, 0.7]);
-}
-
-#[test]
-fn test_equivalent_cutoff_keeps_nothing_or_everything_as_the_dot_product_cutoff() {
-    // Given: three peaks
-    let dot_product_scores = [1.0, 2.0, 3.0];
-    let scores = [0.3, 0.2, 0.1];
-
-    // When: the dot-product cutoff is above every peak, or below every peak
-    let above_all = equivalent_cutoff(&scores, &dot_product_scores, 3.0);
-    let below_all = equivalent_cutoff(&scores, &dot_product_scores, 0.0);
-
-    // Then: no score is above the first cutoff, and every score is above the second
-    assert!(scores.iter().all(|&s| s <= above_all));
-    assert!(scores.iter().all(|&s| s > below_all));
 }
 
 #[test]

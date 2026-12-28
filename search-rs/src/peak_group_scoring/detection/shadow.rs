@@ -7,24 +7,20 @@
 use numpy::ndarray::Array2;
 use std::cmp::Ordering;
 
-use crate::isotope::{isotope_mz, MMINUS1};
+use crate::isotope::{expected_mplus1_ratio, isotope_mz, MMINUS1};
 use crate::peak_group_scoring::utils::{apex_window, calculate_correlation_safe};
 
-/// Charges of the interfering ion whose M+1 could sit on the fragment.
+/// Charges of the other ion that the shadow traces cover.
 pub const SHADOW_CHARGES: [u8; 2] = [1, 2];
-/// A shadow counts when its XIC correlates with the median fragment profile above this.
+/// Minimum correlation of a shadow with the median fragment profile.
 const SHADOW_MIN_CORRELATION: f32 = 0.5;
-/// A shadow counts when its apex intensity is at least this fraction of the M0 that would explain the fragment as M+1.
+/// Minimum shadow intensity, relative to the M0 intensity that fully explains the fragment as an M+1 peak.
 const SHADOW_MIN_EXPLAINED: f32 = 0.5;
-/// Cycles on each side of the median-profile apex over which the fragment and shadow intensities are summed.
+/// Cycles on each side of the apex in the fragment and shadow intensities.
 const SHADOW_APEX_HALF_WIDTH: usize = 1;
-/// Averagine M1/M0 ratio per Dalton of ion mass, here of m/z x charge. Kept apart from
-/// `AVERAGINE_MPLUS1_RATIO_PER_DA` of the fragment isotope block (0.000_54 per Da of the neutral mass), because
-/// unifying the two changes `shadow_lib_share`.
-const AVERAGINE_M1_PER_DA: f32 = 5.6e-4;
 const EPSILON: f32 = 1e-6;
 
-/// m/z of the shadow traces: all fragments one 1+ isotope spacing below, then all fragments one 2+ spacing below.
+/// The m/z of the shadow traces: one trace per fragment for the first charge of `SHADOW_CHARGES`, then for the next.
 pub fn shadow_mz(fragment_mz: &[f32]) -> Vec<f32> {
     SHADOW_CHARGES
         .iter()
@@ -34,11 +30,6 @@ pub fn shadow_mz(fragment_mz: &[f32]) -> Vec<f32> {
                 .map(move |&mz| isotope_mz(mz, z, MMINUS1))
         })
         .collect()
-}
-
-/// Averagine M0/M1 intensity ratio of an ion of mass `mass` (Da).
-fn m0_over_m1(mass: f32) -> f32 {
-    1.0 / (AVERAGINE_M1_PER_DA * mass).max(EPSILON)
 }
 
 /// The share of the co-eluting fragments that are shadowed, weighted by library intensity. 0 if the input shapes do not
@@ -94,11 +85,11 @@ pub fn shadow_lib_share(
         let shadow_trace = shadow_xic.row(row).to_vec();
         let shadow_corr = calculate_correlation_safe(&shadow_trace, median_profile);
         let shadow_ratio = apex_sum(shadow_xic, row) / apex_sum(xic, f).max(EPSILON);
-        let shadow_mass = isotope_mz(fragment_mz[f], z, MMINUS1) * z as f32;
+        let expected_ratio = expected_mplus1_ratio(isotope_mz(fragment_mz[f], z, MMINUS1), z);
 
         let share = library_intensity[f] / total;
         let shadowed = shadow_corr > SHADOW_MIN_CORRELATION
-            && shadow_ratio > SHADOW_MIN_EXPLAINED * m0_over_m1(shadow_mass);
+            && shadow_ratio > SHADOW_MIN_EXPLAINED / expected_ratio;
         coherent_lib += share;
         if shadowed {
             shadowed_lib += share;

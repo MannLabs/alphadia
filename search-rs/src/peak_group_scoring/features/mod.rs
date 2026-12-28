@@ -14,6 +14,7 @@ use crate::peak_group_scoring::feature_set::FeatureSet;
 use crate::peak_group_scoring::fragment_isotope::FragmentIsotopeFeatures;
 use crate::peak_group_scoring::ion_coverage::IonCoverageFeatures;
 use crate::peak_group_scoring::library_agreement::LibraryAgreementFeatures;
+use crate::peak_group_scoring::mass_accuracy::MassAccuracyFeatures;
 use crate::peak_group_scoring::mobility::MobilityFeatures;
 use crate::peak_group_scoring::ms1::{Ms1ApexFeatures, Ms1Features};
 use crate::peak_group_scoring::scan_context::ScanContextFeatures;
@@ -79,6 +80,7 @@ candidate_blocks! {
     ApexCoincidence => apex_coincidence: ApexCoincidenceFeatures,
     ScanContext => scan_context: ScanContextFeatures,
     Mobility => mobility: MobilityFeatures,
+    MassAccuracy => mass_accuracy: MassAccuracyFeatures,
 }
 
 impl CandidateFeature {

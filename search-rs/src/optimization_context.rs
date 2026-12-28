@@ -33,7 +33,8 @@ pub struct OptimizationContext {
     /// Maximum number of peak group candidates per precursor.
     #[pyo3(get)]
     pub num_candidates: usize,
-    /// Minimum selection score for a candidate to be kept.
+    /// Minimum selection score for a candidate to be kept. Only the python backend selects with it; the rust selection
+    /// keeps the candidates down to a q-value, see `QValueSelection`.
     #[pyo3(get)]
     pub score_cutoff: f64,
     /// Student-t prior on the deviation of a peak from the predicted retention time, as `(scale, df)`:
