@@ -21,6 +21,7 @@ from alphadia.outputtransform.quantification.quant_output_builder import (
     get_requested_quant_level_names,
     merge_quant_levels_to_psm,
 )
+from alphadia.raw_data.alpharaw_wrapper import DEFAULT_VALUE_NO_MOBILITY
 
 
 @pytest.fixture
@@ -28,13 +29,14 @@ def config():
     """Configuration for quantification with all three quant levels enabled."""
     return {
         "general": {"thread_count": 4},
+        "search": {"extraction_backend": "rust"},
         "search_output": {
             "precursor_level_lfq": True,
             "peptide_level_lfq": True,
             "protein_level_lfq": True,
             "min_k_fragments": 3,
             "fragment_censoring_correction": False,
-            "fragment_background_correction": False,
+            "timstof_compression_correction": False,
             "min_correlation": 0.5,
             "min_nonnan": 1,
             "num_samples_quadratic": 50,
@@ -567,12 +569,43 @@ class TestVarModelQuantification:
             QuantificationLevelName.PROTEIN,
         }
 
-    def test_background_correction_passes_the_background_of_the_filtered_fragments(
+    @pytest.mark.parametrize(
+        ("enabled", "backend", "mobility_observed", "is_corrected"),
+        [
+            (True, "rust", 0.9, True),
+            (False, "rust", 0.9, False),
+            (True, "python", 0.9, False),
+            (True, "rust", DEFAULT_VALUE_NO_MOBILITY, False),
+        ],
+    )
+    def test_compression_is_corrected_only_with_ion_mobility(
+        self,
+        varmodel_psm_df,
+        varmodel_config,
+        enabled,
+        backend,
+        mobility_observed,
+        is_corrected,
+    ):
+        # Given
+        varmodel_config["search"]["extraction_backend"] = backend
+        varmodel_config["search_output"]["timstof_compression_correction"] = enabled
+        psm_df = varmodel_psm_df.assign(mobility_observed=np.float32(mobility_observed))
+
+        # When
+        builder = QuantOutputBuilder(psm_df, varmodel_config)
+
+        # Then
+        assert ("background" in builder.fragment_loader.columns) == is_corrected
+
+    def test_compression_correction_passes_the_background_of_the_filtered_fragments(
         self, varmodel_psm_df, varmodel_config
     ):
         # Given
-        varmodel_config["search_output"]["fragment_background_correction"] = True
-        builder = QuantOutputBuilder(varmodel_psm_df, varmodel_config)
+        varmodel_config["search_output"]["timstof_compression_correction"] = True
+        builder = QuantOutputBuilder(
+            varmodel_psm_df.assign(mobility_observed=0.9), varmodel_config
+        )
         feature_dfs = _varmodel_feature_dfs()
         feature_dfs["background"] = feature_dfs["intensity"].copy()
 
@@ -589,7 +622,6 @@ class TestVarModelQuantification:
             )
 
         # Then
-        assert "background" in builder.fragment_loader.columns
         intensity_df = spy_varmodel.call_args.args[0]
         background_df = spy_varmodel.call_args.kwargs["background_df"]
         pd.testing.assert_index_equal(background_df.index, intensity_df.index)

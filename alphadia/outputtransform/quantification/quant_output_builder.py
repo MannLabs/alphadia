@@ -4,6 +4,8 @@ import numpy as np
 import pandas as pd
 
 from alphadia.constants.keys import (
+    CalibCols,
+    ExtractionBackend,
     NormalizationMethods,
     QuantificationLevelKey,
     QuantificationLevelName,
@@ -24,6 +26,7 @@ from alphadia.outputtransform.quantification.quant_builder import (
     quantselect_lfq,
     varmodel_precursor_table,
 )
+from alphadia.raw_data.alpharaw_wrapper import DEFAULT_VALUE_NO_MOBILITY
 
 logger = logging.getLogger()
 
@@ -132,7 +135,7 @@ class QuantOutputBuilder:
             else []
         )
 
-        if self._is_background_corrected():
+        if self._is_compression_corrected():
             columns = [*columns, BACKGROUND_COLUMN]
 
         self.fragment_loader = FragmentQuantLoader(
@@ -189,10 +192,17 @@ class QuantOutputBuilder:
 
         return lfq_results, merge_quant_levels_to_psm(self.psm_df, level_dfs)
 
-    def _is_background_corrected(self) -> bool:
+    def _is_compression_corrected(self) -> bool:
+        """Whether to correct the ratio compression, which needs ion mobility and the background of the rust backend."""
         return (
             self._normalization_method == NormalizationMethods.VARMODEL_DIRECTLFQ
-            and self.config["search_output"]["fragment_background_correction"]
+            and self.config["search_output"]["timstof_compression_correction"]
+            and self.config["search"]["extraction_backend"] == ExtractionBackend.RUST
+            and bool(
+                (
+                    self.psm_df[CalibCols.MOBILITY_OBSERVED] > DEFAULT_VALUE_NO_MOBILITY
+                ).any()
+            )
         )
 
     def _is_drift_corrected(self) -> bool:
@@ -305,7 +315,7 @@ class QuantOutputBuilder:
                 "fragment_censoring_correction"
             ],
             background_df=feature_dfs_dict[BACKGROUND_COLUMN].loc[intensity_df.index]
-            if self._is_background_corrected()
+            if self._is_compression_corrected()
             else None,
         )
         if self._is_drift_corrected():
