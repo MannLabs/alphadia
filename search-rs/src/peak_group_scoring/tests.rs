@@ -1983,28 +1983,42 @@ pub(crate) mod feature_sets {
     /// for MS1), in which the scan's peaks (m/z, intensity, in m/z order) elute as a triangle around APEX_CYCLE,
     /// scaled by the scan's factor. The DIA cycle holds the MS2 scans, and the MS1 scans become the MS1 data.
     fn dia_data_from_scans(scans: &[(f32, f32, &[(f32, f32)], f32)]) -> DIAData {
-        let mut spectra = Vec::new();
+        let mut rt = Vec::new();
+        let mut peak_mz = Vec::new();
+        let mut peak_intensity = Vec::new();
+        let mut peak_start = Vec::new();
+        let mut peak_stop = Vec::new();
+        let (mut lower, mut upper, mut cycle_idx) = (Vec::new(), Vec::new(), Vec::new());
         for cycle in 0..NUM_CYCLES {
             let elution = 5.0 - (cycle as f32 - APEX_CYCLE as f32).abs();
-            for (scan, &(lower, upper, peaks, factor)) in scans.iter().enumerate() {
-                let rt = cycle as f32 * 2.0 + scan as f32 * 0.1;
-                let eluting: Vec<(f32, f32)> = if elution > 0.0 {
-                    peaks
-                        .iter()
-                        .map(|&(mz, intensity)| (mz, intensity * elution * factor))
-                        .collect()
-                } else {
-                    Vec::new()
-                };
-                spectra.push(([lower, upper], rt, eluting));
+            for (scan, &(scan_lower, scan_upper, peaks, factor)) in scans.iter().enumerate() {
+                rt.push(cycle as f32 * 2.0 + scan as f32 * 0.1);
+                lower.push(scan_lower);
+                upper.push(scan_upper);
+                if scan_upper >= 0.0 {
+                    cycle_idx.push(Some(cycle as u32));
+                }
+                peak_start.push(peak_mz.len() as i64);
+                if elution > 0.0 {
+                    for &(mz, intensity) in peaks {
+                        peak_mz.push(mz);
+                        peak_intensity.push(intensity * elution * factor);
+                    }
+                }
+                peak_stop.push(peak_mz.len() as i64);
             }
         }
-        let ms2_windows: Vec<[f32; 2]> = scans
-            .iter()
-            .filter(|&&(_, upper, _, _)| !crate::dia_data::is_ms1_window(upper))
-            .map(|&(lower, upper, _, _)| [lower, upper])
-            .collect();
-        DIAData::from_run_spectra(&ms2_windows, &spectra)
+        let fixture = crate::dia_data::RunFixture {
+            rt,
+            lower,
+            upper,
+            start: peak_start,
+            stop: peak_stop,
+            mz: peak_mz,
+            intensity: peak_intensity,
+            cycle_idx,
+        };
+        DIAData::from_cycle(&fixture.run(), &fixture.cycle_idx).unwrap()
     }
 
     pub(crate) fn library() -> SpecLibFlat {
@@ -2524,8 +2538,8 @@ pub(crate) mod feature_sets {
             .collect()
     }
 
-    /// Like `dia_data`, with an MS1 survey scan after the MS2 window of every cycle, in which the precursor's
-    /// isotopes M0..M2 elute with the fragments. The MS1 scan follows the start of its cycle, so it belongs to it.
+    /// Like `dia_data`, with an MS1 survey scan after the MS2 window of every cycle. The precursor isotopes M0..M2
+    /// elute with the fragments. The MS1 scan follows the start of its cycle, so it belongs to it.
     fn dia_data_with_ms1() -> DIAData {
         dia_data_from_scans(&[
             (400.0, 600.0, &FRAGMENTS, 100.0),

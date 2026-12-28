@@ -1,6 +1,5 @@
 use super::*;
-use numpy::ndarray::{array, Array4};
-use numpy::{PyArrayMethods, PyUntypedArrayMethods};
+use numpy::PyArrayMethods;
 use pyo3::Python;
 
 const WINDOWS: [[f32; 2]; 3] = [[400.0, 425.0], [500.0, 525.0], [600.0, 625.0]];
@@ -19,6 +18,35 @@ fn two_cycles() -> DIAData {
         })
         .collect();
     DIAData::from_spectra(&WINDOWS, &spectra)
+}
+
+const PADDING: Option<u32> = None;
+
+/// A run where spectrum `i` has the RT `i` and one peak at 500 m/z with the intensity `i`. `windows` holds the index
+/// into `WINDOWS` of each spectrum, None for an MS1 scan. `cycle_idx` holds the cycle of each MS2 spectrum.
+fn run_of(windows: &[Option<usize>], cycle_idx: &[Option<u32>]) -> RunFixture {
+    let spectra: Vec<(f32, Vec<(f32, f32)>)> = (0..windows.len())
+        .map(|i| (i as f32, vec![(500.0, i as f32)]))
+        .collect();
+    let limits: Vec<[f32; 2]> = windows
+        .iter()
+        .map(|window| window.map_or([-1.0, -1.0], |w| WINDOWS[w]))
+        .collect();
+    RunFixture {
+        cycle_idx: cycle_idx.to_vec(),
+        ..RunFixture::new(&limits, &spectra)
+    }
+}
+
+fn assert_xic(observation: &QuadrupoleObservation, mz: f32, expected: &[f32]) {
+    let mut xic = Array1::<f32>::zeros(expected.len());
+    observation.for_each_peak(
+        MZIndex::global().tolerance_range(mz, 5.0),
+        0,
+        expected.len(),
+        |cycle, intensity, _| xic[cycle] += intensity,
+    );
+    assert_eq!(xic.to_vec(), expected);
 }
 
 #[test]
@@ -72,7 +100,7 @@ fn test_build_sorts_the_peaks_of_a_bin_by_cycle() {
 }
 
 #[test]
-fn test_build_counts_the_spectra_of_an_incomplete_last_cycle() {
+fn test_every_observation_has_the_cycles_of_the_run_also_with_an_incomplete_last_cycle() {
     let spectra: Vec<(f32, Vec<(f32, f32)>)> = (0..5).map(|i| (i as f32, vec![])).collect();
     let dia_data = DIAData::from_spectra(&WINDOWS, &spectra);
 
@@ -81,7 +109,8 @@ fn test_build_counts_the_spectra_of_an_incomplete_last_cycle() {
         .iter()
         .map(|observation| observation.num_cycles)
         .collect();
-    assert_eq!(num_cycles, [2, 2, 1]);
+    assert_eq!(num_cycles, [2, 2, 2]);
+    assert_eq!(dia_data.num_cycles(), 2);
 }
 
 #[test]
@@ -108,49 +137,64 @@ fn test_build_is_deterministic() {
 }
 
 #[test]
-fn test_build_rejects_invalid_input() {
-    let cycle = || Array4::from_elem((1, 1, 1, 2), 100.0f32);
-    let rt = || array![1.0f32, 2.0];
-    let mz = [110.0f32, 120.0];
+fn test_from_cycle_rejects_invalid_input() {
+    let fixture = || {
+        RunFixture::new(
+            &[[100.0, 200.0]],
+            &[(1.0, vec![(110.0, 1.0)]), (2.0, vec![(120.0, 1.0)])],
+        )
+    };
+    let build = |fixture: &RunFixture| DIAData::from_cycle(&fixture.run(), &fixture.cycle_idx);
 
-    let empty_cycle = DIAData::build(
-        Array4::zeros((1, 0, 1, 2)),
-        rt(),
-        &[0, 1],
-        &[1, 2],
-        &mz,
-        &mz,
-    );
-    let no_limits = DIAData::build(
-        Array4::zeros((1, 1, 1, 1)),
-        rt(),
-        &[0, 1],
-        &[1, 2],
-        &mz,
-        &mz,
-    );
-    let spectrum_lengths = DIAData::build(cycle(), rt(), &[0], &[1], &mz, &mz);
-    let peak_lengths = DIAData::build(cycle(), rt(), &[0, 1], &[1, 2], &mz, &mz[..1]);
-    let peak_range = DIAData::build(cycle(), rt(), &[0, 1], &[1, 3], &mz, &mz);
-    let ms1_window = DIAData::build(
-        Array4::from_elem((1, 1, 1, 2), -1.0f32),
-        rt(),
-        &[0, 1],
-        &[1, 2],
-        &mz,
-        &mz,
-    );
+    let mut spectrum_lengths = fixture();
+    spectrum_lengths.start.pop();
+    let mut peak_lengths = fixture();
+    peak_lengths.intensity.pop();
+    let mut peak_range = fixture();
+    peak_range.stop[1] = 3;
+    let mut window_lengths = fixture();
+    window_lengths.lower.pop();
+    let mut cycle_lengths = fixture();
+    cycle_lengths.cycle_idx.pop();
+    let mut gap = fixture();
+    gap.cycle_idx[1] = Some(2);
+    let mut descending = fixture();
+    descending.cycle_idx = vec![Some(1), Some(0)];
 
-    for result in [
-        empty_cycle,
-        no_limits,
-        spectrum_lengths,
-        peak_lengths,
-        peak_range,
-        ms1_window,
+    for (name, invalid) in [
+        ("spectrum lengths", spectrum_lengths),
+        ("peak lengths", peak_lengths),
+        ("peak range", peak_range),
+        ("window lengths", window_lengths),
+        ("cycle lengths", cycle_lengths),
+        ("gap", gap),
+        ("descending", descending),
     ] {
-        assert!(result.is_err());
+        assert!(build(&invalid).is_err(), "{name}");
     }
+    assert!(build(&fixture()).is_ok());
+}
+
+#[test]
+fn test_from_cycle_rejects_more_cycles_than_u16_can_index() {
+    // Given: one spectrum without peaks per cycle
+    let max_cycles = u16::MAX as usize + 1;
+    let run_with = |num_cycles: usize| {
+        let spectra: Vec<_> = (0..num_cycles).map(|i| (i as f32, vec![])).collect();
+        RunFixture::new(&[[400.0, 425.0]], &spectra)
+    };
+    let (fits, too_long) = (run_with(max_cycles), run_with(max_cycles + 1));
+
+    // When
+    let accepted = DIAData::from_cycle(&fits.run(), &fits.cycle_idx);
+    let rejected = DIAData::from_cycle(&too_long.run(), &too_long.cycle_idx);
+
+    // Then
+    assert_eq!(accepted.unwrap().num_cycles(), max_cycles);
+    assert_eq!(
+        rejected.err(),
+        Some("65537 DIA cycles are more than the 65536 an observation can index".to_string())
+    );
 }
 
 #[test]
@@ -169,7 +213,10 @@ fn test_get_valid_observations_has_an_inclusive_lower_and_exclusive_upper_limit(
 fn test_geometry_getters() {
     let dia_data = two_cycles();
 
-    assert_eq!(dia_data.cycle_len(), 3);
+    assert_eq!(dia_data.num_cycles(), 2);
+    assert_eq!(dia_data.cycle_duration(), 3.0);
+    assert_eq!(dia_data.pattern_len(), 3);
+    assert_eq!(dia_data.cycles_per_pattern(), 1);
     assert_eq!(dia_data.rt_range(), (0.0, 5.0));
     assert_eq!(dia_data.mz_range(), (400.0, 625.0));
 }
@@ -191,55 +238,39 @@ fn test_array_getters() {
             dia_data.rt_values(py).to_vec().unwrap(),
             [0.0, 1.0, 2.0, 3.0, 4.0, 5.0]
         );
-        assert_eq!(dia_data.cycle(py).shape(), [1, 3, 1, 2]);
     });
 }
 
 #[test]
 fn test_ms1_scans_become_ms1_data_on_their_own_time_axis() {
-    // Given: an MS1 survey scan (isolation [-1, -1]) before the one MS2 window of each of two cycles
-    const MS1: [f32; 2] = [-1.0, -1.0];
-    const MS2: [f32; 2] = [400.0, 600.0];
+    // Given: one MS1 survey scan (isolation [-1, -1]) and one MS2 window per cycle, two cycles
+    let windows = [[-1.0f32, -1.0], [400.0, 600.0]];
     let spectra = [
-        (MS1, 1.0, vec![(500.0, 100.0), (500.5017, 60.0)]),
-        (MS2, 1.1, vec![(300.0, 5.0)]),
-        (MS1, 2.0, vec![(500.0, 200.0), (500.5017, 120.0)]),
-        (MS2, 2.1, vec![(300.0, 7.0)]),
+        (1.0, vec![(500.0, 100.0), (500.5017, 60.0)]),
+        (1.1, vec![(300.0, 5.0)]),
+        (2.0, vec![(500.0, 200.0), (500.5017, 120.0)]),
+        (2.1, vec![(300.0, 7.0)]),
     ];
 
-    // When: the run is built
-    let dia_data = DIAData::from_run_spectra(&[MS2], &spectra);
+    // When
+    let dia_data = DIAData::from_spectra(&windows, &spectra);
 
-    // Then: the MS1 scans are not an MS2 window, and the cycle RT is that of the cycle's MS2 spectrum
+    // Then: the MS1 scans are no observation, and a cycle starts with its first MS2 spectrum
     assert!(dia_data.has_ms1());
     assert_eq!(dia_data.quadrupole_observations.len(), 1);
+    assert_eq!(dia_data.observation_positions, vec![0.0]);
     assert_eq!(dia_data.get_valid_observations(500.0), vec![0]);
     assert_eq!(dia_data.rt_index.rt.to_vec(), vec![1.1, 2.1]);
     let ms1 = dia_data.ms1.as_ref().unwrap();
     assert_eq!(ms1.rt_values.to_vec(), vec![1.0, 2.0]);
     assert_eq!(ms1.scan_range(1.5, 10.0), (1, 2));
-    let mut m0 = numpy::ndarray::Array1::<f32>::zeros(2);
-    let mut m1 = numpy::ndarray::Array1::<f32>::zeros(2);
-    ms1.quadrupole_observation.for_each_peak(
-        crate::mz_index::MZIndex::global().tolerance_range(500.0, 5.0),
-        0,
-        2,
-        |cycle, intensity, _| m0[cycle] += intensity,
-    );
-    ms1.quadrupole_observation.for_each_peak(
-        crate::mz_index::MZIndex::global().tolerance_range(500.5017, 5.0),
-        0,
-        2,
-        |cycle, intensity, _| m1[cycle] += intensity,
-    );
-    assert_eq!(m0.to_vec(), vec![100.0, 200.0]);
-    assert_eq!(m1.to_vec(), vec![60.0, 120.0]);
+    assert_xic(&ms1.quadrupole_observation, 500.0, &[100.0, 200.0]);
+    assert_xic(&ms1.quadrupole_observation, 500.5017, &[60.0, 120.0]);
 }
 
 #[test]
 fn test_ms1_data_needs_one_ascending_retention_time_per_scan() {
     use crate::dia_data::{build_ms1, Ms1Data};
-    use numpy::ndarray::Array1;
 
     // Given: two peaks, one per MS1 scan
     let (peak_mz, peak_intensity) = ([500.0f32, 500.0], [1.0f32, 2.0]);
@@ -262,10 +293,8 @@ fn test_ms1_data_needs_one_ascending_retention_time_per_scan() {
 }
 
 #[test]
-fn test_build_from_run_keeps_ms1_scans_off_the_ms2_cycle() {
-    // Given: the three WINDOWS and an MS1 scan (isolation [-1, -1]) every third spectrum, so two MS2 scans lie
-    // between two MS1 scans and the MS1 scans do not follow the MS2 cycle. Spectrum i has a peak at 500 m/z with
-    // the intensity i.
+fn test_from_cycle_keeps_ms1_scans_off_the_ms2_cycle() {
+    // Given: an MS1 scan every third spectrum, which does not follow the cycle of three MS2 windows
     //   spectrum: 0    1   2   3    4   5   6    7   8
     //   window:   MS1  W0  W1  MS1  W2  W0  MS1  W1  W2
     let windows = [
@@ -279,33 +308,22 @@ fn test_build_from_run_keeps_ms1_scans_off_the_ms2_cycle() {
         Some(1),
         Some(2),
     ];
-    let spectra: Vec<TestRunSpectrum> = windows
-        .iter()
-        .enumerate()
-        .map(|(i, w)| {
-            let window = w.map_or([-1.0, -1.0], |w| WINDOWS[w]);
-            (window, i as f32, vec![(500.0, i as f32)])
-        })
-        .collect();
+    let fixture = run_of(&windows, &[0, 0, 0, 1, 1, 1].map(Some));
 
-    // When: the run is built
-    let dia_data = DIAData::from_run_spectra(&WINDOWS, &spectra);
+    // When
+    let dia_data = DIAData::from_cycle(&fixture.run(), &fixture.cycle_idx).unwrap();
 
-    // Then: the MS2 cycles start at the spectra 1 and 5, and W1 holds the spectra 2 and 7 as cycles 0 and 1
+    // Then: the MS1 scans do not move the MS2 cycles and keep their own RT
     assert_eq!(dia_data.rt_index.rt.to_vec(), vec![1.0, 5.0]);
     assert_eq!(
         dia_data.rt_values.to_vec(),
         vec![1.0, 2.0, 4.0, 5.0, 7.0, 8.0]
     );
-    let mut w1 = numpy::ndarray::Array1::<f32>::zeros(2);
-    dia_data.quadrupole_observations[1].for_each_peak(
-        MZIndex::global().tolerance_range(500.0, 5.0),
-        0,
-        2,
-        |cycle, intensity, _| w1[cycle] += intensity,
+    assert_xic(&dia_data.quadrupole_observations[1], 500.0, &[2.0, 7.0]);
+    assert_eq!(
+        dia_data.observation_positions,
+        vec![0.0, 1.0 / 3.0, 2.0 / 3.0]
     );
-    assert_eq!(w1.to_vec(), vec![2.0, 7.0]);
-    // every MS1 scan is in the MS1 data at its own RT
     assert_eq!(
         dia_data.ms1.as_ref().unwrap().rt_values.to_vec(),
         vec![0.0, 3.0, 6.0]
@@ -313,29 +331,139 @@ fn test_build_from_run_keeps_ms1_scans_off_the_ms2_cycle() {
 }
 
 #[test]
-fn test_build_from_run_rejects_an_ms2_spectrum_outside_its_scan() {
-    // Given: the second MS2 spectrum has the window of the first scan of the cycle
-    let lower = [400.0f32, 400.0];
-    let upper = [425.0f32, 425.0];
-    let cycle = Array4::from_shape_vec((1, 2, 1, 2), vec![400.0, 425.0, 500.0, 525.0]).unwrap();
+fn test_from_cycle_drops_padding_and_ends_the_rt_index_at_the_trailing_padding() {
+    // Given: two cycles of W0 W2 between padding, and MS1 scans
+    //   spectrum: 0   1    2   3   4    5   6   7    8   9
+    //   window:   W1  MS1  W0  W2  MS1  W0  W2  MS1  W1  MS1
+    //   cycle:    -        0   0        1   1        -
+    let windows = [
+        Some(1),
+        None,
+        Some(0),
+        Some(2),
+        None,
+        Some(0),
+        Some(2),
+        None,
+        Some(1),
+        None,
+    ];
+    let cycle_idx = [PADDING, Some(0), Some(0), Some(1), Some(1), PADDING];
+    let fixture = run_of(&windows, &cycle_idx);
 
     // When
-    let result = DIAData::build_from_run(
-        cycle,
-        array![0.0f32, 1.0],
-        &lower,
-        &upper,
-        &[0, 0],
-        &[0, 0],
-        &[],
-        &[],
+    let dia_data = DIAData::from_cycle(&fixture.run(), &fixture.cycle_idx).unwrap();
+
+    // Then: the padding is in no observation, and the MS1 scan 9 after the padding is in no cycle
+    assert_eq!(dia_data.quadrupole_observations.len(), 2);
+    assert_eq!(dia_data.mz_range(), (400.0, 625.0));
+    assert_eq!(dia_data.rt_values.to_vec(), vec![2.0, 3.0, 5.0, 6.0]);
+    assert_xic(&dia_data.quadrupole_observations[0], 500.0, &[2.0, 5.0]);
+    assert_eq!(dia_data.rt_index.rt.to_vec(), vec![2.0, 5.0]);
+    assert_eq!(dia_data.rt_index.cycle_start_rt(2), 8.0);
+    let ms1 = dia_data.ms1.as_ref().unwrap();
+    let (start, stop) = ms1.scan_range(
+        dia_data.rt_index.cycle_start_rt(0),
+        dia_data.rt_index.cycle_start_rt(2),
     );
+    assert_eq!(
+        ms1.rt_values
+            .slice(numpy::ndarray::s![start..stop])
+            .to_vec(),
+        vec![4.0, 7.0]
+    );
+}
+
+#[test]
+fn test_without_trailing_padding_the_rt_index_has_no_end() {
+    // Given / When
+    let dia_data = two_cycles();
 
     // Then
-    assert_eq!(
-        result.err(),
-        Some("MS2 spectrum 1 has the isolation window [400.0, 425.0], but its scan 1 of the cycle has [500.0, 525.0]".to_string())
+    assert_eq!(dia_data.rt_index.cycle_start_rt(2), f32::INFINITY);
+}
+
+#[test]
+fn test_from_cycle_makes_one_observation_per_window_of_several_cycles_per_pattern() {
+    // Given: two alternating schemes W0 W1 and W2 W0
+    //   spectrum: 0   1   2   3   4   5   6   7
+    //   window:   W0  W1  W2  W0  W0  W1  W2  W0
+    //   cycle:    0   0   1   1   2   2   3   3
+    let windows = [0, 1, 2, 0, 0, 1, 2, 0].map(Some);
+    let fixture = run_of(&windows, &[0, 0, 1, 1, 2, 2, 3, 3].map(Some));
+
+    // When
+    let dia_data = DIAData::from_cycle(&fixture.run(), &fixture.cycle_idx).unwrap();
+
+    // Then: W0 has a spectrum in every cycle, W1 and W2 in every other cycle
+    assert_eq!(dia_data.quadrupole_observations.len(), 3);
+    assert_eq!(dia_data.num_cycles(), 4);
+    assert_xic(
+        &dia_data.quadrupole_observations[0],
+        500.0,
+        &[0.0, 3.0, 4.0, 7.0],
     );
+    assert_xic(
+        &dia_data.quadrupole_observations[1],
+        500.0,
+        &[1.0, 0.0, 5.0, 0.0],
+    );
+    assert_xic(
+        &dia_data.quadrupole_observations[2],
+        500.0,
+        &[0.0, 2.0, 0.0, 6.0],
+    );
+    assert_eq!(dia_data.observation_positions, vec![0.0, 0.5, 0.0]);
+    assert_eq!(dia_data.rt_index.rt.to_vec(), vec![0.0, 2.0, 4.0, 6.0]);
+}
+
+#[test]
+fn test_two_spectra_of_one_window_in_one_cycle_add_up() {
+    // Given: a priority window W0 measured twice per cycle
+    let windows = [0, 1, 0, 2, 0, 1, 0, 2].map(Some);
+    let fixture = run_of(&windows, &[0, 0, 0, 0, 1, 1, 1, 1].map(Some));
+
+    // When
+    let dia_data = DIAData::from_cycle(&fixture.run(), &fixture.cycle_idx).unwrap();
+
+    // Then
+    assert_xic(&dia_data.quadrupole_observations[0], 500.0, &[2.0, 10.0]);
+}
+
+#[test]
+fn test_from_run_detects_the_cycle() {
+    // Given: constant padding (W1), then 6 cycles W0 W2 with an MS1 scan before each cycle
+    let mut windows = vec![Some(1); 3];
+    for _ in 0..6 {
+        windows.extend([None, Some(0), Some(2)]);
+    }
+    let fixture = run_of(&windows, &[]);
+
+    // When
+    let dia_data = DIAData::from_run(&fixture.run()).unwrap();
+
+    // Then
+    assert_eq!(dia_data.num_cycles(), 6);
+    assert_eq!(dia_data.pattern_len(), 2);
+    assert_eq!(dia_data.cycles_per_pattern(), 1);
+    assert_eq!(dia_data.quadrupole_observations.len(), 2);
+    assert_eq!(
+        dia_data.rt_index.rt.to_vec(),
+        vec![4.0, 7.0, 10.0, 13.0, 16.0, 19.0]
+    );
+    assert_eq!(dia_data.ms1.as_ref().unwrap().rt_values.len(), 6);
+}
+
+#[test]
+fn test_from_run_fails_without_a_cycle() {
+    // Given
+    let fixture = run_of(&[Some(0), Some(1), Some(2)], &[]);
+
+    // When
+    let error = DIAData::from_run(&fixture.run()).err().unwrap();
+
+    // Then
+    assert!(error.contains("step 1"), "{error}");
 }
 
 #[test]

@@ -54,7 +54,7 @@ impl RunInputs {
             || feature_set.has_block(FeatureBlockId::ScanContext))
         .then(|| WindowShareRunInputs::new(dia_data.quadrupole_observations()));
         let observation_positions = if feature_set.has_block(FeatureBlockId::Ms1) {
-            observation_positions(dia_data)
+            dia_data.observation_positions.clone()
         } else {
             Vec::new()
         };
@@ -79,14 +79,6 @@ impl RunInputs {
             observation_positions,
         }
     }
-}
-
-/// Position of each quadrupole observation within the DIA cycle: its scan over the number of scans.
-fn observation_positions(dia_data: &DIAData) -> Vec<f32> {
-    let num_scans = dia_data.quadrupole_observations.len();
-    (0..num_scans)
-        .map(|scan| scan as f32 / num_scans as f32)
-        .collect()
 }
 
 /// Scores the candidates of `dia_data` with the blocks of `params.feature_set`, after computing the whole-run inputs
