@@ -245,3 +245,47 @@ mod isolation_windows {
         assert!(both.fragment_intensity_library[0] > own.fragment_intensity_library[0]);
     }
 }
+
+#[test]
+fn test_fragment_centroids_are_the_peaks_of_each_cycle_of_the_coeluting_fragments() {
+    use crate::candidate::{Candidate, CandidateCollection};
+    use crate::peak_group_scoring::tests::feature_sets::{library, APEX_CYCLE, FRAGMENTS};
+
+    // Given: a peak group whose fragment peaks alternate between 5 ppm above and below the library m/z, with a last
+    // fragment that does not follow the elution profile
+    let (interfered, coeluting) = FRAGMENTS.split_last().unwrap();
+    let spectra: Vec<_> = (0..2 * APEX_CYCLE)
+        .map(|cycle| {
+            let shift = if cycle % 2 == 0 { 5e-6 } else { -5e-6 };
+            let profile = 1.0 / (1.0 + cycle.abs_diff(APEX_CYCLE) as f32);
+            let peaks = coeluting
+                .iter()
+                .map(|&(mz, intensity)| (mz, intensity * profile))
+                .chain([(interfered.0, interfered.1 / profile)])
+                .map(|(mz, intensity)| (mz * (1.0 + shift), intensity))
+                .collect();
+            (cycle as f32, peaks)
+        })
+        .collect();
+    let run = crate::dia_data::DIAData::from_spectra(&[[499.0, 502.0]], &spectra);
+    let mut params = QuantificationParameters::new();
+    params.tolerance_ppm = 10.0;
+    let apex = Candidate::new(0, 0, 1.0, APEX_CYCLE - 2, APEX_CYCLE, APEX_CYCLE + 3);
+
+    // When: the centroids of the candidate are extracted
+    let centroids = super::algorithm::fragment_centroids(
+        &params,
+        &run,
+        &library(),
+        &CandidateCollection::from_vec(vec![apex]),
+        0.7,
+    );
+
+    // Then: each coeluting fragment has one centroid per cycle, each 5 ppm from the library m/z
+    assert_eq!(centroids.len(), 5 * coeluting.len());
+    for (mz_library, mz_observed) in centroids {
+        assert_ne!(mz_library, interfered.0);
+        let error = (mz_observed - mz_library) / mz_library * 1e6;
+        assert!((error.abs() - 5.0).abs() < 1.0, "{error} ppm");
+    }
+}

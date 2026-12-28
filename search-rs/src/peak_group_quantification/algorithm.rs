@@ -1,13 +1,13 @@
 //! Quantification of a candidate, with each fragment row summed over the isolation windows that hold its signal
 //! (see `crate::isolation`).
 
-use numpy::ndarray::Axis;
+use numpy::ndarray::{Array2, Axis};
 use rayon::prelude::*;
 use std::time::Instant;
 
 use super::QuantificationParameters;
 use crate::candidate::{Candidate, CandidateCollection};
-use crate::isolation::IsolatedPrecursor;
+use crate::isolation::{FragmentRow, IsolatedPrecursor};
 use crate::isotope::{isotope_eligible_fragments, isotope_mz, MONOISOTOPIC};
 use crate::peak_group_scoring::utils::{
     correlation_axis_0, filter_non_zero, median_axis_0, normalize_profiles,
@@ -83,39 +83,11 @@ pub(super) fn quantify_precursor<T: DIADataTrait>(
         candidate.cycle_stop,
         candidate.cycle_center,
     );
-    if cycle_stop == cycle_start || cycle_center < cycle_start || cycle_center >= cycle_stop {
-        return None;
-    }
-    let isolation = IsolatedPrecursor::new(
-        dia_data,
-        precursor.mz,
-        precursor.charge,
-        candidate.centred_mobility_filter(
-            dia_data,
-            precursor,
-            precursor.mobility_filter(params.mobility_tolerance),
-            params.tolerance_ppm,
-        ),
-    )?;
-    let rows = isolation.fragment_rows(precursor, isotope_eligible, MIN_EXPECTED_SIGNAL);
-    let (xic, mz) = isolation.extract(
-        dia_data,
-        precursor,
-        &rows,
-        cycle_start,
-        cycle_stop,
-        params.tolerance_ppm,
-    );
+    let (rows, xic, mz) = extract_rows(params, dia_data, precursor, isotope_eligible, candidate)?;
 
     let row_mz: Vec<f32> = rows.iter().map(|row| row.mz(precursor)).collect();
     let (mz_observed, mass_error) = calculate_fragment_mz_and_errors(&mz, &xic, &row_mz);
-    let normalized = normalize_profiles(&xic, 1);
-    let monoisotopic: Vec<usize> = (0..rows.len())
-        .filter(|&r| rows[r].isotope == MONOISOTOPIC)
-        .collect();
-    let median_profile =
-        median_axis_0(&filter_non_zero(&normalized.select(Axis(0), &monoisotopic)));
-    let correlation = correlation_axis_0(&median_profile, &normalized);
+    let correlation = profile_correlation(&rows, &xic);
     let intensity = xic.sum_axis(Axis(1));
 
     let of_fragment =
@@ -161,4 +133,96 @@ pub(super) fn quantify_precursor<T: DIADataTrait>(
         fragment_mass_error_observed: mass_error,
     }
     .filter_fragments_by_intensity(0.0)
+}
+
+/// The correlation of each row with the median profile of the M0 rows.
+fn profile_correlation(rows: &[FragmentRow], xic: &Array2<f32>) -> Vec<f32> {
+    let normalized = normalize_profiles(xic, 1);
+    let monoisotopic: Vec<usize> = (0..rows.len())
+        .filter(|&r| rows[r].isotope == MONOISOTOPIC)
+        .collect();
+    let median_profile =
+        median_axis_0(&filter_non_zero(&normalized.select(Axis(0), &monoisotopic)));
+    correlation_axis_0(&median_profile, &normalized)
+}
+
+/// The fragment rows of a candidate, their XICs and their observed m/z, as rows × cycles.
+fn extract_rows<T: DIADataTrait>(
+    params: &QuantificationParameters,
+    dia_data: &T,
+    precursor: &Precursor,
+    isotope_eligible: &[bool],
+    candidate: &Candidate,
+) -> Option<(Vec<FragmentRow>, Array2<f32>, Array2<f32>)> {
+    let (cycle_start, cycle_stop, cycle_center) = (
+        candidate.cycle_start,
+        candidate.cycle_stop,
+        candidate.cycle_center,
+    );
+    if cycle_stop == cycle_start || cycle_center < cycle_start || cycle_center >= cycle_stop {
+        return None;
+    }
+    let isolation = IsolatedPrecursor::new(
+        dia_data,
+        precursor.mz,
+        precursor.charge,
+        candidate.centred_mobility_filter(
+            dia_data,
+            precursor,
+            precursor.mobility_filter(params.mobility_tolerance),
+            params.tolerance_ppm,
+        ),
+    )?;
+    let rows = isolation.fragment_rows(precursor, isotope_eligible, MIN_EXPECTED_SIGNAL);
+    let (xic, mz) = isolation.extract(
+        dia_data,
+        precursor,
+        &rows,
+        cycle_start,
+        cycle_stop,
+        params.tolerance_ppm,
+    );
+    Some((rows, xic, mz))
+}
+
+/// The library and observed m/z of each M0 fragment in each cycle of the candidates, for the fragments with a profile
+/// correlation above `min_correlation`.
+///
+/// `fragment_mz_observed` of `quantify_generic` is the intensity-weighted mean of these centroids per fragment, so it
+/// spreads less than the peaks that the tolerance has to hold.
+pub(super) fn fragment_centroids<T: DIADataTrait + Sync>(
+    params: &QuantificationParameters,
+    dia_data: &T,
+    lib: &SpecLibFlat,
+    candidates: &CandidateCollection,
+    min_correlation: f32,
+) -> Vec<(f32, f32)> {
+    candidates
+        .par_iter()
+        .filter_map(|candidate| {
+            let precursor = lib.get_precursor_by_idx_filtered(
+                candidate.precursor_idx,
+                ShortIons::Keep,
+                params.top_k_fragments,
+            )?;
+            let no_isotopes = vec![false; precursor.fragment_mz.len()];
+            let (rows, xic, mz) =
+                extract_rows(params, dia_data, &precursor, &no_isotopes, candidate)?;
+            let correlation = profile_correlation(&rows, &xic);
+            Some(
+                xic.indexed_iter()
+                    .filter(|&((row, _), &intensity)| {
+                        intensity > 0.0 && correlation[row] > min_correlation
+                    })
+                    .map(|((row, cycle), _)| {
+                        (
+                            precursor.fragment_mz_library[rows[row].fragment],
+                            mz[[row, cycle]],
+                        )
+                    })
+                    .collect::<Vec<_>>(),
+            )
+        })
+        .flatten_iter()
+        .collect()
 }
