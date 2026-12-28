@@ -37,9 +37,10 @@ pub fn check_mobility(mobility: f32) -> Result<f32, String> {
 /// Which ion mobility (1/K0) range a precursor's peaks may come from.
 ///
 /// Data without an ion mobility dimension ignores it.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub enum MobilityFilter {
     /// No mobility restriction: every scan that isolated the precursor counts.
+    #[default]
     Any,
     /// Only peaks whose scan lies within `mobility ± tolerance`.
     Window { mobility: f32, tolerance: f32 },

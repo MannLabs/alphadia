@@ -3,7 +3,7 @@ use numpy::ndarray::Array2;
 use super::*;
 use crate::peak_group_scoring::feature_block::FeatureBlock;
 use crate::peak_group_scoring::flank::*;
-use crate::peak_group_scoring::utils::apex_window;
+use crate::peak_group_scoring::utils::{apex_window, shares};
 
 /// The features of the XICs `xic` with the apex at column `apex`
 fn features(
@@ -14,7 +14,7 @@ fn features(
 ) -> ApexCoincidenceFeatures {
     calculate_apex_coincidence_features(
         &ContextXic::new(xic.clone(), apex, flank_min_distance),
-        library,
+        &shares(library),
     )
 }
 
@@ -198,7 +198,7 @@ fn test_apex_hit_measures_count_the_hits_at_and_next_to_the_apex() {
     // When: the apex hits are measured
     let hits = ApexHits::new(
         &ContextXic::new(xic.clone(), apex, FLANK_MIN_DISTANCE),
-        &library,
+        &shares(&library),
     )
     .unwrap();
     let measures = hits.measures();

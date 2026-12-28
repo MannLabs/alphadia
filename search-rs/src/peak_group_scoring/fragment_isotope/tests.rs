@@ -1,6 +1,7 @@
 use super::*;
 use crate::constants::{FragmentType, Loss};
 use crate::isotope::MONOISOTOPIC;
+use crate::peak_group_scoring::utils::coeluting;
 use numpy::ndarray::{array, Array2};
 
 const FRAGMENT_MZ: [f32; 2] = [1001.0, 1001.0];
@@ -55,7 +56,7 @@ fn calculate(
     calculate_fragment_isotope_features(
         &isotope_xics(mplus1_xic, mminus1_xic, &[true, true]),
         &precursor(),
-        correlations,
+        &coeluting(correlations),
     )
 }
 
@@ -127,10 +128,10 @@ fn test_fragments_that_do_not_coelute_are_left_out() {
 #[test]
 fn test_only_eligible_coeluting_fragments_with_signal_count_for_the_isotope_features() {
     // Given: an eligible, co-eluting fragment with signal, and fragments that miss one condition each
-    let counts = counts_for_isotope_features(true, 0.9, 10.0);
-    let ineligible = counts_for_isotope_features(false, 0.9, 10.0);
-    let not_coeluting = counts_for_isotope_features(true, 0.1, 10.0);
-    let without_signal = counts_for_isotope_features(true, 0.9, 0.0);
+    let counts = counts_for_isotope_features(true, true, 10.0);
+    let ineligible = counts_for_isotope_features(false, true, 10.0);
+    let not_coeluting = counts_for_isotope_features(true, false, 10.0);
+    let without_signal = counts_for_isotope_features(true, true, 0.0);
 
     // When / Then: only the first fragment counts
     assert!(counts);
@@ -148,7 +149,7 @@ fn test_fragment_isotopes_of_an_ineligible_fragment_do_not_count() {
     let features = calculate_fragment_isotope_features(
         &isotope_xics(&isotope_xic, &isotope_xic, &[true, false]),
         &precursor(),
-        &[0.9, 0.9],
+        &[true, true],
     );
 
     // Then: only the first fragment counts, also in the library-intensity total

@@ -8,9 +8,7 @@ use numpy::ndarray::Array2;
 use std::cmp::Ordering;
 
 use crate::isotope::{expected_mplus1_ratio, isotope_mz, MMINUS1};
-use crate::peak_group_scoring::utils::{
-    apex_window, calculate_correlation_safe, COELUTION_MIN_CORRELATION,
-};
+use crate::peak_group_scoring::utils::{apex_window, calculate_correlation_safe};
 
 /// Charges of the other ion that the shadow traces cover.
 pub const SHADOW_CHARGES: [u8; 2] = [1, 2];
@@ -34,17 +32,16 @@ pub fn shadow_mz(fragment_mz: &[f32]) -> Vec<f32> {
         .collect()
 }
 
-/// The share of the coherent fragments that are shadowed, weighted by library intensity. 0 if the input shapes do not
+/// The share of the co-eluting fragments that are shadowed, weighted by library intensity. 0 if the input shapes do not
 /// match.
 ///
-/// A fragment is coherent if its correlation with the median profile is above `COELUTION_MIN_CORRELATION`. The rows of
-/// `shadow_xic` have the order of `shadow_mz`, and `apex` is the apex cycle of `median_profile`.
+/// The rows of `shadow_xic` have the order of `shadow_mz`, and `apex` is the apex cycle of `median_profile`.
 pub fn shadow_lib_share(
     xic: &Array2<f32>,
     shadow_xic: &Array2<f32>,
     median_profile: &[f32],
     apex: usize,
-    correlations: &[f32],
+    coeluting: &[bool],
     library_intensity: &[f32],
     fragment_mz: &[f32],
 ) -> f32 {
@@ -53,7 +50,7 @@ pub fn shadow_lib_share(
         || n_cycles == 0
         || shadow_xic.dim() != (SHADOW_CHARGES.len() * n_fragments, n_cycles)
         || median_profile.len() != n_cycles
-        || correlations.len() != n_fragments
+        || coeluting.len() != n_fragments
         || library_intensity.len() != n_fragments
         || fragment_mz.len() != n_fragments
     {
@@ -70,7 +67,8 @@ pub fn shadow_lib_share(
 
     let mut shadowed_lib = 0.0f32;
     let mut coherent_lib = 0.0f32;
-    for f in 0..n_fragments {
+    for f in (0..n_fragments).filter(|&f| coeluting[f]) {
+        // the shadow trace with the most apex signal; on a tie the later charge, as `Iterator::max_by`
         let (row, z) = SHADOW_CHARGES
             .iter()
             .enumerate()
@@ -90,15 +88,11 @@ pub fn shadow_lib_share(
         let expected_ratio = expected_mplus1_ratio(isotope_mz(fragment_mz[f], z, MMINUS1), z);
 
         let share = library_intensity[f] / total;
-        let coherent = correlations[f] > COELUTION_MIN_CORRELATION;
-        let shadowed = coherent
-            && shadow_corr > SHADOW_MIN_CORRELATION
+        let shadowed = shadow_corr > SHADOW_MIN_CORRELATION
             && shadow_ratio > SHADOW_MIN_EXPLAINED / expected_ratio;
-        if coherent {
-            coherent_lib += share;
-            if shadowed {
-                shadowed_lib += share;
-            }
+        coherent_lib += share;
+        if shadowed {
+            shadowed_lib += share;
         }
     }
 

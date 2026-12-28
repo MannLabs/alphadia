@@ -217,7 +217,7 @@ mod shadow {
             shadow,
             &PEAK,
             PEAK_APEX,
-            &[0.99; N],
+            &[true; N],
             &library(),
             &mz(),
         )
@@ -282,7 +282,7 @@ mod shadow {
             &shadow,
             &PEAK,
             PEAK_APEX,
-            &[0.1, 0.99, 0.99, 0.99],
+            &[false, true, true, true],
             &library(),
             &mz(),
         );
@@ -298,7 +298,7 @@ mod shadow {
                 &Array2::zeros((2 * N, CYCLES)),
                 &PEAK[..3],
                 profile_apex(&PEAK[..3], 0),
-                &[0.99; N],
+                &[true; N],
                 &library(),
                 &mz(),
             ),
