@@ -348,6 +348,10 @@ search_output:
   # below that run's detection limit instead of being dropped, and fragments with a poor XIC correlation in a run are
   # down-weighted in that run. Trades replicate precision of faint precursors for ratio accuracy.
   fragment_censoring_correction: True
+  # varmodel_directlfq (rust backend): use the M0 and M+1 peak of a precursor in the MS1 scans as additional evidence for
+  # its quantity, weighted by how clean they are. The search has to run with this setting, since it reads the MS1 signal.
+  # Runs without MS1 scans and ion mobility data are quantified from the fragments alone.
+  ms1_quantification: True
 
   # Correct intensity drifts along the gradient that differ between runs (e.g. a spray that weakens late in one run),
   # so that they do not show up as fold changes. The drift is corrected on the precursor intensities along the retention time

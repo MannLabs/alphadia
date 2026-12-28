@@ -276,6 +276,7 @@ def varmodel_precursor_table(
     intensity_df: pd.DataFrame,
     correlation_df: pd.DataFrame,
     fragment_censoring_correction: bool,
+    ms1_psm_df: pd.DataFrame | None = None,
 ) -> pd.DataFrame:
     """Estimate the precursor quantities with the variance-model fit.
 
@@ -291,6 +292,8 @@ def varmodel_precursor_table(
     fragment_censoring_correction: bool
         With at least two runs, a fragment missing in a run where its precursor is quantified counts as below that
         run's detection limit instead of being dropped, and fragment values are weighted by their XIC correlation
+    ms1_psm_df: pd.DataFrame | None
+        If given, the PSMs whose MS1 signal is additional evidence for the quantities
 
     Returns
     -------
@@ -327,6 +330,9 @@ def varmodel_precursor_table(
         np.ascontiguousarray(correlation.T),
         fragment_censoring_correction=fragment_censoring_correction
         and len(run_columns) >= MIN_RUNS_FOR_FRAGMENT_CENSORING_CORRECTION,
+        ms1=None
+        if ms1_psm_df is None
+        else _ms1_signal(ms1_psm_df, run_columns, precursor_hashes),
     )
     logger.info(
         f"Variance-model fit: residual scale {result['residual_scale']:.3f} log2, "
@@ -351,6 +357,31 @@ def varmodel_precursor_table(
     precursor_df.insert(0, ION_COLUMN, precursor_hashes)
     precursor_df[run_columns] = np.nan_to_num(np.power(2.0, result["quantity"].T))
     return precursor_df
+
+
+def _ms1_signal(
+    psm_df: pd.DataFrame, runs: list[str], precursor_hashes: np.ndarray
+) -> np.ndarray | None:
+    """MS1 signal of the precursors per run, `(runs, precursors, VarModelQuantification.ms1_columns)`, 0 where there is none.
+
+    None if the search did not quantify the MS1 signal, e.g. with the Python backend.
+    """
+    columns = VarModelQuantification.ms1_columns()
+    if not set(columns).issubset(psm_df.columns):
+        logger.warning(
+            "The search results have no MS1 signal, the fragments alone give the quantities"
+        )
+        return None
+    run = pd.Index(runs).get_indexer(psm_df["run"])
+    precursor = pd.Index(precursor_hashes).get_indexer(
+        psm_df[QuantificationLevelKey.PRECURSOR]
+    )
+    is_quantified = (run >= 0) & (precursor >= 0)
+    ms1 = np.zeros((len(runs), len(precursor_hashes), len(columns)), dtype=np.float32)
+    ms1[run[is_quantified], precursor[is_quantified]] = np.nan_to_num(
+        psm_df.loc[is_quantified, columns].to_numpy(dtype=np.float32)
+    )
+    return ms1
 
 
 def quantselect_lfq(

@@ -375,6 +375,27 @@ def test_quantify_candidates_sets_the_fragment_isotopes_of_the_quantification(
 HANDLER = "alphadia.workflow.peptidecentric.rust.extraction_handler"
 
 
+@pytest.mark.parametrize(
+    ("ms1", "has_mobility", "expected"),
+    [(False, False, False), (True, False, True), (True, True, False)],
+)
+@patch(f"{HANDLER}.parse_quantification", return_value=(MagicMock(), MagicMock()))
+@patch(f"{HANDLER}.PeakGroupQuantification")
+def test_quantify_candidates_reads_ms1_only_without_ion_mobility(
+    mock_quantification, mock_parse_quantification, ms1, has_mobility, expected
+):
+    # Given: a handler of a run with or without ion mobility
+    handler = _create_handler({})
+    handler._dia_data.has_mobility = has_mobility
+
+    # When: the handler quantifies candidates with or without MS1
+    with patch.object(handler, "add_columns_from_library"):
+        handler.quantify_candidates(MagicMock(name="candidates"), None, ms1=ms1)
+
+    # Then
+    assert mock_quantification.call_args.args[0].ms1 is expected
+
+
 class _RecordingScoringParameters:
     """Stands in for alphadia_search_rs.ScoringParameters, which needs a release with the MS1 parameters."""
 

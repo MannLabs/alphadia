@@ -294,6 +294,9 @@ class QuantOutputBuilder:
             fragment_censoring_correction=self.config["search_output"][
                 "fragment_censoring_correction"
             ],
+            ms1_psm_df=self._psm_no_decoys_df
+            if self.config["search_output"]["ms1_quantification"]
+            else None,
         )
         if self._is_drift_corrected():
             precursor_df = correct_precursor_intensity_drift(
