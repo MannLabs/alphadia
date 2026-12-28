@@ -33,6 +33,7 @@ PRECURSOR_IDX_MASK = 0xFFFFFFFF
 
 # per-run fragment features accumulated for directLFQ and the variance model
 DEFAULT_FEATURE_COLUMNS = ["intensity", "correlation"]
+BACKGROUND_COLUMN = "background"
 
 # the fragment censoring correction estimates its dropout curves and quality weights from fragments seen in several
 # runs; with fewer runs there are no ratios to protect and the plain fit is used
@@ -276,6 +277,7 @@ def varmodel_precursor_table(
     intensity_df: pd.DataFrame,
     correlation_df: pd.DataFrame,
     fragment_censoring_correction: bool,
+    background_df: pd.DataFrame | None = None,
 ) -> pd.DataFrame:
     """Estimate the precursor quantities with the variance-model fit.
 
@@ -291,6 +293,8 @@ def varmodel_precursor_table(
     fragment_censoring_correction: bool
         With at least two runs, a fragment missing in a run where its precursor is quantified counts as below that
         run's detection limit instead of being dropped, and fragment values are weighted by their XIC correlation
+    background_df: pd.DataFrame | None
+        Background in every fragment intensity, aligned row by row with intensity_df. None models no background
 
     Returns
     -------
@@ -319,6 +323,12 @@ def varmodel_precursor_table(
         1.0,
     )
 
+    background_option = {}
+    if background_df is not None:
+        background_option["background"] = np.ascontiguousarray(
+            np.nan_to_num(background_df[run_columns].to_numpy(dtype=np.float32)).T
+        )
+
     result = VarModelQuantification().fit(
         np.ascontiguousarray(intensity.T),
         intensity_library,
@@ -327,6 +337,7 @@ def varmodel_precursor_table(
         np.ascontiguousarray(correlation.T),
         fragment_censoring_correction=fragment_censoring_correction
         and len(run_columns) >= MIN_RUNS_FOR_FRAGMENT_CENSORING_CORRECTION,
+        **background_option,
     )
     logger.info(
         f"Variance-model fit: residual scale {result['residual_scale']:.3f} log2, "

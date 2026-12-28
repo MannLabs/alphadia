@@ -92,7 +92,9 @@ def test_fragments_without_library_intensity_are_ignored_with_a_warning(caplog):
     )
 
 
-def _fit_call(intensity_df, correlation_df, fragment_censoring_correction):
+def _fit_call(
+    intensity_df, correlation_df, fragment_censoring_correction, background_df=None
+):
     """Positional arguments and keyword options the precursor table passes to the backend fit."""
     n_precursors = intensity_df["precursor_idx"].nunique()
     n_runs = len([c for c in RUNS if c in intensity_df])
@@ -108,6 +110,7 @@ def _fit_call(intensity_df, correlation_df, fragment_censoring_correction):
             intensity_df,
             correlation_df,
             fragment_censoring_correction=fragment_censoring_correction,
+            background_df=background_df,
         )
     return backend.return_value.fit.call_args
 
@@ -166,3 +169,23 @@ def test_a_single_run_uses_the_plain_fit():
 
     # Then
     assert options == {"fragment_censoring_correction": False}
+
+
+def test_the_background_is_passed_by_run():
+    # Given two runs with a background, one value missing
+    intensity_library = np.array([1.0, 0.5])
+    intensity = np.array([[100.0, 200.0], [50.0, 100.0]])
+    intensity_df = _fragment_table(intensity_library, np.zeros(2, dtype=int), intensity)
+    background_df = intensity_df.assign(run1=[5.0, np.nan], run2=[6.0, 7.0])
+
+    # When
+    _, options = _fit_call(
+        intensity_df,
+        _correlation_table(intensity_df),
+        fragment_censoring_correction=False,
+        background_df=background_df,
+    )
+
+    # Then
+    assert options["background"].flags["C_CONTIGUOUS"]
+    np.testing.assert_array_equal(options["background"], [[5.0, 0.0], [6.0, 7.0]])

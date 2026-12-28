@@ -15,6 +15,7 @@ from alphadia.outputtransform.quantification.intensity_drift_correction import (
     correct_precursor_intensity_drift,
 )
 from alphadia.outputtransform.quantification.quant_builder import (
+    BACKGROUND_COLUMN,
     DEFAULT_FEATURE_COLUMNS,
     INTENSITY_LIBRARY_COLUMN,
     LFQOutputConfig,
@@ -131,6 +132,9 @@ class QuantOutputBuilder:
             else []
         )
 
+        if self._is_background_corrected():
+            columns = [*columns, BACKGROUND_COLUMN]
+
         self.fragment_loader = FragmentQuantLoader(
             self._psm_no_decoys_df,
             columns=columns,
@@ -184,6 +188,12 @@ class QuantOutputBuilder:
         }
 
         return lfq_results, merge_quant_levels_to_psm(self.psm_df, level_dfs)
+
+    def _is_background_corrected(self) -> bool:
+        return (
+            self._normalization_method == NormalizationMethods.VARMODEL_DIRECTLFQ
+            and self.config["search_output"]["fragment_background_correction"]
+        )
 
     def _is_drift_corrected(self) -> bool:
         return self.config["search_output"]["intensity_drift_correction"]
@@ -294,6 +304,9 @@ class QuantOutputBuilder:
             fragment_censoring_correction=self.config["search_output"][
                 "fragment_censoring_correction"
             ],
+            background_df=feature_dfs_dict[BACKGROUND_COLUMN].loc[intensity_df.index]
+            if self._is_background_corrected()
+            else None,
         )
         if self._is_drift_corrected():
             precursor_df = correct_precursor_intensity_drift(

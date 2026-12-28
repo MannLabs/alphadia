@@ -348,6 +348,9 @@ search_output:
   # below that run's detection limit instead of being dropped, and fragments with a poor XIC correlation in a run are
   # down-weighted in that run. Trades replicate precision of faint precursors for ratio accuracy.
   fragment_censoring_correction: True
+  # varmodel_directlfq: model the background measured next to each fragment peak as part of its intensity. Background
+  # compresses ratios. A precursor is corrected as far as its ratios between the runs are reproducible.
+  fragment_background_correction: True
 
   # Correct intensity drifts along the gradient that differ between runs (e.g. a spray that weakens late in one run),
   # so that they do not show up as fold changes. The drift is corrected on the precursor intensities along the retention time

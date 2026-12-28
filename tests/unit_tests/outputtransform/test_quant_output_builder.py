@@ -34,6 +34,7 @@ def config():
             "protein_level_lfq": True,
             "min_k_fragments": 3,
             "fragment_censoring_correction": False,
+            "fragment_background_correction": False,
             "min_correlation": 0.5,
             "min_nonnan": 1,
             "num_samples_quadratic": 50,
@@ -565,6 +566,33 @@ class TestVarModelQuantification:
             QuantificationLevelName.PEPTIDE,
             QuantificationLevelName.PROTEIN,
         }
+
+    def test_background_correction_passes_the_background_of_the_filtered_fragments(
+        self, varmodel_psm_df, varmodel_config
+    ):
+        # Given
+        varmodel_config["search_output"]["fragment_background_correction"] = True
+        builder = QuantOutputBuilder(varmodel_psm_df, varmodel_config)
+        feature_dfs = _varmodel_feature_dfs()
+        feature_dfs["background"] = feature_dfs["intensity"].copy()
+
+        # When
+        with patch(
+            "alphadia.outputtransform.quantification.quant_output_builder.varmodel_precursor_table",
+            wraps=quant_builder.varmodel_precursor_table,
+        ) as spy_varmodel:
+            spy_varmodel.side_effect = lambda *args, background_df, **kwargs: (
+                quant_builder.varmodel_precursor_table(*args, **kwargs)
+            )
+            builder._quantify_with_varmodel_precursors(
+                builder._requested_quant_level_configs(), feature_dfs
+            )
+
+        # Then
+        assert "background" in builder.fragment_loader.columns
+        intensity_df = spy_varmodel.call_args.args[0]
+        background_df = spy_varmodel.call_args.kwargs["background_df"]
+        pd.testing.assert_index_equal(background_df.index, intensity_df.index)
 
     def test_directlfq_rollup_uses_the_fragments(self, varmodel_psm_df, config):
         # Given the directLFQ precursor rollup
