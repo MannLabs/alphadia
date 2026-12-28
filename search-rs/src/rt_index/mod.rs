@@ -5,6 +5,8 @@ const MIN_CYCLES: f32 = 10.0;
 pub struct RTIndex {
     pub rt: Array1<f32>,
     delta_t: f32,
+    /// end of the last cycle, infinite if the run ends with it
+    rt_end: f32,
 }
 
 impl Default for RTIndex {
@@ -28,6 +30,7 @@ impl RTIndex {
         Self {
             rt: Array1::from_vec(Vec::new()),
             delta_t: 1.0, // default fallback
+            rt_end: f32::INFINITY,
         }
     }
 
@@ -52,7 +55,22 @@ impl RTIndex {
     pub fn from_rt(spectrum_rt: ArrayView1<'_, f32>, cycle_len: usize) -> Self {
         let rt = spectrum_rt.slice(s![..;cycle_len]).to_owned();
         let delta_t = Self::calculate_mean_delta_t(&rt);
-        Self { rt, delta_t }
+        Self {
+            rt,
+            delta_t,
+            rt_end: f32::INFINITY,
+        }
+    }
+
+    /// The index with the end of the last cycle at `rt_end`.
+    pub fn with_rt_end(mut self, rt_end: f32) -> Self {
+        self.rt_end = rt_end;
+        self
+    }
+
+    /// RT at which cycle `cycle_idx` starts, or the end of the last cycle if there is no such cycle.
+    pub fn cycle_start_rt(&self, cycle_idx: usize) -> f32 {
+        self.rt.get(cycle_idx).copied().unwrap_or(self.rt_end)
     }
 
     /// Finds the index range within the retention time array that falls within a tolerance window.
