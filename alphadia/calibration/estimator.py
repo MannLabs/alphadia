@@ -35,6 +35,12 @@ class CalibrationMetrics:
     median_variance: float
 
 
+def encode_sequences(sequences: pd.Series) -> np.ndarray:
+    """Return the ASCII letters of `sequences` for the Rust estimator, one row per sequence, padded with zeros."""
+    letters = sequences.to_numpy(dtype=bytes)
+    return letters.view(np.uint8).reshape(len(letters), letters.itemsize)
+
+
 class CalibrationEstimator:
     """A single estimator for a property (e.g. mz, rt, or mobility).
 
@@ -53,6 +59,7 @@ class CalibrationEstimator:
         input_column: str,
         target_column: str,
         output_column: str,
+        sequence_column: str | None = None,
     ):
         """Initialize the estimator.
 
@@ -77,6 +84,10 @@ class CalibrationEstimator:
         output_column : str
             Column the calibrated prediction is written to e.g. 'mz_calibrated'.
 
+        sequence_column : str | None, default=None
+            Column with the peptide sequence. If set, the estimator also corrects the deviation that depends on the
+            sequence, if that lowers the deviation of peptides that the correction was not fitted on.
+
         """
         self.name = name
         self._n_kernels = n_kernels
@@ -86,6 +97,7 @@ class CalibrationEstimator:
         self._input_column = input_column
         self._target_column = target_column
         self._output_column = output_column
+        self._sequence_column = sequence_column
 
         self._calibration_estimator = _RustCalibrationEstimator(
             n_kernels, self.transform_deviation
@@ -97,6 +109,11 @@ class CalibrationEstimator:
     def is_fitted(self) -> bool:
         """Return True when the last fit succeeded. The Rust estimator holds this state. A failed fit leaves it unfitted."""
         return self._calibration_estimator.is_fitted
+
+    @property
+    def corrects_sequences(self) -> bool:
+        """Return True when the last fit corrects the deviation that depends on the peptide sequence."""
+        return self._calibration_estimator.corrects_sequences
 
     @property
     def rust_estimator(self) -> _RustCalibrationEstimator:
@@ -135,6 +152,12 @@ class CalibrationEstimator:
         """Return the target column as a float32 array. See `_get_input_array`."""
         return df[self._target_column].to_numpy(dtype=np.float32)
 
+    def _get_sequences(self, df: pd.DataFrame) -> np.ndarray | None:
+        """Return the encoded sequences, None for an estimator without a sequence column."""
+        if self._sequence_column is None:
+            return None
+        return encode_sequences(df[self._sequence_column])
+
     def fit(
         self,
         df: pd.DataFrame,
@@ -166,7 +189,9 @@ class CalibrationEstimator:
 
         self.metrics = None
         try:
-            self._calibration_estimator.fit(input_values, target_values)
+            self._calibration_estimator.fit(
+                input_values, target_values, self._get_sequences(df)
+            )
         except Exception as e:  # noqa: BLE001
             logging.warning(f"Could not fit estimator {self.name}: {e}")
             return
@@ -213,7 +238,9 @@ class CalibrationEstimator:
             )
 
         predicted_values = np.asarray(
-            self._calibration_estimator.predict(self._get_input_array(df)),
+            self._calibration_estimator.predict(
+                self._get_input_array(df), self._get_sequences(df)
+            ),
             dtype=np.float64,
         )
 
@@ -239,7 +266,9 @@ class CalibrationEstimator:
 
         """
         observed, calibrated, residual = self._calibration_estimator.deviation(
-            self._get_input_array(df), self._get_target_array(df)
+            self._get_input_array(df),
+            self._get_target_array(df),
+            self._get_sequences(df),
         )
         input_values = df[[self._input_column]].to_numpy()
         return np.concatenate(
@@ -273,5 +302,8 @@ class CalibrationEstimator:
             raise ValueError("Confidence interval must be between 0 and 1")
 
         return self._calibration_estimator.ci(
-            self._get_input_array(df), self._get_target_array(df), ci
+            self._get_input_array(df),
+            self._get_target_array(df),
+            ci,
+            self._get_sequences(df),
         )

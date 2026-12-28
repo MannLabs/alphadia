@@ -1,7 +1,7 @@
 import numpy as np
 import pandas as pd
 
-from alphadia.calibration.estimator import CalibrationEstimator
+from alphadia.calibration.estimator import CalibrationEstimator, encode_sequences
 
 
 def _mz_testdata(n: int = 200) -> pd.DataFrame:
@@ -116,3 +116,48 @@ def test_failed_refit_leaves_the_estimator_unfitted():
     assert mz_calibration.is_fitted is False
     assert mz_calibration.metrics is None
     assert mz_calibration.ci(mz_df) is None
+
+
+def test_estimator_with_sequences_corrects_the_deviation_of_the_sequence():
+    """Test that only an estimator with a sequence column removes an RT error that depends on the sequence."""
+    # Given: peptides that elute 3 s later for each F, of which 400 are not used for the fit
+    rng = np.random.default_rng(0)
+    sequences = [
+        "".join(rng.choice(list("ACDEFK"), rng.integers(7, 12))) for _ in range(1000)
+    ]
+    rt_library = rng.uniform(0, 600, 1000)
+    late = 3.0 * np.array([sequence.count("F") for sequence in sequences])
+    df = pd.DataFrame(
+        {
+            "sequence": sequences,
+            "rt_library": rt_library,
+            "rt_observed": rt_library + late + rng.normal(0, 0.5, 1000),
+        }
+    )
+    columns = ("rt_library", "rt_observed", "rt_calibrated")
+    estimator = CalibrationEstimator("rt", 6, None, *columns, "sequence")
+    curve = CalibrationEstimator("rt", 6, None, *columns)
+
+    # When
+    estimator.fit(df[:600], plot=False)
+    curve.fit(df[:600], plot=False)
+
+    # Then
+    def error(calibration: CalibrationEstimator, rows: slice) -> float:
+        return np.median(np.abs(calibration.calc_deviation(df[rows])[:, 2]))
+
+    assert estimator.corrects_sequences
+    assert not curve.corrects_sequences
+    unseen = slice(600, None)
+    assert error(estimator, unseen) < 0.6
+    assert error(curve, unseen) > 1.0
+    # the deviations of the peptides of the fit are not too small
+    np.testing.assert_allclose(
+        error(estimator, slice(600)), error(estimator, unseen), rtol=0.2
+    )
+
+
+def test_encode_sequences_pads_with_zeros():
+    encoded = encode_sequences(pd.Series(["AC", "ACD"]))
+
+    np.testing.assert_array_equal(encoded, [[65, 67, 0], [65, 67, 68]])

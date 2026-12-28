@@ -39,6 +39,8 @@ class CalibrationManager(BaseManager):
         self,
         has_ms1: bool = True,
         has_mobility: bool = True,
+        *,
+        corrects_rt_sequences: bool = False,
         **kwargs,
     ):
         """Contains, updates and applies all calibrations for a single run.
@@ -57,6 +59,9 @@ class CalibrationManager(BaseManager):
         has_mobility : bool, default=True
             If True, a mobility estimator is included in the precursor group.
 
+        corrects_rt_sequences : bool, default=False
+            If True, the RT estimator also corrects the RT error that depends on the peptide sequence.
+
         kwargs :
              Passed to the parent class `BaseManager`.
 
@@ -66,6 +71,7 @@ class CalibrationManager(BaseManager):
 
         self._has_mobility = has_mobility
         self._has_ms1 = has_ms1
+        self._corrects_rt_sequences = corrects_rt_sequences
 
         self.all_fitted = False
         self.estimator_groups: EstimatorGroups = self._build_estimator_groups()
@@ -125,6 +131,7 @@ class CalibrationManager(BaseManager):
             input_column=CalibCols.RT_LIBRARY,
             target_column=CalibCols.RT_OBSERVED,
             output_column=CalibCols.RT_CALIBRATED,
+            sequence_column="sequence" if self._corrects_rt_sequences else None,
         )
 
         if self._has_mobility:

@@ -6,16 +6,13 @@ import numpy as np
 import pandas as pd
 import pytest
 from alphabase.spectral_library.flat import SpecLibFlat
-from alphadia_search_rs import DIAData, RtAdaptation
+from alphadia_search_rs import DIAData
 from alphadia_search_rs import SpecLibFlat as SpecLibFlatRust
 
 from alphadia.calibration.estimator import CalibrationEstimator
 from alphadia.constants.keys import CalibCols
 from alphadia.workflow.peptidecentric.library_init import init_spectral_library
-from alphadia.workflow.peptidecentric.rust.library import (
-    RustSpectralLibrary,
-    encode_sequences,
-)
+from alphadia.workflow.peptidecentric.rust.library import RustSpectralLibrary
 
 needs_ms1_library = pytest.mark.skipif(
     not hasattr(SpecLibFlatRust, "has_isotopes"),
@@ -370,57 +367,50 @@ def test_calibrated_mobility_is_the_python_calibration_of_the_library_mobility()
     )
 
 
-def _identifications(n: int) -> pd.DataFrame:
-    """Identifications whose library RT is 3 s too early for each F in the sequence."""
+def test_calibrated_rt_is_corrected_for_the_sequence():
+    """Test that each precursor of a view of an unsorted library gets the correction of its own sequence."""
+    # Given: an RT estimator that is fitted on peptides that elute 3 s later for each F
     rng = np.random.default_rng(0)
-    sequences = ["".join(rng.choice(list("ACDEFK"), 8)) for _ in range(n)]
-    rt = np.linspace(0, 600, n)
-    return pd.DataFrame(
-        {
-            "sequence": sequences,
-            "rt_library": rt,
-            "rt_observed": rt + 3.0 * np.array([s.count("F") for s in sequences]),
-        }
-    )
-
-
-def test_encode_sequences_pads_with_zeros():
-    # When
-    encoded = encode_sequences(pd.Series(["AC", "ACD"]))
-
-    # Then
-    np.testing.assert_array_equal(encoded, [[65, 67, 0], [65, 67, 68]])
-
-
-def test_with_adapted_rt_adapts_each_precursor_to_its_sequence():
-    """Test that every precursor of a view gets the adaptation of its own sequence, also when the library is not
-    sorted and the view does not hold all precursors."""
-    # Given: an adaptation, and a view without the first precursors of an unsorted library
-    df = _identifications(600)
+    sequences = ["".join(rng.choice(list("ACDEFK"), 8)) for _ in range(600)]
+    rt = np.linspace(0, 600, 600)
+    late = 3.0 * np.array([sequence.count("F") for sequence in sequences])
     estimator = CalibrationEstimator(
-        "rt", 6, None, "rt_library", "rt_observed", "rt_calibrated"
+        "rt",
+        6,
+        None,
+        CalibCols.RT_LIBRARY,
+        CalibCols.RT_OBSERVED,
+        CalibCols.RT_CALIBRATED,
+        "sequence",
     )
-    estimator.fit(df, plot=False)
-    adaptation = RtAdaptation.fit(
-        encode_sequences(df["sequence"]),
-        estimator.predict(df, inplace=False).astype(np.float32),
-        df["rt_observed"].to_numpy(np.float32),
+    estimator.fit(
+        pd.DataFrame(
+            {"sequence": sequences, "rt_library": rt, "rt_observed": rt + late}
+        ),
+        plot=False,
     )
     speclib = _flat_library()
     phenylalanines = speclib.precursor_df["precursor_idx"].to_numpy() % 4
     speclib._precursor_df["sequence"] = [
         "A" * (8 - n) + "F" * n for n in phenylalanines
     ]
-    speclib._precursor_df["rt_library"] = 300.0
     library = RustSpectralLibrary.from_speclib(speclib).subset(np.arange(10, 40))
+    column_name_handler = MagicMock()
+    column_name_handler.get_rt_column.return_value = CalibCols.RT_CALIBRATED
+    calibration_manager = MagicMock()
+    calibration_manager.get_estimator.return_value = estimator
 
     # When
-    adapted = library.with_adapted_rt(estimator, adaptation)
+    calibrated = library.calibrated(calibration_manager, column_name_handler)
 
-    # Then: the RT follows the sequence, for targets and decoys, and is not calibrated yet
-    table = adapted.get_precursor_df()
-    first = table["rt_library"][table["precursor_idx"] % 4 == 0].iloc[0]
-    expected = first + 3.0 * (table["precursor_idx"] % 4)
-    np.testing.assert_allclose(table["rt_library"], expected, atol=0.7)
-    assert adapted.rt_column == CalibCols.RT_LIBRARY
-    assert (library.get_precursor_df()["rt_library"] == 300.0).all()
+    # Then: the search RT is the one that the estimator predicts for the table, and the library RT stays
+    table = calibrated.get_precursor_df()
+    assert estimator.corrects_sequences
+    np.testing.assert_allclose(
+        table[CalibCols.RT_CALIBRATED],
+        estimator.predict(table, inplace=False),
+        rtol=1e-5,
+    )
+    np.testing.assert_array_equal(
+        table[CalibCols.RT_LIBRARY], library.get_precursor_df()[CalibCols.RT_LIBRARY]
+    )

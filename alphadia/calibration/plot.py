@@ -143,7 +143,9 @@ def plot_calibration(
         x_values = x_values[order]
         y_values = y_values[order]
 
-        ax_left.plot(x_values, y_values, color="red")
+        # with a correction for the sequence, the model is not one curve
+        style = "," if calibration.corrects_sequences else "-"
+        ax_left.plot(x_values, y_values, style, color="red")
 
         # plot the calibrated deviation
 
