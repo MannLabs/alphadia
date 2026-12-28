@@ -114,29 +114,5 @@ impl ScoreModel {
     }
 }
 
-/// The cutoff on `scores` that keeps as many of them as `dot_product_scores` keeps above `dot_product_cutoff`.
-///
-/// `scores[i]` and `dot_product_scores[i]` belong to the same peak. Without a peak above `dot_product_cutoff`, no
-/// score is above the returned cutoff.
-pub fn equivalent_cutoff(
-    scores: &[f32],
-    dot_product_scores: &[f32],
-    dot_product_cutoff: f32,
-) -> f32 {
-    let num_kept = dot_product_scores
-        .iter()
-        .filter(|&&score| score > dot_product_cutoff)
-        .count();
-    if num_kept == 0 {
-        return f32::INFINITY;
-    }
-    let mut descending: Vec<f32> = scores.iter().copied().filter(|s| !s.is_nan()).collect();
-    descending.sort_unstable_by(|a, b| b.total_cmp(a));
-    // A peak is kept with a score above the cutoff, so the cutoff is the next lower score.
-    descending
-        .get(num_kept)
-        .map_or(f32::NEG_INFINITY, |&next| next)
-}
-
 #[cfg(test)]
 mod tests;

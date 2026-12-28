@@ -1,4 +1,4 @@
-use crate::quadrupole_observation::add_peak_with_mz;
+use crate::packed_observation::add_peak_with_mz;
 use crate::traits::{DIADataTrait, MobilityFilter, QuadrupoleObservationTrait, ScanFilterOf};
 use numpy::ndarray::Array2;
 use std::ops::Range;
@@ -84,6 +84,16 @@ impl<'a, T: DIADataTrait> XicExtractor<'a, T> {
                 mz_values[mz_idx],
             );
         });
+    }
+
+    /// The number of peaks within the mass tolerance of each m/z, over the cycles and quadrupole observations of the
+    /// extractor.
+    pub fn count_peaks(&self, mz: &[f32]) -> Vec<u32> {
+        let mut num_peaks = vec![0; mz.len()];
+        self.for_each_row_peak(mz.iter().copied().enumerate(), |row, _, _, _| {
+            num_peaks[row] += 1
+        });
+        num_peaks
     }
 
     /// Calls `add_peak(row, cycle - cycle_start_idx, intensity, mz_idx)` for every peak within the mass tolerance of
