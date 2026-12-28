@@ -371,11 +371,11 @@ def test_perform_fdr_scores_the_divided_signal_in_the_final_round(
     assert rank.tolist() == [0, 0, 1]
     assert proba.tolist() == [0.1, 0.2, 0.3]
     assert claims.tolist() == [True, True, False]
-    # the signal is read with the tolerance and the peak width of the search, and peptides at any mobility compete
+    # the signal is read with the tolerance and the peak widths of the search
     assert mock_deconvolution.call_args.args == (
         OPTIMIZATION_CONTEXT.ms2_error,
         OPTIMIZATION_CONTEXT.fwhm_rt,
-        None,
+        OPTIMIZATION_CONTEXT.fwhm_mobility,
     )
     # the second FDR corrects the score of the first one with the features of the split, with target-decoy competition
     assert second["earlier_logit_column"] in names

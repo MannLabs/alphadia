@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import gc
 import logging
 from collections.abc import Callable
 from typing import TYPE_CHECKING
@@ -16,6 +15,7 @@ from alphadia.exceptions import TooFewPSMError
 from alphadia.fdr.plotting import plot_fdr
 from alphadia.fdr.utils import manage_torch_threads, train_test_split_indices
 from alphadia.fragcomp.fragcomp import compete_for_fragments
+from alphadia.utils import release_memory
 
 if TYPE_CHECKING:
     import pandas as pd
@@ -71,7 +71,7 @@ def _best_candidate_mask(
     decoy_logit = logistic_regression.decision_function(x_scaled)
     # The optimizer leaves a reference cycle that keeps the scaled features in memory.
     del x_scaled, logistic_regression
-    gc.collect()
+    release_memory()
 
     order = np.lexsort((decoy_logit, groups))
     is_first_of_group = np.ones(len(order), dtype=bool)

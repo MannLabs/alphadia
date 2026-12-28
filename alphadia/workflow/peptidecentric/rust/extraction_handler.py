@@ -431,10 +431,7 @@ class RustExtractionHandler(ExtractionHandler):
         return SignalDeconvolution(
             self._optimization_context.ms2_error,
             self._optimization_context.fwhm_rt,
-            # The library has mobilities for any run. Without ion mobility, they do not separate the peptides.
-            self._optimization_context.fwhm_mobility
-            if self._dia_data.has_mobility
-            else None,
+            self._optimization_context.fwhm_mobility,
         )
 
     def _peptides_of(self, psm_df: pd.DataFrame) -> pd.DataFrame:
