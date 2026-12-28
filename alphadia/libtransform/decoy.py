@@ -73,14 +73,8 @@ def make_decoys(
     if predict_rt:
         rt_column = library_rt_column(precursor_df)
         target_rt = precursor_df[rt_column].astype(np.float32)
-        mods = precursor_df["mods"].fillna("")
         decoys[rt_column] = decoy_rt(
-            sequence,
-            decoy_sequence,
-            naa,
-            mods.str.count("Oxidation@").to_numpy(dtype=np.uint8),
-            mods.str.count("Acetyl@").to_numpy(dtype=np.uint8),
-            target_rt.to_numpy(),
+            sequence, decoy_sequence, naa, target_rt.to_numpy()
         )
         logger.info(
             f"Median distance of the decoys to their target: {(decoys[rt_column] - target_rt).abs().median():.4g} of a "

@@ -104,10 +104,9 @@ def test_add_decoys_makes_the_decoys_of_alphabase(decoy_type):
 
 @patch("alphadia.libtransform.decoy.decoy_rt")
 def test_decoys_get_the_predicted_retention_time(mock_decoy_rt):
-    # Given: a library with modifications, and the retention time that alphadia-search-rs predicts for each target
+    # Given: a library, and the retention time that alphadia-search-rs predicts for each target
     precursor_df = _target_library().precursor_df
     precursor_df["rt_pred"] = 0.5
-    precursor_df.loc[:1, "mods"] = ["Acetyl@Protein_N-term;Oxidation@M", "Oxidation@M"]
     predicted = np.arange(len(precursor_df), dtype=np.float32)
     mock_decoy_rt.return_value = predicted
 
@@ -116,10 +115,8 @@ def test_decoys_get_the_predicted_retention_time(mock_decoy_rt):
 
     # Then
     np.testing.assert_array_equal(decoys["rt_pred"], predicted[decoys.index])
-    _, _, naa, num_oxidations, num_acetylations, rt = mock_decoy_rt.call_args.args
+    _, _, naa, rt = mock_decoy_rt.call_args.args
     np.testing.assert_array_equal(naa, precursor_df["nAA"])
-    np.testing.assert_array_equal(num_oxidations[:3], [1, 1, 0])
-    np.testing.assert_array_equal(num_acetylations[:3], [1, 0, 0])
     np.testing.assert_array_equal(rt, precursor_df["rt_pred"])
 
 
