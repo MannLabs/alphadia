@@ -7,6 +7,20 @@ use rand::{Rng, SeedableRng};
 
 const TOLERANCE_PPM: f32 = 15.0;
 
+/// The intensity that the store returns for `intensity`.
+pub(crate) fn stored_intensity(intensity: f32) -> f32 {
+    decode_intensity(encode_intensity(intensity))
+}
+
+/// Memory footprint of `observation` in bytes.
+fn memory_footprint_bytes(observation: &PackedObservation) -> usize {
+    std::mem::size_of::<PackedObservation>()
+        + std::mem::size_of_val(observation.peaks.as_slice())
+        + std::mem::size_of_val(observation.intensities.as_slice())
+        + std::mem::size_of_val(observation.block_starts.as_slice())
+        + std::mem::size_of_val(observation.spectrum_cycle_idx.as_slice())
+}
+
 /// A random observation with several peaks per bin around `center_mz`, and the cycles and peaks it holds. A cycle has
 /// zero, one or more spectra.
 fn random_observation(
@@ -307,7 +321,7 @@ fn test_memory_is_6_bytes_per_peak_plus_the_block_index() {
     let (observation, _, _) = random_observation(5, 100, 50, 600.0, 10);
     let blocks = MZIndex::global().len().div_ceil(64) + 1;
     assert_eq!(
-        observation.memory_footprint_bytes(),
+        memory_footprint_bytes(&observation),
         std::mem::size_of::<PackedObservation>() + 1000 * 6 + blocks * 4 + 100 * 2
     );
 }

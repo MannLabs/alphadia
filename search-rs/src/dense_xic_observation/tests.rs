@@ -1,6 +1,6 @@
 use super::*;
 use crate::dia_data::DIAData;
-use crate::packed_observation::stored_intensity;
+use crate::packed_observation::tests::stored_intensity;
 
 /// One isolation window, 199-201, and 11 cycles. Only cycle 10 has peaks: 200.0 and 200.1.
 fn simple_dia_data() -> DIAData {

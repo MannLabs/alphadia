@@ -1,5 +1,5 @@
 use super::*;
-use crate::packed_observation::stored_intensity;
+use crate::packed_observation::tests::stored_intensity;
 use numpy::PyArrayMethods;
 use pyo3::Python;
 

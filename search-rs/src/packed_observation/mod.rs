@@ -12,7 +12,7 @@ use std::sync::LazyLock;
 use crate::mz_index::MZIndex;
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 
 /// Bits of the spectrum index `k` in a word.
 const K_BITS: u32 = 26;
@@ -49,12 +49,6 @@ pub fn encode_intensity(intensity: f32) -> u16 {
 #[inline]
 pub fn decode_intensity(code: u16) -> f32 {
     INTENSITY_OF_CODE[code as usize]
-}
-
-/// The intensity that the store returns for `intensity`.
-#[cfg(test)]
-pub(crate) fn stored_intensity(intensity: f32) -> f32 {
-    decode_intensity(encode_intensity(intensity))
 }
 
 /// Adds a peak of `intensity` at `mz` to the XIC value `xic`, and updates `mean_mz` to the intensity-weighted mean m/z
@@ -328,16 +322,6 @@ impl PackedObservation {
                 )
             })
             .unzip()
-    }
-
-    /// Memory footprint of this observation in bytes.
-    #[cfg(test)]
-    pub fn memory_footprint_bytes(&self) -> usize {
-        std::mem::size_of::<Self>()
-            + self.peaks.len() * std::mem::size_of::<u32>()
-            + self.intensities.len() * std::mem::size_of::<u16>()
-            + self.block_starts.len() * std::mem::size_of::<u32>()
-            + self.spectrum_cycle_idx.len() * std::mem::size_of::<u16>()
     }
 }
 
