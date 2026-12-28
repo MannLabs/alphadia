@@ -8,7 +8,7 @@ use rayon::prelude::*;
 mod ms1_data;
 use crate::dia_cycle::detect_dia_cycle;
 use crate::mz_index::MZIndex;
-use crate::quadrupole_observation::QuadrupoleObservation;
+use crate::packed_observation::PackedObservation;
 use crate::rt_index::RTIndex;
 use crate::traits::MobilityFilter;
 use crate::utils::dict_array;
@@ -26,7 +26,7 @@ pub struct DIAData {
     /// retention time of each DIA cycle (of its first spectrum) and the mean cycle time
     pub rt_index: RTIndex,
     /// one observation per distinct MS2 isolation window, in order of first appearance; peaks indexed by cycle
-    pub quadrupole_observations: Vec<QuadrupoleObservation>,
+    pub quadrupole_observations: Vec<PackedObservation>,
     /// position of each quadrupole observation within its DIA cycle, from 0 (first MS2 spectrum) to below 1
     pub observation_positions: Vec<f32>,
     /// retention time of each regular MS2 spectrum in seconds, in acquisition order, [n_regular_ms2]
@@ -314,21 +314,22 @@ impl DIAData {
             .par_iter()
             .zip(window_spectra.par_iter())
             .map(|(&window, spectra)| {
-                let mut peaks: Vec<(usize, u16, f32)> = spectra
+                let peaks: Vec<Vec<(u32, f32)>> = spectra
                     .iter()
-                    .flat_map(|&(spectrum, cycle)| {
+                    .map(|&(spectrum, _)| {
                         (run.peak_start_idx[spectrum] as usize
                             ..run.peak_stop_idx[spectrum] as usize)
-                            .map(move |peak| {
-                                let bin = mz_index.find_closest_index(run.mz[peak]);
-                                (bin, cycle, run.intensity[peak])
+                            .map(|peak| {
+                                let bin = mz_index.find_closest_index(run.mz[peak]) as u32;
+                                (bin, run.intensity[peak])
                             })
+                            .collect()
                     })
                     .collect();
-                peaks.sort_by_key(|&(bin, _, _)| bin);
-                observation(window, num_cycles, &peaks)
+                let cycles = spectra.iter().map(|&(_, cycle)| cycle).collect();
+                PackedObservation::new(window, num_cycles, cycles, &peaks)
             })
-            .collect();
+            .collect::<Result<Vec<_>, String>>()?;
 
         let cycle_start_rt: Vec<f32> = cycle_first.iter().map(|&k| run.rt[regular[k].0]).collect();
         // The MS1 scans of the trailing padding must not count as scans of the last cycle.
@@ -489,46 +490,27 @@ fn build_ms1(
         return Ok(None);
     }
     let mz_index = MZIndex::global();
-    let mut peaks: Vec<(usize, u16, f32)> = (0..rt.len())
-        .flat_map(|scan| {
-            (peak_start[scan] as usize..peak_stop[scan] as usize).map(move |peak| {
-                let bin = mz_index.find_closest_index(peak_mz[peak]);
-                (bin, scan as u16, peak_intensity[peak])
-            })
+    let peaks: Vec<Vec<(u32, f32)>> = (0..rt.len())
+        .into_par_iter()
+        .map(|scan| {
+            (peak_start[scan] as usize..peak_stop[scan] as usize)
+                .map(|peak| {
+                    (
+                        mz_index.find_closest_index(peak_mz[peak]) as u32,
+                        peak_intensity[peak],
+                    )
+                })
+                .collect()
         })
         .collect();
-    peaks.sort_by_key(|&(bin, _, _)| bin);
-    let observation = observation([-1.0, -1.0], rt.len(), &peaks);
+    let scans = (0..rt.len()).map(|scan| scan as u16).collect();
+    let observation = PackedObservation::new([-1.0, -1.0], rt.len(), scans, &peaks)?;
     Ms1Data::new(observation, Array1::from_vec(rt.to_vec())).map(Some)
-}
-
-/// The observation of one isolation window, from its `(m/z bin, cycle, intensity)` peaks sorted
-/// by bin and cycle.
-fn observation(
-    isolation_window: [f32; 2],
-    num_cycles: usize,
-    peaks: &[(usize, u16, f32)],
-) -> QuadrupoleObservation {
-    let num_bins = MZIndex::global().len();
-    let mut observation = QuadrupoleObservation::new_with_capacity(
-        isolation_window,
-        num_cycles,
-        num_bins,
-        peaks.len(),
-    );
-    let mut peaks = peaks.iter().peekable();
-    for bin in 0..num_bins {
-        while let Some(&(_, cycle_idx, intensity)) = peaks.next_if(|&&(b, _, _)| b == bin) {
-            observation.add_peak_data(cycle_idx, intensity);
-        }
-        observation.finalize_slice();
-    }
-    observation
 }
 
 // Implement the DIADataTrait for DIAData
 impl crate::traits::DIADataTrait for DIAData {
-    type QuadrupoleObservation = crate::quadrupole_observation::QuadrupoleObservation;
+    type QuadrupoleObservation = PackedObservation;
 
     fn select_observations(
         &self,

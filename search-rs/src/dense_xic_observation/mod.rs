@@ -1,4 +1,4 @@
-use crate::quadrupole_observation::add_peak_with_mz;
+use crate::packed_observation::add_peak_with_mz;
 use crate::traits::{DIADataTrait, MobilityFilter, QuadrupoleObservationTrait, ScanFilterOf};
 use numpy::ndarray::Array2;
 use std::ops::Range;

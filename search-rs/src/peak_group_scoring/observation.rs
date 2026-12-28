@@ -9,6 +9,7 @@ use crate::dense_xic_observation::{DenseXICObservation, XicExtractor};
 use crate::dia_data::Ms1Data;
 use crate::isotope::{isotope_mz, IsotopeOffset, MMINUS1, MPLUS1};
 use crate::mz_index::MZIndex;
+use crate::packed_observation::add_peak_with_mz;
 use crate::peak_group_scoring::detection::shadow::shadow_mz;
 use crate::peak_group_scoring::feature_set::FeatureBlockId;
 use crate::peak_group_scoring::flank::{fwhm_cycles, ContextWindow, ContextXic};
@@ -22,7 +23,6 @@ use crate::peak_group_scoring::utils::{
 };
 use crate::peak_group_scoring::ScoringParameters;
 use crate::precursor::Precursor;
-use crate::quadrupole_observation::add_peak_with_mz;
 use crate::rt_index::RTIndex;
 use crate::traits::{DIADataTrait, MobilityFilter, QuadrupoleObservationTrait};
 
