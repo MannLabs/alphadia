@@ -41,6 +41,7 @@ fn create_realistic_index() -> RTIndex {
     RTIndex {
         rt: rt_array,
         delta_t,
+        rt_end: f32::INFINITY,
     }
 }
 

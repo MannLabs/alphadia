@@ -9,6 +9,7 @@ use crate::dense_xic_observation::{DenseXICObservation, XicExtractor};
 use crate::dia_data::Ms1Data;
 use crate::isotope::{isotope_mz, IsotopeOffset, MMINUS1, MPLUS1};
 use crate::mz_index::MZIndex;
+use crate::packed_observation::add_peak_with_mz;
 use crate::peak_group_scoring::detection::shadow::shadow_mz;
 use crate::peak_group_scoring::feature_set::FeatureBlockId;
 use crate::peak_group_scoring::flank::{fwhm_cycles, ContextWindow, ContextXic};
@@ -22,7 +23,7 @@ use crate::peak_group_scoring::utils::{
 };
 use crate::peak_group_scoring::ScoringParameters;
 use crate::precursor::Precursor;
-use crate::quadrupole_observation::add_peak_with_mz;
+use crate::rt_index::RTIndex;
 use crate::traits::{DIADataTrait, MobilityFilter, QuadrupoleObservationTrait};
 
 /// The isotope XICs of a candidate's fragments: fragments x cycles each.
@@ -160,7 +161,7 @@ impl PeakGroupObservation {
                     precursor.charge,
                     abundance.len(),
                     candidate,
-                    &dia_data.rt_index().rt,
+                    dia_data.rt_index(),
                     params.ms1_mass_tolerance,
                     has_ms1_block,
                     has_ms1_apex_block,
@@ -325,9 +326,8 @@ pub struct Ms1Observation {
 
 impl Ms1Observation {
     /// The isotope XICs of a precursor at `mono_mz` over the MS1 scans of the cycles of `candidate`, at
-    /// `ms1_mass_tolerance`. Only the peaks in `scan_filter` count. `cycle_rt` is the RT of every cycle of the run.
-    /// With `accurate`, the slice also holds M0 and M+1 at ACCURATE_PPM. With `closest`, it also holds the m/z of the
-    /// peak closest to M0 in each scan.
+    /// `ms1_mass_tolerance`. Only the peaks in `scan_filter` count. With `accurate`, the slice also holds M0 and M+1 at
+    /// ACCURATE_PPM. With `closest`, it also holds the m/z of the peak closest to M0 in each scan.
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn new<O: QuadrupoleObservationTrait>(
         ms1: &Ms1Data<O>,
@@ -336,16 +336,13 @@ impl Ms1Observation {
         charge: u8,
         num_isotopes: usize,
         candidate: &Candidate,
-        cycle_rt: &Array1<f32>,
+        rt_index: &RTIndex,
         ms1_mass_tolerance: f32,
         accurate: bool,
         closest: bool,
     ) -> Self {
-        let rt_start = cycle_rt[candidate.cycle_start];
-        let rt_stop = cycle_rt
-            .get(candidate.cycle_stop)
-            .copied()
-            .unwrap_or(f32::INFINITY);
+        let rt_start = rt_index.rt[candidate.cycle_start];
+        let rt_stop = rt_index.cycle_start_rt(candidate.cycle_stop);
         let (scan_start_idx, scan_stop_idx) = ms1.scan_range(rt_start, rt_stop);
         let n_scans = scan_stop_idx - scan_start_idx;
         let observation = &ms1.quadrupole_observation;
