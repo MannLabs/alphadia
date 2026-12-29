@@ -1,4 +1,4 @@
 # Dependencies required for developing alphaDIA
 # Also, `requirements_tests.txt` and `requirements_docs.txt` are required for developing
-# should match the version in branch-checks.yaml
+# should match the version in ci.yml
 pre-commit==4.3.0
