@@ -239,22 +239,12 @@ def test_main_search_selection_takes_the_limits_of_the_memory_saving_mode(
     memory_saving, max_q_value, max_share_of_candidates
 ):
     # Given / When: the selection of the main search for two high-confidence precursors
-    selection = main_search_selection(np.array([3, 5]), memory_saving, None)
+    selection = main_search_selection(np.array([3, 5]), memory_saving)
 
     # Then: it keeps the precursors and takes the limits of the mode
     assert selection.high_confidence_precursor_idx == [3, 5]
     assert selection.max_q_value == max_q_value
     assert selection.max_share_of_candidates == max_share_of_candidates
-    assert selection.min_share_of_true_targets is None
-
-
-@pytest.mark.parametrize("memory_saving", [False, True])
-def test_main_search_selection_passes_the_share_of_true_targets(memory_saving):
-    # Given / When
-    selection = main_search_selection(np.array([3, 5]), memory_saving, 0.99)
-
-    # Then
-    assert selection.min_share_of_true_targets == 0.99
 
 
 def _fdr_handler(fit_predict):

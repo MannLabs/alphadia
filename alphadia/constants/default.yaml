@@ -193,10 +193,6 @@ search:
   # keep fewer candidates in the main search: benefits on max memory and runtime, but a small precursor penalty
   optimized_peak_group_score: False
 
-  # rust backend: keep the candidates of the main search down to the selection score that holds this share (0 to 1) of
-  # the estimated true targets, instead of down to a q-value of the selection score. null keeps the q-value.
-  candidate_selection_true_target_share: null
-
   # quantify the M+1 isotope peak of each fragment as a separate fragment in the main search (rust backend)
   quant_fragment_isotopes: True
 

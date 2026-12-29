@@ -40,27 +40,21 @@ from alphadia.workflow.peptidecentric.utils import (
 
 
 def main_search_selection(
-    high_confidence_precursor_idx: np.ndarray,
-    memory_saving: bool,
-    true_target_share: float | None,
+    high_confidence_precursor_idx: np.ndarray, memory_saving: bool
 ) -> QValueSelection:
     """Keep the candidates of the main search down to a q-value of the selection score, see `CandidateSelection`.
 
     `high_confidence_precursor_idx` are the precursors that the calibration identified. `memory_saving` takes the
-    stricter q-value and the cap of `search.optimized_peak_group_score`. With `true_target_share`, the candidates are
-    instead kept down to the selection score that holds this share of the estimated true targets.
+    q-value and the cap of `search.optimized_peak_group_score`.
     """
     if memory_saving:
         return QValueSelection(
             high_confidence_precursor_idx,
             CandidateSelection.MEMORY_SAVING_MAX_Q_VALUE,
             CandidateSelection.MEMORY_SAVING_MAX_SHARE_OF_CANDIDATES,
-            min_share_of_true_targets=true_target_share,
         )
     return QValueSelection(
-        high_confidence_precursor_idx,
-        CandidateSelection.MAX_Q_VALUE,
-        min_share_of_true_targets=true_target_share,
+        high_confidence_precursor_idx, CandidateSelection.MAX_Q_VALUE
     )
 
 
@@ -215,7 +209,6 @@ class RustPeptideCentricWorkflow(PeptideCentricWorkflow):
             q_value_selection=main_search_selection(
                 self.optimization_manager.high_confidence_precursor_idx,
                 self.config["search"]["optimized_peak_group_score"],
-                self.config["search"]["candidate_selection_true_target_share"],
             )
         )
 
