@@ -21,13 +21,6 @@ jobs:
     runs-on: ubuntu-latest
     steps:
     - uses: actions/checkout@v7.0.1
-    - name: Get code review input
-      uses: MannLabs/alphashared/actions/get-code-review-input@v1
-      continue-on-error: true
-      with:
-        GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        PR_NUMBER: ${{ github.event.number }}
-        EXCLUDED_EXTENSIONS: ipynb;js
     - uses: actions/setup-python@v7
       with:
         python-version: ${{ env.PYTHON_VERSION }}
