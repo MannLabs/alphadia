@@ -2,15 +2,12 @@ name: CI
 
 on:
   pull_request:
-  push:
-    branches: [ main ]
-  workflow_dispatch:
 
 permissions:
   contents: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.sha }}
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number }}
   cancel-in-progress: true
 
 env:
@@ -25,7 +22,6 @@ jobs:
     steps:
     - uses: actions/checkout@v7.0.1
     - name: Get code review input
-      if: github.event_name == 'pull_request'
       uses: MannLabs/alphashared/actions/get-code-review-input@v1
       continue-on-error: true
       with:
@@ -49,9 +45,6 @@ jobs:
       # ty needs the installed packages
       run: pip install ./search-rs && pip install -e ".[stable]" pre-commit==4.3.0 uv
     - name: Run pre-commit hooks
-      env:
-        # fails on main
-        SKIP: no-commit-to-branch
       run: pre-commit run --all-files --show-diff-on-failure
 
   test:
