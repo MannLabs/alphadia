@@ -4,7 +4,7 @@ build-backend = "maturin"
 
 [project]
 name = "alphadia-search-rs"
-requires-python = ">=3.10"
+requires-python = ">=3.11"
 
 authors = [
     {name = "Mann Labs", email = "wallmann@biochem.mpg.de"}
@@ -47,9 +47,8 @@ dev = ["alphabase", "pytest", "numpy"]
 
 [project.urls]
 
-#repository = "https://github.com/MannLabs/alphadia-search-rs"
-#issues = "https://github.com/MannLabs/alphadia-search-rs/issues"
-#download = "https://github.com/MannLabs/alphadia-search-rs/releases"
+repository = "https://github.com/MannLabs/alphadia"
+issues = "https://github.com/MannLabs/alphadia/issues"
 homepage = "https://www.alphapept.org"
 "Mann Labs Homepage" = "https://www.biochem.mpg.de/mann"
 #"Paper preprint" = "https://doi.org/10.1101/2024.05.28.596182"

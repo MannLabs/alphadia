@@ -63,7 +63,17 @@ filename = "./release/macos/distribution.xml"
 [[tool.bumpversion.files]]
 filename = "./release/windows/alphadia_innoinstaller.iss"
 
-# Both packages have the same version. A glob, unlike a filename, may match no file.
+# Both packages have the same version, and alphadia requires exactly this version of alphadia-search-rs.
+[[tool.bumpversion.files]]
+filename = "./requirements/requirements.txt"
+search = "alphadia-search-rs=={current_version}"
+replace = "alphadia-search-rs=={new_version}"
+
+[[tool.bumpversion.files]]
+filename = "./requirements/_requirements.freeze.txt"
+search = "alphadia-search-rs=={current_version}"
+replace = "alphadia-search-rs=={new_version}"
+
 [[tool.bumpversion.files]]
 glob = "search-rs/Cargo.*"
 # be specific here to not accidentally bump third party versions
