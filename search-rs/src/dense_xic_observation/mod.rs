@@ -48,6 +48,15 @@ impl<'a, T: DIADataTrait> XicExtractor<'a, T> {
         }
     }
 
+    /// The same extractor for other cycles.
+    pub fn with_cycles(self, cycle_start_idx: usize, cycle_stop_idx: usize) -> Self {
+        Self {
+            cycle_start_idx,
+            cycle_stop_idx,
+            ..self
+        }
+    }
+
     pub fn num_cycles(&self) -> usize {
         self.cycle_stop_idx - self.cycle_start_idx
     }

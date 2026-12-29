@@ -1,7 +1,5 @@
 use crate::isotope::ISOTOPE_SPACING;
 use crate::peak_group_scoring::feature_block::FeatureBlock;
-use crate::peak_group_scoring::ms1::accuracy::set_accuracy_features;
-use crate::peak_group_scoring::ms1::fine::set_fine_features;
 use crate::peak_group_scoring::ms1::*;
 use crate::peak_group_scoring::utils::profile_apex;
 use numpy::ndarray::{arr2, Array2};
@@ -137,7 +135,6 @@ mod apex {
 
 mod profile {
     use super::*;
-    use crate::peak_group_scoring::ms1::profile::set_profile_features;
 
     fn profile_features(
         xic: &Array2<f32>,

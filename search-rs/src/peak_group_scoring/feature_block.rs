@@ -5,7 +5,14 @@ pub trait FeatureBlock {
     /// Column names, in the order of `values`
     const NAMES: &'static [&'static str];
 
-    fn values(&self) -> Vec<f32>;
+    /// Appends the feature values to `values`.
+    fn append_to(&self, values: &mut Vec<f32>);
+
+    fn values(&self) -> Vec<f32> {
+        let mut values = Vec::with_capacity(Self::NAMES.len());
+        self.append_to(&mut values);
+        values
+    }
 }
 
 /// Defines a feature block from its field list: the struct, and `FeatureBlock` with each field's name as its column
@@ -32,8 +39,8 @@ macro_rules! feature_block {
         impl $crate::peak_group_scoring::feature_block::FeatureBlock for $name {
             const NAMES: &'static [&'static str] = &[$(stringify!($field)),*];
 
-            fn values(&self) -> Vec<f32> {
-                vec![$(self.$field),*]
+            fn append_to(&self, values: &mut Vec<f32>) {
+                values.extend_from_slice(&[$(self.$field),*]);
             }
         }
     };

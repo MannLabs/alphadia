@@ -500,11 +500,19 @@ pub fn finite_or_zero(value: f32) -> f32 {
     }
 }
 
+/// Whether each fragment co-elutes with the peak, from its correlation with the median profile.
+pub fn coeluting(correlations: &[f32]) -> FragmentValues<bool> {
+    correlations
+        .iter()
+        .map(|&correlation| correlation > COELUTION_MIN_CORRELATION)
+        .collect()
+}
+
 /// Each value's share of the sum; all 0 if the sum is not positive.
-pub fn shares(values: &[f64]) -> FragmentValues<f64> {
-    let total: f64 = values.iter().sum();
+pub fn shares<T: Copy + Into<f64>>(values: &[T]) -> FragmentValues<f64> {
+    let total: f64 = values.iter().map(|&value| value.into()).sum();
     if total > 0.0 {
-        values.iter().map(|v| v / total).collect()
+        values.iter().map(|&value| value.into() / total).collect()
     } else {
         smallvec![0.0; values.len()]
     }
