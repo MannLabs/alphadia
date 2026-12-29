@@ -40,6 +40,34 @@ jobs:
     - name: Run pre-commit hooks
       run: pre-commit run --all-files --show-diff-on-failure
 
+  search-rs:
+    name: search-rs (Python ${{ matrix.python-version }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.11", "3.12", "3.13", "3.14"]
+    defaults:
+      run:
+        working-directory: search-rs
+    steps:
+    - uses: actions/checkout@v7.0.1
+    - uses: actions/setup-python@v7
+      with:
+        python-version: ${{ matrix.python-version }}
+    # must match search-rs/rust-toolchain.toml
+    - uses: dtolnay/rust-toolchain@master
+      with:
+        toolchain: "1.100"
+        components: clippy, rustfmt
+    - uses: Swatinem/rust-cache@v2
+      with:
+        workspaces: search-rs
+    - name: Install search-rs
+      run: pip install -e ".[dev]"
+    - name: Run Rust tests
+      run: cargo test --workspace --all-features
+
   test:
     name: ${{ matrix.name }}
     runs-on: ${{ matrix.os }}
@@ -81,7 +109,7 @@ jobs:
       working-directory: misc
       run: ./pip_install.sh stable,tests $ENV_NAME $PYTHON_VERSION ${{ runner.os == 'Linux' }}
     - name: Run Rust tests
-      if: ${{ !cancelled() && !matrix.notebooks }}
+      if: ${{ !cancelled() && runner.os != 'Linux' }}
       working-directory: search-rs
       run: conda run -n $ENV_NAME --no-capture-output cargo test --workspace --all-features
     - name: Run unit and integration tests
