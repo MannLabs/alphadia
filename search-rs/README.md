@@ -3,8 +3,8 @@
 High-performance alphaDIA backend.
 
 ## Notes for users
-This repository contains the high-performance backend for alphaDIA. This
-code should to used as part of [alphaDIA](https://github.com/MannLabs/alphadia).
+This folder contains the high-performance backend for alphaDIA. This
+code should be used as part of [alphaDIA](https://github.com/MannLabs/alphadia).
 
 ### Controlling Thread Count
 
@@ -26,28 +26,22 @@ python your_script.py
 
 ## Development Setup
 
----
-
 **📌 Versioning Policy**
 
-This repository strictly follows [**Semantic Versioning 2.0.0**](https://semver.org/). Given a version number `MAJOR.MINOR.PATCH`:
-- **MAJOR** version for incompatible API changes
-- **MINOR** version for backwards-compatible functionality additions
-- **PATCH** version for backwards-compatible bug fixes
-
----
+`alphadia-search-rs` always has the same version as `alphadia`, and `alphadia` requires exactly this version. The
+"Bump version" workflow of the repository changes both.
 
 ### Prerequisites
 
-- **Rust 1.89.0**
+- **Rust** (rustup installs the version of `rust-toolchain.toml`)
 - **Python 3.11+**
 
 ### Quick Start
 
 1. **Clone and enter the repository:**
    ```bash
-   git clone <repository-url>
-   cd alphadia-search-rs
+   git clone https://github.com/MannLabs/alphadia.git
+   cd alphadia/search-rs
    ```
 
 2. **Set up pre-commit hooks (recommended):**
@@ -63,7 +57,7 @@ This repository strictly follows [**Semantic Versioning 2.0.0**](https://semver.
 
 3. **Install Python dependencies:**
    ```bash
-   conda activate alphadia-search-rs  # or create environment if it doesn't exist
+   conda activate alphadia  # or create environment if it doesn't exist
    pip install maturin
    ```
 
@@ -80,11 +74,11 @@ Omit the `--release` extension for a developer build.
 
 ## Repository Layout
 
-The repository is a Cargo workspace with two crates:
+This folder is a Cargo workspace with two crates:
 
 | Crate | Path | Content |
 |---|---|---|
-| `alphadia-search-rs` | `.` (root) | The search and its Python bindings. It builds the `alphadia_search_rs` wheel. |
+| `alphadia-search-rs` | `.` | The search and its Python bindings. It builds the `alphadia_search_rs` wheel. |
 | `alphabase-core` | `crates/alphabase-core` | Rust versions of the alphabase functions that the search uses: reading alphabase HDF files, the decoys, the precursor and fragment m/z, and the flattening of a base library. No pyo3 and no numpy. |
 
 `alphabase-core` follows the module paths of alphabase: `alphabase/io/hdf.py` is in `io::hdf`.
@@ -145,7 +139,7 @@ This project enforces strict code quality standards via automated tooling:
 
 - **Formatting**: All code must be formatted with `rustfmt`
 - **Linting**: All code must pass `clippy` with no warnings
-- **Consistency**: Same toolchain used locally and in CI (Rust 1.89.0)
+- **Consistency**: Same toolchain used locally and in CI (`rust-toolchain.toml`)
 
 ### Pre-Commit Hooks
 

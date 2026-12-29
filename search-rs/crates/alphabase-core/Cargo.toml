@@ -4,7 +4,7 @@ version = "0.1.0"
 edition = "2021"
 description = "Rust versions of alphabase functions that the alphaDIA search uses."
 license = "Apache-2.0"
-repository = "https://github.com/MannLabs/alphadia-search-rs"
+repository = "https://github.com/MannLabs/alphadia"
 publish = false
 
 [lib]
