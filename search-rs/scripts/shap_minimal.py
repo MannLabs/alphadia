@@ -3,12 +3,13 @@
 
 import argparse
 import logging
-import pandas as pd
-import numpy as np
+
 import matplotlib.pyplot as plt
+import numpy as np
+import pandas as pd
+import shap
 from sklearn.ensemble import RandomForestClassifier
 from sklearn.model_selection import train_test_split
-import shap
 
 logging.basicConfig(
     level=logging.INFO, format="%(asctime)s [%(levelname)s] %(message)s"

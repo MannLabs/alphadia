@@ -1,9 +1,10 @@
 """Test module for alpha_rs functions using pytest."""
 
+import os
+import sys
+
 import numpy as np
 import pytest
-import sys
-import os
 
 # Add the parent directory to sys.path so we can import the built module
 parent_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -12,7 +13,10 @@ sys.path.insert(0, parent_dir)
 try:
     import alpha_rs
 except ImportError:
-    pytest.skip("Failed to import alpha_rs module. Make sure it's built with 'maturin develop'", allow_module_level=True)
+    pytest.skip(
+        "Failed to import alpha_rs module. Make sure it's built with 'maturin develop'",
+        allow_module_level=True,
+    )
 
 
 def test_sum_as_string():

@@ -1,11 +1,13 @@
 #!/usr/bin/env python3
 """Script for processing raw MS files and saving as parquet files."""
 
-import numpy as np
 import argparse
-import os
-from alphadia.raw_data.alpharaw_wrapper import Thermo
 import logging
+import os
+
+import numpy as np
+
+from alphadia.raw_data.alpharaw_wrapper import Thermo
 
 # Configure logging
 logging.basicConfig(
