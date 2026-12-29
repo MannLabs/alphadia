@@ -62,3 +62,10 @@ filename = "./release/macos/distribution.xml"
 
 [[tool.bumpversion.files]]
 filename = "./release/windows/alphadia_innoinstaller.iss"
+
+# Both packages have the same version. A glob, unlike a filename, may match no file.
+[[tool.bumpversion.files]]
+glob = "search-rs/Cargo.*"
+# be specific here to not accidentally bump third party versions
+search = "name = \"alphadia-search-rs\"\nversion = \"{current_version}\""
+replace = "name = \"alphadia-search-rs\"\nversion = \"{new_version}\""

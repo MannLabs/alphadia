@@ -46,8 +46,9 @@ homepage = "https://www.alphapept.org"
 publication = "https://doi.org/10.1038/s41587-025-02791-w"
 documentation = "https://alphadia.readthedocs.io/en/latest/"
 
-[tool.setuptools.packages]
-find = {}
+[tool.setuptools.packages.find]
+# separate package
+exclude = ["search-rs*"]
 
 [tool.setuptools.dynamic]
 # https://stackoverflow.com/a/73600610
