@@ -27,6 +27,19 @@ repos:
       args: [ '--fix' ]
 - repo: local
   hooks:
+    # rustup reads rust-toolchain.toml from the current folder
+    - id: cargo-fmt
+      name: cargo fmt
+      entry: bash -c 'cd search-rs && cargo fmt --all'
+      language: system
+      files: ^search-rs/.*\.rs$
+      pass_filenames: false
+    - id: cargo-clippy
+      name: cargo clippy
+      entry: bash -c 'cd search-rs && cargo clippy --workspace -- -D warnings'
+      language: system
+      files: ^search-rs/.*\.rs$
+      pass_filenames: false
     - id: ty
       name: ty
       # conditional type check only if alphadia is installed

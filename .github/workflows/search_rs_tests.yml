@@ -1,0 +1,77 @@
+# Test the Rust backend
+name: search-rs tests
+
+on:
+  push:
+    branches: [ main ]
+    paths: [ "search-rs/**" ]
+  pull_request:
+    paths: [ "search-rs/**" ]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    working-directory: search-rs
+
+jobs:
+  test:
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+        python-version: ["3.11", "3.12", "3.13", "3.14"]
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: actions/setup-python@v7
+        with:
+          python-version: ${{ matrix.python-version }}
+      # Must match search-rs/rust-toolchain.toml. The pip build fails intermittently if it installs the toolchain itself.
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: "1.100"
+          components: clippy, rustfmt
+      - name: Install Python dependencies
+        run: pip install -e .[dev]
+      - name: Run tests
+        run: cargo test --workspace --all-features
+
+  # One job for all Python versions, because the organization has few macOS runners.
+  test-macos:
+    runs-on: macos-latest
+    env:
+      PYTHON_VERSIONS: "3.11 3.12 3.13 3.14"
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: actions/setup-python@v7
+        with:
+          python-version: |
+            3.11
+            3.12
+            3.13
+            3.14
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: "1.100"
+          components: clippy, rustfmt
+      - name: Run tests
+        run: |
+          failed=""
+          for version in $PYTHON_VERSIONS; do
+            echo "::group::Python $version"
+            python_dir="$(dirname "$(command -v "python$version")")"
+            if ! (
+              export PATH="$python_dir:$PATH" PYO3_PYTHON="$python_dir/python$version"
+              "$PYO3_PYTHON" -m pip install -e ".[dev]" && cargo test --workspace --all-features
+            ); then
+              failed="$failed $version"
+            fi
+            echo "::endgroup::"
+          done
+          if [ -n "$failed" ]; then
+            echo "::error::Tests failed for Python$failed"
+            exit 1
+          fi
