@@ -1,9 +1,8 @@
 //! The context window of a candidate and its flank cycles.
 //!
-//! The detection block and the apex-coincidence block compare the signal at the apex with the signal away from the
-//! peak. Both read the fragment XICs over one context window around the apex. The cycles of the window at least the
-//! flank distance from the apex are flank cycles. They are outside the peak and give the background hit rate of each
-//! fragment.
+//! The apex-coincidence block compares the signal at the apex with the signal away from the peak. It uses the fragment
+//! XICs in one context window around the apex. The flank cycles are the cycles of this window that are at least the
+//! flank distance from the apex. They give the background hit rate of each fragment.
 //!
 //! With the calibrated peak width of the run, the widths follow the peaks of the run, so short and long gradients get
 //! the same share of their peaks as flank.
@@ -96,19 +95,6 @@ impl ContextXic {
     /// The number of flank cycles.
     pub fn flank_cycles(&self) -> u32 {
         self.flank_cols().count() as u32
-    }
-
-    /// The intensities of all flank hits.
-    pub fn flank_hit_intensities(&self) -> Vec<f32> {
-        self.flank_cols()
-            .flat_map(|col| {
-                self.dense_xic
-                    .column(col)
-                    .into_iter()
-                    .copied()
-                    .filter(|&v| v > 0.0)
-            })
-            .collect()
     }
 }
 

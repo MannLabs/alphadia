@@ -87,8 +87,8 @@ pub struct PeakGroupObservation {
     /// XICs one 1+ and one 2+ isotope spacing below each fragment (`shadow_mz`), 0 for fragments that do not co-elute:
     /// only with the detection block in the feature set
     pub shadow_xic: Option<Array2<f32>>,
-    /// fragment XICs over the context window, summed like `dense_xic`: only with the detection or the
-    /// apex-coincidence block in the feature set
+    /// fragment XICs over the context window, with the same isotope sum as `dense_xic`: only with the apex-coincidence
+    /// block in the feature set
     pub context_xic: Option<ContextXic>,
     /// number of peaks within `WIDE_TOLERANCE_FACTOR` times the mass tolerance of each fragment at `apex_col`:
     /// only with the mass-accuracy block in the feature set
@@ -102,9 +102,9 @@ impl PeakGroupObservation {
     /// fragments, and the M+1 XIC of each eligible fragment adds to its fragment XIC. The M+1 peak carries a large
     /// part of a fragment's signal, so weak fragments give more signal.
     ///
-    /// With the detection or the apex-coincidence block, the observation also holds the fragment XICs over the context
-    /// window (`ContextWindow`). This does not change the XICs of the other blocks. With the detection block, it holds
-    /// the shadow XICs. With the MS1 or the MS1 apex block, it holds the MS1 slice if the run has MS1 scans and the
+    /// With the apex-coincidence block, the observation also holds the fragment XICs over the context window
+    /// (`ContextWindow`). This does not change the XICs of the other blocks. With the detection block, it holds the
+    /// shadow XICs. With the MS1 or the MS1 apex block, it holds the MS1 slice if the run has MS1 scans and the
     /// precursor has isotopes. Only the MS1 block has the accurate-mass traces.
     pub fn for_feature_set<T: DIADataTrait>(
         dia_data: &T,
@@ -115,12 +115,12 @@ impl PeakGroupObservation {
     ) -> Self {
         let feature_set = params.feature_set;
         let has_detection_block = feature_set.has_block(FeatureBlockId::Detection);
-        let context_window = (has_detection_block
-            || feature_set.has_block(FeatureBlockId::ApexCoincidence))
-        .then(|| {
-            let fwhm_cycles = fwhm_cycles(params.fwhm_rt, dia_data.rt_index().delta_t());
-            ContextWindow::new(fwhm_cycles)
-        });
+        let context_window = feature_set
+            .has_block(FeatureBlockId::ApexCoincidence)
+            .then(|| {
+                let fwhm_cycles = fwhm_cycles(params.fwhm_rt, dia_data.rt_index().delta_t());
+                ContextWindow::new(fwhm_cycles)
+            });
         let mobility = candidate.centred_mobility_filter(
             dia_data,
             precursor,

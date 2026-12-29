@@ -9,7 +9,7 @@ use crate::peak_group_scoring::core::calculate_core_features;
 use crate::peak_group_scoring::cross_candidate::{
     has_cross_candidate_blocks, set_cross_candidate_features, CrossCandidateInput,
 };
-use crate::peak_group_scoring::detection::{calculate_detection_features, is_background_sample};
+use crate::peak_group_scoring::detection::calculate_detection_features;
 use crate::peak_group_scoring::features::FeatureBlockId;
 use crate::peak_group_scoring::features::{CandidateFeature, CandidateFeatureCollection};
 use crate::peak_group_scoring::fragment_isotope::calculate_fragment_isotope_features;
@@ -102,25 +102,18 @@ pub(super) fn score_generic<T: DIADataTrait + Sync>(
     run: &RunInputs,
 ) -> CandidateFeatureCollection {
     let start_time = Instant::now();
-    let num_candidates = candidates.len();
 
     // The candidates of one precursor are adjacent, so one library entry serves all of them.
-    let mut num_before = 0;
-    let candidates_of_precursors: Vec<(usize, &[Candidate])> = candidates
+    let candidates_of_precursors: Vec<&[Candidate]> = candidates
         .as_slice()
         .chunk_by(|a, b| a.precursor_idx == b.precursor_idx)
-        .map(|of_precursor| {
-            let first_position = num_before;
-            num_before += of_precursor.len();
-            (first_position, of_precursor)
-        })
         .collect();
 
     // each candidate's feature, with the cross-candidate fields at 0, and the input to fill them
     let feature_input_pairs =
         candidates_of_precursors
             .par_iter()
-            .flat_map_iter(|&(first_position, of_precursor)| {
+            .flat_map_iter(|of_precursor| {
                 let precursor_idx = of_precursor[0].precursor_idx;
                 let Some(precursor) = lib.get_precursor_by_idx_filtered(
                     precursor_idx,
@@ -141,8 +134,7 @@ pub(super) fn score_generic<T: DIADataTrait + Sync>(
                 });
                 of_precursor
                     .iter()
-                    .zip(first_position..)
-                    .filter_map(|(candidate, position)| {
+                                        .filter_map(|candidate| {
                         score_candidate_generic(
                             params,
                             dia_data,
@@ -150,7 +142,6 @@ pub(super) fn score_generic<T: DIADataTrait + Sync>(
                             candidate,
                             isotope_eligible.as_deref(),
                             run,
-                            is_background_sample(position, num_candidates),
                         )
                     })
                     .collect()
@@ -194,11 +185,10 @@ fn rt_slice(rt: &numpy::ndarray::Array1<f32>) -> &[f32] {
     rt.as_slice().expect("an owned Array1 is contiguous")
 }
 
-/// Scores one candidate with the blocks of the feature set, all from one `PeakGroupObservation`. The cross-candidate
-/// fields stay 0; the returned input holds what `set_cross_candidate_features` needs to fill them. `isotope_eligible`
-/// holds one value per fragment (see `isotope_eligible_fragments`) if the feature set sums fragment isotopes. `run`
-/// holds the whole-run inputs (`run.window_share` also with the scan-context block alone); `background_sample` marks the candidates whose detection evidence keeps the flank hit
-/// intensities for the run-wide background.
+/// Score one candidate with the blocks of the feature set. The cross-candidate fields stay 0. The returned input holds
+/// what `set_cross_candidate_features` needs to fill them.
+///
+/// `isotope_eligible` has one value per fragment if the feature set sums fragment isotopes.
 fn score_candidate_generic<T: DIADataTrait + Sync>(
     params: &ScoringParameters,
     dia_data: &T,
@@ -206,7 +196,6 @@ fn score_candidate_generic<T: DIADataTrait + Sync>(
     candidate: &Candidate,
     isotope_eligible: Option<&[bool]>,
     run: &RunInputs,
-    background_sample: bool,
 ) -> Option<(CandidateFeature, CrossCandidateInput)> {
     let feature_set = params.feature_set;
 
@@ -318,12 +307,7 @@ fn score_candidate_generic<T: DIADataTrait + Sync>(
         })
     });
 
-    let detection =
-        calculate_detection_features(&observation, precursor, candidate.score, background_sample)
-            .map(|(features, evidence)| {
-                cross_candidate_input.detection = evidence;
-                features
-            });
+    let detection = calculate_detection_features(&observation, precursor);
 
     let mass_accuracy = observation.apex_wide_peaks.as_ref().map(|wide_peaks| {
         let (features, evidence) = calculate_mass_accuracy_features(
@@ -370,7 +354,6 @@ fn score_candidate_generic<T: DIADataTrait + Sync>(
         window_share: None,
         fragment_isotope,
         ms1,
-        // faint terms set by set_cross_candidate_features
         detection,
         ms1_apex,
         apex_coincidence,

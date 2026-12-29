@@ -15,17 +15,3 @@ fn test_flank_hit_counts_skip_the_peak_region() {
     assert_eq!(context.flank_cycles(), 16);
     assert_eq!(context.flank_hits, vec![2, 0]);
 }
-
-#[test]
-fn test_flank_hit_intensities_hold_the_flank_hits_only() {
-    // Given: hits at the apex and in the flank
-    let mut xic = Array2::zeros((1, 21));
-    xic[[0, 10]] = 7.0;
-    xic[[0, 2]] = 3.0;
-
-    // When: the flank hit intensities are read
-    let intensities = ContextXic::new(xic, 10, 3).flank_hit_intensities();
-
-    // Then: the apex hit is not a flank hit
-    assert_eq!(intensities, vec![3.0]);
-}

@@ -1,8 +1,7 @@
-//! Cross-candidate features: fields of a feature block that compare a candidate with the other candidates of the
-//! run, so they can only be computed once every candidate is scored. Example: `ion_fisher_lib` scores a candidate's
-//! fragments against an ion-class noise model fitted on all non-best candidates, and the faint-detection terms of the
-//! detection block use a detection model fitted on all candidates, and the mass-error ratios of the mass-accuracy
-//! block use a model of the fragment hits of all candidates.
+//! Cross-candidate features: fields of a feature block that compare a candidate with the other candidates of the run.
+//! They need the scores of all candidates. For example, `ion_fisher_lib` compares the fragments of a candidate with a
+//! noise model fitted on all non-best candidates. The mass-error ratios of the mass-accuracy block use a model of the
+//! fragment hits of all candidates.
 //!
 //! Every such block follows one pattern:
 //! 1. `score_candidate_generic` computes the block's per-candidate fields, leaves the cross-candidate fields at 0,
@@ -19,7 +18,6 @@
 
 use rayon::prelude::*;
 
-use crate::peak_group_scoring::detection::{self, DetectionEvidence};
 use crate::peak_group_scoring::feature_set::FeatureSet;
 use crate::peak_group_scoring::features::CandidateFeature;
 use crate::peak_group_scoring::features::FeatureBlockId;
@@ -41,9 +39,6 @@ pub struct CrossCandidateInput {
     /// scan-context block: the distinct peaks that the fragments match in the apex scan (8 bytes per peak); empty
     /// without the block
     pub matched_peaks: Vec<Peak>,
-    /// detection block: the fragments at the apex and in the flanks for the detection model (about 12 bytes per
-    /// fragment); no fragments without the block
-    pub detection: DetectionEvidence,
     /// mass-accuracy block: the fragment hits at the apex scan for the mass-error model (3 bytes per hit); no hits
     /// without the block
     pub mass: MassEvidence,
@@ -54,7 +49,6 @@ pub struct CrossCandidateInput {
 pub fn has_cross_candidate_blocks(feature_set: FeatureSet) -> bool {
     feature_set.has_block(FeatureBlockId::IonCoverage)
         || feature_set.has_block(FeatureBlockId::WindowShare)
-        || feature_set.has_block(FeatureBlockId::Detection)
         || feature_set.has_block(FeatureBlockId::ScanContext)
         || feature_set.has_block(FeatureBlockId::MassAccuracy)
 }
@@ -78,10 +72,6 @@ pub fn set_cross_candidate_features(
 
     if feature_set.has_block(FeatureBlockId::WindowShare) {
         window_share::set_cross_candidate_fields(features, &inputs);
-    }
-
-    if feature_set.has_block(FeatureBlockId::Detection) {
-        detection::set_cross_candidate_fields(features, &inputs);
     }
 
     if feature_set.has_block(FeatureBlockId::ScanContext) {
