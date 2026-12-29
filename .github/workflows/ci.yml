@@ -107,7 +107,8 @@ jobs:
       run: brew install mono
     - name: Install search-rs and alphaDIA
       working-directory: misc
-      run: ./pip_install.sh stable,tests $ENV_NAME $PYTHON_VERSION ${{ runner.os == 'Linux' }}
+      # on Windows, conda is a function of the current shell
+      run: . ./pip_install.sh stable,tests $ENV_NAME $PYTHON_VERSION ${{ runner.os == 'Linux' }}
     - name: Run Rust tests
       if: ${{ !cancelled() && runner.os != 'Linux' }}
       working-directory: search-rs
@@ -115,8 +116,8 @@ jobs:
     - name: Run unit and integration tests
       if: ${{ !cancelled() && !matrix.notebooks }}
       working-directory: tests
-      run: ./run_unit_integration_tests.sh $ENV_NAME all
+      run: . ./run_unit_integration_tests.sh $ENV_NAME all
     - name: Run notebook tests
       if: ${{ matrix.notebooks }}
       working-directory: tests
-      run: ./run_nb_tests.sh $ENV_NAME
+      run: . ./run_nb_tests.sh $ENV_NAME
