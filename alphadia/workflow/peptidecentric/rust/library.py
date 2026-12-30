@@ -117,8 +117,13 @@ class RustSpectralLibrary:
     @classmethod
     def from_speclib(cls, speclib: SpecLibFlat) -> "RustSpectralLibrary":
         """Convert an alphabase flat library. Later changes to `speclib` do not change the result."""
-        precursor_df = speclib.precursor_df
-        fragment_df = speclib.fragment_df
+        return cls.from_dfs(speclib.precursor_df, speclib.fragment_df)
+
+    @classmethod
+    def from_dfs(
+        cls, precursor_df: pd.DataFrame, fragment_df: pd.DataFrame
+    ) -> "RustSpectralLibrary":
+        """Build the library from the precursors and the fragments of an alphabase flat library."""
         speclib_rust = SpecLibFlatRust.from_columns(
             build_rust_precursor_columns(precursor_df),
             {

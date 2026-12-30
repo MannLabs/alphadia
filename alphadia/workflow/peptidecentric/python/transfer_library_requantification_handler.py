@@ -1,4 +1,4 @@
-"""Handles the requantification of fragments for transfer library building."""
+"""Handles the requantification of fragments for transfer library building with the Python backend."""
 
 from collections.abc import Callable
 
@@ -6,7 +6,6 @@ import pandas as pd
 from alphabase.peptide.fragment import get_charged_frag_types
 from alphabase.spectral_library.base import SpecLibBase
 from alphabase.spectral_library.flat import SpecLibFlat
-from alphadia_search_rs import CandidateCollection
 
 from alphadia.constants.keys import CalibCols
 from alphadia.fragcomp.utils import add_frag_start_stop_idx, candidate_hash
@@ -18,7 +17,7 @@ from alphadia.workflow.config import Config
 from alphadia.workflow.peptidecentric.extraction_handler import ExtractionHandler
 
 
-class TransferLibraryRequantificationHandler:
+class PythonTransferLibraryRequantificationHandler:
     """
     Handles the requantification of fragments for transfer library building.
     """
@@ -38,9 +37,7 @@ class TransferLibraryRequantificationHandler:
         self._reporter = reporter
         self._create_extraction_handler = create_extraction_handler
 
-    def requantify(
-        self, psm_df: pd.DataFrame, candidates: CandidateCollection | None = None
-    ) -> tuple[pd.DataFrame, pd.DataFrame]:
+    def requantify(self, psm_df: pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFrame]:
         """Requantify confident precursor identifications for transfer learning.
 
         Parameters
@@ -48,9 +45,6 @@ class TransferLibraryRequantificationHandler:
 
         psm_df: pd.DataFrame
             Dataframe with peptide identifications
-
-        candidates: CandidateCollection, optional
-            The candidates of the PSMs, for the Rust backend. If None, the PSMs themselves are quantified.
 
         Returns
         -------
@@ -87,7 +81,7 @@ class TransferLibraryRequantificationHandler:
         # this works fine as there is no index pointing from the precursors to the fragments
         # only the fragments are indexed by precursor_idx and rank
         _, frag_df = extraction_handler.quantify_candidates(
-            scored_candidates if candidates is None else candidates,
+            scored_candidates,
             None,
             # Use all fragments ever expected, needs to be larger than charged_frag_types(8)*max_sequence_len(100?)
             top_k_fragments=9999,

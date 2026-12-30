@@ -21,15 +21,11 @@ from alphadia.workflow.peptidecentric.column_name_handler import ColumnNameHandl
 from alphadia.workflow.peptidecentric.extraction_handler import ExtractionHandler
 from alphadia.workflow.peptidecentric.library_init import init_spectral_library
 from alphadia.workflow.peptidecentric.optimization_handler import OptimizationHandler
-from alphadia.workflow.peptidecentric.transfer_library_requantification_handler import (
-    TransferLibraryRequantificationHandler,
-)
 from alphadia.workflow.peptidecentric.utils import (
     use_timing_manager,
 )
 
 if TYPE_CHECKING:
-    from alphadia_search_rs import CandidateCollection
     from alphadia_search_rs import DIAData as DiaDataRust
 
 
@@ -149,10 +145,6 @@ class PeptideCentricWorkflow(base.WorkflowBase, ABC):
     def _create_classifier_base(self) -> Classifier:
         """Create the FDR classifier of this backend. Each set of feature columns trains a copy of it."""
 
-    def _requantification_candidates(self) -> "CandidateCollection | None":
-        """The candidates of the PSMs of `extraction` for the transfer library requantification. None quantifies the PSMs themselves."""
-        return None
-
     def _fragment_competition_dia_data(self) -> "DiaDataRust | None":
         """DIA data for fragment competition in the FDR. None, because only the Rust backend competes for fragments."""
         return None
@@ -162,22 +154,6 @@ class PeptideCentricWorkflow(base.WorkflowBase, ABC):
         self, spectral_library: SpecLibFlat
     ) -> ExtractionHandler:
         """Create an extraction handler of this backend for the given spectral library and the current calibration state."""
-
-    def _create_requantification_extraction_handler(
-        self, spectral_library: SpecLibFlat
-    ) -> ExtractionHandler:
-        """Create an extraction handler for a library that is not a part of the searched library.
-
-        An example is the library of the transfer library candidates. The handler searches the library with the
-        calibrated columns of the current calibration.
-        """
-        self.calibration_manager.predict(
-            spectral_library.precursor_df, CalibrationGroups.PRECURSOR
-        )
-        self.calibration_manager.predict(
-            spectral_library.fragment_df, CalibrationGroups.FRAGMENT
-        )
-        return self._create_extraction_handler(spectral_library)
 
     def _create_column_name_handler(self) -> ColumnNameHandler:
         return ColumnNameHandler(
@@ -254,21 +230,14 @@ class PeptideCentricWorkflow(base.WorkflowBase, ABC):
             f"Multiplexing is not supported by {type(self).__name__}."
         )
 
-    @use_timing_manager("requantify_fragments")
+    @abstractmethod
     def requantify_fragments(
         self, psm_df: pd.DataFrame
     ) -> tuple[pd.DataFrame, pd.DataFrame]:
-        """Requantify confident precursor identifications for transfer learning.
+        """Quantify all fragments of the precursors of `extraction` for the transfer library.
 
-        Delegates to TransferLibraryRequantificationHandler.requantify(), see docstring there for more details.
+        Returns
+        -------
+        tuple[pd.DataFrame, pd.DataFrame]
+            The precursors and their quantified fragments.
         """
-
-        requantification_handler = TransferLibraryRequantificationHandler(
-            self.config,
-            self.reporter,
-            self._create_requantification_extraction_handler,
-        )
-
-        return requantification_handler.requantify(
-            psm_df, self._requantification_candidates()
-        )

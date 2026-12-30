@@ -352,27 +352,6 @@ def test_rust_workflow_calibrates_the_extraction_library(tmp_path):
     )
 
 
-@patch("alphadia.workflow.peptidecentric.rust.workflow.RustSpectralLibrary")
-def test_rust_workflow_converts_and_calibrates_the_requantification_library(
-    mock_library_cls, tmp_path
-):
-    # Given: a Rust workflow and an alphabase library that is not a part of the searched library
-    workflow = _create_workflow(RustPeptideCentricWorkflow, tmp_path)
-    spectral_library = MagicMock(name="transfer_candidates")
-
-    # When: the workflow creates the extraction handler for the requantification
-    extraction_handler = workflow._create_requantification_extraction_handler(
-        spectral_library
-    )
-
-    # Then: the handler searches the converted library with the current calibration
-    mock_library_cls.from_speclib.assert_called_once_with(spectral_library)
-    converted = mock_library_cls.from_speclib.return_value
-    assert converted.calibrated.call_args.args[0] is workflow.calibration_manager
-    assert extraction_handler._spectral_library is converted.calibrated.return_value
-    workflow.calibration_manager.predict.assert_not_called()
-
-
 def test_python_workflow_calibrates_the_requantification_library(tmp_path):
     # Given: a Python workflow and an alphabase library that is not a part of the searched library
     workflow = _create_workflow(PythonPeptideCentricWorkflow, tmp_path)
@@ -411,20 +390,21 @@ def test_rust_workflow_prepares_the_library_for_the_run(
     assert workflow.spectral_library is spectral_library.for_run.return_value
 
 
-@pytest.mark.parametrize(
-    "workflow_class", [PythonPeptideCentricWorkflow, RustPeptideCentricWorkflow]
+@patch(
+    "alphadia.workflow.peptidecentric.rust.workflow.RustTransferLibraryRequantificationHandler"
 )
-def test_requantification_candidates_are_the_candidates_of_the_extraction(
-    workflow_class, tmp_path
+def test_rust_workflow_requantifies_the_candidates_of_the_extraction(
+    mock_handler_cls, tmp_path
 ):
-    # Given: a workflow after the extraction; only the Rust workflow keeps the candidates
-    workflow = _create_workflow(workflow_class, tmp_path)
-    candidates = MagicMock(name="candidates")
-    workflow._identified_candidates = candidates
+    # Given
+    workflow = _create_workflow(RustPeptideCentricWorkflow, tmp_path)
+    workflow._identified_candidates = MagicMock(name="candidates")
+    psm_df = pd.DataFrame({"precursor_idx": [1]})
 
-    # When: the workflow gives the candidates for the transfer library requantification
-    requantification_candidates = workflow._requantification_candidates()
+    # When
+    result = workflow.requantify_fragments(psm_df)
 
-    # Then: the Rust workflow gives its candidates, the Python workflow None to quantify the PSMs themselves
-    expected = candidates if workflow_class is RustPeptideCentricWorkflow else None
-    assert requantification_candidates is expected
+    # Then
+    requantify = mock_handler_cls.return_value.requantify
+    requantify.assert_called_once_with(psm_df, workflow._identified_candidates)
+    assert result is requantify.return_value

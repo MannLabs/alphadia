@@ -11,6 +11,7 @@ from alphadia.outputtransform.quantification.quant_builder import (
     MONOISOTOPIC,
 )
 from alphadia.raw_data import DiaData
+from alphadia.workflow.managers.calibration_manager import CalibrationGroups
 from alphadia.workflow.peptidecentric.peptidecentric import (
     PeptideCentricWorkflow,
     _get_classifier_base,
@@ -23,6 +24,9 @@ from alphadia.workflow.peptidecentric.python.multiplexing_requantification_handl
 )
 from alphadia.workflow.peptidecentric.python.optimization_handler import (
     PythonOptimizationHandler,
+)
+from alphadia.workflow.peptidecentric.python.transfer_library_requantification_handler import (
+    PythonTransferLibraryRequantificationHandler,
 )
 from alphadia.workflow.peptidecentric.python.utils import (
     feature_columns,
@@ -137,3 +141,29 @@ class PythonPeptideCentricWorkflow(PeptideCentricWorkflow):
         log_precursor_df(self.reporter, psm_df)
 
         return psm_df
+
+    def _create_requantification_extraction_handler(
+        self, spectral_library: SpecLibFlat
+    ) -> PythonExtractionHandler:
+        """Create an extraction handler for a library that is not a part of the searched library.
+
+        An example is the library of the transfer library candidates. The handler searches the library with the
+        calibrated columns of the current calibration.
+        """
+        self.calibration_manager.predict(
+            spectral_library.precursor_df, CalibrationGroups.PRECURSOR
+        )
+        self.calibration_manager.predict(
+            spectral_library.fragment_df, CalibrationGroups.FRAGMENT
+        )
+        return self._create_extraction_handler(spectral_library)
+
+    @use_timing_manager("requantify_fragments")
+    def requantify_fragments(
+        self, psm_df: pd.DataFrame
+    ) -> tuple[pd.DataFrame, pd.DataFrame]:
+        return PythonTransferLibraryRequantificationHandler(
+            self.config,
+            self.reporter,
+            self._create_requantification_extraction_handler,
+        ).requantify(psm_df)

@@ -4,7 +4,6 @@ import time
 
 import numpy as np
 import pandas as pd
-from alphabase.spectral_library.flat import SpecLibFlat
 from alphadia_search_rs import (
     CandidateCollection,
     FeatureSet,
@@ -32,6 +31,9 @@ from alphadia.workflow.peptidecentric.rust.mapper import (
 )
 from alphadia.workflow.peptidecentric.rust.optimization_handler import (
     RustOptimizationHandler,
+)
+from alphadia.workflow.peptidecentric.rust.transfer_library_requantification_handler import (
+    RustTransferLibraryRequantificationHandler,
 )
 from alphadia.workflow.peptidecentric.utils import (
     log_precursor_df,
@@ -114,10 +116,6 @@ class RustPeptideCentricWorkflow(PeptideCentricWorkflow):
     def _classifier_feature_columns(self) -> list[str]:
         return get_feature_names(FeatureSet.Full)
 
-    def _requantification_candidates(self) -> CandidateCollection | None:
-        """The candidates of the PSMs of `extraction`. The transfer library requantification gets exactly these PSMs."""
-        return self._identified_candidates
-
     def _fragment_competition_dia_data(self) -> DiaDataRust | None:
         """The DIA data for fragment competition, None for timsTOF data, which has none, as in the Python backend."""
         if isinstance(self.dia_data, TimsDIAData):
@@ -146,27 +144,6 @@ class RustPeptideCentricWorkflow(PeptideCentricWorkflow):
             column_name_handler,
             self.dia_data,
             spectral_library.calibrated(self.calibration_manager, column_name_handler),
-        )
-
-    def _create_requantification_extraction_handler(
-        self, spectral_library: SpecLibFlat
-    ) -> RustExtractionHandler:
-        """Create an extraction handler for `spectral_library`, which is not a part of the searched library.
-
-        The library RT of `spectral_library` must be scaled to this raw file, as the library RT of the searched
-        precursors is.
-        """
-        column_name_handler = self._create_column_name_handler()
-        return RustExtractionHandler(
-            self.config,
-            self.optimization_manager.get_optimization_context(),
-            self._fdr_manager,
-            self.reporter,
-            column_name_handler,
-            self.dia_data,
-            RustSpectralLibrary.from_speclib(spectral_library).calibrated(
-                self.calibration_manager, column_name_handler
-            ),
         )
 
     def _convert_dia_data(
@@ -235,3 +212,11 @@ class RustPeptideCentricWorkflow(PeptideCentricWorkflow):
         log_precursor_df(self.reporter, precursor_df)
 
         return precursor_df, fragments_df
+
+    @use_timing_manager("requantify_fragments")
+    def requantify_fragments(
+        self, psm_df: pd.DataFrame
+    ) -> tuple[pd.DataFrame, pd.DataFrame]:
+        return RustTransferLibraryRequantificationHandler(
+            self.config, self.reporter, self._create_extraction_handler
+        ).requantify(psm_df, self._identified_candidates)
