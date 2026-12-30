@@ -18,6 +18,7 @@ Key features:
 ```bash
 conda create -n alphadia python=3.11 -y
 conda activate alphadia
+pip install ./search-rs  # needs Rust; repeat after each change of the Rust code
 pip install -e ".[stable,development]"
 ```
 
@@ -48,6 +49,11 @@ cd tests && coverage run --source=../alphadia -m pytest && coverage html
 cd tests && ./run_e2e_tests.sh basic <name of conda environment>
 ```
 
+```bash
+# Rust tests
+cd search-rs && cargo test --workspace
+```
+
 ### Linting and Type Checking
 ```bash
 # Run pre-commit hooks (ruff format, ruff lint, ty type check)
@@ -72,6 +78,14 @@ alphadia --config path/to/config.yaml --output /path/to/output
 # Command help
 alphadia -h
 ```
+
+## Repository Layout
+
+The repository holds two Python packages that are always released with the same version:
+- `alphadia/` - the `alphadia` package (pure Python)
+- `search-rs/` - the `alphadia-search-rs` package, the Rust backend (imported as `alphadia_search_rs`)
+
+`alphadia` requires exactly its own version of `alphadia-search-rs`. The "Bump version" workflow changes both.
 
 ## Architecture Overview
 
@@ -100,7 +114,7 @@ SearchPlan (search_plan.py)
 ### Key Modules
 
 - `alphadia/libtransform/` - Library transformation pipeline (loading, prediction, decoys, flattening)
-- `alphadia/search/python/` - Core search algorithms of the Python backend (the Rust backend is imported from `alphadia_search_rs`)
+- `alphadia/search/python/` - Core search algorithms of the Python backend (the Rust backend is imported from `alphadia_search_rs`, see `search-rs/`)
   - `search/python/scoring/` - Candidate scoring and feature extraction
   - `search/python/selection/` - Candidate selection using FFT-based methods
   - `search/python/jitclasses/` - Numba JIT-compiled data structures

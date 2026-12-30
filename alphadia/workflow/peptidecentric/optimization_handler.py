@@ -354,8 +354,8 @@ class OptimizationHandler(ABC, Generic[ExtractionHandlerT]):
         identifies more precursors and calibrates on the best refit, see `_converge_classifier`. The tolerances of the
         converged round go forward to the main search.
 
-        In every case, the main search uses the tolerances of the best checkpoint and the latest calibration. An automatic RT tolerance is `RT_TOLERANCE_SCALES` times the scale of the true matches of the last search,
-        weighted by the classifier, see `_main_search_tolerances`.
+        In every case, the main search uses the tolerances of the best checkpoint and the latest calibration, and its
+        own automatic RT tolerance, see `_main_search_tolerances`.
 
         With `CALIBRATES_MS1_AFTER_LOOP`, the rounds leave the precursor m/z and the MS1 tolerance out, and an MS1
         calibration on the identifications of the last search sets them after the loop, see `_calibrate_ms1`.

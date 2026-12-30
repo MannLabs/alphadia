@@ -262,7 +262,7 @@ def _create_calibration_loop_handler(
     handler._refit_classifier = MagicMock(side_effect=refit)
     handler._true_match_rt_distribution = MagicMock(return_value=None)
     handler._dia_data.rt_values = np.arange(0, 600, 0.5)
-    handler._dia_data.cycle = np.zeros((1, 4, 1, 2))
+    handler._dia_data.cycle_duration = 2.0
     handler._filter_dfs = lambda precursor_df, _: (precursor_df, pd.DataFrame())
     remaining_rt_intervals = iter(rt_residual_intervals)
     handler._calibration_manager.get_estimator.return_value.ci.side_effect = (
