@@ -5,7 +5,11 @@ use std::collections::HashSet;
 use std::ops::Range;
 
 use crate::precursor::Precursor;
+use crate::speclib_flat::SpecLibFlat;
 use crate::traits::{DIADataTrait, MobilityFilter};
+
+/// What `CandidateCollection::check_precursors_in` makes sure of before the scoring and the quantification.
+pub(crate) const PRECURSOR_IN_LIBRARY: &str = "the library has the precursor of every candidate";
 
 /// Steps by which the mobility window of a candidate moves to the observed mobility of its fragments.
 const CENTRING_STEPS: usize = 2;
@@ -283,6 +287,24 @@ impl CandidateCollection {
 impl CandidateCollection {
     pub fn from_vec(candidates: Vec<Candidate>) -> Self {
         Self { candidates }
+    }
+
+    /// Check that `lib` has the precursor of every candidate. The error gives the number of missing precursors.
+    pub fn check_precursors_in(&self, lib: &SpecLibFlat) -> Result<(), String> {
+        let missing: Vec<usize> = self
+            .candidates
+            .par_iter()
+            .map(|candidate| candidate.precursor_idx)
+            .filter(|&precursor_idx| lib.position_of(precursor_idx).is_none())
+            .collect();
+        match missing.first() {
+            None => Ok(()),
+            Some(first) => Err(format!(
+                "the spectral library does not have the precursors of {} of {} candidates, the first is precursor_idx {first}",
+                missing.len(),
+                self.candidates.len()
+            )),
+        }
     }
 
     pub fn as_slice(&self) -> &[Candidate] {

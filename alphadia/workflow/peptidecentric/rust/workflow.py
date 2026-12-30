@@ -225,12 +225,14 @@ class RustPeptideCentricWorkflow(PeptideCentricWorkflow):
             final_round=True,
         )
 
-        self._identified_candidates = candidates_of(candidates, precursor_fdr_df)
+        identified_candidates = candidates_of(candidates, precursor_fdr_df)
         precursor_df, fragments_df = extraction_handler.quantify_candidates(
-            self._identified_candidates,
+            identified_candidates,
             precursor_fdr_df,
             fragment_isotopes=self.config["search"]["quant_fragment_isotopes"],
         )
+        # The library of the transfer library requantification has only the quantified precursors.
+        self._identified_candidates = candidates_of(identified_candidates, precursor_df)
 
         log_precursor_df(self.reporter, precursor_df)
 

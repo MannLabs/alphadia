@@ -1,7 +1,7 @@
 use rayon::prelude::*;
 use std::time::Instant;
 
-use crate::candidate::{Candidate, CandidateCollection};
+use crate::candidate::{Candidate, CandidateCollection, PRECURSOR_IN_LIBRARY};
 use crate::dia_data::DIAData;
 use crate::isotope::isotope_eligible_fragments;
 use crate::peak_group_scoring::apex_coincidence::calculate_apex_coincidence_features;
@@ -30,7 +30,9 @@ use crate::peak_group_scoring::window_share::{window_share_entry, WindowShareRun
 use crate::precursor::Precursor;
 use crate::speclib_flat::ShortIons;
 use crate::tims_dia_data::TimsDIAData;
-use crate::traits::{DIADataTrait, MobilityFilter, Mobilograms, QuadrupoleObservationTrait};
+use crate::traits::{
+    DIADataTrait, MobilityFilter, Mobilograms, QuadrupoleObservationTrait, ScanFilterOf,
+};
 use crate::SpecLibFlat;
 
 use super::ScoringParameters;
@@ -110,42 +112,38 @@ pub(super) fn score_generic<T: DIADataTrait + Sync>(
         .collect();
 
     // each candidate's feature, with the cross-candidate fields at 0, and the input to fill them
-    let feature_input_pairs =
-        candidates_of_precursors
-            .par_iter()
-            .flat_map_iter(|of_precursor| {
-                let precursor_idx = of_precursor[0].precursor_idx;
-                let Some(precursor) = lib.get_precursor_by_idx_filtered(
+    let feature_input_pairs = candidates_of_precursors
+        .par_iter()
+        .flat_map_iter(|of_precursor| {
+            let precursor_idx = of_precursor[0].precursor_idx;
+            let precursor = lib
+                .get_precursor_by_idx_filtered(
                     precursor_idx,
                     ShortIons::Keep,
                     params.top_k_fragments,
-                ) else {
-                    eprintln!(
-                        "Warning: Candidate precursor_idx {precursor_idx} not found in library. Skipping."
-                    );
-                    return Vec::new();
-                };
-                let isotope_eligible = params.feature_set.sums_fragment_isotopes().then(|| {
-                    isotope_eligible_fragments(
-                        &precursor,
-                        lib.elution_group_members(precursor_idx),
-                        params.mass_tolerance,
-                    )
-                });
-                of_precursor
-                    .iter()
-                                        .filter_map(|candidate| {
-                        score_candidate_generic(
-                            params,
-                            dia_data,
-                            &precursor,
-                            candidate,
-                            isotope_eligible.as_deref(),
-                            run,
-                        )
-                    })
-                    .collect()
+                )
+                .expect(PRECURSOR_IN_LIBRARY);
+            let isotope_eligible = params.feature_set.sums_fragment_isotopes().then(|| {
+                isotope_eligible_fragments(
+                    &precursor,
+                    lib.elution_group_members(precursor_idx),
+                    params.mass_tolerance,
+                )
             });
+            of_precursor
+                .iter()
+                .map(|candidate| {
+                    score_candidate_generic(
+                        params,
+                        dia_data,
+                        &precursor,
+                        candidate,
+                        isotope_eligible.as_deref(),
+                        run,
+                    )
+                })
+                .collect::<Vec<_>>()
+        });
 
     let scored_candidates: Vec<CandidateFeature> = if has_cross_candidate_blocks(params.feature_set)
     {
@@ -196,7 +194,7 @@ fn score_candidate_generic<T: DIADataTrait + Sync>(
     candidate: &Candidate,
     isotope_eligible: Option<&[bool]>,
     run: &RunInputs,
-) -> Option<(CandidateFeature, CrossCandidateInput)> {
+) -> (CandidateFeature, CrossCandidateInput) {
     let feature_set = params.feature_set;
 
     let observation = PeakGroupObservation::for_feature_set(
@@ -206,6 +204,8 @@ fn score_candidate_generic<T: DIADataTrait + Sync>(
         params,
         isotope_eligible,
     );
+
+    let quadrupole_observation_indices = observation.quadrupole_observation_indices();
 
     let cycle_rt =
         || &rt_slice(&dia_data.rt_index().rt)[candidate.cycle_start..candidate.cycle_stop];
@@ -247,7 +247,7 @@ fn score_candidate_generic<T: DIADataTrait + Sync>(
             &observation.dense_xic,
             observation.apex_col,
             candidate.cycle_start,
-            &observation.quadrupole_observation_indices,
+            &quadrupole_observation_indices,
             &window_share_run.cycle_intensities,
             window_share_run.window_groups.group_of(precursor.mz),
         );
@@ -257,7 +257,7 @@ fn score_candidate_generic<T: DIADataTrait + Sync>(
             params,
             dia_data,
             precursor,
-            observation.mobility,
+            &observation.quadrupole_observations,
             cross_candidate_input.window_share.apex_cycle as usize,
         );
     }
@@ -284,10 +284,7 @@ fn score_candidate_generic<T: DIADataTrait + Sync>(
                 abundance,
                 &observation.median_profile_filtered,
                 observation.apex_col,
-                fragment_position(
-                    &observation.quadrupole_observation_indices,
-                    &run.observation_positions,
-                ),
+                fragment_position(&quadrupole_observation_indices, &run.observation_positions),
                 fwhm_rt,
             )
         })
@@ -363,7 +360,7 @@ fn score_candidate_generic<T: DIADataTrait + Sync>(
         // model values set by set_cross_candidate_features
         mass_accuracy,
     };
-    Some((feature, cross_candidate_input))
+    (feature, cross_candidate_input)
 }
 
 /// The intensity-weighted mean ion mobility of the fragment peaks of `candidate` in `mobility`, its window. NaN for
@@ -413,28 +410,29 @@ fn apex_mobilograms<T: DIADataTrait>(
     )
 }
 
-/// The distinct peaks that the fragments match in the cycle `apex_cycle` of the quadrupole observations that
-/// isolated the precursor within `mobility`. A fragment matches its closest peak in the first observation that has one.
+/// The distinct peaks that the fragments match in the cycle `apex_cycle` of `quadrupole_observations`, which isolated
+/// the precursor. A fragment matches its closest peak in the first observation that has one.
 fn matched_peaks<T: DIADataTrait>(
     params: &ScoringParameters,
     dia_data: &T,
     precursor: &Precursor,
-    mobility: MobilityFilter,
+    quadrupole_observations: &[(usize, ScanFilterOf<T>)],
     apex_cycle: usize,
 ) -> Vec<Peak> {
-    let observations = dia_data.select_observations(precursor.mz, mobility);
     let matched_peak = |mz: f32| {
-        observations.iter().find_map(|(observation, scan_filter)| {
-            dia_data.quadrupole_observations()[*observation]
-                .closest_peak_in_cycle(
-                    dia_data.mz_index(),
-                    scan_filter,
-                    apex_cycle,
-                    params.mass_tolerance,
-                    mz,
-                )
-                .map(|mz_idx| Peak::new(*observation, apex_cycle, mz_idx))
-        })
+        quadrupole_observations
+            .iter()
+            .find_map(|(observation, scan_filter)| {
+                dia_data.quadrupole_observations()[*observation]
+                    .closest_peak_in_cycle(
+                        dia_data.mz_index(),
+                        scan_filter,
+                        apex_cycle,
+                        params.mass_tolerance,
+                        mz,
+                    )
+                    .map(|mz_idx| Peak::new(*observation, apex_cycle, mz_idx))
+            })
     };
     distinct_peaks(
         precursor

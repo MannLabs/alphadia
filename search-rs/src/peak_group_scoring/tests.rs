@@ -1838,19 +1838,26 @@ fn test_finite_or_zero_replaces_nan_and_infinity() {
 
 #[cfg(test)]
 pub(crate) mod feature_sets {
+    use crate::any_dia_data::AnyDIAData;
     use crate::candidate::{Candidate, CandidateCollection};
     use crate::constants::{FragmentType, Loss, PPM};
     use crate::dia_data::DIAData;
     use crate::isotope::ISOTOPE_SPACING;
+    use crate::mz_index::MZIndex;
+    use crate::packed_observation::PackedObservation;
     use crate::peak_group_scoring::features::CandidateFeatureCollection;
     use crate::peak_group_scoring::flank::{ContextWindow, HALF_WIDTH};
     use crate::peak_group_scoring::ms1::Ms1Features;
     use crate::peak_group_scoring::observation::PeakGroupObservation;
     use crate::peak_group_scoring::utils::apex_window;
     use crate::peak_group_scoring::{FeatureSet, PeakGroupScoring, ScoringParameters};
+    use crate::rt_index::RTIndex;
     use crate::speclib_flat::{LibraryColumns, SpecLibFlat};
+    use crate::traits::{DIADataTrait, MobilityFilter};
+    use pyo3::exceptions::PyValueError;
     use pyo3::prelude::*;
     use pyo3::types::PyDict;
+    use std::sync::atomic::{AtomicUsize, Ordering};
 
     const NUM_CYCLES: usize = 20;
     pub(crate) const APEX_CYCLE: usize = 10;
@@ -2129,6 +2136,89 @@ pub(crate) mod feature_sets {
         // Then: the full set counts the peaks in the wide window of each fragment, the calibration set none
         assert_eq!(full.apex_wide_peaks, Some(vec![2, 1, 1, 1, 1, 0]));
         assert_eq!(calibration.apex_wide_peaks, None);
+    }
+
+    /// `dia_data` that counts the calls of `select_observations`.
+    struct CountingDIAData {
+        dia_data: DIAData,
+        num_selections: AtomicUsize,
+    }
+
+    impl DIADataTrait for CountingDIAData {
+        type QuadrupoleObservation = PackedObservation;
+
+        fn select_observations(
+            &self,
+            precursor_mz: f32,
+            mobility: MobilityFilter,
+        ) -> Vec<(usize, ())> {
+            self.num_selections.fetch_add(1, Ordering::Relaxed);
+            self.dia_data.select_observations(precursor_mz, mobility)
+        }
+
+        fn mz_index(&self) -> &MZIndex {
+            self.dia_data.mz_index()
+        }
+
+        fn rt_index(&self) -> &RTIndex {
+            self.dia_data.rt_index()
+        }
+
+        fn quadrupole_observations(&self) -> &[PackedObservation] {
+            self.dia_data.quadrupole_observations()
+        }
+    }
+
+    #[test]
+    fn test_scoring_selects_the_quadrupole_observations_once_per_candidate() {
+        // Given: a run that counts how often its quadrupole observations are selected, and all feature blocks
+        let params = ScoringParameters::new();
+        let run = CountingDIAData {
+            dia_data: dia_data(),
+            num_selections: AtomicUsize::new(0),
+        };
+        let run_inputs =
+            crate::peak_group_scoring::algorithm::RunInputs::new(&run.dia_data, &params);
+
+        // When: the candidates are scored
+        let scored = crate::peak_group_scoring::algorithm::score_generic(
+            &params,
+            &run,
+            &library(),
+            &candidates(),
+            &run_inputs,
+        );
+
+        // Then: every candidate is scored and selected the observations once
+        assert_eq!(scored.len(), candidates().len());
+        assert_eq!(run.num_selections.into_inner(), candidates().len());
+    }
+
+    #[test]
+    fn test_scoring_raises_if_the_library_does_not_have_the_precursor_of_a_candidate() {
+        pyo3::Python::initialize();
+        // Given: a candidate of the library precursor and one of a precursor that the library does not have
+        let candidates = CandidateCollection::from_vec(vec![
+            Candidate::new(0, 0, 2.0, APEX_CYCLE - 3, APEX_CYCLE, APEX_CYCLE + 3),
+            Candidate::new(7, 0, 1.0, APEX_CYCLE - 3, APEX_CYCLE, APEX_CYCLE + 3),
+        ]);
+
+        Python::attach(|py| {
+            let run = Bound::new(py, dia_data()).unwrap();
+
+            // When: the candidates are scored
+            let result = PeakGroupScoring::new(ScoringParameters::new()).score(
+                AnyDIAData::Dia(run.borrow()),
+                &library(),
+                &candidates,
+            );
+
+            // Then: the scoring raises a ValueError that names the precursor
+            let error = result.err().unwrap();
+            assert!(error.is_instance_of::<PyValueError>(py));
+            assert!(error.to_string().contains("1 of 2 candidates"));
+            assert!(error.to_string().contains("precursor_idx 7"));
+        });
     }
 
     #[test]
@@ -2621,10 +2711,7 @@ pub(crate) mod feature_sets {
             assert_eq!(full.dense_xic, plain.dense_xic);
             assert_eq!(full.mass_errors, plain.mass_errors);
             assert_eq!(full.correlations, plain.correlations);
-            assert_eq!(
-                full.quadrupole_observation_indices,
-                plain.quadrupole_observation_indices
-            );
+            assert_eq!(full.quadrupole_observations, plain.quadrupole_observations);
             let context = full.context_xic.unwrap();
             let apex = candidate.cycle_start + full.apex_col;
             let (start, stop) = apex_window(apex, HALF_WIDTH, NUM_CYCLES);

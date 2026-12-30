@@ -1,3 +1,4 @@
+use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 
 use crate::any_dia_data::AnyDIAData;
@@ -42,13 +43,19 @@ impl PeakGroupScoring {
         Self { params }
     }
 
+    /// Scores `candidates` with the blocks of the feature set.
+    ///
+    /// Raises `ValueError` if `lib` does not have the precursor of a candidate.
     pub fn score(
         &self,
         dia_data: AnyDIAData<'_>,
         lib: &SpecLibFlat,
         candidates: &CandidateCollection,
-    ) -> CandidateFeatureCollection {
-        match dia_data {
+    ) -> PyResult<CandidateFeatureCollection> {
+        candidates
+            .check_precursors_in(lib)
+            .map_err(PyValueError::new_err)?;
+        Ok(match dia_data {
             AnyDIAData::Dia(ref data) => algorithm::score(&self.params, data, lib, candidates),
             AnyDIAData::Tims(ref data) => algorithm::score_generic(
                 &self.params,
@@ -57,6 +64,6 @@ impl PeakGroupScoring {
                 candidates,
                 &algorithm::RunInputs::for_tims(data, &self.params),
             ),
-        }
+        })
     }
 }

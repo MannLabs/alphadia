@@ -53,8 +53,8 @@ feature_block! {
 }
 
 /// The library-agreement features of one candidate.
-pub fn calculate_library_agreement_features(
-    observation: &PeakGroupObservation,
+pub fn calculate_library_agreement_features<F>(
+    observation: &PeakGroupObservation<F>,
     precursor: &Precursor,
 ) -> LibraryAgreementFeatures {
     let library_intensities = &precursor.fragment_intensity;
