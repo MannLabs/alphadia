@@ -1,5 +1,5 @@
-# reusable workflow to run tests on different installation types and OS
-name: Run unit tests
+# reusable workflow to run the nightly tests on different installation types and OS
+name: Run nightly tests
 
 on:
   workflow_call:
