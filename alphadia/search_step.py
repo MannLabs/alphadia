@@ -35,6 +35,7 @@ from alphadia.libtransform.flatten import (
 )
 from alphadia.libtransform.harmonize import (
     AnnotateFasta,
+    DropPredictedProperties,
     IsotopeGenerator,
     PrecursorInitializer,
     RTNormalization,
@@ -345,6 +346,8 @@ class SearchStep:
 
         if prediction_config["enabled"]:
             logger.progress("Predicting library properties.")
+
+            spectral_library = DropPredictedProperties()(spectral_library)
 
             framework = prediction_config[
                 ConfigKeys.LIBRARY_PREDICTION.PREDICTION_FRAMEWORK

@@ -863,6 +863,7 @@ def test_load_library_predicts_with_the_configured_framework(
     library_steps = {
         name: _unchanged_step
         for name in [
+            "DropPredictedProperties",
             "PrecursorInitializer",
             "AnnotateFasta",
             "IsotopeGenerator",

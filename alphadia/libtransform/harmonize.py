@@ -19,6 +19,39 @@ def _has_decoys(spec_lib: SpecLibBase) -> bool:
     )
 
 
+class DropPredictedProperties(ProcessingStep):
+    #: columns that a prediction framework writes, and that an input library can contain as well
+    PREDICTED_COLUMNS = ("rt_pred", "rt_norm_pred", "mobility_pred", "ccs_pred")
+
+    def __init__(self) -> None:
+        """Drop the predicted properties of a `SpecLibBase` object.
+
+        Run this before prediction: the predicted columns that remain are then the ones of this
+        search, and not the ones of the library it reads. A measured property, for example `rt`,
+        is kept and still takes precedence over the prediction.
+        """
+        super().__init__()
+
+    def validate(self, input: SpecLibBase) -> bool:
+        """Validate the input object. It is expected that the input is a `SpecLibBase` object."""
+        return isinstance(input, SpecLibBase)
+
+    def forward(self, input: SpecLibBase) -> SpecLibBase:
+        """Drop the predicted properties of a `SpecLibBase` object."""
+        columns = [
+            column
+            for column in self.PREDICTED_COLUMNS
+            if column in input.precursor_df.columns
+        ]
+        if columns:
+            logger.info(
+                f"Dropping predicted properties of the input library: {columns}"
+            )
+            input.precursor_df.drop(columns=columns, inplace=True)
+
+        return input
+
+
 class PrecursorInitializer(ProcessingStep):
     def __init__(self, drop_decoys: bool = False) -> None:
         """Initialize alphabase spectral library with precursor information.
