@@ -23,10 +23,6 @@ from alphadia.outputtransform.df_builders import (
     transfer_library_stat_df,
 )
 from alphadia.outputtransform.grouping import count_library_peptides_per_group
-from alphadia.outputtransform.outputaccumulator import (
-    AccumulationBroadcaster,
-    TransferLearningAccumulator,
-)
 from alphadia.outputtransform.protein_fdr import (
     apply_library_pg_qval,
     perform_protein_fdr,
@@ -35,6 +31,7 @@ from alphadia.outputtransform.quantification import (
     QuantOutputBuilder,
     get_requested_quant_level_names,
 )
+from alphadia.outputtransform.transfer_library import build_transfer_library
 from alphadia.outputtransform.utils import (
     apply_output_column_names,
     apply_protein_inference,
@@ -265,58 +262,23 @@ class SearchPlanOutput:
 
         return tune_mgr, pd.concat([rt_stats, charge_stats, ms2_stats])
 
-    def _build_transfer_library(
-        self,
-        folder_list: list[str],
-        # TODO: derive from general.thread_count; fixed since the accumulator was added,
-        # each process loads the psm and fragment files of one run into memory
-        number_of_processes: int = 4,
-    ) -> base.SpecLibBase:
-        """Accumulate the transfer learning library from the search outputs.
-
-        Parameters
-        ----------
-        folder_list : List[str]
-            The list of output folders.
-
-        number_of_processes : int, optional
-            The number of processes to use, by default 4
-
-        Returns
-        -------
-        base.SpecLibBase
-            The transfer Learning library
-        """
+    def _build_transfer_library(self, folder_list: list[str]) -> base.SpecLibBase:
+        """Build the transfer library from the search outputs."""
         logger.progress("======== Building transfer library ========")
-        transferAccumulator = TransferLearningAccumulator(
-            keep_top=self.config["transfer_library"]["top_k_samples"],
-            norm_delta_max=self.config["transfer_library"]["norm_delta_max"],
-            precursor_correlation_cutoff=self.config["transfer_library"][
-                "precursor_correlation_cutoff"
-            ],
-            fragment_correlation_ratio=self.config["transfer_library"][
-                "fragment_correlation_ratio"
-            ],
+        config = self.config["transfer_library"]
+        transfer_library = build_transfer_library(
+            folder_list,
+            fragment.get_charged_frag_types(
+                config["fragment_types"], config["max_charge"]
+            ),
+            keep_top=config["top_k_samples"],
+            norm_delta_max=config["norm_delta_max"],
+            precursor_correlation_cutoff=config["precursor_correlation_cutoff"],
+            fragment_correlation_ratio=config["fragment_correlation_ratio"],
         )
-        accumulationBroadcaster = AccumulationBroadcaster(
-            folder_list=folder_list,
-            number_of_processes=number_of_processes,
-            processing_kwargs={
-                "charged_frag_types": fragment.get_charged_frag_types(
-                    self.config["transfer_library"]["fragment_types"],
-                    self.config["transfer_library"]["max_charge"],
-                )
-            },
-        )
-
-        accumulationBroadcaster.subscribe(transferAccumulator)
-        accumulationBroadcaster.run()
-        logger.info(
-            f"Built transfer library using {len(folder_list)} folders and {number_of_processes} processes"
-        )
-        log_stat_df(transfer_library_stat_df(transferAccumulator.consensus_speclibase))
-
-        return transferAccumulator.consensus_speclibase
+        logger.info(f"Built transfer library using {len(folder_list)} folders")
+        log_stat_df(transfer_library_stat_df(transfer_library))
+        return transfer_library
 
     def _build_precursor_table(
         self,

@@ -10,7 +10,7 @@ use crate::calibration::CalibrationEstimator;
 use crate::isotope::MONOISOTOPIC;
 use crate::precursor::Precursor;
 use crate::utils::{dict_array, require_c_contiguous};
-use alphabase_core::peptide::fragment::FragmentType;
+use alphabase_core::peptide::fragment::{self, FragmentType};
 use alphabase_core::peptide::mass_calc::{MassConstants, ModificationPatterns};
 use alphabase_core::spectral_library::decoy::{self, DecoyType};
 use alphabase_core::spectral_library::flat::{
@@ -18,7 +18,8 @@ use alphabase_core::spectral_library::flat::{
 };
 use alphabase_core::spectral_library::Targets;
 use numpy::{
-    Element, IntoPyArray, PyArray1, PyReadonlyArray1, PyReadonlyArray2, PyUntypedArrayMethods,
+    Element, IntoPyArray, PyArray1, PyArray2, PyArrayMethods, PyReadonlyArray1, PyReadonlyArray2,
+    PyUntypedArrayMethods,
 };
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
@@ -207,10 +208,16 @@ fn mass_constants(
 
 fn modification_patterns(modifications: &Bound<'_, PyDict>) -> PyResult<ModificationPatterns> {
     let m = "modification";
+    let masses: Vec<f64> = dict_column(modifications, m, "masses")?;
     Ok(ModificationPatterns {
         offsets: dict_column(modifications, m, "offsets")?,
         sites: dict_column(modifications, m, "sites")?,
-        masses: dict_column(modifications, m, "masses")?,
+        modloss: if modifications.contains("modloss")? {
+            dict_column(modifications, m, "modloss")?
+        } else {
+            vec![0.0; masses.len()]
+        },
+        masses,
         mass_sum: dict_column(modifications, m, "mass_sum")?,
     })
 }
@@ -310,6 +317,31 @@ pub fn decoy_precursors<'py>(
         .detach(|| decoy::decoy_precursors(&targets, &patterns, &constants, decoy_type))
         .map_err(PyValueError::new_err)?;
     Ok((keep.into_pyarray(py), mz.into_pyarray(py)))
+}
+
+/// The dense fragment m/z values of `precursors`, as alphabase `create_fragment_mz_dataframe`.
+///
+/// The arguments are those of `SpecLibFlat.from_base_library`, `precursors` as `targets` without the fragment rows.
+#[pyfunction]
+pub fn calc_fragment_mz<'py>(
+    py: Python<'py>,
+    precursors: &Bound<'py, PyDict>,
+    modifications: &Bound<'py, PyDict>,
+    fragment_types: &Bound<'py, PyDict>,
+    aa_mass: PyReadonlyArray1<'py, f64>,
+    proton_mass: f64,
+    h2o_mass: f64,
+) -> PyResult<Bound<'py, PyArray2<f32>>> {
+    let constants = mass_constants(aa_mass, proton_mass, h2o_mass)?;
+    let patterns = modification_patterns(modifications)?;
+    let types = fragment_type_list(fragment_types)?;
+    let columns = TargetColumns::read(precursors)?;
+    let precursors = columns.targets()?;
+    let mz = py
+        .detach(|| fragment::calc_fragment_mz(&precursors, &patterns, &types, &constants))
+        .map_err(PyValueError::new_err)?;
+    let num_rows = mz.len().checked_div(types.len()).unwrap_or(0);
+    mz.into_pyarray(py).reshape([num_rows, types.len()])
 }
 
 /// Returns a copy of the column `name` of `dict`, see `dict_array`. A contiguous column is one memcpy.
@@ -425,7 +457,7 @@ impl SpecLibFlat {
     ///   `nAA` (u8), `charge` (u8), `modification` (u32, the pattern in `modifications`),
     ///   `frag_start_idx` and `frag_stop_idx` (u64, the rows in the dense tables).
     /// - `modifications`: the modification patterns, the arrays `offsets` (u64), `sites` (i64),
-    ///   `masses` (f64) and `mass_sum` (f64), see `ModificationPatterns`.
+    ///   `masses` (f64), `mass_sum` (f64) and optional `modloss` (f64), see `ModificationPatterns`.
     /// - `fragment_types`: one value per dense column: `from_b` (u8), `charge` (u8), `delta_mass` (f64,
     ///   NaN for the b and y types), `type` (u8), `loss_type` (u8), `direction` (i8).
     /// - `fragment_mz`, `fragment_intensity`: the dense tables of the targets (f32, C-contiguous).

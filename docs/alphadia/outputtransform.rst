@@ -14,7 +14,7 @@ This includes:
 .. autosummary::
 
    alphadia.outputtransform.df_builders
-   alphadia.outputtransform.outputaccumulator
+   alphadia.outputtransform.transfer_library
    alphadia.outputtransform.protein_fdr
    alphadia.outputtransform.quant_builder
    alphadia.outputtransform.search_plan_output
@@ -25,7 +25,7 @@ This includes:
    :undoc-members:
    :show-inheritance:
 
-.. automodule:: alphadia.outputtransform.outputaccumulator
+.. automodule:: alphadia.outputtransform.transfer_library
    :members:
    :undoc-members:
    :show-inheritance:

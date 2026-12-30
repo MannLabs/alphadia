@@ -13,8 +13,11 @@ from alphadia.constants.keys import (
     SearchPlanFiles,
     SearchStepFiles,
 )
-from alphadia.outputtransform.outputaccumulator import ms2_quality_control
 from alphadia.outputtransform.search_plan_output import SearchPlanOutput
+from alphadia.outputtransform.transfer_library import (
+    build_transfer_library,
+    ms2_quality_control,
+)
 from alphadia.workflow.base import QUANT_FOLDER_NAME
 
 
@@ -332,3 +335,79 @@ def test_build_transfer_library_returns_library_without_writing():
     )
 
     shutil.rmtree(temp_folder)
+
+
+def _write_run(folder, psms: list[tuple], fragments: list[tuple]) -> str:
+    folder.mkdir()
+    psm_df = pd.DataFrame(
+        psms,
+        columns=[
+            "precursor_idx",
+            "sequence",
+            "charge",
+            "proba",
+            "decoy",
+            "rt_observed",
+        ],
+    )
+    psm_df[["rt_library", "mz_library", "mz_observed"]] = 1.0
+    psm_df[["mobility_library", "mobility_observed"]] = 0.0
+    psm_df[["mods", "mod_sites", "proteins", "genes"]] = ""
+    psm_df.to_parquet(folder / SearchStepFiles.PSM_FILE_NAME)
+    fragment_df = pd.DataFrame(
+        fragments,
+        columns=[
+            "precursor_idx",
+            "type",
+            "charge",
+            "position",
+            "intensity",
+            "correlation",
+        ],
+    )
+    fragment_df["loss_type"] = 0
+    fragment_df.to_parquet(folder / SearchStepFiles.FRAG_TRANSFER_FILE_NAME)
+    return str(folder)
+
+
+def test_build_transfer_library_puts_the_fragments_of_each_run_in_the_dense_tables(
+    tmp_path,
+):
+    # Given: AGK is best in run_1
+    b, y = ord("b"), ord("y")
+    folders = [
+        _write_run(
+            tmp_path / "run_0",
+            [
+                (0, "AGK", 2, 0.2, 0, 10.0),
+                (1, "PEK", 2, 0.1, 0, 20.0),
+                (2, "LLK", 2, 0.0, 1, 5.0),
+            ],
+            [
+                (0, b, 1, 0, 99.0, 0.9),
+                (1, y, 1, 1, 5.0, 0.8),
+                (1, b, 1, 0, 6.0, 0.2),
+                (2, b, 1, 0, 99.0, 0.9),
+            ],
+        ),
+        _write_run(
+            tmp_path / "run_1",
+            [(0, "AGK", 2, 0.1, 0, 12.0)],
+            # b_z3 is not in the library
+            [(0, b, 1, 1, 7.0, 0.9), (0, b, 3, 0, 99.0, 0.9)],
+        ),
+    ]
+
+    # When
+    library = build_transfer_library(folders, ["b_z1", "y_z1"], keep_top=1)
+
+    # Then
+    precursor_df = library.precursor_df
+    assert precursor_df["sequence"].tolist() == ["AGK", "PEK"]
+    assert precursor_df["raw_name"].tolist() == ["run_1", "run_0"]
+    assert precursor_df["use_for_ms2"].tolist() == [True, False]
+    np.testing.assert_allclose(precursor_df["rt_norm"], [0.6, 1.0])
+    np.testing.assert_array_equal(
+        library.fragment_intensity_df, [[0, 0], [7, 0], [0, 0], [0, 5]]
+    )
+    assert (library.fragment_mz_df > 0).all(axis=None)

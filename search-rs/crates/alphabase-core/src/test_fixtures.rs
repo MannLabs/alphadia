@@ -35,6 +35,7 @@ pub(crate) fn no_modifications() -> ModificationPatterns {
         offsets: vec![0, 0],
         sites: vec![],
         masses: vec![],
+        modloss: vec![],
         mass_sum: vec![0.0],
     }
 }

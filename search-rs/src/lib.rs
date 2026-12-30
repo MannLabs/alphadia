@@ -35,6 +35,7 @@ pub mod speclib_flat_quantified;
 mod threadpool;
 pub mod tims_dia_data;
 pub mod traits;
+mod transfer_library;
 pub mod utils;
 pub mod varmodel_quantification;
 pub mod window_groups;
@@ -111,6 +112,8 @@ fn alphadia_search_rs(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<PrecursorDriftCorrection>()?;
     m.add_class::<VarModelQuantification>()?;
     m.add_function(wrap_pyfunction!(speclib_flat::decoy_precursors, m)?)?;
+    m.add_function(wrap_pyfunction!(speclib_flat::calc_fragment_mz, m)?)?;
+    m.add_function(wrap_pyfunction!(transfer_library::ms2_quality_control, m)?)?;
     m.add_function(wrap_pyfunction!(get_optimal_simd_backend, m)?)?;
     m.add_function(wrap_pyfunction!(set_simd_backend, m)?)?;
     m.add_function(wrap_pyfunction!(clear_simd_backend, m)?)?;
