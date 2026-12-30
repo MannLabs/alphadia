@@ -25,6 +25,7 @@ from alphadia.exceptions import (
     GenericUserError,
     NoLibraryAvailableError,
 )
+from alphadia.fdr import mbr
 from alphadia.libtransform.base import ProcessingPipeline
 from alphadia.libtransform.decoy import DecoyGenerator
 from alphadia.libtransform.fasta_digest import FastaDigest
@@ -750,6 +751,17 @@ class SearchStep:
         workflow_path = Path(workflow.path)
         psm_df["run"] = workflow.instance_name
 
+        first_step_folder = self.config["fdr"]["mbr_first_step_folder"]
+        if first_step_folder is not None:
+            library_df = (
+                speclib.get_precursor_df(columns=mbr.LIBRARY_COLUMNS)
+                if isinstance(speclib, RustSpectralLibrary)
+                else speclib.precursor_df
+            )
+            psm_df, frag_df = mbr.add_first_search(
+                psm_df, frag_df, library_df, first_step_folder, workflow.instance_name
+            )
+
         for file_name, df in {
             SearchStepFiles.PSM_FILE_NAME: psm_df,
             SearchStepFiles.FRAG_FILE_NAME: frag_df,
@@ -865,6 +877,17 @@ class SearchStep:
                 "False",
                 "final",
                 "Multistep search needs the search output of each step.",
+            )
+
+        first_step_folder = self._config["fdr"]["mbr_first_step_folder"]
+        if first_step_folder is not None and not mbr.first_search_psm_paths(
+            first_step_folder
+        ):
+            raise ConfigError(
+                "fdr.mbr_first_step_folder",
+                first_step_folder,
+                "final",
+                f"This folder has no results of a first search ('quant/<run>/{SearchStepFiles.PSM_FILE_NAME}').",
             )
 
         reuse_quant_from = general_config[ConfigKeys.GENERAL.REUSE_QUANT_FROM]

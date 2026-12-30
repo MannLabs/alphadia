@@ -20,7 +20,10 @@ MOCK_DEFAULT_CONFIG = {
 MOCK_MULTISTEP_CONFIG = {
     "transfer": {"some_transfer_config_key": "some_transfer_config_value"},
     "library": {"some_library_config_key": "some_library_config_value"},
-    "mbr": {"some_mbr_config_key": "some_mbr_config_value"},
+    "mbr": {
+        "some_mbr_config_key": "some_mbr_config_value",
+        "fdr": {"some_fdr_config_key": "some_fdr_config_value"},
+    },
 }
 
 BASE_USER_CONFIG = {
@@ -249,7 +252,13 @@ def test_runs_plan_with_mbr_step(mock_get_dyn_config, mock_plan, mock_init_loggi
         | {
             "library_path": str(
                 Path("/user_provided_output_path/library/speclib.mbr.hdf")
-            )
+            ),
+            "fdr": {
+                "some_fdr_config_key": "some_fdr_config_value",
+                "mbr_first_step_folder": _convert_path(
+                    "/user_provided_output_path/library"
+                ),
+            },
         },
         "cli_config": BASE_CLI_PARAMS_CONFIG,
         "step_name": "mbr",
@@ -322,6 +331,12 @@ def test_runs_plan_with_transfer_and_mbr_steps(
             "library_path": str(
                 Path("/user_provided_output_path/library/speclib.mbr.hdf")
             ),
+            "fdr": {
+                "some_fdr_config_key": "some_fdr_config_value",
+                "mbr_first_step_folder": _convert_path(
+                    "/user_provided_output_path/library"
+                ),
+            },
         },
         "cli_config": BASE_CLI_PARAMS_CONFIG,
         "step_name": "mbr",

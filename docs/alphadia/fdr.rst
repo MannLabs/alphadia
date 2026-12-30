@@ -9,6 +9,11 @@ The fdr module contains functionality to enforce false discovery rate (FDR) cont
    :show-inheritance:
 
 
+.. automodule:: alphadia.fdr.mbr
+   :members:
+   :undoc-members:
+   :show-inheritance:
+
 .. automodule:: alphadia.fdr.classifiers
    :members:
    :undoc-members:

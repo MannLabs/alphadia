@@ -88,7 +88,7 @@ class PythonPeptideCentricWorkflow(PeptideCentricWorkflow):
             df_fragments=fragments_df,
         )
 
-        precursor_df = precursor_df[precursor_df["qval"] <= self.config["fdr"]["fdr"]]
+        precursor_df = self._filter_by_q_value(precursor_df)
 
         self.reporter.log_string("Removing fragments below FDR threshold")
 

@@ -185,10 +185,15 @@ class SearchPlan:
                 self._library_step_output_dir / SearchPlanFiles.MBR_LIBRARY_FILE_NAME
             )
 
+            mbr_step_config = self._multistep_config[MBR_STEP_NAME]
             mbr_step_extra_config = (
-                self._multistep_config[MBR_STEP_NAME]
+                mbr_step_config
                 | optimized_values_config
-                | {ConfigKeys.LIBRARY_PATH: mbr_step_library_path}
+                | {
+                    ConfigKeys.LIBRARY_PATH: mbr_step_library_path,
+                    "fdr": mbr_step_config["fdr"]
+                    | {"mbr_first_step_folder": str(self._library_step_output_dir)},
+                }
             )
             self.run_step(self._output_dir, mbr_step_extra_config, MBR_STEP_NAME)
 

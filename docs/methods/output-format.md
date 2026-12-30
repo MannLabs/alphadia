@@ -40,7 +40,7 @@ When MBR is enabled, a two-pass search strategy is used. The first pass performs
 - The MBR library built from first-pass identifications (`speclib.mbr.hdf`)
 - Statistics from the library building step
 
-The final results will still be saved in the `output` folder.
+The final results will still be saved in the `output` folder. They combine both passes, see [Match between runs](mbr.md).
 
 ## Output Files
 
@@ -108,6 +108,7 @@ Format: one row per identified precursor per run.
 | `pg.genes` | Gene names associated with the protein group | - |
 | `pg.master_protein` | Representative protein in the group | - |
 | `pg.qval` | Protein group q-value | - |
+| `pg.run_qval` | Protein group q-value among the groups of the run, only in the MBR step | - |
 | `pg.intensity` | Protein group intensity (if LFQ enabled) | arbitrary units |
 
 **Notes:**
