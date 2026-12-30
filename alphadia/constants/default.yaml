@@ -348,6 +348,10 @@ search_output:
   # below that run's detection limit instead of being dropped, and fragments with a poor XIC correlation in a run are
   # down-weighted in that run. Trades replicate precision of faint precursors for ratio accuracy.
   fragment_censoring_correction: True
+  # varmodel_directlfq: correct the compression of fold changes in data with ion mobility (timsTOF, rust backend), with the
+  # background measured next to each fragment peak. Trades replicate precision for ratio accuracy. No effect on data
+  # without ion mobility.
+  timstof_compression_correction: True
 
   # Correct intensity drifts along the gradient that differ between runs (e.g. a spray that weakens late in one run),
   # so that they do not show up as fold changes. The drift is corrected on the precursor intensities along the retention time
