@@ -41,12 +41,8 @@ jobs:
       run: pre-commit run --all-files --show-diff-on-failure
 
   search-rs:
-    name: search-rs (Python ${{ matrix.python-version }})
+    name: search-rs (Python 3.11 to 3.14)
     runs-on: ubuntu-latest
-    strategy:
-      fail-fast: false
-      matrix:
-        python-version: ["3.11", "3.12", "3.13", "3.14"]
     defaults:
       run:
         working-directory: search-rs
@@ -54,7 +50,11 @@ jobs:
     - uses: actions/checkout@v7.0.1
     - uses: actions/setup-python@v7
       with:
-        python-version: ${{ matrix.python-version }}
+        python-version: |
+          3.11
+          3.12
+          3.13
+          3.14
     # must match search-rs/rust-toolchain.toml
     - uses: dtolnay/rust-toolchain@master
       with:
@@ -63,10 +63,18 @@ jobs:
     - uses: Swatinem/rust-cache@v2
       with:
         workspaces: search-rs
-    - name: Install search-rs
-      run: pip install -e ".[dev]"
     - name: Run Rust tests
-      run: cargo test --workspace --all-features
+      run: |
+        failed=""
+        for version in 3.11 3.12 3.13 3.14; do
+          echo "::group::Python $version"
+          python="$(command -v "python$version")"
+          "$python" -m pip install -q numpy &&
+            PATH="$(dirname "$python"):$PATH" PYO3_PYTHON="$python" cargo test --workspace --all-features ||
+            failed="$failed $version"
+          echo "::endgroup::"
+        done
+        [ -z "$failed" ] || { echo "::error::Rust tests failed for Python$failed"; exit 1; }
 
   test:
     name: ${{ matrix.name }}
