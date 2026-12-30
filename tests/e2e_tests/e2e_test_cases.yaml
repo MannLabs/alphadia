@@ -65,7 +65,6 @@ test_cases:
         transfer_step_enabled: True
         mbr_step_enabled: True
       search:
-        extraction_backend: python # TODO: switch when transfer learning is supported
 #        target_num_candidates: # mbr: 3
         target_ms1_tolerance: 4
         target_ms2_tolerance: 7
