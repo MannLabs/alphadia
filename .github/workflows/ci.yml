@@ -78,6 +78,7 @@ jobs:
         - { name: Tests (Linux), os: ubuntu-latest }
         - { name: Tests (macOS), os: macos-15 }
         - { name: Tests (Windows), os: windows-latest }
+        - { name: "Tests (Linux, Python 3.14)", os: ubuntu-latest, python-version: "3.14", install: tests }
         - { name: Notebook tests, os: ubuntu-latest, notebooks: true }
     defaults:
       run:
@@ -88,12 +89,12 @@ jobs:
       with:
         miniconda-version: "latest"
         auto-update-conda: true
-        python-version: ${{ env.PYTHON_VERSION }}
+        python-version: ${{ matrix.python-version || env.PYTHON_VERSION }}
     - name: Setup pip cache
       uses: actions/cache@v4
       with:
         path: ~/.cache/pip
-        key: ${{ runner.os }}-pip-${{ env.PYTHON_VERSION }}-${{ hashFiles('**/requirements*.txt') }}
+        key: ${{ runner.os }}-pip-${{ matrix.python-version || env.PYTHON_VERSION }}-${{ hashFiles('**/requirements*.txt') }}
     # must match search-rs/rust-toolchain.toml
     - uses: dtolnay/rust-toolchain@master
       with:
@@ -108,7 +109,7 @@ jobs:
     - name: Install search-rs and alphaDIA
       working-directory: misc
       # on Windows, conda is a function of the current shell
-      run: . ./pip_install.sh stable,tests $ENV_NAME $PYTHON_VERSION ${{ runner.os == 'Linux' }}
+      run: . ./pip_install.sh ${{ matrix.install || 'stable,tests' }} $ENV_NAME ${{ matrix.python-version || env.PYTHON_VERSION }} ${{ runner.os == 'Linux' }}
     - name: Run Rust tests
       if: ${{ !cancelled() && runner.os != 'Linux' }}
       working-directory: search-rs

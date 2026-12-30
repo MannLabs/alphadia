@@ -2,16 +2,8 @@
 
 import numba as nb
 import numpy as np
+import scipy.fft
 from numba.extending import overload
-from rocket_fft import pocketfft
-from rocket_fft.overloads import (
-    decrease_shape,
-    get_fct,
-    increase_shape,
-    ndshape_and_axes,
-    resize,
-    zeropad_or_crop,
-)
 
 
 class NumbaContextOnly(Exception):
@@ -55,13 +47,7 @@ def _(x, s=None):
         return None
 
     def funcx_impl(x, s=None):
-        s, axes = ndshape_and_axes(x, s, (-2, -1))
-        x = zeropad_or_crop(x, s, axes, nb.types.float32)
-        shape = decrease_shape(x.shape, axes)
-        out = np.empty(shape, dtype=nb.types.complex64)
-        fct = get_fct(x, axes, None, True)
-        pocketfft.numba_r2c(x, out, axes, True, fct, 1)
-        return out
+        return scipy.fft.rfft2(x, s)
 
     return funcx_impl
 
@@ -103,15 +89,7 @@ def _(x, s=None):
         return None
 
     def funcx_impl(x, s=None):
-        s, axes = ndshape_and_axes(x, s, (-2, -1))
-        xin = zeropad_or_crop(x, s, axes, nb.types.complex64)
-        shape = increase_shape(x.shape, axes)
-        shape = resize(shape, x, s, axes)
-        out = np.empty(shape, dtype=nb.types.float32)
-        fct = get_fct(out, axes, None, False)
-        pocketfft.numba_c2r(xin, out, axes, False, fct, 1)
-
-        return out
+        return scipy.fft.irfft2(x, s)
 
     return funcx_impl
 
