@@ -57,6 +57,7 @@ def test_search_plan_output_integration(normalization_method, tmp_path):
         },
         "transfer_library": {"enabled": False},
         "transfer_learning": {"enabled": False},
+        "peptdeep_kontext": {"adaptation": None},
         "search": {"channel_filter": "0"},
         "fdr": {
             "fdr": 0.01,
@@ -353,6 +354,7 @@ def test_build_loads_the_base_library_only_for_the_mbr_library(tmp_path):
         "general": {"save_mbr_library": True, "save_figures": False},
         "transfer_library": {"enabled": False},
         "transfer_learning": {"enabled": False},
+        "peptdeep_kontext": {"adaptation": None},
         "search_output": {
             "normalization_method": "none",
             "precursor_level_lfq": False,

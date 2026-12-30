@@ -1,5 +1,6 @@
 """Search plan for single- and multistep search."""
 
+import importlib.util
 import os
 from collections import defaultdict
 from pathlib import Path
@@ -13,18 +14,28 @@ from alphadia.constants.keys import (
     SearchPlanFiles,
     StatOutputCols,
 )
-from alphadia.exceptions import CustomError
+from alphadia.exceptions import CustomError, GenericUserError
 from alphadia.reporting import reporting
 from alphadia.reporting.logging import print_environment, print_logo
 from alphadia.search_step import (
     SearchStep,
     logger,
 )
+from alphadia.transferlearning import kontext
 
 # TODO the names of the steps need to be adjusted
 TRANSFER_STEP_NAME = "transfer"
 LIBRARY_STEP_NAME = "library"
 MBR_STEP_NAME = "mbr"
+
+ADAPTATION_METHOD_TRANSFER = "transfer"
+ADAPTATION_METHOD_TTO = kontext.ADAPTATION_TTO
+ADAPTATION_METHOD_HYBRID = kontext.ADAPTATION_HYBRID
+_VALID_ADAPTATION_METHODS = (
+    ADAPTATION_METHOD_TRANSFER,
+    ADAPTATION_METHOD_TTO,
+    ADAPTATION_METHOD_HYBRID,
+)
 
 # TODO we need to make sure basic users settings are compatible with each step in multistep search
 # e.g. by printing warning messages on the biggest mistakes
@@ -83,6 +94,26 @@ class SearchPlan:
         self._mbr_step_enabled = user_config_general.get(
             "mbr_step_enabled", default_config_general["mbr_step_enabled"]
         )
+        self._adaptation_method = user_config_general.get(
+            "adaptation_method", default_config_general["adaptation_method"]
+        )
+
+        if self._adaptation_method not in _VALID_ADAPTATION_METHODS:
+            raise GenericUserError(
+                f"Invalid general.adaptation_method '{self._adaptation_method}'. "
+                f"Must be one of: {', '.join(_VALID_ADAPTATION_METHODS)}."
+            )
+
+        # fail before the adaptation search rather than after it
+        # TODO: remove once peptdeep_kontext is released and a required dependency of alphaDIA
+        if (
+            self._transfer_step_enabled
+            and self._adaptation_method != ADAPTATION_METHOD_TRANSFER
+            and importlib.util.find_spec("peptdeep_kontext") is None
+        ):
+            raise GenericUserError(
+                f"general.adaptation_method '{self._adaptation_method}' requires peptdeep_kontext, which is not installed."
+            )
 
         if self._transfer_step_enabled or self._mbr_step_enabled:
             self._update_paths()
@@ -136,18 +167,13 @@ class SearchPlan:
             # output: DL model
             self.run_step(
                 self._transfer_step_output_dir,
-                self._multistep_config[TRANSFER_STEP_NAME],
+                self._multistep_config[TRANSFER_STEP_NAME]
+                | self._get_adaptation_config(),
                 TRANSFER_STEP_NAME,
             )
 
             extra_config_from_transfer_step = {
-                ConfigKeys.LIBRARY_PREDICTION: {
-                    ConfigKeys.LIBRARY_PREDICTION.PEPTDEEP_MODEL_PATH: os.path.join(
-                        self._transfer_step_output_dir,
-                        SearchPlanFiles.TRANSFER_MODEL_FOLDER_NAME,
-                    ),
-                    "enabled": True,  # the step following the 'transfer' step needs to have this
-                }
+                ConfigKeys.LIBRARY_PREDICTION: self._get_library_prediction_config()
             }
 
             optimized_values_config = self._get_optimized_values_config(
@@ -202,6 +228,46 @@ class SearchPlan:
             raise CustomError("Some raw files had errors.")
 
         logger.info("=================== Search Finished ===================")
+
+    def _get_adaptation_config(self) -> dict:
+        """Config of the transfer step that runs the adaptation of `general.adaptation_method`."""
+        if self._adaptation_method == ADAPTATION_METHOD_TRANSFER:
+            return {"transfer_learning": {"enabled": True}}
+
+        return {
+            ConfigKeys.PEPTDEEP_KONTEXT: {
+                ConfigKeys.PEPTDEEP_KONTEXT.ADAPTATION: self._adaptation_method
+            }
+        }
+
+    def _get_library_prediction_config(self) -> dict:
+        """Library prediction config of the library step, predicting with what the transfer step adapted."""
+        if self._adaptation_method == ADAPTATION_METHOD_TRANSFER:
+            return {
+                "enabled": True,  # the step following the 'transfer' step needs to have this
+                ConfigKeys.LIBRARY_PREDICTION.PREDICTION_FRAMEWORK: "peptdeep",
+                ConfigKeys.LIBRARY_PREDICTION.PEPTDEEP_MODEL_PATH: os.path.join(
+                    self._transfer_step_output_dir,
+                    SearchPlanFiles.TRANSFER_MODEL_FOLDER_NAME,
+                ),
+            }
+
+        adaptation_dir = (
+            self._transfer_step_output_dir
+            / SearchPlanFiles.KONTEXT_ADAPTATION_FOLDER_NAME
+        )
+        library_prediction_config = {
+            "enabled": True,
+            ConfigKeys.LIBRARY_PREDICTION.PREDICTION_FRAMEWORK: "peptdeep_kontext",
+            ConfigKeys.LIBRARY_PREDICTION.CONTEXT_PATH: kontext.get_context_path(
+                adaptation_dir
+            ),
+        }
+        if self._adaptation_method == ADAPTATION_METHOD_HYBRID:
+            library_prediction_config[
+                ConfigKeys.LIBRARY_PREDICTION.PEPTDEEP_KONTEXT_MODEL_PATH
+            ] = kontext.get_transfer_learned_model_path(adaptation_dir)
+        return library_prediction_config
 
     def run_step(
         self,

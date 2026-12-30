@@ -62,7 +62,16 @@ class ConfigKeys(metaclass=ConstantsClass):
     )
 
     LIBRARY_PREDICTION = ConstantNamespace(
-        "library_prediction", PEPTDEEP_MODEL_PATH="peptdeep_model_path"
+        "library_prediction",
+        PEPTDEEP_MODEL_PATH="peptdeep_model_path",
+        PREDICTION_FRAMEWORK="prediction_framework",
+        PEPTDEEP_KONTEXT_MODEL_PATH="peptdeep_kontext_model_path",
+        CONTEXT_PATH="context_path",
+    )
+
+    PEPTDEEP_KONTEXT = ConstantNamespace(
+        "peptdeep_kontext",
+        ADAPTATION="adaptation",
     )
 
 
@@ -103,6 +112,7 @@ class SearchPlanFiles(metaclass=ConstantsClass):
     QUANT_MATRIX_SUFFIX = ".matrix"
 
     MBR_LIBRARY_FILE_NAME = "speclib.mbr.hdf"
+    KONTEXT_ADAPTATION_FOLDER_NAME = "peptdeep_kontext.adaptation"
     TRANSFER_LIBRARY_FILE_NAME = "speclib.transfer.hdf"
     TRANSFER_MODEL_FOLDER_NAME = "peptdeep.transfer"
 

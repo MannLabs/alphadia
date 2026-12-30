@@ -11,6 +11,7 @@ from alphabase.spectral_library.base import SpecLibBase
 from alphadia import utils
 from alphadia.constants.keys import (
     INTERNAL_TO_OUTPUT_MAPPING,
+    ConfigKeys,
     NormalizationMethods,
     SearchPlanFiles,
 )
@@ -153,6 +154,12 @@ class SearchPlanOutput:
                 SearchPlanFiles.TRANSFER_LIBRARY_FILE_NAME,
             )
 
+        adaptation = self.config[ConfigKeys.PEPTDEEP_KONTEXT][
+            ConfigKeys.PEPTDEEP_KONTEXT.ADAPTATION
+        ]
+        if adaptation is not None:
+            self._run_kontext_adaptation(adaptation)
+
         if self.config["transfer_learning"]["enabled"]:
             tune_mgr, transfer_stats_df = self._build_transfer_model()
             self._write_model(tune_mgr)
@@ -205,6 +212,34 @@ class SearchPlanOutput:
     def _write_model(self, tune_mgr: "FinetuneManager") -> None:
         tune_mgr.save_models(
             os.path.join(self.output_folder, SearchPlanFiles.TRANSFER_MODEL_FOLDER_NAME)
+        )
+
+    def _run_kontext_adaptation(self, method: str) -> None:
+        """Adapt peptdeep_kontext to the transfer library ("tto" or "hybrid")."""
+        # imported here so that searches without the adaptation do not import peptdeep_kontext
+        from alphadia.transferlearning import kontext
+
+        transfer_lib_path = os.path.join(
+            self.output_folder, SearchPlanFiles.TRANSFER_LIBRARY_FILE_NAME
+        )
+        if not os.path.exists(transfer_lib_path):
+            raise ValueError(
+                f"Transfer library not found at {transfer_lib_path}, did you enable library generation?"
+            )
+
+        logger.progress(f"Adapting peptdeep_kontext with the '{method}' method")
+        kontext.run_adaptation(
+            method=method,
+            transfer_library_path=transfer_lib_path,
+            output_dir=os.path.join(
+                self.output_folder, SearchPlanFiles.KONTEXT_ADAPTATION_FOLDER_NAME
+            ),
+            kontext_config=self.config[ConfigKeys.PEPTDEEP_KONTEXT],
+            charged_frag_types=fragment.get_charged_frag_types(
+                self.config["transfer_library"]["fragment_types"],
+                self.config["transfer_library"]["max_charge"],
+            ),
+            use_gpu=self.config["general"]["use_gpu"],
         )
 
     def _build_transfer_model(self) -> tuple["FinetuneManager", pd.DataFrame]:

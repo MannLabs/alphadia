@@ -49,6 +49,19 @@
                     "description": "Whether to perform a 'second search' step after the first search. All parameters set here will also be used for this step (except those required to switch on the specific behaviour of this step).",
                     "type": "boolean",
                     "hidden": true
+                },
+                {
+                    "id": "adaptation_method",
+                    "name": "Adaptation Method (Experimental)",
+                    "default": "transfer",
+                    "description": "How the transfer learning step adapts the models to the data: 'transfer' finetunes the PeptDeep models, 'tto' learns a peptdeep_kontext context while the model stays frozen, and 'hybrid' learns the context and then finetunes the peptdeep_kontext model.",
+                    "type": "dropdown",
+                    "options": [
+                        "transfer",
+                        "tto",
+                        "hybrid"
+                    ],
+                    "hidden": true
                 }
             ],
             "parameters_advanced": [
@@ -374,6 +387,34 @@
                         "phospho",
                         "digly"
                     ]
+                },
+                {
+                    "id": "prediction_framework",
+                    "name": "Prediction Framework (Experimental)",
+                    "default": "peptdeep",
+                    "description": "Framework used to predict the library: PeptDeep, or the context-aware models of peptdeep_kontext.",
+                    "type": "dropdown",
+                    "options": [
+                        "peptdeep",
+                        "peptdeep_kontext"
+                    ],
+                    "hidden": true
+                },
+                {
+                    "id": "peptdeep_kontext_model_path",
+                    "name": "PeptDeep Kontext Model Path",
+                    "default": null,
+                    "description": "Path to a peptdeep_kontext ContextDownstream model directory. If empty, the pretrained model is used. It is set automatically for the step that follows a 'hybrid' transfer learning step.",
+                    "type": "string",
+                    "hidden": true
+                },
+                {
+                    "id": "context_path",
+                    "name": "Context Path",
+                    "default": null,
+                    "description": "Path to a context.json learned by peptdeep_kontext. If empty, the zero context is used. It is set automatically for the step that follows a 'tto' or 'hybrid' transfer learning step.",
+                    "type": "string",
+                    "hidden": true
                 }
             ]
         },
@@ -762,6 +803,117 @@
                         "Velos", "Elite", "OrbitrapTribrid", "ThermoTribrid", "QE+",
                         "QEHF", "QEHFX", "Exploris", "Exploris480"
                     ]
+                }
+            ]
+        },
+        {
+            "id": "peptdeep_kontext",
+            "name": "PeptDeep Kontext",
+            "hidden": true,
+            "parameters": [
+            ],
+            "parameters_advanced": [
+                {
+                    "id": "model_dir",
+                    "name": "Model directory",
+                    "default": null,
+                    "description": "Directory holding the pretrained ContextModel and ContextDownstream models. If empty, the weights are downloaded.",
+                    "type": "string"
+                },
+                {
+                    "id": "model_version",
+                    "name": "Model version",
+                    "default": "v3",
+                    "description": "Version of the pretrained weights to download if no model directory is given.",
+                    "type": "string"
+                },
+                {
+                    "id": "config_path",
+                    "name": "Config path",
+                    "default": null,
+                    "description": "Optional peptdeep_kontext pipeline config (.py or .yaml) that sets any other peptdeep_kontext setting.",
+                    "type": "string"
+                },
+                {
+                    "id": "tto_epochs",
+                    "name": "TTO epochs",
+                    "default": 10,
+                    "description": "Number of passes over the transfer library while the context is learned.",
+                    "type": "integer"
+                },
+                {
+                    "id": "tto_min_steps",
+                    "name": "TTO minimum steps",
+                    "default": 300,
+                    "description": "Minimum number of optimizer steps. More epochs are run if needed, so that small libraries converge.",
+                    "type": "integer"
+                },
+                {
+                    "id": "tto_batch_size",
+                    "name": "TTO batch size",
+                    "default": 1000,
+                    "description": "Number of precursors per batch while the context is learned.",
+                    "type": "integer"
+                },
+                {
+                    "id": "tto_lr",
+                    "name": "TTO learning rate",
+                    "default": 0.1,
+                    "description": "Learning rate for the context.",
+                    "type": "float"
+                },
+                {
+                    "id": "transfer_learning_epochs",
+                    "name": "Transfer learning epochs",
+                    "default": 50,
+                    "description": "Number of passes over the transfer library while the model is finetuned, for the 'hybrid' method.",
+                    "type": "integer"
+                },
+                {
+                    "id": "transfer_learning_batch_size",
+                    "name": "Transfer learning batch size",
+                    "default": 2000,
+                    "description": "Number of precursors per batch while the model is finetuned.",
+                    "type": "integer"
+                },
+                {
+                    "id": "transfer_learning_lr",
+                    "name": "Transfer learning rate",
+                    "default": 0.0001,
+                    "description": "Learning rate for the model weights.",
+                    "type": "float"
+                },
+                {
+                    "id": "transfer_learning_model_trainable",
+                    "name": "Trainable weights",
+                    "default": "heads",
+                    "description": "Which model weights are trained: the output heads only, or the full model.",
+                    "type": "dropdown",
+                    "options": [
+                        "heads",
+                        "full"
+                    ]
+                },
+                {
+                    "id": "transfer_learning_val_fraction",
+                    "name": "Validation fraction",
+                    "default": 0.1,
+                    "description": "Fraction of the precursors held out for validation.",
+                    "type": "float"
+                },
+                {
+                    "id": "transfer_learning_keep_best_epoch",
+                    "name": "Keep best epoch",
+                    "default": true,
+                    "description": "Keep the epoch with the lowest validation loss. If training never improves, the pretrained weights are kept.",
+                    "type": "boolean"
+                },
+                {
+                    "id": "prediction_batch_size",
+                    "name": "Prediction batch size",
+                    "default": 1000,
+                    "description": "Number of precursors per batch during prediction.",
+                    "type": "integer"
                 }
             ]
         }
