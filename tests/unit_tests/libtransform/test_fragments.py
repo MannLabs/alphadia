@@ -5,8 +5,9 @@ import pandas as pd
 import pytest
 from alphabase.peptide.fragment import get_charged_frag_types
 from alphabase.spectral_library.base import SpecLibBase
+from alphabase.spectral_library.flat import SpecLibFlat
 
-from alphadia.libtransform.fragments import calc_fragment_mz_df
+from alphadia.libtransform.fragments import calc_fragment_mz_df, flatten_fragments
 
 FRAG_TYPES = [
     ["b", "y"],
@@ -54,4 +55,32 @@ def test_calc_fragment_mz_df_is_that_of_alphabase(frag_types):
                 expected["frag_start_idx"] : expected["frag_stop_idx"]
             ],
             rtol=1e-6,
+        )
+
+
+@pytest.mark.parametrize("frag_types", FRAG_TYPES)
+def test_flatten_fragments_is_that_of_alphabase(frag_types):
+    # Given
+    charged_frag_types = get_charged_frag_types(frag_types, 2)
+    library = _alphabase_library(charged_frag_types)
+    library._fragment_intensity_df = library.fragment_mz_df * 0 + 1
+    flat = SpecLibFlat(keep_top_k_fragments=1000)
+    flat.parse_base_library(library)
+
+    # When
+    precursor_df, fragment_df = flatten_fragments(
+        _precursor_df(), calc_fragment_mz_df(_precursor_df(), charged_frag_types)
+    )
+
+    # Then
+    for row in precursor_df.itertuples():
+        expected = flat.precursor_df.query("sequence == @row.sequence").iloc[0]
+        pd.testing.assert_frame_equal(
+            fragment_df.iloc[
+                row.flat_frag_start_idx : row.flat_frag_stop_idx
+            ].reset_index(drop=True),
+            flat.fragment_df.iloc[
+                expected["flat_frag_start_idx"] : expected["flat_frag_stop_idx"]
+            ][fragment_df.columns].reset_index(drop=True),
+            check_dtype=False,
         )

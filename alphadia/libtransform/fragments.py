@@ -31,6 +31,40 @@ def calc_fragment_mz_df(
     return pd.DataFrame(fragment_mz, columns=charged_frag_types, copy=False)
 
 
+def flatten_fragments(
+    precursor_df: pd.DataFrame, fragment_mz_df: pd.DataFrame
+) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """Return `precursor_df` with its flat fragment indices and the flat `fragment_df`, as alphabase `flatten_fragments`."""
+    fragment_mz = fragment_mz_df.to_numpy()
+    row_indices, column_indices = np.nonzero(fragment_mz)
+
+    n_rows = precursor_df["nAA"].to_numpy() - 1
+    precursor = np.repeat(np.arange(len(precursor_df)), n_rows)[row_indices]
+    position = row_indices - (np.cumsum(n_rows) - n_rows)[precursor]
+
+    types = annotate_charged_frag_types(fragment_mz_df.columns)
+    fragment_df = pd.DataFrame(
+        {
+            "mz": fragment_mz[row_indices, column_indices],
+            "charge": types["charge"][column_indices],
+            "type": types["type"][column_indices],
+            "loss_type": types["loss_type"][column_indices],
+            "position": position,
+            "number": np.where(
+                types["direction"][column_indices] > 0,
+                position + 1,
+                n_rows[precursor] - position,
+            ),
+        }
+    )
+    n_fragments = np.bincount(precursor, minlength=len(precursor_df))
+    flat_frag_stop_idx = np.cumsum(n_fragments)
+    return precursor_df.assign(
+        flat_frag_start_idx=flat_frag_stop_idx - n_fragments,
+        flat_frag_stop_idx=flat_frag_stop_idx,
+    ), fragment_df
+
+
 def annotate_charged_frag_types(charged_frag_types: list[str]) -> dict[str, np.ndarray]:
     """Return the properties of each charged fragment type."""
     names, charges = zip(
