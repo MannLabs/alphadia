@@ -81,6 +81,15 @@ class RustPeptideCentricWorkflow(PeptideCentricWorkflow):
         """Store the spectral library of the search step. The workflow only makes new views of it."""
         self._spectral_library = spectral_library
 
+    def _corrects_rt_sequences(self) -> bool:
+        """Correct a predicted library RT for the sequence, but not in two cases.
+
+        The RTs of an MBR library are measured. A transfer library learns the RT of a sequence from its deviation from
+        the calibrated RT, so the calibration must leave that deviation.
+        """
+        is_mbr_library = "pg_qval" in self._spectral_library.columns
+        return not (is_mbr_library or self.config["transfer_library"]["enabled"])
+
     def _init_spectral_library(self) -> None:
         """Make the view of the library for this raw file, see `RustSpectralLibrary.for_run`."""
         time_start = time.time()

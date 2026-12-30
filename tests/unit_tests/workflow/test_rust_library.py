@@ -369,3 +369,52 @@ def test_calibrated_mobility_is_the_python_calibration_of_the_library_mobility()
         expected_df[CalibCols.MOBILITY_CALIBRATED],
         rtol=1e-5,
     )
+
+
+def test_calibrated_rt_is_corrected_for_the_sequence():
+    """Test that each precursor of a view of an unsorted library gets the correction of its own sequence."""
+    # Given: an RT estimator that is fitted on peptides that elute 3 s later for each F
+    rng = np.random.default_rng(0)
+    sequences = ["".join(rng.choice(list("ACDEFK"), 8)) for _ in range(600)]
+    rt = np.linspace(0, 600, 600)
+    late = 3.0 * np.array([sequence.count("F") for sequence in sequences])
+    estimator = CalibrationEstimator(
+        "rt",
+        6,
+        None,
+        CalibCols.RT_LIBRARY,
+        CalibCols.RT_OBSERVED,
+        CalibCols.RT_CALIBRATED,
+        "sequence",
+    )
+    estimator.fit(
+        pd.DataFrame(
+            {"sequence": sequences, "rt_library": rt, "rt_observed": rt + late}
+        ),
+        plot=False,
+    )
+    speclib = _flat_library()
+    phenylalanines = speclib.precursor_df["precursor_idx"].to_numpy() % 4
+    speclib._precursor_df["sequence"] = [
+        "A" * (8 - n) + "F" * n for n in phenylalanines
+    ]
+    library = RustSpectralLibrary.from_speclib(speclib).subset(np.arange(10, 40))
+    column_name_handler = MagicMock()
+    column_name_handler.get_rt_column.return_value = CalibCols.RT_CALIBRATED
+    calibration_manager = MagicMock()
+    calibration_manager.get_estimator.return_value = estimator
+
+    # When
+    calibrated = library.calibrated(calibration_manager, column_name_handler)
+
+    # Then: the search RT is the one that the estimator predicts for the table, and the library RT stays
+    table = calibrated.get_precursor_df()
+    assert estimator.corrects_sequences
+    np.testing.assert_allclose(
+        table[CalibCols.RT_CALIBRATED],
+        estimator.predict(table, inplace=False),
+        rtol=1e-5,
+    )
+    np.testing.assert_array_equal(
+        table[CalibCols.RT_LIBRARY], library.get_precursor_df()[CalibCols.RT_LIBRARY]
+    )

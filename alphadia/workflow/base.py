@@ -128,6 +128,7 @@ class WorkflowBase(ABC):
         self._calibration_manager = CalibrationManager(
             has_ms1=self._dia_data.has_ms1,
             has_mobility=self._dia_data.has_mobility,
+            corrects_rt_sequences=self._corrects_rt_sequences(),
             reporter=self.reporter,
         )
 
@@ -140,6 +141,10 @@ class WorkflowBase(ABC):
             reporter=self.reporter,
         )
         self.reporter.log_event("section_stop", {})
+
+    def _corrects_rt_sequences(self) -> bool:
+        """Whether the RT calibration corrects the error of the library RT that depends on the peptide sequence."""
+        return False
 
     def _set_spectral_library(self, spectral_library: SpecLibFlat) -> None:
         """Store a copy of `spectral_library` as the library of this workflow.

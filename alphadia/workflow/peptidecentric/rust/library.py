@@ -10,6 +10,7 @@ from alphadia_search_rs import DIAData as DiaDataRust
 from alphadia_search_rs import SpecLibFlat as SpecLibFlatRust
 from alphadia_search_rs import TimsDIAData
 
+from alphadia.calibration.estimator import encode_sequences
 from alphadia.constants.keys import CalibCols
 from alphadia.utils import get_isotope_columns
 from alphadia.workflow.managers.calibration_manager import (
@@ -246,12 +247,18 @@ class RustSpectralLibrary:
                 return None
             return calibration_manager.get_estimator(group, name).rust_estimator
 
+        rt_estimator = estimator_if(
+            column_name_handler.get_rt_column() == CalibCols.RT_CALIBRATED,
+            CalibrationGroups.PRECURSOR,
+            CalibrationEstimators.RT,
+        )
+        sequences = None
+        if rt_estimator is not None and rt_estimator.corrects_sequences:
+            sequences = encode_sequences(
+                self.get_precursor_df(columns=["sequence"])["sequence"]
+            )
         speclib = self._speclib.calibrated(
-            rt=estimator_if(
-                column_name_handler.get_rt_column() == CalibCols.RT_CALIBRATED,
-                CalibrationGroups.PRECURSOR,
-                CalibrationEstimators.RT,
-            ),
+            rt=rt_estimator,
             precursor_mz=estimator_if(
                 column_name_handler.get_precursor_mz_column()
                 == CalibCols.MZ_CALIBRATED,
@@ -269,6 +276,7 @@ class RustSpectralLibrary:
                 CalibrationGroups.PRECURSOR,
                 CalibrationEstimators.MOBILITY,
             ),
+            sequences=sequences,
         )
         return self._view(speclib)
 

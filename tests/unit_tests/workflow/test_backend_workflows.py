@@ -428,3 +428,25 @@ def test_requantification_candidates_are_the_candidates_of_the_extraction(
     # Then: the Rust workflow gives its candidates, the Python workflow None to quantify the PSMs themselves
     expected = candidates if workflow_class is RustPeptideCentricWorkflow else None
     assert requantification_candidates is expected
+
+
+@pytest.mark.parametrize(
+    ("workflow_class", "columns", "transfer_library", "expected"),
+    [
+        (RustPeptideCentricWorkflow, ["sequence"], False, True),
+        (RustPeptideCentricWorkflow, ["sequence", "pg_qval"], False, False),
+        (RustPeptideCentricWorkflow, ["sequence"], True, False),
+        (PythonPeptideCentricWorkflow, ["sequence"], False, False),
+    ],
+)
+def test_rt_calibration_corrects_the_sequence_of_a_predicted_library(
+    workflow_class, columns, transfer_library, expected, tmp_path
+):
+    """Test that MBR libraries, transfer library searches and the Python backend calibrate the RT with the curve only."""
+    # Given
+    workflow = _create_workflow(workflow_class, tmp_path)
+    workflow._spectral_library = MagicMock(columns=columns)
+    workflow.config["transfer_library"] = {"enabled": transfer_library}
+
+    # When / Then
+    assert workflow._corrects_rt_sequences() is expected
