@@ -226,10 +226,8 @@ def main_search_rt_tolerance(
 ) -> float:
     """Return the automatic RT tolerance of the main search.
 
-    It is `RT_TOLERANCE_SCALES` times the scale of `distribution`, the RT distribution of the true matches, and at most
-    the tolerance of the calibration loop, which it takes without a distribution. It spans at least
-    `MIN_RT_TOLERANCE_CYCLES` DIA cycles, so that it covers the sampling of the elution peak even when the RT
-    prediction is near perfect.
+    It is `RT_TOLERANCE_SCALES` times the scale of the true matches, at most the tolerance of the calibration loop and
+    at least `MIN_RT_TOLERANCE_CYCLES` DIA cycles. Without a `distribution` it is the tolerance of the loop.
     """
     tolerance = loop_tolerance
     if distribution is not None:
