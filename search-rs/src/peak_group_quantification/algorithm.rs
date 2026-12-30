@@ -6,11 +6,11 @@ use rayon::prelude::*;
 use std::time::Instant;
 
 use super::QuantificationParameters;
-use crate::candidate::{Candidate, CandidateCollection};
+use crate::candidate::{Candidate, CandidateCollection, PRECURSOR_IN_LIBRARY};
 use crate::isolation::{FragmentRow, IsolatedPrecursor};
 use crate::isotope::{isotope_eligible_fragments, isotope_mz, MONOISOTOPIC};
 use crate::peak_group_scoring::utils::{
-    correlation_axis_0, filter_non_zero, median_axis_0, normalize_profiles,
+    correlation_axis_0, filter_non_zero, median_axis_0, normalize_profiles, CENTER_DILATIONS,
 };
 use crate::precursor::Precursor;
 use crate::precursor_quantified::PrecursorQuantified;
@@ -37,11 +37,13 @@ pub(super) fn quantify_generic<T: DIADataTrait + Sync>(
     let quantified_precursors: Vec<PrecursorQuantified> = candidates
         .par_iter()
         .filter_map(|candidate| {
-            let precursor = lib.get_precursor_by_idx_filtered(
-                candidate.precursor_idx,
-                ShortIons::Keep,
-                params.top_k_fragments,
-            )?;
+            let precursor = lib
+                .get_precursor_by_idx_filtered(
+                    candidate.precursor_idx,
+                    ShortIons::Keep,
+                    params.top_k_fragments,
+                )
+                .expect(PRECURSOR_IN_LIBRARY);
             let isotope_eligible = if params.fragment_isotopes {
                 isotope_eligible_fragments(
                     &precursor,
@@ -137,7 +139,7 @@ pub(super) fn quantify_precursor<T: DIADataTrait>(
 
 /// The correlation of each row with the median profile of the M0 rows.
 fn profile_correlation(rows: &[FragmentRow], xic: &Array2<f32>) -> Vec<f32> {
-    let normalized = normalize_profiles(xic, 1);
+    let normalized = normalize_profiles(xic, CENTER_DILATIONS);
     let monoisotopic: Vec<usize> = (0..rows.len())
         .filter(|&r| rows[r].isotope == MONOISOTOPIC)
         .collect();
@@ -200,11 +202,13 @@ pub(super) fn fragment_centroids<T: DIADataTrait + Sync>(
     candidates
         .par_iter()
         .filter_map(|candidate| {
-            let precursor = lib.get_precursor_by_idx_filtered(
-                candidate.precursor_idx,
-                ShortIons::Keep,
-                params.top_k_fragments,
-            )?;
+            let precursor = lib
+                .get_precursor_by_idx_filtered(
+                    candidate.precursor_idx,
+                    ShortIons::Keep,
+                    params.top_k_fragments,
+                )
+                .expect(PRECURSOR_IN_LIBRARY);
             let no_isotopes = vec![false; precursor.fragment_mz.len()];
             let (rows, xic, mz) =
                 extract_rows(params, dia_data, &precursor, &no_isotopes, candidate)?;

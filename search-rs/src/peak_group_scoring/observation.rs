@@ -19,12 +19,12 @@ use crate::peak_group_scoring::mass_accuracy::WIDE_TOLERANCE_FACTOR;
 use crate::peak_group_scoring::ms1::{isotope_trace_mz, ACCURATE_PPM, ISOTOPES_BELOW};
 use crate::peak_group_scoring::utils::{
     apex_window, coeluting, correlation_axis_0, filter_non_zero, median_axis_0, normalize_profiles,
-    profile_apex, shares, FragmentValues,
+    profile_apex, shares, FragmentValues, CENTER_DILATIONS,
 };
 use crate::peak_group_scoring::ScoringParameters;
 use crate::precursor::Precursor;
 use crate::rt_index::RTIndex;
-use crate::traits::{DIADataTrait, MobilityFilter, QuadrupoleObservationTrait};
+use crate::traits::{DIADataTrait, MobilityFilter, QuadrupoleObservationTrait, ScanFilterOf};
 use crate::utils::calculate_fragment_mz_and_errors;
 
 /// The isotope XICs of a candidate's fragments: fragments x cycles each.
@@ -42,8 +42,9 @@ pub struct IsotopeXics {
     pub monoisotopic_intensities: Vec<f32>,
 }
 
+/// `F` is the scan restriction of a quadrupole observation (`ScanFilterOf`).
 #[derive(Default)]
-pub struct PeakGroupObservation {
+pub struct PeakGroupObservation<F = ()> {
     /// fragment XICs: fragments x cycles. With isotope XICs, the M+1 XIC of each isotope-eligible fragment is added
     /// to its monoisotopic XIC.
     pub dense_xic: Array2<f32>,
@@ -79,8 +80,8 @@ pub struct PeakGroupObservation {
     /// the ion mobility window the XICs were extracted in
     pub mobility: MobilityFilter,
     /// the quadrupole observations the XICs were extracted from: all whose isolation window contains the precursor
-    /// m/z, so more than one where isolation windows overlap
-    pub quadrupole_observation_indices: Vec<usize>,
+    /// m/z, so more than one where isolation windows overlap. Each has its scan restriction for `mobility`.
+    pub quadrupole_observations: Vec<(usize, F)>,
     /// MS1 slice: only with the MS1 or the MS1 apex block in the feature set, and only with MS1 scans and library
     /// isotopes
     pub ms1: Option<Ms1Observation>,
@@ -95,7 +96,7 @@ pub struct PeakGroupObservation {
     pub apex_wide_peaks: Option<Vec<u32>>,
 }
 
-impl PeakGroupObservation {
+impl<F: PartialEq + Clone> PeakGroupObservation<F> {
     /// What the blocks of `params.feature_set` read of the candidate.
     ///
     /// With `isotope_eligible` (one value per fragment), the observation also holds the M+1 and M-1 XICs of the
@@ -112,7 +113,10 @@ impl PeakGroupObservation {
         candidate: &Candidate,
         params: &ScoringParameters,
         isotope_eligible: Option<&[bool]>,
-    ) -> Self {
+    ) -> Self
+    where
+        T::QuadrupoleObservation: QuadrupoleObservationTrait<ScanFilter = F>,
+    {
         let feature_set = params.feature_set;
         let has_detection_block = feature_set.has_block(FeatureBlockId::Detection);
         let context_window = feature_set
@@ -139,20 +143,19 @@ impl PeakGroupObservation {
         if has_detection_block {
             observation.shadow_xic = Some(shadow_xic(
                 dia_data,
+                &observation.quadrupole_observations,
                 precursor,
                 candidate,
                 params.mass_tolerance,
-                mobility,
                 &observation.coeluting,
             ));
         }
 
         if feature_set.has_block(FeatureBlockId::MassAccuracy) {
             let apex = candidate.cycle_start + observation.apex_col;
-            let extractor = XicExtractor::new(
+            let extractor = XicExtractor::for_observations(
                 dia_data,
-                precursor.mz,
-                mobility,
+                &observation.quadrupole_observations,
                 apex,
                 apex + 1,
                 WIDE_TOLERANCE_FACTOR * params.mass_tolerance,
@@ -191,7 +194,10 @@ impl PeakGroupObservation {
         mobility: MobilityFilter,
         isotope_eligible: Option<&[bool]>,
         context_window: Option<ContextWindow>,
-    ) -> Self {
+    ) -> Self
+    where
+        T::QuadrupoleObservation: QuadrupoleObservationTrait<ScanFilter = F>,
+    {
         let num_cycles = dia_data.rt_index().rt.len();
         let half_width = context_window.map_or(0, |window| window.half_width);
         let start = candidate.cycle_start.saturating_sub(half_width);
@@ -239,7 +245,7 @@ impl PeakGroupObservation {
             _ => (monoisotopic, None),
         };
 
-        let normalized_xic = normalize_profiles(&dense_xic, 1);
+        let normalized_xic = normalize_profiles(&dense_xic, CENTER_DILATIONS);
         let filtered_xic = filter_non_zero(&normalized_xic);
 
         let median_profile = median_axis_0(&normalized_xic);
@@ -319,12 +325,20 @@ impl PeakGroupObservation {
             matched_mask,
             isotope_xics,
             mobility,
-            quadrupole_observation_indices: extractor.into_obs_indices(),
+            quadrupole_observations: extractor.into_observations(),
             ms1: None,
             shadow_xic: None,
             context_xic,
             apex_wide_peaks: None,
         }
+    }
+
+    /// The indices of `quadrupole_observations`.
+    pub fn quadrupole_observation_indices(&self) -> Vec<usize> {
+        self.quadrupole_observations
+            .iter()
+            .map(|&(index, _)| index)
+            .collect()
     }
 
     /// The monoisotopic fragment XICs, which `dense_mz` belongs to.
@@ -445,16 +459,15 @@ impl Ms1Observation {
 /// The shadow XICs of the fragments that `coeluting` marks. All other rows are 0.
 fn shadow_xic<T: DIADataTrait>(
     dia_data: &T,
+    quadrupole_observations: &[(usize, ScanFilterOf<T>)],
     precursor: &Precursor,
     candidate: &Candidate,
     mass_tolerance: f32,
-    mobility: MobilityFilter,
     coeluting: &[bool],
 ) -> Array2<f32> {
-    let extractor = XicExtractor::new(
+    let extractor = XicExtractor::for_observations(
         dia_data,
-        precursor.mz,
-        mobility,
+        quadrupole_observations,
         candidate.cycle_start,
         candidate.cycle_stop,
         mass_tolerance,

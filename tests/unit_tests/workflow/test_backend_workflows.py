@@ -5,8 +5,8 @@ from unittest.mock import MagicMock, patch
 import numpy as np
 import pandas as pd
 import pytest
+from alphadia_search_rs import CandidateCollection, FeatureSet, TimsDIAData
 from alphadia_search_rs import DIAData as DiaDataRust
-from alphadia_search_rs import FeatureSet, TimsDIAData
 
 from alphadia.constants.keys import SearchTolerance
 from alphadia.exceptions import GenericUserError
@@ -428,3 +428,33 @@ def test_requantification_candidates_are_the_candidates_of_the_extraction(
     # Then: the Rust workflow gives its candidates, the Python workflow None to quantify the PSMs themselves
     expected = candidates if workflow_class is RustPeptideCentricWorkflow else None
     assert requantification_candidates is expected
+
+
+@patch("alphadia.workflow.peptidecentric.rust.workflow.log_precursor_df")
+def test_extraction_keeps_only_the_candidates_that_the_quantification_returns(
+    _, tmp_path
+):
+    # Given: two identified precursors, of which the quantification leaves out one without fragment signal
+    workflow = _create_workflow(RustPeptideCentricWorkflow, tmp_path)
+    workflow.config["search"].update(
+        {"optimized_peak_group_score": False, "quant_fragment_isotopes": False}
+    )
+    identified_df = pd.DataFrame({"precursor_idx": [1, 2], "rank": [0, 0]})
+    quantified_df = identified_df.iloc[:1]
+    extraction_handler = MagicMock()
+    extraction_handler.select_candidates.return_value = CandidateCollection.from_arrays(
+        [1, 2], [0, 0], [2.0, 1.0], *([[0, 0]] * 3), *([[1, 1]] * 3)
+    )
+    extraction_handler.perform_fdr.return_value = identified_df
+    extraction_handler.quantify_candidates.return_value = (
+        quantified_df,
+        pd.DataFrame(),
+    )
+    workflow._create_extraction_handler = MagicMock(return_value=extraction_handler)
+
+    # When: the workflow extracts the precursors
+    workflow.extraction()
+
+    # Then: the requantification gets only the candidate of the quantified precursor
+    precursor_idx, *_ = workflow._requantification_candidates().to_arrays()
+    assert precursor_idx.tolist() == [1]

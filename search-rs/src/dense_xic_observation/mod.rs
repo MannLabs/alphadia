@@ -1,13 +1,14 @@
 use crate::packed_observation::add_peak_with_mz;
 use crate::traits::{DIADataTrait, MobilityFilter, QuadrupoleObservationTrait, ScanFilterOf};
 use numpy::ndarray::Array2;
+use std::borrow::Cow;
 use std::ops::Range;
 
 /// The quadrupole observations of one precursor m/z and the cycles of one candidate, for the XICs of any list of m/z.
 pub struct XicExtractor<'a, T: DIADataTrait> {
     dia_data: &'a T,
     /// the quadrupole observations that isolated the precursor, each with its scan restriction
-    observations: Vec<(usize, ScanFilterOf<T>)>,
+    observations: Cow<'a, [(usize, ScanFilterOf<T>)]>,
     cycle_start_idx: usize,
     cycle_stop_idx: usize,
     mass_tolerance: f32,
@@ -24,7 +25,7 @@ impl<'a, T: DIADataTrait> XicExtractor<'a, T> {
     ) -> Self {
         Self {
             dia_data,
-            observations: dia_data.select_observations(precursor_mz, mobility),
+            observations: Cow::Owned(dia_data.select_observations(precursor_mz, mobility)),
             cycle_start_idx,
             cycle_stop_idx,
             mass_tolerance,
@@ -34,14 +35,14 @@ impl<'a, T: DIADataTrait> XicExtractor<'a, T> {
     /// The extractor for the given quadrupole observations.
     pub fn for_observations(
         dia_data: &'a T,
-        observations: Vec<(usize, ScanFilterOf<T>)>,
+        observations: &'a [(usize, ScanFilterOf<T>)],
         cycle_start_idx: usize,
         cycle_stop_idx: usize,
         mass_tolerance: f32,
     ) -> Self {
         Self {
             dia_data,
-            observations,
+            observations: Cow::Borrowed(observations),
             cycle_start_idx,
             cycle_stop_idx,
             mass_tolerance,
@@ -61,12 +62,9 @@ impl<'a, T: DIADataTrait> XicExtractor<'a, T> {
         self.cycle_stop_idx - self.cycle_start_idx
     }
 
-    /// The quadrupole observations that the XICs come from.
-    pub fn into_obs_indices(self) -> Vec<usize> {
-        self.observations
-            .into_iter()
-            .map(|(obs_idx, _)| obs_idx)
-            .collect()
+    /// The quadrupole observations that the XICs come from, each with its scan restriction.
+    pub fn into_observations(self) -> Vec<(usize, ScanFilterOf<T>)> {
+        self.observations.into_owned()
     }
 
     /// Adds the XIC at each (row, m/z) pair of `rows` to that row of `xic` (rows x cycles).
@@ -116,7 +114,7 @@ impl<'a, T: DIADataTrait> XicExtractor<'a, T> {
             .into_iter()
             .map(|(row, mz)| (row, mz_index.tolerance_range(mz, self.mass_tolerance)))
             .collect();
-        for (obs_idx, scan_filter) in &self.observations {
+        for (obs_idx, scan_filter) in self.observations.iter() {
             let obs = &self.dia_data.quadrupole_observations()[*obs_idx];
             for (row, mz_indices) in &rows {
                 let row = *row;

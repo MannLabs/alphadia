@@ -10,6 +10,9 @@ pub const INLINE_FRAGMENTS: usize = 12;
 /// the features of a candidate need no memory from the heap.
 pub type FragmentValues<T> = SmallVec<[T; INLINE_FRAGMENTS]>;
 
+/// Cycles on each side of the center cycle whose mean intensity normalizes an XIC, see `normalize_profiles`.
+pub const CENTER_DILATIONS: usize = 1;
+
 /// Filter out rows that contain only zeros
 /// Returns a new Array2 with only non-zero rows
 pub fn filter_non_zero(array: &Array2<f32>) -> Array2<f32> {

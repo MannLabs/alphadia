@@ -20,8 +20,8 @@ feature_block! {
 }
 
 /// The detection block of one candidate. None if the observation has no shadow XIC.
-pub fn calculate_detection_features(
-    observation: &PeakGroupObservation,
+pub fn calculate_detection_features<F>(
+    observation: &PeakGroupObservation<F>,
     precursor: &Precursor,
 ) -> Option<DetectionFeatures> {
     let shadow_xic = observation.shadow_xic.as_ref()?;

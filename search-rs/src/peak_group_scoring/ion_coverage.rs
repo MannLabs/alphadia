@@ -145,8 +145,8 @@ fn ion_class(
 ///
 /// `top_k_fragments` is the maximum number of scored fragments per candidate. It is at least the number of fragments of
 /// `precursor`.
-pub fn calculate_ion_coverage_features(
-    observation: &PeakGroupObservation,
+pub fn calculate_ion_coverage_features<F>(
+    observation: &PeakGroupObservation<F>,
     precursor: &Precursor,
     top_k_fragments: usize,
 ) -> (IonCoverageFeatures, Vec<IonEvidence>) {

@@ -17,6 +17,9 @@ use crate::utils::{
     create_ranked_mask,
 };
 
+/// Number of fragments of highest library intensity that `num_over_0_rank_0_5` counts
+const NUM_TOP_LIBRARY_FRAGMENTS: usize = 6;
+
 /// Added to the b and y series intensities before the log10, so that a series without signal stays finite
 const LOG_INTENSITY_EPSILON: f32 = 1e-8;
 
@@ -53,8 +56,8 @@ feature_block! {
 
 /// The core features of one candidate. `rt` holds the retention time of every cycle. `fwhm_rt` is the FWHM of its
 /// median profile (`calculate_fwhm_rt`), which the MS1 block reads too.
-pub fn calculate_core_features(
-    observation: &PeakGroupObservation,
+pub fn calculate_core_features<F>(
+    observation: &PeakGroupObservation<F>,
     precursor: &Precursor,
     candidate: &Candidate,
     rt: &Array1<f32>,
@@ -71,7 +74,7 @@ pub fn calculate_core_features(
         0.0
     };
 
-    let rank_mask_0_5 = create_ranked_mask(library_intensities, 0, 6);
+    let rank_mask_0_5 = create_ranked_mask(library_intensities, 0, NUM_TOP_LIBRARY_FRAGMENTS);
     let count_over = |threshold: f32, mask: Option<&Vec<bool>>| {
         count_values_above(correlations, threshold, mask.map(|m| m.as_slice())) as f32
     };

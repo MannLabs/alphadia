@@ -289,3 +289,36 @@ fn test_fragment_centroids_are_the_peaks_of_each_cycle_of_the_coeluting_fragment
         assert!((error.abs() - 5.0).abs() < 1.0, "{error} ppm");
     }
 }
+
+#[test]
+fn test_quantification_raises_if_the_library_does_not_have_the_precursor_of_a_candidate() {
+    use crate::any_dia_data::AnyDIAData;
+    use crate::candidate::{Candidate, CandidateCollection};
+    use crate::peak_group_scoring::tests::feature_sets::{dia_data, library, APEX_CYCLE};
+    use pyo3::exceptions::PyValueError;
+    use pyo3::Bound;
+
+    pyo3::Python::initialize();
+    // Given: a candidate of a precursor that the library does not have
+    let candidates = CandidateCollection::from_vec(vec![Candidate::new(
+        7,
+        0,
+        1.0,
+        APEX_CYCLE - 3,
+        APEX_CYCLE,
+        APEX_CYCLE + 3,
+    )]);
+    let quantification = PeakGroupQuantification::new(QuantificationParameters::new());
+    Python::attach(|py| {
+        let run = Bound::new(py, dia_data()).unwrap();
+        let data = || AnyDIAData::Dia(run.borrow());
+
+        // When: the candidate is quantified and its centroids are extracted
+        let quantified = quantification.quantify(data(), &library(), &candidates);
+        let centroids = quantification.fragment_centroids(py, data(), &library(), &candidates, 0.7);
+
+        // Then: both raise a ValueError
+        assert!(quantified.err().unwrap().is_instance_of::<PyValueError>(py));
+        assert!(centroids.err().unwrap().is_instance_of::<PyValueError>(py));
+    });
+}

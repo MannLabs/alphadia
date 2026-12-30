@@ -230,7 +230,7 @@ impl<T: DIADataTrait> IsolatedPrecursor<T> {
             }
             XicExtractor::for_observations(
                 dia_data,
-                window.observations.clone(),
+                &window.observations,
                 cycle_start,
                 cycle_stop,
                 mass_tolerance,
