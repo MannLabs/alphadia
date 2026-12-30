@@ -46,7 +46,6 @@ class ProcessingPipeline:
                 PrecursorInitializer(),
                 AnnotateFasta(fasta_path_list),
                 IsotopeGenerator(),
-                DecoyGenerator(),
                 RTNormalization()
             ])
 

@@ -772,8 +772,78 @@ def test_raises_if_search_output_is_disabled_with_multistep(multistep_key, tmp_p
         SearchStep(str(tmp_path / "output"), config=multistep_config)
 
 
+@pytest.mark.parametrize(
+    ("backend", "can_build", "builds_rust_library"),
+    [
+        ("rust", True, True),
+        ("rust", False, False),
+        ("python", True, False),
+    ],
+)
+@patch("alphadia.search_step.set_thread_count")
+@patch("alphadia.search_step.build_rust_library")
+@patch("alphadia.search_step.can_build_rust_library")
+@patch("alphadia.search_step.ProcessingPipeline")
+@patch("alphadia.search_step.FlattenLibrary")
+@patch("alphadia.search_step.add_decoys")
+@patch("alphadia.search_step.make_decoys")
+@patch("alphadia.search_step.DynamicLoader")
+@patch("alphadia.search_step.RustSpectralLibrary")
+def test_load_library_builds_the_rust_library_from_a_supported_base_library(  # noqa: PLR0913 # the patched classes
+    mock_rust_library_cls,
+    _,
+    mock_make_decoys,
+    mock_add_decoys,
+    mock_flatten_cls,
+    mock_pipeline_cls,
+    mock_can_build,
+    mock_build_rust_library,
+    mock_set_thread_count,
+    backend,
+    can_build,
+    builds_rust_library,
+    tmp_path,
+):
+    # Given: a step with a base library that `can_build_rust_library` rates
+    step = SearchStep(
+        str(tmp_path / "output"),
+        config={
+            "library_path": "/libraries/speclib.hdf",
+            "search": {"extraction_backend": backend},
+            "general": {"input_library_type": "base", "save_mbr_library": False},
+        },
+    )
+    mock_can_build.return_value = can_build
+
+    # When: the step loads the library
+    step.load_library()
+
+    # Then: the decoys are made once
+    mock_set_thread_count.assert_called_once_with(
+        step.config["general"]["thread_count"]
+    )
+    mock_make_decoys.assert_called_once()
+    # and alphadia-search-rs builds the library with decoys directly, else the alphabase steps build it
+    if builds_rust_library:
+        mock_build_rust_library.assert_called_once()
+        assert (
+            mock_build_rust_library.call_args.args[1] is mock_make_decoys.return_value
+        )
+        kwargs = mock_build_rust_library.call_args.kwargs
+        assert kwargs["decoy_type"] == step.config["fdr"]["decoy_type"]
+        assert step.spectral_library is mock_build_rust_library.return_value
+        mock_add_decoys.assert_not_called()
+    else:
+        mock_build_rust_library.assert_not_called()
+        mock_add_decoys.assert_called_once()
+        mock_flatten_cls.assert_called_once()
+
+
 class _Library:
     """A spectral library that only can be saved."""
+
+    def __init__(self) -> None:
+        self._precursor_df = self.precursor_df = pd.DataFrame()
 
     def save_hdf(self, path: str) -> None:
         pass
@@ -815,12 +885,14 @@ def test_load_library_releases_the_base_library_before_the_flat_library_is_prepa
             "AnnotateFasta",
             "IsotopeGenerator",
             "RTNormalization",
-            "DecoyGenerator",
             "LogFlatLibraryStats",
         ]
     }
     with (
         patch.multiple("alphadia.search_step", **library_steps),
+        patch("alphadia.search_step.set_thread_count"),
+        patch("alphadia.search_step.make_decoys", return_value=pd.DataFrame()),
+        patch("alphadia.search_step.add_decoys", lambda library, decoys: None),
         patch(
             "alphadia.search_step.DynamicLoader",
             return_value=lambda path: loaded_libraries.pop(),
@@ -837,3 +909,50 @@ def test_load_library_releases_the_base_library_before_the_flat_library_is_prepa
     # Then: the base library with its dense fragment tables is released before the flat library is prepared
     assert base_library_alive_during_preparation == [False]
     assert step.spectral_library is flat_library
+
+
+@pytest.mark.parametrize("save_mbr_library", [True, False])
+@patch("alphadia.search_step.set_thread_count")
+@patch("alphadia.search_step.build_rust_library")
+@patch("alphadia.search_step.can_build_rust_library", return_value=True)
+@patch("alphadia.search_step.ProcessingPipeline")
+@patch("alphadia.search_step.make_decoys")
+@patch("alphadia.search_step.DynamicLoader")
+def test_load_library_saves_the_decoys_for_the_mbr_library(  # noqa: PLR0913 # the patched classes
+    _,
+    mock_make_decoys,
+    mock_pipeline_cls,
+    mock_can_build,
+    mock_build_rust_library,
+    mock_set_thread_count,
+    save_mbr_library,
+    tmp_path,
+):
+    # Given: a step that saves the library for another reason than the MBR library, or for it
+    step = SearchStep(
+        str(tmp_path),
+        config={
+            "library_path": "/libraries/speclib.hdf",
+            "general": {
+                "input_library_type": "base",
+                "save_library": True,
+                "save_mbr_library": save_mbr_library,
+            },
+        },
+    )
+    decoys = pd.DataFrame(
+        {"sequence": ["PELTIDSK"], "precursor_mz": [450.0]}, index=[3]
+    )
+    mock_make_decoys.return_value = decoys
+
+    # When: the step loads the library
+    step.load_library()
+
+    # Then: the decoys are saved with the row of their target
+    path = tmp_path / "speclib.decoys.parquet"
+    assert path.exists() == save_mbr_library
+    if save_mbr_library:
+        pd.testing.assert_frame_equal(pd.read_parquet(path), decoys)
+        # and they are removed at the end of the step
+        step._clean()
+        assert not path.exists()
