@@ -6,9 +6,11 @@ use crate::candidate::CandidateCollection;
 use crate::SpecLibFlat;
 
 mod algorithm;
+mod apex_features;
+mod mobility_features;
 pub mod parameters;
 mod q_value_cutoff;
-mod score_model;
+mod ranker;
 pub use parameters::SelectionParameters;
 
 use algorithm::Selection;
@@ -75,8 +77,8 @@ impl PeakGroupSelection {
     /// Without `q_value_selection`, every candidate is kept and ranked by its dot-product score.
     ///
     /// With `q_value_selection`, selection fits the selection score of this run on a sample of the library, see
-    /// `score_model`. The best peaks of its high-confidence precursors, such as those of the calibration, are a
-    /// heuristic: they are the examples of identifiable peaks, the decoys those of peaks that are not. Selection then
+    /// `ranker`. Its high-confidence precursors, such as those of the calibration, are a heuristic: they are the
+    /// examples of identifiable precursors, the decoys those of precursors that are not. Selection then
     /// keeps the candidates down to the score at which the q-value of the precursors reaches `max_q_value`, at most
     /// `max_share_of_candidates` of them, see `q_value_cutoff`. With too few examples for a model, the score is the
     /// dot-product score with the same cutoff. High-confidence precursors that are not in `lib` are ignored.

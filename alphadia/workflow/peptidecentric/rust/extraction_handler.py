@@ -104,6 +104,7 @@ class RustExtractionHandler(ExtractionHandler):
                 "top_k_fragments": self._config["search"]["top_k_fragments_selection"],
                 "peak_length": self._config["search"]["quant_window"],
                 "mass_tolerance": self._optimization_context.ms2_error,
+                "ms1_mass_tolerance": self._optimization_context.ms1_error,
                 "rt_tolerance": self._optimization_context.rt_error,
                 "mobility_tolerance": self._optimization_context.mobility_error,
                 "candidate_count": self._optimization_context.num_candidates,

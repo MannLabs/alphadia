@@ -45,7 +45,7 @@ def main_search_selection(
     """Keep the candidates of the main search down to a q-value of the selection score, see `CandidateSelection`.
 
     `high_confidence_precursor_idx` are the precursors that the calibration identified. `memory_saving` takes the
-    stricter q-value and the cap of `search.optimized_peak_group_score`.
+    q-value and the cap of `search.optimized_peak_group_score`.
     """
     if memory_saving:
         return QValueSelection(

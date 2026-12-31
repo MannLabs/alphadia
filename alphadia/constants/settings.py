@@ -69,10 +69,12 @@ class CandidateSelection:
     """The main search of the rust backend keeps the candidates down to a q-value of the selection score, see
     `alphadia_search_rs.QValueSelection`."""
 
-    MAX_Q_VALUE = 0.95
-    # With `search.optimized_peak_group_score`, a stricter q-value and a cap on the share of kept candidates save memory
-    # and runtime at a small loss of precursors. The q-value 0.90 keeps about half the candidates of 0.95 on HeLa at the
-    # same precursors. The cap bounds the files where every candidate is kept (plasma: 0.6 lost 2 % of the precursors
+    # A deeper cut adds few true precursors and, from some depth on, more false ones than the decoys show. Measured by
+    # entrapment, 0.90 keeps over 99 % of the true precursors of the best depth on Astral, Lumos and timsTOF; 0.80 loses
+    # 3 % on timsTOF, 0.95 raises the entrapment error.
+    MAX_Q_VALUE = 0.90
+    # With `search.optimized_peak_group_score`, a cap on the share of kept candidates saves memory and runtime at a small
+    # loss of precursors. The cap bounds the files where every candidate is kept (plasma: 0.6 lost 2 % of the precursors
     # for 28 % less memory, 0.4 lost 8 %).
     MEMORY_SAVING_MAX_Q_VALUE = 0.90
     MEMORY_SAVING_MAX_SHARE_OF_CANDIDATES = 0.6
