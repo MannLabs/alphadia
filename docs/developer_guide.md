@@ -9,6 +9,10 @@ The following labels are used (should be safe-explanatory):
 `breaking-change`, `bug`, `enhancement`.
 
 ### Release a new version
+The repository holds two packages, `alphadia` and `alphadia-search-rs` (folder `search-rs`), which always have the same
+version. After the version bump is merged, run the workflow "Publish alphadia-search-rs on PyPI" **before** "Create Release":
+the installers and the Docker image get `alphadia-search-rs` from PyPI.
+
 This package uses a shared release process defined in the
 [alphashared](https://github.com/MannLabs/alphashared) repository. Please see the instructions
 [there](https://github.com/MannLabs/alphashared/blob/reusable-release-workflow/.github/workflows/README.md#release-a-new-version)

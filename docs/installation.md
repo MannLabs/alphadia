@@ -81,6 +81,13 @@ git fetch --tags && git checkout $(git describe --tags $(git rev-list --tags --m
 ### 2. Installation: backend
 Set up a conda environment and activate it as described in the "Setting up the environment" section above.
 
+Install [Rust](https://rustup.rs) and build the Rust backend `alphadia-search-rs` from the `search-rs` folder
+```bash
+pip install ./search-rs
+```
+Repeat this after each change of the Rust code and after each version bump: alphaDIA requires exactly its own version of
+the backend, and development versions are not on PyPI.
+
 Use pip to install alphaDIA, using the `development` tag to install additional packages required for development only
 ```bash
 pip install -e ".[stable,development]"

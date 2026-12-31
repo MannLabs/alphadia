@@ -1,5 +1,5 @@
 # Command line
-AlphaDIA offers a command line interface to perform searches. In fact, even the GUI uses the command line interface internally. For reprodicable searches, method optimization or cluster and cloud use, the command line can be quite usefull.
+AlphaDIA offers a command line interface to perform searches. In fact, even the GUI uses the command line interface internally. For reproducible searches, method optimization or cluster and cloud use, the command line can be quite useful.
 
 ## Usage
 Before starting, please make sure that alphaDIA is correctly installed and up to date.

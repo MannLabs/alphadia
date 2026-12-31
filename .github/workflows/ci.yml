@@ -1,0 +1,131 @@
+name: CI
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+env:
+  ENV_NAME: alphadia-env
+  # newest version that the pinned requirements support
+  PYTHON_VERSION: "3.12"
+
+jobs:
+  pre-commit:
+    name: Pre-commit
+    runs-on: ubuntu-latest
+    steps:
+    - uses: actions/checkout@v7.0.1
+    - uses: actions/setup-python@v7
+      with:
+        python-version: ${{ env.PYTHON_VERSION }}
+        cache: pip
+        cache-dependency-path: requirements/*.txt
+    # must match search-rs/rust-toolchain.toml
+    - uses: dtolnay/rust-toolchain@master
+      with:
+        toolchain: "1.100"
+        components: clippy, rustfmt
+    - uses: Swatinem/rust-cache@v2
+      with:
+        workspaces: search-rs
+    - name: Install search-rs and alphaDIA
+      # ty needs the installed packages
+      run: pip install ./search-rs && pip install -e ".[stable]" pre-commit==4.3.0 uv
+    - name: Run pre-commit hooks
+      run: pre-commit run --all-files --show-diff-on-failure
+
+  search-rs:
+    name: search-rs (Python 3.11 to 3.14)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: search-rs
+    steps:
+    - uses: actions/checkout@v7.0.1
+    - uses: actions/setup-python@v7
+      with:
+        python-version: |
+          3.11
+          3.12
+          3.13
+          3.14
+    # must match search-rs/rust-toolchain.toml
+    - uses: dtolnay/rust-toolchain@master
+      with:
+        toolchain: "1.100"
+        components: clippy, rustfmt
+    - uses: Swatinem/rust-cache@v2
+      with:
+        workspaces: search-rs
+    - name: Run Rust tests
+      run: |
+        failed=""
+        for version in 3.11 3.12 3.13 3.14; do
+          echo "::group::Python $version"
+          python="$(command -v "python$version")"
+          "$python" -m pip install -q numpy &&
+            PATH="$(dirname "$python"):$PATH" PYO3_PYTHON="$python" cargo test --workspace --all-features ||
+            failed="$failed $version"
+          echo "::endgroup::"
+        done
+        [ -z "$failed" ] || { echo "::error::Rust tests failed for Python$failed"; exit 1; }
+
+  test:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+        - { name: Tests (Linux), os: ubuntu-latest }
+        - { name: Tests (macOS), os: macos-15 }
+        - { name: Tests (Windows), os: windows-latest }
+        - { name: Notebook tests, os: ubuntu-latest, notebooks: true }
+    defaults:
+      run:
+        shell: bash -l {0}
+    steps:
+    - uses: actions/checkout@v7.0.1
+    - uses: conda-incubator/setup-miniconda@v3
+      with:
+        miniconda-version: "latest"
+        auto-update-conda: true
+        python-version: ${{ env.PYTHON_VERSION }}
+    - name: Setup pip cache
+      uses: actions/cache@v4
+      with:
+        path: ~/.cache/pip
+        key: ${{ runner.os }}-pip-${{ env.PYTHON_VERSION }}-${{ hashFiles('**/requirements*.txt') }}
+    # must match search-rs/rust-toolchain.toml
+    - uses: dtolnay/rust-toolchain@master
+      with:
+        toolchain: "1.100"
+        components: clippy, rustfmt
+    - uses: Swatinem/rust-cache@v2
+      with:
+        workspaces: search-rs
+    - name: Install mono
+      if: runner.os == 'macOS'
+      run: brew install mono
+    - name: Install search-rs and alphaDIA
+      working-directory: misc
+      # on Windows, conda is a function of the current shell
+      run: . ./pip_install.sh stable,tests $ENV_NAME $PYTHON_VERSION ${{ runner.os == 'Linux' }}
+    - name: Run Rust tests
+      if: ${{ !cancelled() && runner.os != 'Linux' }}
+      working-directory: search-rs
+      run: conda run -n $ENV_NAME --no-capture-output cargo test --workspace --all-features
+    - name: Run unit and integration tests
+      if: ${{ !cancelled() && !matrix.notebooks }}
+      working-directory: tests
+      run: . ./run_unit_integration_tests.sh $ENV_NAME all
+    - name: Run notebook tests
+      if: ${{ matrix.notebooks }}
+      working-directory: tests
+      run: . ./run_nb_tests.sh $ENV_NAME

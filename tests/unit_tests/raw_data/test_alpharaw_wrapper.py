@@ -10,12 +10,15 @@ FIRST_WINDOW_MZ = 400.0
 N_SCANS = 3000
 
 
-def _preprocessed(ms1_positions: np.ndarray, *, keep_ms1: bool) -> AlphaRaw:
+def _preprocessed(ms1_positions: np.ndarray, *, preprocess: bool) -> AlphaRaw:
     """AlphaRaw of a scan table with MS1 scans at `ms1_positions` and the MS2 windows cycling in between."""
     is_ms1 = np.isin(np.arange(N_SCANS), ms1_positions)
     lower = FIRST_WINDOW_MZ + ((np.cumsum(~is_ms1) - 1) % N_WINDOWS) * WINDOW_WIDTH
     raw = AlphaRaw.__new__(AlphaRaw)
-    raw._keep_ms1 = keep_ms1
+    raw._preprocess = preprocess
+    raw.has_ms1 = True
+    raw.cycle = None
+    raw.rt_values = None
     raw.spectrum_df = pd.DataFrame(
         {
             "ms_level": np.where(is_ms1, 1, 2),
@@ -32,7 +35,7 @@ def _preprocessed(ms1_positions: np.ndarray, *, keep_ms1: bool) -> AlphaRaw:
     return raw
 
 
-@pytest.mark.parametrize(
+MS1_POSITIONS = pytest.mark.parametrize(
     "ms1_positions",
     [
         np.arange(0, N_SCANS, N_WINDOWS + 1),
@@ -42,23 +45,28 @@ def _preprocessed(ms1_positions: np.ndarray, *, keep_ms1: bool) -> AlphaRaw:
     ],
     ids=["one MS1 scan per MS2 cycle", "MS1 every 14 scans", "irregular MS1"],
 )
-def test_cycle_holds_the_ms2_windows_and_ms1_scans_are_kept(ms1_positions):
+
+
+@MS1_POSITIONS
+def test_preprocess_drops_the_ms1_scans_and_determines_the_ms2_cycle(ms1_positions):
     # given / when
-    raw = _preprocessed(ms1_positions, keep_ms1=True)
-
-    # then
-    assert raw.cycle.shape == (1, N_WINDOWS, 1, 2)
-    assert raw.has_ms1
-    assert raw.spectrum_df["isolation_lower_mz"].iloc[0] == FIRST_WINDOW_MZ
-    is_ms2 = raw.spectrum_df["ms_level"] == 2
-    assert len(raw.rt_values) == is_ms2.sum() < len(raw.spectrum_df)
-
-
-def test_without_keep_ms1_the_ms1_scans_are_dropped():
-    # given / when
-    raw = _preprocessed(np.arange(0, N_SCANS, 14), keep_ms1=False)
+    raw = _preprocessed(ms1_positions, preprocess=True)
 
     # then
     assert raw.cycle.shape == (1, N_WINDOWS, 1, 2)
     assert not raw.has_ms1
     assert (raw.spectrum_df["ms_level"] == 2).all()
+    assert raw.spectrum_df["isolation_lower_mz"].iloc[0] == FIRST_WINDOW_MZ
+    assert len(raw.rt_values) == len(raw.spectrum_df)
+
+
+@MS1_POSITIONS
+def test_without_preprocess_the_spectra_stay_as_alpharaw_reads_them(ms1_positions):
+    # given / when
+    raw = _preprocessed(ms1_positions, preprocess=False)
+
+    # then: all scans, MS1 included, and no cycle
+    assert len(raw.spectrum_df) == N_SCANS
+    assert (raw.spectrum_df["ms_level"] == 1).sum() == len(ms1_positions)
+    assert raw.cycle is None
+    assert raw.rt_values is None
