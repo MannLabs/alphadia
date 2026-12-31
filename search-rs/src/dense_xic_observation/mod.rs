@@ -112,22 +112,33 @@ impl<'a, T: DIADataTrait> XicExtractor<'a, T> {
         I: IntoIterator<Item = (usize, f32)>,
     {
         let mz_index = self.dia_data.mz_index();
-        let rows: Vec<(usize, Range<usize>)> = rows
-            .into_iter()
-            .map(|(row, mz)| (row, mz_index.tolerance_range(mz, self.mass_tolerance)))
-            .collect();
+        for (row, mz) in rows {
+            let mz_indices = mz_index.tolerance_range(mz, self.mass_tolerance);
+            self.for_each_peak(mz_indices, |cycle, intensity, mz_idx| {
+                add_peak(row, cycle, intensity, mz_idx)
+            });
+        }
+    }
+
+    /// Calls `add_peak(cycle - cycle_start_idx, intensity, mz_idx)` for every peak of the m/z indices `mz_indices`, in
+    /// the cycles and quadrupole observations of the extractor.
+    #[inline]
+    pub fn for_each_peak(
+        &self,
+        mz_indices: Range<usize>,
+        mut add_peak: impl FnMut(usize, f32, usize),
+    ) {
+        if mz_indices.is_empty() {
+            return;
+        }
         for (obs_idx, scan_filter) in &self.observations {
-            let obs = &self.dia_data.quadrupole_observations()[*obs_idx];
-            for (row, mz_indices) in &rows {
-                let row = *row;
-                obs.for_each_peak(
-                    scan_filter,
-                    mz_indices.clone(),
-                    self.cycle_start_idx,
-                    self.cycle_stop_idx,
-                    |cycle, intensity, mz_idx| add_peak(row, cycle, intensity, mz_idx),
-                );
-            }
+            self.dia_data.quadrupole_observations()[*obs_idx].for_each_peak(
+                scan_filter,
+                mz_indices.clone(),
+                self.cycle_start_idx,
+                self.cycle_stop_idx,
+                &mut add_peak,
+            );
         }
     }
 }

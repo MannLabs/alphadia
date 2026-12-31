@@ -929,7 +929,11 @@ fn fragment_offset(offset: usize) -> Result<u32, String> {
 }
 
 /// Returns `Err` if a column of `group` does not have `expected` values.
-fn check_lengths(group: &str, expected: usize, lengths: &[(&str, usize)]) -> Result<(), String> {
+pub(crate) fn check_lengths(
+    group: &str,
+    expected: usize,
+    lengths: &[(&str, usize)],
+) -> Result<(), String> {
     match lengths.iter().find(|(_, length)| *length != expected) {
         Some((name, length)) => Err(format!(
             "The {group} column '{name}' has {length} values, expected {expected}"

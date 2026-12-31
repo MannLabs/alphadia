@@ -1935,7 +1935,7 @@ pub(crate) mod feature_sets {
         SpecLibFlat::new(library_columns()).unwrap()
     }
 
-    fn library_columns() -> LibraryColumns {
+    pub(crate) fn library_columns() -> LibraryColumns {
         let n = FRAGMENTS.len();
         let fragment_mz: Vec<f32> = FRAGMENTS.iter().map(|&(mz, _)| mz).collect();
         LibraryColumns {
