@@ -1,6 +1,8 @@
 use super::cross_fit;
 use super::network::{self, TrainConfig};
+use super::q_values;
 use super::quantile::{self, test_access};
+use super::score_correction;
 use super::sklearn_fixture as sklearn;
 use crate::simd::SimdBackend;
 use rand::rngs::StdRng;
@@ -276,7 +278,16 @@ fn test_training_gives_the_same_parameters_with_any_thread_count() {
             .build()
             .unwrap();
         pool.install(|| {
-            network::train_with_backend(fixed_backend(), &x, n_rows, n_features, &y, &config, None)
+            network::train_with_backend(
+                fixed_backend(),
+                &x,
+                n_rows,
+                n_features,
+                &y,
+                None,
+                &config,
+                None,
+            )
         })
         .unwrap()
     };
@@ -398,15 +409,24 @@ fn test_average_over_the_last_epoch_of_one_minibatch_is_the_last_parameters() {
     };
 
     // When averaging the last epoch
-    let plain =
-        network::train_with_backend(fixed_backend(), &x, 128, 12, &y, &one_step_per_epoch, None)
-            .unwrap();
+    let plain = network::train_with_backend(
+        fixed_backend(),
+        &x,
+        128,
+        12,
+        &y,
+        None,
+        &one_step_per_epoch,
+        None,
+    )
+    .unwrap();
     let averaged = network::train_with_backend(
         fixed_backend(),
         &x,
         128,
         12,
         &y,
+        None,
         &TrainConfig {
             average_last_epoch: true,
             ..one_step_per_epoch
@@ -556,6 +576,7 @@ fn test_cross_fit_matches_a_fit_per_fold_on_the_other_folds() {
             &x,
             n_features,
             &y,
+            None,
             &folds,
             n_folds,
             &fit_mask,
@@ -606,6 +627,7 @@ fn test_cross_fit_with_one_fold_fits_and_scores_all_rows() {
         &x,
         n_features,
         &y,
+        None,
         &vec![0; n_rows],
         1,
         &fit_mask,
@@ -629,7 +651,7 @@ fn test_cross_fit_rejects_invalid_input() {
     let folds = [0, 0, 0, 0, 1, 1, 1, 1];
     let all = [true; 8];
     let cross_fit = |y: &[f32], folds: &[usize], mask: &[bool], init: Option<&[f32]>| {
-        cross_fit::cross_fit(&x, n_features, y, folds, 2, mask, &config(), init)
+        cross_fit::cross_fit(&x, n_features, y, None, folds, 2, mask, &config(), init)
     };
     assert!(cross_fit(&y, &folds, &all, None).is_ok());
 
@@ -648,4 +670,119 @@ fn test_cross_fit_rejects_invalid_input() {
     for (i, result) in cases.iter().enumerate() {
         assert!(result.is_err(), "case {i}");
     }
+}
+
+#[test]
+fn test_cross_fit_adds_the_network_to_the_offset() {
+    // Given a separable problem in two folds and an offset for each row
+    let mut rng = StdRng::seed_from_u64(15);
+    let (n_rows, n_features, n_folds) = (2_000, 6, 2);
+    let (x, y) = separable(&mut rng, n_rows, n_features);
+    let folds: Vec<usize> = (0..n_rows).map(|r| (r / 2) % n_folds).collect();
+    let offset: Vec<f32> = (0..n_rows).map(|_| rng.random_range(-3.0..3.0)).collect();
+    let fit = |offset: Option<&[f32]>| {
+        let fit_mask = vec![true; n_rows];
+        let config = config();
+        cross_fit::cross_fit(
+            &x, n_features, &y, offset, &folds, n_folds, &fit_mask, &config, None,
+        )
+    };
+
+    // When fitting with it
+    let (logits, params) = fit(Some(&offset)).unwrap();
+
+    // Then a logit is the offset plus the output of the network of the fold
+    let hidden_layers = config().hidden_layers;
+    for (fold, params) in params.chunks(params.len() / n_folds).enumerate() {
+        let output = network::predict(&x, n_rows, n_features, &hidden_layers, params).unwrap();
+        for r in (0..n_rows).filter(|&r| folds[r] == fold) {
+            assert!((logits[r] - offset[r] - output[r]).abs() < 1e-5, "row {r}");
+        }
+    }
+    // and the training takes the offset into account
+    assert_ne!(params, fit(None).unwrap().1);
+    // and an offset that misses a row is an error
+    assert!(fit(Some(&offset[1..])).is_err());
+}
+
+#[test]
+fn test_zero_output_params_give_the_output_zero() {
+    let mut rng = StdRng::seed_from_u64(16);
+    let (x, _) = separable(&mut rng, 100, 5);
+
+    let params = network::zero_output_params(5, &[8, 4], 3).unwrap();
+
+    let logits = network::predict(&x, 100, 5, &[8, 4], &params).unwrap();
+    assert_eq!(logits, vec![0.0; 100]);
+    assert!(params.iter().filter(|&&w| w != 0.0).count() > 50);
+}
+
+/// Share of the pairs of a decoy and a target in which the decoy has the higher logit.
+fn auc(logits: &[f32], is_decoy: &[bool]) -> f64 {
+    let of = |label: bool| (logits.iter().zip(is_decoy)).filter(move |(_, &d)| d == label);
+    let (mut wins, mut pairs) = (0, 0);
+    for (decoy, _) in of(true) {
+        for (target, _) in of(false) {
+            wins += usize::from(decoy > target);
+            pairs += 1;
+        }
+    }
+    wins as f64 / pairs as f64
+}
+
+/// Labels, the logit of an earlier classifier, and a feature matrix with this logit and a value that is `informative`.
+fn earlier_score(n_rows: usize, informative: bool) -> (Vec<bool>, Vec<f32>, Vec<f32>) {
+    let mut rng = StdRng::seed_from_u64(17);
+    let is_decoy: Vec<bool> = (0..n_rows).map(|r| r % 2 == 1).collect();
+    let mut noisy = |r: usize, shift: f32| {
+        let label = if is_decoy[r] { shift } else { -shift };
+        rng.random_range(-2.0f32..2.0) + label
+    };
+    let logit: Vec<f32> = (0..n_rows).map(|r| noisy(r, 0.5)).collect();
+    let shift = if informative { 0.5 } else { 0.0 };
+    let x = (0..n_rows)
+        .flat_map(|r| [logit[r], noisy(r, shift)])
+        .collect();
+    (is_decoy, logit, x)
+}
+
+#[test]
+fn test_score_correction_uses_the_features_that_tell_more() {
+    let n_rows = 6_000;
+    let groups: Vec<i64> = (0..n_rows as i64).map(|r| r / 2).collect();
+    for informative in [true, false] {
+        // Given an earlier score, and a feature with or without further information
+        let (is_decoy, logit, x) = earlier_score(n_rows, informative);
+
+        // When correcting the score
+        let corrected = score_correction::correct(&logit, &x, &is_decoy, &groups, 0).unwrap();
+
+        // Then it separates better, or as well as before
+        let gain = auc(&corrected, &is_decoy) - auc(&logit, &is_decoy);
+        if informative {
+            assert!(gain > 0.05, "{gain}");
+        } else {
+            assert!(gain.abs() < 0.01, "{gain}");
+        }
+    }
+}
+
+#[test]
+fn test_score_correction_leaves_a_score_with_few_rows() {
+    let (is_decoy, logit, x) = earlier_score(100, true);
+    let groups: Vec<i64> = (0..100).collect();
+
+    let corrected = score_correction::correct(&logit, &x, &is_decoy, &groups, 0).unwrap();
+
+    assert_eq!(corrected, logit);
+}
+
+#[test]
+fn test_q_values_are_the_lowest_fdr_at_which_a_psm_is_accepted() {
+    // Given target, decoy, target, target, decoy: the FDR is 0, 1, 1 / 2, 1 / 3 and 2 / 3
+    let q_values = q_values::q_values([false, true, false, false, true]);
+
+    assert_eq!(q_values, [0.0, 1.0 / 3.0, 1.0 / 3.0, 1.0 / 3.0, 2.0 / 3.0]);
+    assert!(q_values::q_values([]).is_empty());
+    assert_eq!(q_values::q_values([true, false]), [1.0, 1.0]);
 }

@@ -80,6 +80,20 @@ impl Layout {
     }
 }
 
+/// Random start weights like those of [`train`], but with an output layer of zeros: the output of the network is 0 for
+/// every row.
+pub fn zero_output_params(
+    n_features: usize,
+    hidden_layers: &[usize],
+    seed: u64,
+) -> Result<Vec<f32>, String> {
+    let layout = Layout::new(n_features, hidden_layers)?;
+    let mut params = layout.init_params(&mut StdRng::seed_from_u64(seed));
+    let output_layer = layout.dims[layout.dims.len() - 2] + 1;
+    params[layout.size - output_layer..].fill(0.0);
+    Ok(params)
+}
+
 /// Adam with torch semantics: L2 weight decay added to the gradient.
 struct Adam {
     m: Vec<f32>,
@@ -113,10 +127,8 @@ impl Adam {
     }
 }
 
-/// The rows of `x [n_rows x n_features]` and `y` in a random order.
-fn shuffle_rows(x: &[f32], y: &[f32], n_features: usize, rng: &mut StdRng) -> (Vec<f32>, Vec<f32>) {
-    let mut order: Vec<usize> = (0..y.len()).collect();
-    order.shuffle(rng);
+/// The rows `order` of `x [n_rows x n_features]` and `y`.
+fn take_rows(x: &[f32], y: &[f32], n_features: usize, order: &[usize]) -> (Vec<f32>, Vec<f32>) {
     let mut x_shuffled = vec![0.0f32; x.len()];
     let mut y_shuffled = vec![0.0f32; y.len()];
     x_shuffled
@@ -156,13 +168,14 @@ impl Chunks {
         Chunks { grads, workspaces }
     }
 
-    /// The gradient of the mean loss over the batch `x`, `y` into `grad`.
+    /// The gradient of the mean loss over the batch `x`, `y`, `offset` into `grad`.
     fn gradient(
         &mut self,
         backend: &dyn SimdBackend,
         net: &Network,
         x: &[f32],
         y: &[f32],
+        offset: Option<&[f32]>,
         grad: &mut [f32],
     ) {
         let (inputs, loss_scale) = (net.dims()[0], 1.0 / y.len() as f32);
@@ -173,11 +186,13 @@ impl Chunks {
             .with_max_len(1)
             .zip(x.par_chunks(UNIT_ROWS * inputs))
             .zip(y.par_chunks(UNIT_ROWS))
-            .for_each(|((unit_grad, x), y)| {
+            .enumerate()
+            .for_each(|(unit, ((unit_grad, x), y))| {
                 let thread = rayon::current_thread_index().unwrap_or(0) % workspaces.len();
                 let mut ws = workspaces[thread].lock().unwrap();
                 unit_grad.fill(0.0);
-                net.train_chunk(backend, x, y, loss_scale, &mut ws, unit_grad);
+                let offset = offset.map(|offset| &offset[unit * UNIT_ROWS..]);
+                net.train_chunk(backend, x, y, offset, loss_scale, &mut ws, unit_grad);
             });
         let grads = &*grads;
         grad.par_chunks_mut(REDUCE_PARAMS)
@@ -243,18 +258,22 @@ pub fn train(
         n_rows,
         n_features,
         y,
+        None,
         config,
         init,
     )
 }
 
-/// `train` with the kernels of `backend` instead of the selected SIMD backend.
+/// `train` with the kernels of `backend` instead of the selected SIMD backend. With `offset`, a value for each row, the
+/// network learns what to add to it to get the logit of the row.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn train_with_backend(
     backend: &dyn SimdBackend,
     x: &[f32],
     n_rows: usize,
     n_features: usize,
     y: &[f32],
+    offset: Option<&[f32]>,
     config: &TrainConfig,
     init: Option<Vec<f32>>,
 ) -> Result<Vec<f32>, String> {
@@ -287,7 +306,10 @@ pub(crate) fn train_with_backend(
 
     // The rows are shuffled once. Every epoch then takes the contiguous batches in a new random
     // order.
-    let (x, y) = shuffle_rows(x, y, n_features, &mut rng);
+    let mut order: Vec<usize> = (0..n_rows).collect();
+    order.shuffle(&mut rng);
+    let (x, y) = take_rows(x, y, n_features, &order);
+    let offset: Option<Vec<f32>> = offset.map(|offset| order.iter().map(|&r| offset[r]).collect());
     let batch_size = config.batch_size.min(n_rows);
     let mut batch_starts: Vec<usize> = (0..(n_rows / batch_size).max(1))
         .map(|b| b * batch_size)
@@ -303,7 +325,8 @@ pub(crate) fn train_with_backend(
         for &start in &batch_starts {
             let rows = start..start + batch_size;
             let x_batch = &x[rows.start * n_features..rows.end * n_features];
-            chunks.gradient(backend, &net, x_batch, &y[rows], &mut grad);
+            let offset = offset.as_ref().map(|offset| &offset[rows.clone()]);
+            chunks.gradient(backend, &net, x_batch, &y[rows], offset, &mut grad);
             let learning_rate = learning_rate(config, step, steps);
             step += 1;
             net.update(|params| adam.step(learning_rate, params, &grad));

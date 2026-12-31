@@ -9,6 +9,7 @@ use super::algorithm::{
 };
 use super::fit::NoiseModel;
 use super::ion_index::{pairs_in_tolerance, IonIndex};
+use super::peptide::Peptide;
 use super::signal::LibraryIons;
 use crate::peak_group_scoring::feature_block::feature_block;
 use crate::peak_group_scoring::utils::shares;
@@ -17,7 +18,7 @@ use crate::traits::DIADataTrait;
 /// An ion counts as shared if the competitors explain at least this share of its signal.
 const SHARED_ION: f64 = 0.2;
 /// The apexes of twins, and of two forms of one peptide, are less than this many seconds apart.
-const SAME_TIME: f32 = 3.0;
+pub const SAME_TIME: f32 = 3.0;
 /// The ions that twins share have at least this part of the library intensity of both.
 const TWIN_SHARED_INTENSITY: f64 = 0.5;
 /// Upper bound of the rounding error of a sum of library intensities
@@ -307,8 +308,8 @@ pub struct Resolved {
     pub explains: Vec<bool>,
 }
 
-/// Which of the peptides `best_first` stay. `sequence` and `form` hold their peptide sequence, and their sequence,
-/// charge and modifications without the sites, as numbers. `apex` has all peptides of the split.
+/// Which of the peptides `best_first` stay. `peptides` has these peptides in the same order, `apex` has all peptides of the
+/// split.
 ///
 /// - Of two twins with different sequences, both stay if both have unshared evidence. Otherwise the one with the clearly
 ///   higher unshared evidence stays, or none.
@@ -317,8 +318,7 @@ pub fn resolve(
     twins: &[Twins],
     apex: &[f32],
     best_first: &[usize],
-    sequence: &[u64],
-    form: &[u64],
+    peptides: &[Peptide],
 ) -> Resolved {
     let mut position = vec![None; apex.len()];
     for (i, &c) in best_first.iter().enumerate() {
@@ -331,7 +331,7 @@ pub fn resolve(
             continue;
         };
         let [of_a, of_b] = twins.unshared_evidence;
-        if sequence[a] != sequence[b] && of_a.min(of_b) < TWIN_BOTH {
+        if peptides[a].sequence != peptides[b].sequence && of_a.min(of_b) < TWIN_BOTH {
             let a_wins = of_a - of_b >= TWIN_MARGIN;
             let b_wins = of_b - of_a >= TWIN_MARGIN;
             stays[a] &= a_wins;
@@ -342,7 +342,7 @@ pub fn resolve(
     }
     let mut kept: HashMap<u64, Vec<f32>> = HashMap::new();
     for (i, &c) in best_first.iter().enumerate() {
-        let times = kept.entry(form[i]).or_default();
+        let times = kept.entry(peptides[i].form).or_default();
         let is_best = times.iter().all(|time| (time - apex[c]).abs() >= SAME_TIME);
         stays[i] &= is_best;
         explains[i] &= is_best;

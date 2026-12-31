@@ -10,7 +10,6 @@ import xxhash
 from alphadia.fdr import fdr
 from alphadia.fdr.classifiers import Classifier
 from alphadia.fdr.rust_classifier import RustMLPClassifier
-from alphadia.fdr.score_correction import ScoreCorrectionClassifier
 from alphadia.workflow.config import Config
 from alphadia.workflow.managers.base import BaseManager
 
@@ -144,7 +143,7 @@ class FDRManager(BaseManager):
         self.reporter.log_string(f"competitive: {competitive}")
 
         classifier = self._classifier(available_columns)
-        random_state = self._next_random_state()
+        random_state = self.next_random_state()
 
         if decoy_strategy == "precursor":
             decoy = features_df["decoy"].to_numpy()
@@ -226,12 +225,8 @@ class FDRManager(BaseManager):
         n_folds: int,
         competitive: bool,
         fragment_provider: Callable[[pd.DataFrame], pd.DataFrame] | None,
-        feature_columns: Collection[str] | None = None,
         excluded_columns: Collection[str] = (),
         train_on_best_candidate: bool = False,
-        resolve_shared_signal: Callable[[pd.DataFrame], pd.DataFrame] | None = None,
-        max_qval: float | None = None,
-        earlier_logit_column: str | None = None,
     ) -> pd.DataFrame:
         """Cross-fit the classifier of the Rust backend and perform FDR estimation, see `fdr.perform_cross_fit_fdr`.
 
@@ -245,23 +240,14 @@ class FDRManager(BaseManager):
             Whether competitive scoring should be used.
         fragment_provider: Callable[[pd.DataFrame], pd.DataFrame] | None
             Returns the fragments of the PSMs it is given, for fragment competition. None: no fragment competition.
-        feature_columns: Collection[str] | None
-            The features of the classifier, instead of those of this manager.
         excluded_columns: Collection[str]
             Feature columns the classifier does not use in this call, although `features_df` carries them.
         train_on_best_candidate: bool
             Train the classifier only on the most target-like candidate of each precursor.
-        resolve_shared_signal: Callable[[pd.DataFrame], pd.DataFrame], optional
-            Takes the place of the fragment competition, see `fdr.perform_cross_fit_fdr`.
-        max_qval: float, optional
-            PSMs above this q-value are not returned. All PSMs if None.
-        earlier_logit_column: str, optional
-            The feature column with the decoy logit of an earlier FDR. If given, a `ScoreCorrectionClassifier` corrects
-            this score, instead of the classifier of this manager.
         """
         available_columns = list(
             set(features_df.columns)
-            .intersection(feature_columns or self.feature_columns)
+            .intersection(set(self.feature_columns))
             .difference(excluded_columns)
         )
         self._check_valid_input(available_columns, -1, "precursor", features_df)
@@ -270,15 +256,8 @@ class FDRManager(BaseManager):
         )
         self.reporter.log_string(f"competitive: {competitive}")
 
-        if earlier_logit_column is None:
-            classifier = self._classifier(available_columns)
-        else:
-            classifier = ScoreCorrectionClassifier(
-                available_columns.index(earlier_logit_column),
-                random_state=self._next_random_state(),
-            )
         return fdr.perform_cross_fit_fdr(
-            classifier,
+            self._classifier(available_columns),
             available_columns,
             features_df,
             n_folds=n_folds,
@@ -287,14 +266,13 @@ class FDRManager(BaseManager):
             fragment_provider=fragment_provider
             if self._compete_for_fragments
             else None,
-            resolve_shared_signal=resolve_shared_signal,
-            max_qval=max_qval,
             dia_data=self._dia_data,
             figure_path=self.figure_path,
-            random_state=self._next_random_state(),
+            random_state=self.next_random_state(),
         )
 
-    def _next_random_state(self) -> int | None:
+    def next_random_state(self) -> int | None:
+        """Return a new random state, or None if this manager has none."""
         return None if self._np_rng is None else self._np_rng.integers(0, 1_000_000)
 
     def _check_valid_input(

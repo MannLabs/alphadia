@@ -1,5 +1,5 @@
 //! Non-negative least squares of one mixed spectrum with an intensity-dependent noise model, and the gain in fit of one
-//! candidate given its competitors. `DOCS.md` gives the model.
+//! candidate given its competitors. `OWN_EVIDENCE.md` gives the model.
 
 use std::ops::Range;
 

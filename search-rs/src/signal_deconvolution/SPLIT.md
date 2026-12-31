@@ -14,7 +14,7 @@ Gaussian at the apex of `c`.
 
 **1. Find the claims.** A competitor `q` claims an ion of `c` if
 
-- `q` is plausible (the caller decides this by its first score),
+- `q` is plausible: its q-value in the first FDR is at most 10 %,
 - its precursor is in the isolation window that `c` is read from, and the peak windows of both overlap in time,
 - an ion of `q` is within the mass tolerance.
 
@@ -22,8 +22,8 @@ Its expected share of an ion in the peak window of `c` follows the overlap `o(c,
 peak window of `c`, relative to that in its own window. With ion mobility, the same ratio of its mobility peak is a factor of
 `o(c, q)`, so a peptide at another mobility claims nothing.
 
-**2. Fit the abundances.** The abundance `a(c)` comes from the non-negative least squares fit of `DOCS.md`: all ions of `c`
-together with those of the competitors that claim one of them.
+**2. Fit the abundances.** The abundance `a(c)` comes from the non-negative least squares fit of `OWN_EVIDENCE.md`: all
+ions of `c` together with those of the competitors that claim one of them.
 
 **3. Divide the claimed ions** in proportion to the expected intensities:
 
@@ -52,11 +52,11 @@ competitors is taken away: 1 if they are as strong as predicted, 0 if there is n
 - Otherwise neither stays, since the signal does not tell which of them is there.
 
 One of two twins that both go is there, and its signal is too. Both therefore stay competitors in the test of the own
-evidence (`DOCS.md`). Without them, a rider on their ions would have this signal for itself. A twin that loses against a
+evidence (`OWN_EVIDENCE.md`). Without them, a rider on their ions would have this signal for itself. A twin that loses against a
 clearly better one does not explain anything.
 
-Peptides that differ only by isoleucine and leucine have the same ions. They are one peptide for this method: the caller
-gives only the best one of them at one time, and the same `sequence` and `form` for all of them.
+Peptides that differ only by isoleucine and leucine have the same ions, so they count as one peptide here. Only the best
+one of them at one time takes part in the split.
 
 # Contract
 

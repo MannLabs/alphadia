@@ -5,7 +5,7 @@ use super::algorithm::{self, CandidatePeak};
 use super::fit::{MixedSpectrum, NoiseModel};
 use super::ion_index::{IonIndex, Match};
 use super::signal::LibraryIons;
-use super::{best_first, SignalDeconvolution};
+use super::SignalDeconvolution;
 use crate::candidate::Candidate;
 use crate::constants::PPM;
 use crate::dia_data::DIAData;
@@ -247,21 +247,6 @@ fn test_no_competition_between_windows() {
 #[test]
 fn test_no_candidates() {
     assert!(has_own_signal(&run(&[]), &[]).is_empty());
-}
-
-#[test]
-fn test_best_first_breaks_ties_by_the_candidate() {
-    // given: the rows 0 and 2 have the same score
-    let order = best_first(&[7, 3, 5], &[0, 1, 0], &[0.2, 0.1, 0.2]).unwrap();
-
-    // then: each PSM keeps its row
-    assert_eq!(order, [(1, (3, 1)), (2, (5, 0)), (0, (7, 0))]);
-}
-
-#[test]
-fn test_best_first_checks_its_input() {
-    assert!(best_first(&[1, 2], &[0], &[0.1, 0.2]).is_err());
-    assert!(best_first(&[1], &[0], &[f64::NAN]).is_err());
 }
 
 #[test]

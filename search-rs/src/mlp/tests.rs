@@ -280,10 +280,11 @@ fn chunk_gradients(
     net: &Network,
     x: &[f32],
     y: &[f32],
+    offset: Option<&[f32]>,
 ) -> Vec<f32> {
     let mut ws = TrainWorkspace::new(net);
     let mut grad = vec![0.25; net.params().len()];
-    net.train_chunk(kernels, x, y, 0.5, &mut ws, &mut grad);
+    net.train_chunk(kernels, x, y, offset, 0.5, &mut ws, &mut grad);
     grad
 }
 
@@ -299,15 +300,18 @@ fn test_train_chunk_matches_reference_on_every_backend() {
         let net = random_network(&mut rng, dims);
         let x = random(&mut rng, rows * dims[0]);
         let y: Vec<f32> = (0..rows).map(|r| (r % 3 == 0) as u8 as f32).collect();
-        let expected = chunk_gradients(&reference::Kernels, &net, &x, &y);
+        let offset = random(&mut rng, rows);
+        for offset in [None, Some(offset.as_slice())] {
+            let expected = chunk_gradients(&reference::Kernels, &net, &x, &y, offset);
 
-        for_each_backend(|backend| {
-            // When training one chunk with each backend
-            let grad = chunk_gradients(backend, &net, &x, &y);
+            for_each_backend(|backend| {
+                // When training one chunk with each backend
+                let grad = chunk_gradients(backend, &net, &x, &y, offset);
 
-            // Then the gradients agree with the reference kernels
-            assert_close(&grad, &expected);
-        });
+                // Then the gradients agree with the reference kernels
+                assert_close(&grad, &expected);
+            });
+        }
     }
 }
 
@@ -321,10 +325,10 @@ fn test_train_chunk_gradient_matches_finite_difference() {
     let rows = 6;
     let x = random(&mut rng, rows * dims[0]);
     let y: Vec<f32> = (0..rows).map(|r| (r % 2) as f32).collect();
-    let grad = chunk_gradients(&reference::Kernels, &net, &x, &y);
+    let offset = random(&mut rng, rows);
 
     // When comparing with central differences of the summed loss (scaled by 0.5)
-    let loss = |params: &[f32]| -> f64 {
+    let loss = |params: &[f32], offsets: &[f32]| -> f64 {
         let mut total = 0.0;
         for r in 0..rows {
             let mut a: Vec<f32> = x[r * dims[0]..(r + 1) * dims[0]].to_vec();
@@ -344,7 +348,7 @@ fn test_train_chunk_gradient_matches_finite_difference() {
                     z
                 };
             }
-            total += f64::from(bce_with_logits(a[0], y[r])) * 0.5;
+            total += f64::from(bce_with_logits(a[0] + offsets[r], y[r])) * 0.5;
         }
         total
     };
@@ -352,17 +356,20 @@ fn test_train_chunk_gradient_matches_finite_difference() {
     let central = |f: &dyn Fn(f32) -> f64| ((f(eps) - f(-eps)) / (2.0 * f64::from(eps))) as f32;
 
     // Then the parameter gradients (on top of the initial 0.25) agree
-    for i in 0..params.len() {
-        let numeric = central(&|d| {
-            let mut p = params.clone();
-            p[i] += d;
-            loss(&p)
-        });
-        assert!(
-            (grad[i] - 0.25 - numeric).abs() < 2e-3,
-            "param {i}: {} vs {numeric}",
-            grad[i] - 0.25
-        );
+    for (given, offset) in [(None, vec![0.0; rows]), (Some(&offset[..]), offset.clone())] {
+        let grad = chunk_gradients(&reference::Kernels, &net, &x, &y, given);
+        for i in 0..params.len() {
+            let numeric = central(&|d| {
+                let mut p = params.clone();
+                p[i] += d;
+                loss(&p, &offset)
+            });
+            assert!(
+                (grad[i] - 0.25 - numeric).abs() < 2e-3,
+                "param {i}: {} vs {numeric}",
+                grad[i] - 0.25
+            );
+        }
     }
 }
 
@@ -381,8 +388,8 @@ fn test_network_update_keeps_the_backward_weights_in_step() {
 
     // Then it trains like a network built from the new parameters
     let fresh = Network::new(&dims, &shifted);
-    let grad = chunk_gradients(&reference::Kernels, &net, &x, &y);
-    let expected = chunk_gradients(&reference::Kernels, &fresh, &x, &y);
+    let grad = chunk_gradients(&reference::Kernels, &net, &x, &y, None);
+    let expected = chunk_gradients(&reference::Kernels, &fresh, &x, &y, None);
     assert_eq!(grad, expected);
 }
 

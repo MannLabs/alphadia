@@ -43,13 +43,15 @@ pub fn folds_of_groups(groups: &[i64], n_folds: usize) -> Result<Vec<usize>, Str
 ///
 /// The network of a fold is fit on the rows of the other folds that are in `fit_mask`, or on all
 /// rows in `fit_mask` with one fold. It continues from the parameters of the fold in `init`, or
-/// starts from random weights. Every fold uses the seed of `config`. A fold without rows, or
+/// starts from random weights. Every fold uses the seed of `config`. With `offset`, a value for each
+/// row, the logit of a row is its offset plus the output of the network. A fold without rows, or
 /// without targets or decoys to fit on, is an error.
 #[allow(clippy::too_many_arguments)]
 pub fn cross_fit(
     x: &[f32],
     n_features: usize,
     y: &[f32],
+    offset: Option<&[f32]>,
     folds: &[usize],
     n_folds: usize,
     fit_mask: &[bool],
@@ -63,6 +65,12 @@ pub fn cross_fit(
             x.len(),
             y.len(),
             fit_mask.len()
+        ));
+    }
+    if let Some(offset) = offset.filter(|offset| offset.len() != n_rows) {
+        return Err(format!(
+            "the offset has {} values for {n_rows} rows",
+            offset.len()
         ));
     }
     if let Some(fold) = folds.iter().find(|&&fold| fold >= n_folds) {
@@ -95,7 +103,18 @@ pub fn cross_fit(
         }
         let x_fit = gather(x, n_features, &fit_rows);
         let init = init.map(|init| init[fold * n_params..(fold + 1) * n_params].to_vec());
-        let params = network::train(&x_fit, fit_rows.len(), n_features, &y_fit, config, init)?;
+        let offset_fit: Option<Vec<f32>> =
+            offset.map(|offset| fit_rows.iter().map(|&row| offset[row]).collect());
+        let params = network::train_with_backend(
+            crate::simd::get_backend(),
+            &x_fit,
+            fit_rows.len(),
+            n_features,
+            &y_fit,
+            offset_fit.as_deref(),
+            config,
+            init,
+        )?;
         drop(x_fit);
 
         for rows in score_rows.chunks(SCORE_CHUNK_ROWS) {
@@ -108,7 +127,7 @@ pub fn cross_fit(
                 &params,
             )?;
             for (&row, logit) in rows.iter().zip(scored) {
-                logits[row] = logit;
+                logits[row] = logit + offset.map_or(0.0, |offset| offset[row]);
             }
         }
         params_of_folds.extend(params);

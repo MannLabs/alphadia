@@ -1,6 +1,7 @@
 //! These tests cover how shared signal is divided, and which twins and forms stay.
 
 use super::algorithm::CandidatePeak;
+use super::peptide::Peptide;
 use super::signal::LibraryIons;
 use super::split::{resolve, Resolved, Split, SplitFeatures};
 use crate::dia_data::DIAData;
@@ -160,7 +161,16 @@ fn test_no_signal_gives_finite_features() {
 fn resolved(own_b: f32, sequence: [u64; 2], form: [u64; 2], apex_b: usize) -> Resolved {
     let split = split(&run(100.0, own_b, 100.0), 501.5, apex_b, [true, true]);
     let twins = split.twins();
-    resolve(&twins, &split.into_apex(), &[1, 0], &sequence, &form)
+    let peptides = [0, 1].map(|i| peptide_of(sequence[i], form[i]));
+    resolve(&twins, &split.into_apex(), &[1, 0], &peptides)
+}
+
+fn peptide_of(sequence: u64, form: u64) -> Peptide {
+    Peptide {
+        sequence,
+        form,
+        ions: form,
+    }
 }
 
 /// Whether B and A stay. Only the PSMs that stay explain signal of others.
@@ -189,12 +199,13 @@ fn test_neither_twin_stays_if_the_signal_does_not_tell() {
     // when / then
     let twins = split.twins();
     let apex = split.into_apex();
-    let resolved = resolve(&twins, &apex, &[0, 1], &[0, 1], &[0, 1]);
+    let peptides = [peptide_of(0, 0), peptide_of(1, 1)];
+    let resolved = resolve(&twins, &apex, &[0, 1], &peptides);
     assert_eq!(resolved.stays, [false, false]);
     // but the signal is there, so both explain it
     assert_eq!(resolved.explains, [true, true]);
     // and a PSM whose twin is not among the PSMs stays
-    assert_eq!(resolve(&twins, &apex, &[1], &[1], &[1]).stays, [true]);
+    assert_eq!(resolve(&twins, &apex, &[1], &peptides[1..]).stays, [true]);
 }
 
 #[test]

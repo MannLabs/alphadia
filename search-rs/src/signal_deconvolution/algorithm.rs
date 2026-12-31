@@ -1,4 +1,4 @@
-//! Finds how much of the signal of each candidate is its own. `DOCS.md` gives the model and an example.
+//! Finds how much of the signal of each candidate is its own. `OWN_EVIDENCE.md` gives the model.
 
 use rayon::prelude::*;
 

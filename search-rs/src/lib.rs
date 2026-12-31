@@ -51,7 +51,7 @@ use crate::peak_group_quantification::{PeakGroupQuantification, QuantificationPa
 use crate::peak_group_scoring::features::CandidateFeatureCollection;
 use crate::peak_group_scoring::{FeatureSet, PeakGroupScoring, ScoringParameters};
 use crate::peak_group_selection::{PeakGroupSelection, QValueSelection, SelectionParameters};
-use crate::signal_deconvolution::{SignalDeconvolution, SignalSplit};
+use crate::signal_deconvolution::SignalDeconvolution;
 use crate::speclib_flat::SpecLibFlat;
 use crate::speclib_flat_quantified::SpecLibFlatQuantified;
 use crate::tims_dia_data::TimsDIAData;
@@ -111,7 +111,6 @@ fn alphadia_search_rs(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<CalibrationEstimator>()?;
     m.add_class::<FragmentCompetition>()?;
     m.add_class::<SignalDeconvolution>()?;
-    m.add_class::<SignalSplit>()?;
     m.add_class::<PrecursorDriftCorrection>()?;
     m.add_class::<VarModelQuantification>()?;
     m.add_function(wrap_pyfunction!(speclib_flat::decoy_precursors, m)?)?;
