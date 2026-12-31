@@ -4,7 +4,7 @@
 //! Python does only the dataframe work: it makes the candidate hashes and finds the fragment
 //! indexes. All calculations occur here.
 
-mod algorithm;
+pub(crate) mod algorithm;
 #[cfg(test)]
 mod tests;
 

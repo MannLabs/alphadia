@@ -143,7 +143,7 @@ class FDRManager(BaseManager):
         self.reporter.log_string(f"competitive: {competitive}")
 
         classifier = self._classifier(available_columns)
-        random_state = self._next_random_state()
+        random_state = self.next_random_state()
 
         if decoy_strategy == "precursor":
             decoy = features_df["decoy"].to_numpy()
@@ -224,7 +224,7 @@ class FDRManager(BaseManager):
         *,
         n_folds: int,
         competitive: bool,
-        fragment_provider: Callable[[pd.DataFrame], pd.DataFrame],
+        fragment_provider: Callable[[pd.DataFrame], pd.DataFrame] | None,
         excluded_columns: Collection[str] = (),
         train_on_best_candidate: bool = False,
     ) -> pd.DataFrame:
@@ -238,8 +238,8 @@ class FDRManager(BaseManager):
             The number of cross-fit folds. All fits on the same feature columns need the same number.
         competitive: bool
             Whether competitive scoring should be used.
-        fragment_provider: Callable[[pd.DataFrame], pd.DataFrame]
-            Returns the fragments of the PSMs it is given, for fragment competition.
+        fragment_provider: Callable[[pd.DataFrame], pd.DataFrame] | None
+            Returns the fragments of the PSMs it is given, for fragment competition. None: no fragment competition.
         excluded_columns: Collection[str]
             Feature columns the classifier does not use in this call, although `features_df` carries them.
         train_on_best_candidate: bool
@@ -268,10 +268,11 @@ class FDRManager(BaseManager):
             else None,
             dia_data=self._dia_data,
             figure_path=self.figure_path,
-            random_state=self._next_random_state(),
+            random_state=self.next_random_state(),
         )
 
-    def _next_random_state(self) -> int | None:
+    def next_random_state(self) -> int | None:
+        """Return a new random state, or None if this manager has none."""
         return None if self._np_rng is None else self._np_rng.integers(0, 1_000_000)
 
     def _check_valid_input(

@@ -9,13 +9,13 @@ from typing import TYPE_CHECKING
 import numpy as np
 from alphadia_search_rs import fdr_cross_fit_folds
 from sklearn.linear_model import LogisticRegression
-from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import StandardScaler
 
 from alphadia.exceptions import TooFewPSMError
 from alphadia.fdr.plotting import plot_fdr
 from alphadia.fdr.utils import manage_torch_threads, train_test_split_indices
 from alphadia.fragcomp.fragcomp import compete_for_fragments
+from alphadia.utils import release_memory
 
 if TYPE_CHECKING:
     import pandas as pd
@@ -41,6 +41,7 @@ _MAX_FDR_CLASSIFIER_REINITS = 3
 # With `train_on_best_candidate`, the classifier trains on the best candidate of each of these groups.
 BEST_CANDIDATE_GROUP_COLUMN = "precursor_idx"
 _BEST_CANDIDATE_MAX_ITER = 100
+_SCALER_CHUNK_ROWS = 500_000
 
 # Cross-fitting keeps the rows of each of these groups in one fold. An elution group holds a target, its decoy and all
 # their candidates, which share the peak group and are too similar to count as unseen for each other.
@@ -57,14 +58,21 @@ def _best_candidate_mask(
     x: np.ndarray, y: np.ndarray, groups: np.ndarray, random_state: int | None
 ) -> np.ndarray:
     """Whether a row has the lowest decoy logit of its group, from a logistic regression fit on all rows."""
-    logistic_regression = make_pipeline(
-        StandardScaler(),
-        LogisticRegression(
-            max_iter=_BEST_CANDIDATE_MAX_ITER, random_state=random_state
-        ),
+    # Fit on all rows at once, the scaler holds a float64 copy of the features.
+    scaler = StandardScaler()
+    for start in range(0, len(x), _SCALER_CHUNK_ROWS):
+        scaler.partial_fit(x[start : start + _SCALER_CHUNK_ROWS])
+    x_scaled = scaler.transform(x)
+
+    logistic_regression = LogisticRegression(
+        max_iter=_BEST_CANDIDATE_MAX_ITER, random_state=random_state
     )
-    logistic_regression.fit(x, y)
-    decoy_logit = logistic_regression.decision_function(x)
+    logistic_regression.fit(x_scaled, y)
+    decoy_logit = logistic_regression.decision_function(x_scaled)
+    # The optimizer leaves a reference cycle that keeps the scaled features in memory.
+    del x_scaled, logistic_regression
+    release_memory()
+
     order = np.lexsort((decoy_logit, groups))
     is_first_of_group = np.ones(len(order), dtype=bool)
     is_first_of_group[1:] = groups[order][1:] != groups[order][:-1]
@@ -111,8 +119,23 @@ def _target_decoy_order(
     return row_order, y
 
 
+def _feature_matrix(
+    psm_df: pd.DataFrame, available_columns: list[str], row_order: np.ndarray
+) -> np.ndarray:
+    """The features of the PSMs in `row_order`, of shape (n_samples, n_features).
+
+    The rows are contiguous, as the classifiers need them. `DataFrame.to_numpy` returns contiguous columns, so every
+    classifier would hold a second copy of the features: 21 GB for the 63 million candidates of a large search.
+    """
+    x = np.empty((len(row_order), len(available_columns)), dtype=np.float32)
+    for i, column in enumerate(available_columns):
+        x[:, i] = psm_df[column].to_numpy()[row_order]
+    return x
+
+
 def _assign_q_values(  # noqa: PLR0913 # too many arguments
     psm_df: pd.DataFrame,
+    row_order: np.ndarray,
     proba: np.ndarray,
     y: np.ndarray,
     *,
@@ -123,30 +146,47 @@ def _assign_q_values(  # noqa: PLR0913 # too many arguments
 ) -> pd.DataFrame:
     """Compete the scored PSMs for fragments, keep the best PSM of each group and add the columns `proba` and `qval`.
 
-    `fragment_provider` returns the fragments of the PSMs that enter fragment competition, those below `fdr_heuristic`.
-    Without it or without `dia_data`, there is no fragment competition.
+    `proba` and `y` belong to the rows `row_order` of `psm_df`, which is not modified. `fragment_provider` returns the
+    fragments of the PSMs that enter fragment competition, those below `fdr_heuristic`. Without it or without `dia_data`,
+    there is no fragment competition.
     """
-    psm_df["_decoy"] = y
-    psm_df["proba"] = proba
-    psm_df.sort_values(
-        ["proba", "precursor_idx"], ascending=True, inplace=True
+    # Only the key columns are sorted and grouped. A copy of all feature columns of every candidate can take more
+    # memory than the classifier fit.
+    ranked_df = psm_df[list(dict.fromkeys(["precursor_idx", *group_columns]))].take(
+        row_order
+    )
+    ranked_df["_decoy"] = y
+    ranked_df["proba"] = proba
+    ranked_df["_row"] = row_order
+    ranked_df = ranked_df.sort_values(
+        ["proba", "precursor_idx"], ascending=True
     )  # last sort to break ties
+    ranked_df = get_q_values(ranked_df, "proba", "_decoy")
 
-    psm_df = get_q_values(psm_df, "proba", "_decoy")
+    def with_all_columns(ranked_df: pd.DataFrame) -> pd.DataFrame:
+        result_df = psm_df.take(ranked_df["_row"].to_numpy())
+        for column in ("_decoy", "proba", "qval"):
+            result_df[column] = ranked_df[column].to_numpy()
+        return result_df
 
-    if dia_data is not None and fragment_provider is not None:
-        # use a FDR of 10% as starting point
-        # if there are no PSMs with a FDR < 10% use all PSMs
-        start_idx = psm_df["qval"].searchsorted(fdr_heuristic, side="left")
-        if start_idx == 0:
-            start_idx = len(psm_df)
+    if dia_data is None or fragment_provider is None:
+        ranked_df = keep_best(ranked_df, group_columns=group_columns)
+        return with_all_columns(get_q_values(ranked_df, "proba", "_decoy"))
 
-        # make sure fragments are not reused
-        psm_df = psm_df.iloc[:start_idx]
-        psm_df = compete_for_fragments(psm_df, fragment_provider(psm_df), dia_data)
+    # use a FDR of 10% as starting point
+    # if there are no PSMs with a FDR < 10% use all PSMs
+    stop_idx = ranked_df["qval"].searchsorted(fdr_heuristic, side="left")
+    if stop_idx == 0:
+        stop_idx = len(ranked_df)
 
-    psm_df = keep_best(psm_df, group_columns=group_columns)
-    return get_q_values(psm_df, "proba", "_decoy")
+    # make sure fragments are not reused
+    competing_df = with_all_columns(ranked_df.iloc[:stop_idx])
+    result_df = compete_for_fragments(
+        competing_df, fragment_provider(competing_df), dia_data
+    )
+
+    result_df = keep_best(result_df, group_columns=group_columns)
+    return get_q_values(result_df, "proba", "_decoy")
 
 
 @manage_torch_threads(max_threads=2)
@@ -269,7 +309,8 @@ def perform_fdr(  # noqa: PLR0913 # too many arguments
         )
 
     psm_df = _assign_q_values(
-        psm_df.take(row_order),
+        psm_df,
+        row_order,
         predicted_proba,
         y,
         group_columns=group_columns,
@@ -376,7 +417,7 @@ def perform_cross_fit_fdr(  # noqa: PLR0913 # too many arguments
         fit_mask[len(idxs_train) :] = False
 
     # The full table is reordered after the classifier is fit, so it is not held together with X.
-    X = psm_df[available_columns].take(row_order).to_numpy()
+    X = _feature_matrix(psm_df, available_columns, row_order)
     folds = fdr_cross_fit_folds(
         psm_df[CROSS_FIT_GROUP_COLUMN].to_numpy(dtype=np.int64)[row_order], n_folds
     )
@@ -407,7 +448,8 @@ def perform_cross_fit_fdr(  # noqa: PLR0913 # too many arguments
     del X
 
     psm_df = _assign_q_values(
-        psm_df.take(row_order),
+        psm_df,
+        row_order,
         proba,
         y,
         group_columns=["elution_group_idx", "channel"]

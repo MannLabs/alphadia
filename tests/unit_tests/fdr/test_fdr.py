@@ -1,5 +1,6 @@
 import os
 import tempfile
+import weakref
 from unittest.mock import MagicMock, patch
 
 import numpy as np
@@ -13,6 +14,7 @@ from alphadia_search_rs import (
     fdr_quantile_fit,
     fdr_quantile_transform,
 )
+from sklearn.preprocessing import StandardScaler
 
 from alphadia.constants.keys import FeatureTransform
 from alphadia.fdr import fdr
@@ -500,6 +502,37 @@ def test_perform_fdr_competes_for_the_given_fragments():
     assert mock_compete.call_args.args[1] is df_fragments
 
 
+def test_feature_matrix_has_contiguous_rows_in_the_given_order():
+    psm_df = pd.DataFrame(
+        {"a": [1.0, 2.0, 3.0], "b": [4.0, 5.0, 6.0], "other": ["x", "y", "z"]}
+    )
+
+    x = fdr._feature_matrix(psm_df, ["b", "a"], np.array([2, 0]))
+
+    np.testing.assert_array_equal(x, np.array([[6, 3], [4, 1]], dtype=np.float32))
+    assert x.dtype == np.float32
+    assert x.flags.c_contiguous
+
+
+def test_best_candidate_mask_does_not_keep_the_scaled_features():
+    scaled = []
+
+    class Scaler(StandardScaler):
+        def transform(self, x):
+            x_scaled = super().transform(x)
+            scaled.append(weakref.ref(x_scaled))
+            return x_scaled
+
+    rng = np.random.default_rng(0)
+    y = np.repeat([0.0, 1.0], 100)
+    x = (rng.normal(size=(200, 3)) + y[:, None]).astype(np.float32)
+
+    with patch.object(fdr, "StandardScaler", Scaler):
+        fdr._best_candidate_mask(x, y, np.arange(200) // 2, random_state=0)
+
+    assert [copy() for copy in scaled] == [None]
+
+
 def test_best_candidate_mask_picks_the_most_target_like_row_of_each_group():
     # given: groups of candidates whose decoy label follows the first feature, so a lower first feature is more
     # target-like
@@ -733,3 +766,36 @@ def test_rust_classifier_starts_from_scratch_after_a_reset():
     # Then: it can be fit in another number of folds
     proba = classifier.cross_fit(x, y, np.zeros_like(folds), 1, fit_mask)
     assert proba.shape == (len(x),)
+
+
+def test_assign_q_values_returns_the_best_psms():
+    # Given: two candidates of precursor 1, a decoy and a poor target, in another row order than their scores
+    psm_df = pd.DataFrame(
+        {
+            "precursor_idx": [3, 1, 1, 2],
+            "feature": [30.0, 10.0, 11.0, 20.0],
+            "proba": 0.5,
+        },
+        index=[5, 6, 7, 8],
+    )
+    row_order = np.array([1, 2, 0, 3])
+    proba, is_decoy = np.array([0.2, 0.1, 0.9, 0.4]), np.array([0, 0, 0, 1])
+
+    # When: the q-values are assigned
+    best_df = fdr._assign_q_values(
+        psm_df,
+        row_order,
+        proba,
+        is_decoy,
+        group_columns=["precursor_idx"],
+        fragment_provider=None,
+        dia_data=None,
+        fdr_heuristic=0.1,
+    )
+
+    # Then: the best candidate of each precursor stays with its features, and the input is unchanged
+    assert best_df["precursor_idx"].tolist() == [1, 2, 3]
+    assert best_df["feature"].tolist() == [11.0, 20.0, 30.0]
+    assert best_df["proba"].tolist() == [0.1, 0.4, 0.9]
+    assert best_df["qval"].tolist() == [0.0, 0.5, 0.5]
+    assert psm_df["proba"].eq(0.5).all()

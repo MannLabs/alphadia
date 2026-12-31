@@ -7,7 +7,9 @@
 
 mod cross_fit;
 mod network;
+pub mod q_values;
 pub(crate) mod quantile;
+pub mod score_correction;
 #[cfg(test)]
 #[rustfmt::skip]
 mod sklearn_fixture;
@@ -264,7 +266,7 @@ pub fn fdr_mlp_cross_fit<'py>(
     let (logits, params) = py
         .detach(|| {
             cross_fit::cross_fit(
-                values, n_features, labels, &folds, n_folds, fit_mask, &config, init,
+                values, n_features, labels, None, &folds, n_folds, fit_mask, &config, init,
             )
         })
         .map_err(PyValueError::new_err)?;

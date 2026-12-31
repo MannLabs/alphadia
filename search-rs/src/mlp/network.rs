@@ -84,14 +84,16 @@ impl Network {
     }
 
     /// The gradients of one training pass over the rows of `x [rows x inputs]` with binary labels
-    /// `y [rows]`: forward, BCE-with-logits loss scaled by `loss_scale`, backward. Adds the
-    /// parameter gradients to `grad`, which has the layout of the parameters.
+    /// `y [rows]`: forward, BCE-with-logits loss scaled by `loss_scale`, backward. The logit of a
+    /// row is the output of the network, plus the value of the row in `offset [rows]` if given. Adds
+    /// the parameter gradients to `grad`, which has the layout of the parameters.
     #[allow(clippy::too_many_arguments)]
     pub fn train_chunk(
         &self,
         kernels: &dyn SimdBackend,
         x: &[f32],
         y: &[f32],
+        offset: Option<&[f32]>,
         loss_scale: f32,
         ws: &mut TrainWorkspace,
         grad: &mut [f32],
@@ -117,13 +119,27 @@ impl Network {
             {
                 let (head, tail) = grad.split_at_mut(self.bias_offset(depth));
                 let (_, dz) = forward_pair(&mut ws.deltas, dims, depth - 1, m);
+                let last = layer(&ws.activations, dims, depth - 1, m);
+                let mut labels = [0.0; TRAIN_ROW_BLOCK];
+                let y = &y[r0..r0 + m];
+                let y = match offset {
+                    None => y,
+                    Some(offset) => {
+                        let (k, w, b) = (dims[depth], self.wt(depth), self.bias(depth)[0]);
+                        kernels.mlp_output_layer_logits(last, m, k, w, b, &mut labels[..m]);
+                        for ((label, &y), &offset) in labels.iter_mut().zip(y).zip(&offset[r0..]) {
+                            *label = label_without_offset(y, *label, offset);
+                        }
+                        &labels[..m]
+                    }
+                };
                 kernels.mlp_output_layer_train(
-                    layer(&ws.activations, dims, depth - 1, m),
+                    last,
                     m,
                     dims[depth],
                     self.wt(depth),
                     self.bias(depth)[0],
-                    &y[r0..r0 + m],
+                    y,
                     loss_scale,
                     dz,
                     &mut head[self.weight_offset(depth)..],
@@ -213,6 +229,15 @@ impl Network {
             }
         }
     }
+}
+
+/// The label that gives the loss of `output` the gradient that `y` gives the loss of `output + offset`.
+///
+/// The gradient of the loss at a logit is `sigmoid(logit) - label`. With this label, the kernels train a network whose
+/// output is added to an offset, although they do not know the offset.
+fn label_without_offset(y: f32, output: f32, offset: f32) -> f32 {
+    let sigmoid = |logit: f32| 1.0 / (1.0 + (-logit).exp());
+    y + sigmoid(output) - sigmoid(output + offset)
 }
 
 /// Per-thread buffers of [`Network::train_chunk`], sized once for a network shape.

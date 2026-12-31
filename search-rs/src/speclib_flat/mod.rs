@@ -929,7 +929,11 @@ fn fragment_offset(offset: usize) -> Result<u32, String> {
 }
 
 /// Returns `Err` if a column of `group` does not have `expected` values.
-fn check_lengths(group: &str, expected: usize, lengths: &[(&str, usize)]) -> Result<(), String> {
+pub(crate) fn check_lengths(
+    group: &str,
+    expected: usize,
+    lengths: &[(&str, usize)],
+) -> Result<(), String> {
     match lengths.iter().find(|(_, length)| *length != expected) {
         Some((name, length)) => Err(format!(
             "The {group} column '{name}' has {length} values, expected {expected}"
@@ -1433,6 +1437,16 @@ impl SpecLibFlat {
     /// Whether precursor `index` of this view is a decoy.
     pub(crate) fn is_decoy_at(&self, index: usize) -> bool {
         self.data.precursor_decoy[self.rows[index] as usize] == 1
+    }
+
+    /// The multiplexing channel of precursor `index` of this view.
+    pub(crate) fn channel_at(&self, index: usize) -> i64 {
+        self.data.precursor_channel[self.rows[index] as usize]
+    }
+
+    /// The charge of precursor `index` of this view.
+    pub(crate) fn charge_at(&self, index: usize) -> u8 {
+        self.data.precursor_charge[self.rows[index] as usize]
     }
 
     /// The elution group of precursor `index` of this view.

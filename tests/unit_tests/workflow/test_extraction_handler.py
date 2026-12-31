@@ -1,12 +1,15 @@
 """Unit tests for the Rust extraction handler."""
 
+import re
 from unittest.mock import MagicMock, patch
 
 import numpy as np
 import pandas as pd
 import pytest
+from alphabase.spectral_library.flat import SpecLibFlat
 from alphadia_search_rs import (
     CandidateCollection,
+    DIAData,
     FeatureSet,
     OptimizationContext,
     QValueSelection,
@@ -18,6 +21,7 @@ from alphadia.raw_data.alpharaw_wrapper import DEFAULT_VALUE_NO_MOBILITY
 from alphadia.workflow.peptidecentric.rust.extraction_handler import (
     RustExtractionHandler,
 )
+from alphadia.workflow.peptidecentric.rust.library import RustSpectralLibrary
 from alphadia.workflow.peptidecentric.rust.mapper import (
     FINAL_ROUND_EXCLUDED_FEATURES,
 )
@@ -248,7 +252,10 @@ def test_main_search_selection_takes_the_limits_of_the_memory_saving_mode(
 
 
 def _fdr_handler(fit_predict):
-    config = {"fdr": {"competitive_scoring": True, "fdr": 0.01}}
+    config = {
+        "fdr": {"competitive_scoring": True, "fdr": 0.01},
+        "search": {"compete_for_fragments": True},
+    }
     fdr_manager = MagicMock(name="fdr_manager")
     fdr_manager.cross_fit_predict.side_effect = fit_predict
     return _create_handler(config, fdr_manager=fdr_manager), fdr_manager
@@ -297,6 +304,108 @@ def test_perform_fdr_quantifies_only_the_competing_candidates():
     assert precursor_fdr_df["precursor_idx"].tolist() == [1, 3]
 
 
+def _run_with(ions: list[float]) -> DIAData:
+    """A run with one cycle per second. Each spectrum of its first window (600 to 602) has a peak at each of `ions`."""
+    n_cycles, n_ions = 20, len(ions)
+    n_peaks = np.tile(np.array([n_ions, 0], dtype=np.int64), n_cycles)
+    stop = np.cumsum(n_peaks)
+    return DIAData.from_alpharaw(
+        {
+            "rt": np.repeat(np.arange(n_cycles) / 60, 2).astype(np.float32),
+            "isolation_lower_mz": np.tile([600.0, 602.0], n_cycles).astype(np.float32),
+            "isolation_upper_mz": np.tile([602.0, 604.0], n_cycles).astype(np.float32),
+            "peak_start_idx": stop - n_peaks,
+            "peak_stop_idx": stop,
+        },
+        {
+            "mz": np.tile(ions, n_cycles).astype(np.float32),
+            "intensity": np.full(n_cycles * n_ions, 1000.0, dtype=np.float32),
+        },
+    )
+
+
+def _library_with(sequences: list[str], ions: list[list[float]]) -> RustSpectralLibrary:
+    """A library with a target at m/z 601 for each of `sequences`, whose fragments are its `ions`."""
+    n, stop = len(sequences), np.cumsum([len(i) for i in ions])
+    speclib = SpecLibFlat()
+    speclib._precursor_df = pd.DataFrame(
+        {
+            "precursor_idx": np.arange(n),
+            "mz_library": 601.0,
+            "rt_library": 10.0,
+            "nAA": 7,
+            "charge": 2,
+            "decoy": 0,
+            "elution_group_idx": np.arange(n),
+            "channel": 0,
+            "flat_frag_start_idx": np.concatenate([[0], stop[:-1]]),
+            "flat_frag_stop_idx": stop,
+            "sequence": sequences,
+            "mods": "",
+            "mod_sites": None,
+        }
+    )
+    speclib._fragment_df = pd.DataFrame(
+        {
+            "mz_library": np.concatenate(ions),
+            "intensity": 1.0,
+            "cardinality": 1,
+            "charge": 1,
+            "loss_type": 0,
+            "number": 3,
+            "position": 3,
+            "type": 121,
+        }
+    )
+    speclib._protein_df = pd.DataFrame()
+    return RustSpectralLibrary.from_speclib(speclib)
+
+
+@pytest.mark.parametrize("random_state", [np.random.default_rng(0).integers(10), None])
+def test_perform_fdr_divides_the_signal_in_the_final_round(random_state):
+    # Given: a run with the signal of precursor 0. Precursor 1 has the same ions, precursor 2 shares two of them, and the
+    # first FDR has no confidence in precursor 3
+    present, absent = [301.0, 311.0, 321.0, 331.0, 341.0], [401.0, 411.0, 421.0]
+    library = _library_with(
+        ["PEPTIDE", "PEPTLDE", "MARTINA", "PEPTIDA"],
+        [present, present, present[:2] + absent, present],
+    )
+    features_df = pd.DataFrame(
+        {"precursor_idx": [3, 2, 0, 1], "rank": [0, 1, 0, 0], "feature": [3, 2, 0, 1]}
+    )
+    first = {}
+
+    def fit_predict(psm_df, **kwargs):
+        first.update(kwargs)
+        return psm_df.assign(proba=[0.9, 0.2, 0.1, 0.15], qval=[0.6, 0.0, 0.0, 0.0])
+
+    handler, fdr_manager = _fdr_handler(fit_predict)
+    fdr_manager.next_random_state.return_value = random_state
+    handler._dia_data = _run_with(present)
+    handler._spectral_library = library
+    candidates = CandidateCollection.from_arrays(
+        [0, 1, 2, 3],
+        [0, 0, 1, 0],
+        [1.0] * 4,
+        *([[0] * 4] * 3),
+        *([[10] * 4, [7] * 4, [14] * 4]),
+    )
+
+    # When: the handler performs the FDR of the final round
+    precursor_fdr_df = handler.perform_fdr(features_df, candidates, final_round=True)
+
+    # Then: the first FDR has neither target-decoy competition nor fragment competition
+    assert not first["competitive"]
+    assert first["fragment_provider"] is None
+    # and the peptide whose signal is there stays, with its features and the result of the second FDR
+    assert precursor_fdr_df["precursor_idx"].tolist() == [0]
+    assert precursor_fdr_df["feature"].tolist() == [0]
+    np.testing.assert_allclose(precursor_fdr_df["proba"], 0.1, rtol=1e-6)
+    assert precursor_fdr_df["qval"].tolist() == [0.0]
+    message = handler._reporter.log_string.call_args.args[0]
+    assert [int(n) for n in re.findall(r"\d+(?= PSMs)", message)] == [1, 0, 1]
+
+
 def test_perform_fdr_uses_given_fragments():
     # Given: fragments of all candidates, as the optimization rounds have them
     def fit_predict(features_df, **kwargs):
@@ -332,17 +441,18 @@ def test_perform_fdr_sets_the_features_and_folds_of_the_round(
     features_df, _ = _fdr_inputs()
 
     # When: the handler performs FDR in the final round or in a calibration round
-    handler.perform_fdr(
-        features_df,
-        pd.DataFrame(),
-        final_round=final_round,
-    )
+    with patch.object(
+        handler, "_perform_fdr_on_split_signal", side_effect=lambda psm_df, _: psm_df
+    ) as mock_split:
+        handler.perform_fdr(features_df, pd.DataFrame(), final_round=final_round)
 
     # Then: only the final round excludes the final round features, and each round has its number of folds
     kwargs = fdr_manager.cross_fit_predict.call_args.kwargs
     assert kwargs["excluded_columns"] == excluded
     assert kwargs["n_folds"] == n_folds
     assert kwargs["train_on_best_candidate"] is final_round
+    # and only the final round divides the shared signal
+    assert mock_split.called == final_round
 
 
 @pytest.mark.parametrize("fragment_isotopes", [False, True])

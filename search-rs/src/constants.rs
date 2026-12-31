@@ -23,6 +23,9 @@ impl Loss {
 /// One part per million: a mass tolerance in ppm times this factor times an m/z gives the tolerance in m/z
 pub const PPM: f32 = 1e-6;
 
+/// Full width at half maximum of a Gaussian in units of its standard deviation
+pub const FWHM_PER_SIGMA: f32 = 2.3548;
+
 /// Mass difference between 13C and 12C (Da), the distance between the M0 peak and the M+1 peak of a singly charged
 /// ion
 pub const ISOTOPE_SPACING: f32 = 1.003_354_8;
