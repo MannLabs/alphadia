@@ -3,7 +3,7 @@
 //! The masses come from alphabase: `MassConstants` holds the values that the caller read from
 //! `alphabase.constants`.
 
-use crate::constants::modification::ModificationPatterns;
+use crate::constants::modification::{site_slot, ModificationPatterns};
 
 /// The masses of alphabase that the m/z values use.
 #[derive(Clone, Debug)]
@@ -28,18 +28,8 @@ pub(crate) fn residue_masses(
     let n = sequence.len();
     let mut modification_masses = vec![0.0f64; n];
     for k in patterns.offsets[pattern]..patterns.offsets[pattern + 1] {
-        let site = patterns.sites[k];
-        let position = match site {
-            0 => 0,
-            -1 => n - 1,
-            s if s >= 1 && (s as usize) <= n => s as usize - 1,
-            _ => {
-                return Err(format!(
-                    "The modification site {site} is not in the sequence"
-                ))
-            }
-        };
-        modification_masses[position] += patterns.masses[k];
+        let slot = site_slot(patterns.sites[k], n)?;
+        modification_masses[slot.clamp(1, n) - 1] += patterns.masses[k];
     }
     masses.clear();
     for (&amino_acid, modification_mass) in sequence.iter().zip(modification_masses) {

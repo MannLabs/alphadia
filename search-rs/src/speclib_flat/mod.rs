@@ -293,7 +293,7 @@ impl SpecLibFlat {
     ///   `nAA` (u8), `charge` (u8), `modification` (u32, the pattern in `modifications`),
     ///   `frag_start_idx` and `frag_stop_idx` (u64, the rows in the dense tables).
     /// - `modifications`: the modification patterns, the arrays `offsets` (u64), `sites` (i64),
-    ///   `masses` (f64), and `mass_sum` (f64), see `ModificationPatterns`.
+    ///   `masses` (f64), `modloss` (f64) and `mass_sum` (f64), see `ModificationPatterns`.
     /// - `fragment_types`: one value per dense column: `ref_ion` (u8, the ASCII code of b or y), `charge` (u8),
     ///   `delta_mass` (f64, NaN for the b and y types), `series_id` (u8), `loss_id` (u8), `direction_id` (i8).
     /// - `fragment_mz`, `fragment_intensity`: the dense tables of the targets (f32, C-contiguous).

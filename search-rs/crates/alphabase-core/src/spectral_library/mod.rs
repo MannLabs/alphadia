@@ -2,6 +2,7 @@
 
 use crate::constants::modification::ModificationPatterns;
 
+pub mod base;
 pub mod decoy;
 pub mod flat;
 

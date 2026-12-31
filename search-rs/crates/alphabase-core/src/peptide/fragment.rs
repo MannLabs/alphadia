@@ -4,7 +4,10 @@
 //! `spectral_library::flat`, because it is done for the whole library.
 
 use super::mass_calc::{residue_masses, MassConstants};
-use crate::constants::modification::ModificationPatterns;
+use crate::constants::modification::{calc_modloss_mass, ModificationPatterns};
+
+/// alphabase `LOSS_MAPPING["modloss"]`
+const MODLOSS: u8 = 98;
 
 /// The fragment charges that `mask_fragments_for_charge_greater_than_precursor_charge` masks, the default of
 /// alphabase `candidate_fragment_charges`
@@ -16,7 +19,7 @@ pub struct FragmentType {
     /// The ion that the mass is relative to, `b'b'` or `b'y'`
     pub ref_ion: u8,
     pub charge: u8,
-    /// The mass that the type adds to the b or y mass, None for the b and y types.
+    /// The mass that the type adds to the b or y mass, None for the b and y types. Not used for modloss.
     pub delta_mass: Option<f64>,
     /// The ASCII code of the series
     pub series_id: u8,
@@ -45,19 +48,31 @@ pub fn calc_fragment_mz_values(
     }
     let rows = masses.len() - 1;
     let peptide_mass = masses[rows] + constants.h2o;
+    let (mut b_modloss, mut y_modloss) = (Vec::new(), Vec::new());
+    if types.iter().any(|t| t.loss_id == MODLOSS) {
+        b_modloss = calc_modloss_mass(sequence.len(), patterns, pattern, true)?;
+        y_modloss = calc_modloss_mass(sequence.len(), patterns, pattern, false)?;
+    }
     mz.clear();
-    for b_mass in &masses[..rows] {
+    for (row, b_mass) in masses[..rows].iter().enumerate() {
         let y_mass = peptide_mass - b_mass;
         for fragment_type in types {
-            let mass = if fragment_type.ref_ion == b'b' {
-                *b_mass
+            let (mass, modloss) = if fragment_type.ref_ion == b'b' {
+                (*b_mass, &b_modloss)
             } else {
-                y_mass
+                (y_mass, &y_modloss)
             };
             let charge = fragment_type.charge as f64;
-            let value = match fragment_type.delta_mass {
-                None => mass / charge + constants.proton,
-                Some(delta) => (mass + delta) / charge + constants.proton,
+            let value = if fragment_type.loss_id == MODLOSS {
+                match modloss[row] {
+                    0.0 => 0.0,
+                    loss => (mass - loss) / charge + constants.proton,
+                }
+            } else {
+                match fragment_type.delta_mass {
+                    None => mass / charge + constants.proton,
+                    Some(delta) => (mass + delta) / charge + constants.proton,
+                }
             };
             mz.push(value as f32);
         }

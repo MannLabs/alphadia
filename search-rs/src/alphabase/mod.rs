@@ -31,6 +31,7 @@ pub(crate) fn modification_patterns(
         offsets: dict_column(modifications, m, "offsets")?,
         sites: dict_column(modifications, m, "sites")?,
         masses: dict_column(modifications, m, "masses")?,
+        modloss: dict_column(modifications, m, "modloss")?,
         mass_sum: dict_column(modifications, m, "mass_sum")?,
     })
 }
