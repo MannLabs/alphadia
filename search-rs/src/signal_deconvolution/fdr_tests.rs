@@ -3,9 +3,11 @@
 use super::fdr::{best_of_same_ions, rank, Psm, Removed, ScoredPsm};
 use super::peptide::{number_peptides, Peptide};
 use super::{sort_best_first, SignalDeconvolution};
-use crate::candidate::Candidate;
+use crate::candidate::{Candidate, CandidateCollection};
 use crate::dia_data::DIAData;
 use crate::speclib_flat::{LibraryColumns, SpecLibFlat};
+use numpy::ToPyArray;
+use pyo3::prelude::*;
 
 const NUM_CYCLES: usize = 20;
 const APEX: usize = 10;
@@ -273,4 +275,71 @@ fn test_peptides_with_isoleucine_and_leucine_are_the_same() {
     assert_eq!(same(|p| p.sequence), [true, true, true, true, true, false]);
     assert_eq!(same(|p| p.form), [true, true, true, true, false, false]);
     assert_eq!(same(|p| p.ions), [true, true, false, false, false, false]);
+}
+
+/// Calls `perform_fdr` from Python for the PSMs `(precursor_idx, rank, proba)` of the library `with_rider`. Returns the
+/// rows, the probabilities and the q-values.
+fn perform_fdr(psms: &[(u64, u64, f64)]) -> PyResult<(Vec<u64>, Vec<f64>, Vec<f64>)> {
+    pyo3::Python::initialize();
+    let (library, candidates) = library(&with_rider());
+    Python::attach(|py| {
+        let column =
+            |of: fn(&(u64, u64, f64)) -> u64| -> Vec<u64> { psms.iter().map(of).collect() };
+        let proba: Vec<f64> = psms.iter().map(|psm| psm.2).collect();
+        let sequence: Vec<String> = (psms.iter().enumerate())
+            .map(|(i, _)| "A".repeat(i + 1))
+            .collect();
+        let empty = vec![""; psms.len()];
+        let args = (
+            run(),
+            library,
+            CandidateCollection::from_vec(candidates),
+            column(|psm| psm.0).to_pyarray(py),
+            column(|psm| psm.1).to_pyarray(py),
+            proba.to_pyarray(py),
+            vec![0.0; psms.len()].to_pyarray(py),
+            sequence,
+            empty.clone(),
+            empty,
+        );
+        let kwargs = [("competitive", true.into_pyobject(py)?.to_owned().into_any())];
+        let kwargs = pyo3::types::IntoPyDict::into_py_dict(kwargs, py)?;
+        kwargs.set_item("seed", py.None())?;
+        let deconvolution = Py::new(py, SignalDeconvolution::new(7.0, 4.0, 0.01)?)?;
+        let result = deconvolution.call_method(py, "perform_fdr", args, Some(&kwargs))?;
+        let result = result.bind(py);
+        Ok((
+            result.get_item(0)?.extract()?,
+            result.get_item(1)?.extract()?,
+            result.get_item(2)?.extract()?,
+        ))
+    })
+}
+
+#[test]
+fn test_perform_fdr_returns_the_rows_of_the_caller() {
+    // given: the precursors of `with_rider` in another order, of which precursor 0 is the best
+    let (rows, proba, q_values) = perform_fdr(&[(2, 0, 0.03), (1, 0, 0.02), (0, 0, 0.01)]).unwrap();
+
+    // then: the rider, precursor 1, goes, and the others keep the score of the first FDR
+    assert_eq!(rows, [2, 0]);
+    assert!((proba[0] - 0.01).abs() < 1e-6 && (proba[1] - 0.03).abs() < 1e-6);
+    assert_eq!(q_values, [0.0, 0.0]);
+}
+
+#[test]
+fn test_perform_fdr_rejects_invalid_psms() {
+    let cases = [
+        ([(0, 0, 0.1), (0, 0, 0.2)], "more than once"),
+        (
+            [(0, 0, 0.1), (7, 0, 0.2)],
+            "precursor 7 is not in the spectral library",
+        ),
+        ([(0, 0, 0.1), (1, 3, 0.2)], "not in the collection"),
+        ([(0, 0, 0.1), (1, 0, f64::NAN)], "NaN"),
+    ];
+    for (psms, message) in cases {
+        let error = perform_fdr(&psms).unwrap_err().to_string();
+        assert!(error.contains(message), "{error}");
+    }
 }
