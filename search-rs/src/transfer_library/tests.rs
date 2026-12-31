@@ -1,4 +1,4 @@
-use super::{filter_precursor, median, precursor_blocks};
+use super::{filter_precursor, median, precursor_rows, Psms};
 
 #[test]
 fn test_median_is_that_of_numpy() {
@@ -27,27 +27,50 @@ fn test_filter_precursor_rejects_a_low_median_and_no_signal() {
     assert!(!filter_precursor(&mut [0.0, 0.0], &[0.9, 0.9], 0.5, 0.75));
 }
 
-#[test]
-fn test_precursor_blocks_are_the_rows_of_each_precursor() {
-    // Given: a table of 4 rows and 2 types, row 1 has no precursor
-    let mut table = [0.0, 1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0];
-
-    // When
-    let blocks = precursor_blocks(&mut table, &[0, 2], &[1, 4], 2).unwrap();
-
-    // Then
-    assert_eq!(blocks[0], (0, [0.0, 1.0].as_mut_slice()));
-    assert_eq!(blocks[1], (4, [4.0, 5.0, 6.0, 7.0].as_mut_slice()));
+/// PSMs of AGK in the runs 0, 1 and 2, and of PEK in the run 0.
+fn psms() -> Psms {
+    Psms {
+        run: vec![0, 1, 2, 0],
+        precursor_idx: vec![5, 5, 5, 6],
+        sequence: ["AGK", "AGK", "AGK", "PEK"].map(String::from).to_vec(),
+        mods: vec![String::new(); 4],
+        mod_sites: vec![String::new(); 4],
+        charge: vec![2; 4],
+        proba: vec![0.3, 0.1, 0.2, 0.5],
+        rt_library: vec![1.0, 1.0, 1.0, 4.0],
+        rt_observed: vec![10.0, 10.0, 10.0, 20.0],
+        rt_calibrated: None,
+    }
 }
 
 #[test]
-fn test_precursor_blocks_rejects_invalid_rows() {
-    let mut table = [0.0; 4];
-    for (start, stop) in [
-        (vec![0, 0], vec![1, 2]),
-        (vec![0], vec![5]),
-        (vec![2], vec![1]),
-    ] {
-        assert!(precursor_blocks(&mut table, &start, &stop, 1).is_err());
-    }
+fn test_select_top_keeps_the_lowest_proba_of_each_modified_sequence() {
+    assert_eq!(psms().select_top(2), [1, 2, 3]);
+
+    // Given: another modification is another peptide
+    let mut modified = psms();
+    modified.mods[0] = "Acetyl@Any_N-term".to_string();
+    assert_eq!(modified.select_top(1), [1, 0, 3]);
+}
+
+#[test]
+fn test_normalize_rt() {
+    let mut psms = psms();
+    assert_eq!(psms.normalize_rt(&[0, 3]), [0.5, 1.0]);
+
+    // Given: the first PSM elutes 25% later than calibrated, so its library RT becomes 1.25 of 4
+    psms.rt_calibrated = Some(vec![8.0, 10.0, 10.0, 20.0]);
+    let rt_norm = psms.normalize_rt(&[0, 3]);
+    assert_eq!(rt_norm, [0.5 * (1.25 / 4.0) + 0.25, 1.0]);
+}
+
+#[test]
+fn test_precursor_rows_are_those_of_the_run() {
+    let mut psms = psms();
+    assert_eq!(
+        precursor_rows(&psms, &[1, 0, 3], 0).unwrap(),
+        [(5, 1), (6, 2)].into()
+    );
+    psms.precursor_idx[3] = 5;
+    assert!(precursor_rows(&psms, &[1, 0, 3], 0).is_err());
 }

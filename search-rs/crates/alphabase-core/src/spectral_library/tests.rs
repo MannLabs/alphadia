@@ -1,7 +1,8 @@
+use super::base::{BasePrecursors, FlatFragmentColumns, SpecLibBase};
 use super::decoy::{decoy_precursors, DecoyType};
 use super::flat::{flatten, DenseFragments, FlatPrecursors, FlattenParameters};
-use crate::peptide::fragment::fragment_mz;
-use crate::test_fixtures::{b_z1, constants, no_modifications, targets, y_z1, G, K, L, V};
+use crate::peptide::fragment::calc_fragment_mz_values;
+use crate::test_fixtures::{b_z1, constants, no_modifications, targets, y_z1, A, G, K, L, V};
 
 #[test]
 fn test_diann_decoy_mutates_the_second_and_the_second_to_last_amino_acid() {
@@ -101,7 +102,7 @@ fn test_flatten_keeps_the_top_k_fragments_and_counts_equal_fragments_of_the_elut
     let types = [b_z1(), y_z1()];
     let c = constants();
     let (mut masses, mut row_mz) = (Vec::new(), Vec::new());
-    fragment_mz(
+    calc_fragment_mz_values(
         b"GAKLK",
         2,
         &no_modifications(),
@@ -155,7 +156,7 @@ fn test_flatten_keeps_the_top_k_fragments_and_counts_equal_fragments_of_the_elut
     // the two targets have the same fragments, and so have the two decoys
     assert_eq!(flat.cardinality, [2; 12]);
     // the decoy fragments are those of the decoy sequence
-    fragment_mz(
+    calc_fragment_mz_values(
         b"GLKVK",
         2,
         &no_modifications(),
@@ -204,4 +205,74 @@ fn test_flatten_of_unsorted_elution_groups_is_an_error() {
 
     // Then: the order of the elution groups is an error
     assert!(result.is_err());
+}
+
+/// A library of GAK and AK with the types b_z1 and y_z1.
+fn base_library() -> SpecLibBase {
+    let precursors = BasePrecursors {
+        sequence: vec!["GAK".to_string(), "AK".to_string()],
+        charge: vec![1, 1],
+        modification: vec![0, 0],
+        patterns: no_modifications(),
+    };
+    SpecLibBase::new(precursors, vec![b_z1(), y_z1()]).unwrap()
+}
+
+#[test]
+fn test_calc_fragment_mz_stores_the_precursors_one_after_another() {
+    // Given
+    let mut library = base_library();
+    let c = constants();
+
+    // When
+    library.calc_fragment_mz(&c).unwrap();
+
+    // Then: two rows of GAK, one row of AK
+    assert_eq!(library.frag_start_idx, [0, 2]);
+    assert_eq!(library.frag_stop_idx, [2, 3]);
+    let b: Vec<f32> = library.fragment_mz.iter().step_by(2).copied().collect();
+    assert_eq!(b, [G, G + A, A].map(|mass| (mass + c.proton) as f32));
+}
+
+#[test]
+fn test_update_dense_matrices_puts_each_fragment_in_its_row_and_column() {
+    // Given: b1 and y1 of AK, a charge that is not in the types, and a precursor that is not in the library
+    let mut library = base_library();
+    let fragments = FlatFragmentColumns {
+        precursor_idx: &[7, 7, 7, 9],
+        fragment_type: b"bybb",
+        loss_type: &[0; 4],
+        charge: &[1, 1, 3, 1],
+        position: &[0; 4],
+        intensity: &[1.0, 2.0, 3.0, 4.0],
+        correlation: &[0.1, 0.2, 0.3, 0.4],
+    };
+
+    // When
+    library
+        .update_dense_matrices(&fragments, &[(7, 1)].into())
+        .unwrap();
+
+    // Then
+    assert_eq!(library.fragment_intensity, [0.0, 0.0, 0.0, 0.0, 1.0, 2.0]);
+    let tables: Vec<_> = library.precursor_fragments_mut();
+    assert_eq!(tables[0].1, [0.0; 4]);
+    assert_eq!(tables[1].0, [1.0, 2.0]);
+    assert_eq!(tables[1].1, [0.1, 0.2]);
+}
+
+#[test]
+fn test_update_dense_matrices_rejects_a_position_outside_of_the_precursor() {
+    let fragments = FlatFragmentColumns {
+        precursor_idx: &[7],
+        fragment_type: b"b",
+        loss_type: &[0],
+        charge: &[1],
+        position: &[2],
+        intensity: &[1.0],
+        correlation: &[0.1],
+    };
+    assert!(base_library()
+        .update_dense_matrices(&fragments, &[(7, 0)].into())
+        .is_err());
 }

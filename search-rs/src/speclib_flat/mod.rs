@@ -6,21 +6,16 @@
 //! and the search RT and m/z. `for_run`, `subset` and `calibrated` return a new view. All views share
 //! the library columns and do not copy them.
 
+use crate::alphabase::{fragment_type_list, mass_constants, modification_patterns, TargetColumns};
 use crate::calibration::CalibrationEstimator;
 use crate::isotope::MONOISOTOPIC;
 use crate::precursor::Precursor;
-use crate::utils::{dict_array, require_c_contiguous};
-use alphabase_core::peptide::fragment::{self, FragmentType};
-use alphabase_core::peptide::mass_calc::{MassConstants, ModificationPatterns};
-use alphabase_core::spectral_library::decoy::{self, DecoyType};
+use crate::utils::{check_lengths, dict_array, dict_column, require_c_contiguous};
+use alphabase_core::spectral_library::decoy::DecoyType;
 use alphabase_core::spectral_library::flat::{
     self, DenseFragments, FlatPrecursors, FlattenParameters,
 };
-use alphabase_core::spectral_library::Targets;
-use numpy::{
-    Element, IntoPyArray, PyArray1, PyArray2, PyArrayMethods, PyReadonlyArray1, PyReadonlyArray2,
-    PyUntypedArrayMethods,
-};
+use numpy::{IntoPyArray, PyReadonlyArray1, PyReadonlyArray2, PyUntypedArrayMethods};
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 use pyo3::types::PyDict;
@@ -194,165 +189,6 @@ fn isotope_columns(precursors: &Bound<'_, PyDict>) -> PyResult<Vec<Vec<f32>>> {
     Ok(isotopes)
 }
 
-fn mass_constants(
-    aa_mass: PyReadonlyArray1<'_, f64>,
-    proton: f64,
-    h2o: f64,
-) -> PyResult<MassConstants> {
-    Ok(MassConstants {
-        aa_mass: aa_mass.as_array().to_vec(),
-        proton,
-        h2o,
-    })
-}
-
-fn modification_patterns(modifications: &Bound<'_, PyDict>) -> PyResult<ModificationPatterns> {
-    let m = "modification";
-    let masses: Vec<f64> = dict_column(modifications, m, "masses")?;
-    Ok(ModificationPatterns {
-        offsets: dict_column(modifications, m, "offsets")?,
-        sites: dict_column(modifications, m, "sites")?,
-        modloss: if modifications.contains("modloss")? {
-            dict_column(modifications, m, "modloss")?
-        } else {
-            vec![0.0; masses.len()]
-        },
-        masses,
-        mass_sum: dict_column(modifications, m, "mass_sum")?,
-    })
-}
-
-fn fragment_type_list(fragment_types: &Bound<'_, PyDict>) -> PyResult<Vec<FragmentType>> {
-    let f = "fragment type";
-    let from_b: Vec<u8> = dict_column(fragment_types, f, "from_b")?;
-    let charge: Vec<u8> = dict_column(fragment_types, f, "charge")?;
-    let delta_mass: Vec<f64> = dict_column(fragment_types, f, "delta_mass")?;
-    let series: Vec<u8> = dict_column(fragment_types, f, "type")?;
-    let loss_type: Vec<u8> = dict_column(fragment_types, f, "loss_type")?;
-    let direction: Vec<i8> = dict_column(fragment_types, f, "direction")?;
-    check_lengths(
-        f,
-        from_b.len(),
-        &[
-            ("charge", charge.len()),
-            ("delta_mass", delta_mass.len()),
-            ("type", series.len()),
-            ("loss_type", loss_type.len()),
-            ("direction", direction.len()),
-        ],
-    )
-    .map_err(PyValueError::new_err)?;
-    Ok((0..from_b.len())
-        .map(|i| FragmentType {
-            from_b: from_b[i] != 0,
-            charge: charge[i],
-            delta_mass: (!delta_mass[i].is_nan()).then_some(delta_mass[i]),
-            series: series[i],
-            loss_type: loss_type[i],
-            direction: direction[i],
-        })
-        .collect())
-}
-
-/// The target columns that `from_base_library` and `decoy_precursors` take, borrowed from numpy.
-struct TargetColumns<'py> {
-    sequence: PyReadonlyArray2<'py, u8>,
-    naa: PyReadonlyArray1<'py, u8>,
-    charge: PyReadonlyArray1<'py, u8>,
-    modification: PyReadonlyArray1<'py, u32>,
-}
-
-impl<'py> TargetColumns<'py> {
-    fn read(targets: &Bound<'py, PyDict>) -> PyResult<Self> {
-        let t = "target";
-        let sequence: PyReadonlyArray2<'py, u8> = targets
-            .get_item("sequence")?
-            .ok_or_else(|| PyValueError::new_err("The target column 'sequence' is missing"))?
-            .extract()
-            .map_err(|e| {
-                PyValueError::new_err(format!(
-                    "The target column 'sequence' must be a 2-dimensional u8 array: {e}"
-                ))
-            })?;
-        require_c_contiguous(&*sequence, "sequence")?;
-        Ok(Self {
-            sequence,
-            naa: dict_array(targets, t, "nAA")?,
-            charge: dict_array(targets, t, "charge")?,
-            modification: dict_array(targets, t, "modification")?,
-        })
-    }
-
-    fn targets(&self) -> PyResult<Targets<'_>> {
-        Ok(Targets {
-            sequences: self.sequence.as_slice()?,
-            sequence_width: self.sequence.shape()[1],
-            naa: self.naa.as_slice()?,
-            charge: self.charge.as_slice()?,
-            modification: self.modification.as_slice()?,
-        })
-    }
-}
-
-/// For each target, whether alphaDIA `DecoyGenerator` keeps its decoy, and the precursor m/z of the decoy.
-///
-/// The arguments are those of `SpecLibFlat.from_base_library`, `targets` without the fragment rows. A
-/// decoy is removed if its sequence is the sequence of a target.
-#[pyfunction]
-pub fn decoy_precursors<'py>(
-    py: Python<'py>,
-    targets: &Bound<'py, PyDict>,
-    modifications: &Bound<'py, PyDict>,
-    aa_mass: PyReadonlyArray1<'py, f64>,
-    proton_mass: f64,
-    h2o_mass: f64,
-    decoy_type: &str,
-) -> PyResult<(Bound<'py, PyArray1<bool>>, Bound<'py, PyArray1<f64>>)> {
-    let decoy_type = DecoyType::parse(decoy_type).map_err(PyValueError::new_err)?;
-    let constants = mass_constants(aa_mass, proton_mass, h2o_mass)?;
-    let patterns = modification_patterns(modifications)?;
-    let columns = TargetColumns::read(targets)?;
-    let targets = columns.targets()?;
-    let (keep, mz) = py
-        .detach(|| decoy::decoy_precursors(&targets, &patterns, &constants, decoy_type))
-        .map_err(PyValueError::new_err)?;
-    Ok((keep.into_pyarray(py), mz.into_pyarray(py)))
-}
-
-/// The dense fragment m/z values of `precursors`, as alphabase `create_fragment_mz_dataframe`.
-///
-/// The arguments are those of `SpecLibFlat.from_base_library`, `precursors` as `targets` without the fragment rows.
-#[pyfunction]
-pub fn calc_fragment_mz<'py>(
-    py: Python<'py>,
-    precursors: &Bound<'py, PyDict>,
-    modifications: &Bound<'py, PyDict>,
-    fragment_types: &Bound<'py, PyDict>,
-    aa_mass: PyReadonlyArray1<'py, f64>,
-    proton_mass: f64,
-    h2o_mass: f64,
-) -> PyResult<Bound<'py, PyArray2<f32>>> {
-    let constants = mass_constants(aa_mass, proton_mass, h2o_mass)?;
-    let patterns = modification_patterns(modifications)?;
-    let types = fragment_type_list(fragment_types)?;
-    let columns = TargetColumns::read(precursors)?;
-    let precursors = columns.targets()?;
-    let mz = py
-        .detach(|| fragment::calc_fragment_mz(&precursors, &patterns, &types, &constants))
-        .map_err(PyValueError::new_err)?;
-    let num_rows = mz.len().checked_div(types.len()).unwrap_or(0);
-    mz.into_pyarray(py).reshape([num_rows, types.len()])
-}
-
-/// Returns a copy of the column `name` of `dict`, see `dict_array`. A contiguous column is one memcpy.
-fn dict_column<T: Element + Copy>(
-    dict: &Bound<'_, PyDict>,
-    group: &str,
-    name: &str,
-) -> PyResult<Vec<T>> {
-    Ok(dict_array::<T>(dict, group, name)?.as_array().to_vec())
-}
-
 /// The library ions of one precursor, borrowed from `SpecLibFlat` and unfiltered. A subset of the fields of
 /// `Precursor`.
 pub struct PrecursorView<'a> {
@@ -457,9 +293,9 @@ impl SpecLibFlat {
     ///   `nAA` (u8), `charge` (u8), `modification` (u32, the pattern in `modifications`),
     ///   `frag_start_idx` and `frag_stop_idx` (u64, the rows in the dense tables).
     /// - `modifications`: the modification patterns, the arrays `offsets` (u64), `sites` (i64),
-    ///   `masses` (f64), `mass_sum` (f64) and optional `modloss` (f64), see `ModificationPatterns`.
-    /// - `fragment_types`: one value per dense column: `from_b` (u8), `charge` (u8), `delta_mass` (f64,
-    ///   NaN for the b and y types), `type` (u8), `loss_type` (u8), `direction` (i8).
+    ///   `masses` (f64), `modloss` (f64) and `mass_sum` (f64), see `ModificationPatterns`.
+    /// - `fragment_types`: one value per dense column: `ref_ion` (u8, the ASCII code of b or y), `charge` (u8),
+    ///   `delta_mass` (f64, NaN for the b and y types), `series_id` (u8), `loss_id` (u8), `direction_id` (i8).
     /// - `fragment_mz`, `fragment_intensity`: the dense tables of the targets (f32, C-contiguous).
     /// - `aa_mass` (f64), `proton_mass`, `h2o_mass`: the alphabase masses.
     ///
@@ -958,16 +794,6 @@ pub(crate) fn gather<T: Copy>(indices: &[usize], values: &[T]) -> Vec<T> {
 /// Returns `offset` as `u32`, or `Err` if it is too large.
 fn fragment_offset(offset: usize) -> Result<u32, String> {
     u32::try_from(offset).map_err(|_| format!("A view has more than {} fragments", u32::MAX))
-}
-
-/// Returns `Err` if a column of `group` does not have `expected` values.
-fn check_lengths(group: &str, expected: usize, lengths: &[(&str, usize)]) -> Result<(), String> {
-    match lengths.iter().find(|(_, length)| *length != expected) {
-        Some((name, length)) => Err(format!(
-            "The {group} column '{name}' has {length} values, expected {expected}"
-        )),
-        None => Ok(()),
-    }
 }
 
 impl LibraryColumns {

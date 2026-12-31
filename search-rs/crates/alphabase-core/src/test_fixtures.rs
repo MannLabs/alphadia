@@ -1,7 +1,8 @@
 //! Values and builders that the tests of several modules use.
 
+use crate::constants::modification::ModificationPatterns;
 use crate::peptide::fragment::FragmentType;
-use crate::peptide::mass_calc::{MassConstants, ModificationPatterns};
+use crate::peptide::mass_calc::MassConstants;
 use crate::spectral_library::Targets;
 
 pub(crate) const G: f64 = 57.021463720689994;
@@ -42,20 +43,20 @@ pub(crate) fn no_modifications() -> ModificationPatterns {
 
 pub(crate) fn b_z1() -> FragmentType {
     FragmentType {
-        from_b: true,
+        ref_ion: b'b',
         charge: 1,
         delta_mass: None,
-        series: b'b',
-        loss_type: 0,
-        direction: 1,
+        series_id: b'b',
+        loss_id: 0,
+        direction_id: 1,
     }
 }
 
 pub(crate) fn y_z1() -> FragmentType {
     FragmentType {
-        from_b: false,
-        series: b'y',
-        direction: -1,
+        ref_ion: b'y',
+        series_id: b'y',
+        direction_id: -1,
         ..b_z1()
     }
 }

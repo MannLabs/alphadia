@@ -1,7 +1,8 @@
 //! Mirrors `alphabase.spectral_library.decoy`, compared with alphabase 1.11.0.
 
 use super::Targets;
-use crate::peptide::mass_calc::{MassConstants, ModificationPatterns};
+use crate::constants::modification::ModificationPatterns;
+use crate::peptide::mass_calc::MassConstants;
 use crate::peptide::precursor::precursor_mz;
 use rayon::prelude::*;
 use std::collections::HashSet;

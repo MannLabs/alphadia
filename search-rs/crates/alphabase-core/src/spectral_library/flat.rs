@@ -11,8 +11,9 @@
 use super::decoy::DecoyType;
 use super::Targets;
 use crate::compat::numba_argsort;
-use crate::peptide::fragment::{fragment_mz, FragmentType};
-use crate::peptide::mass_calc::{MassConstants, ModificationPatterns};
+use crate::constants::modification::ModificationPatterns;
+use crate::peptide::fragment::{calc_fragment_mz_values, FragmentType};
+use crate::peptide::mass_calc::MassConstants;
 use rayon::prelude::*;
 
 /// The dense fragment tables of the targets: one row per b/y position, one column per fragment type.
@@ -112,7 +113,7 @@ impl Inputs<'_> {
                     .parameters
                     .decoy_type
                     .decoy(self.targets.sequence(target))?;
-                fragment_mz(
+                calc_fragment_mz_values(
                     &decoy,
                     self.targets.charge[target],
                     self.patterns,
@@ -359,7 +360,7 @@ pub fn flatten(
             for (j, fragment) in kept.iter().enumerate() {
                 let (row, column) = (fragment.slot / t, fragment.slot % t);
                 let fragment_type = &types[column];
-                let number = match fragment_type.direction {
+                let number = match fragment_type.direction_id {
                     1 => row + 1,
                     -1 => row_count - row,
                     _ => 0,
@@ -371,10 +372,10 @@ pub fn flatten(
                     *output.intensity.add(i) = dense.intensity[(rows.start + row) * t + column];
                     *output.cardinality.add(i) = fragment.cardinality;
                     *output.charge.add(i) = fragment_type.charge;
-                    *output.loss_type.add(i) = fragment_type.loss_type;
+                    *output.loss_type.add(i) = fragment_type.loss_id;
                     *output.number.add(i) = number as u8;
                     *output.position.add(i) = row as u8;
-                    *output.fragment_type.add(i) = fragment_type.series;
+                    *output.fragment_type.add(i) = fragment_type.series_id;
                 }
             }
         })?;

@@ -1,18 +1,21 @@
-"""Builds the transfer library from the search outputs of all raw files."""
+"""Builds the transfer library from the search outputs of all raw files.
+
+The library is built in Rust. This module reads the search outputs and converts the result to an alphabase library.
+"""
 
 import logging
 import os
 
 import numpy as np
 import pandas as pd
-from alphabase.spectral_library import base
-from alphadia_search_rs import ms2_quality_control as ms2_quality_control_rust
+from alphabase.constants.aa import AA_ASCII_MASS
+from alphabase.constants.atom import MASS_H2O, MASS_PROTON
+from alphabase.constants.modification import MOD_LOSS_MASS, MOD_MASS
+from alphabase.spectral_library.base import SpecLibBase
+from alphadia_search_rs import build_transfer_library as build_transfer_library_rust
 
 from alphadia.constants.keys import CalibCols, SearchStepFiles
-from alphadia.libtransform.fragments import (
-    annotate_charged_frag_types,
-    calc_fragment_mz_df,
-)
+from alphadia.libtransform.fragments import annotate_charged_frag_types
 
 logger = logging.getLogger()
 
@@ -35,15 +38,24 @@ MANDATORY_PRECURSOR_COLUMNS = [
 ]
 OPTIONAL_PRECURSOR_COLUMNS = [CalibCols.RT_CALIBRATED, CalibCols.MZ_CALIBRATED]
 
-FRAGMENT_COLUMNS = [
-    "precursor_idx",
-    "intensity",
-    "correlation",
-    "type",
-    "loss_type",
-    "charge",
-    "position",
-]
+# The columns that the Rust backend takes, with their types
+PSM_DTYPES = {
+    "precursor_idx": np.int64,
+    "charge": np.uint8,
+    "proba": np.float64,
+    CalibCols.RT_LIBRARY: np.float64,
+    CalibCols.RT_OBSERVED: np.float64,
+}
+PSM_STRING_COLUMNS = ["sequence", "mods", "mod_sites"]
+FRAGMENT_DTYPES = {
+    "precursor_idx": np.int64,
+    "type": np.uint8,
+    "loss_type": np.uint8,
+    "charge": np.uint8,
+    "position": np.uint8,
+    "intensity": np.float32,
+    "correlation": np.float32,
+}
 
 
 def build_transfer_library(  # noqa: PLR0913
@@ -54,29 +66,15 @@ def build_transfer_library(  # noqa: PLR0913
     norm_delta_max: bool = True,
     precursor_correlation_cutoff: float = 0.5,
     fragment_correlation_ratio: float = 0.75,
-) -> base.SpecLibBase:
+) -> SpecLibBase:
     """Build the transfer library from the search outputs in `folder_list`.
 
     The other parameters are those of `transfer_library` in the config.
     """
-    precursor_df = _select_top_precursors(
-        pd.concat([_read_precursors(folder) for folder in folder_list]), keep_top
-    )
-    frag_stop_idx = (precursor_df["nAA"] - 1).cumsum()
-    precursor_df["frag_start_idx"] = frag_stop_idx - (precursor_df["nAA"] - 1)
-    precursor_df["frag_stop_idx"] = frag_stop_idx
+    psm_dfs = [_read_precursors(folder) for folder in folder_list]
+    psm_df = pd.concat(psm_dfs, ignore_index=True)
 
-    speclib = base.SpecLibBase(charged_frag_types)
-    speclib._precursor_df = precursor_df
-    speclib.calc_precursor_mz()
-    speclib.hash_precursor_df()
-
-    speclib._fragment_mz_df = calc_fragment_mz_df(precursor_df, charged_frag_types)
-    speclib._fragment_intensity_df, speclib._fragment_correlation_df = (
-        _create_dense_matrices(folder_list, precursor_df, charged_frag_types)
-    )
-
-    if norm_delta_max and CalibCols.RT_CALIBRATED not in precursor_df.columns:
+    if norm_delta_max and CalibCols.RT_CALIBRATED not in psm_df.columns:
         logger.warning(
             f"Column '{CalibCols.RT_CALIBRATED}' not found in the precursor_df, delta-max normalization will not be performed"
         )
@@ -87,10 +85,29 @@ def build_transfer_library(  # noqa: PLR0913
     logger.info(f"Precursor correlation cutoff: {precursor_correlation_cutoff}")
     logger.info(f"Fragment correlation cutoff: {fragment_correlation_ratio}")
 
-    speclib = (normalize_rt_delta_max if norm_delta_max else normalize_rt_max)(speclib)
-    return ms2_quality_control(
-        speclib, precursor_correlation_cutoff, fragment_correlation_ratio
+    psms = _to_arrays(psm_df, PSM_DTYPES) | {
+        column: psm_df[column].tolist() for column in PSM_STRING_COLUMNS
+    }
+    psms["run"] = np.repeat(
+        np.arange(len(psm_dfs), dtype=np.uint32), [len(df) for df in psm_dfs]
     )
+    if norm_delta_max:
+        psms["rt_calibrated"] = psm_df[CalibCols.RT_CALIBRATED].to_numpy(np.float64)
+
+    library = build_transfer_library_rust(
+        psms,
+        (_read_fragments(folder) for folder in folder_list),
+        annotate_charged_frag_types(charged_frag_types),
+        MOD_MASS,
+        MOD_LOSS_MASS,
+        AA_ASCII_MASS,
+        MASS_PROTON,
+        MASS_H2O,
+        keep_top=keep_top,
+        precursor_correlation_cutoff=precursor_correlation_cutoff,
+        fragment_correlation_ratio=fragment_correlation_ratio,
+    )
+    return _to_alphabase(library, psm_df, charged_frag_types)
 
 
 def _read_precursors(folder: str) -> pd.DataFrame:
@@ -115,150 +132,35 @@ def _read_precursors(folder: str) -> pd.DataFrame:
     )
 
 
-def _select_top_precursors(precursor_df: pd.DataFrame, keep_top: int) -> pd.DataFrame:
-    """Keep the `keep_top` PSMs with the lowest `proba` of each modified sequence."""
-    peptide = ["sequence", "mods", "mod_sites"]
-    return (
-        precursor_df.sort_values(
-            [*peptide, "proba", "precursor_idx", "raw_name"], ignore_index=True
-        )
-        .groupby(peptide, sort=False)
-        .head(keep_top)
-        .reset_index(drop=True)
+def _read_fragments(folder: str) -> dict[str, np.ndarray]:
+    """Read the fragments of one raw file."""
+    fragment_df = pd.read_parquet(
+        os.path.join(folder, SearchStepFiles.FRAG_TRANSFER_FILE_NAME),
+        columns=list(FRAGMENT_DTYPES),
     )
+    return _to_arrays(fragment_df, FRAGMENT_DTYPES)
 
 
-def _create_dense_matrices(
-    folder_list: list[str], precursor_df: pd.DataFrame, charged_frag_types: list[str]
-) -> tuple[pd.DataFrame, pd.DataFrame]:
-    """Read the dense fragment intensities and correlations of `precursor_df`."""
-    n_rows = precursor_df["frag_stop_idx"].iloc[-1]
-    intensity, correlation = np.zeros(
-        (2, n_rows, len(charged_frag_types)), dtype=np.float32
-    )
-    types = annotate_charged_frag_types(charged_frag_types)
-
-    for folder in folder_list:
-        run_df = precursor_df[precursor_df["raw_name"] == os.path.basename(folder)]
-        fragment_df = pd.read_parquet(
-            os.path.join(folder, SearchStepFiles.FRAG_TRANSFER_FILE_NAME),
-            columns=FRAGMENT_COLUMNS,
-        )
-        precursor = pd.Index(run_df["precursor_idx"]).get_indexer(
-            fragment_df["precursor_idx"]
-        )
-        column_indices = np.full(len(fragment_df), -1)
-        for i in range(len(charged_frag_types)):
-            is_type = np.logical_and.reduce(
-                [fragment_df[c] == types[c][i] for c in ("type", "loss_type", "charge")]
-            )
-            column_indices[is_type] = i
-
-        is_used = (precursor >= 0) & (column_indices >= 0)
-        fragment_df, column_indices = fragment_df[is_used], column_indices[is_used]
-        row_indices = (
-            run_df["frag_start_idx"].to_numpy()[precursor[is_used]]
-            + fragment_df["position"].to_numpy()
-        )
-        intensity[row_indices, column_indices] = fragment_df["intensity"]
-        correlation[row_indices, column_indices] = fragment_df["correlation"]
-    return (
-        pd.DataFrame(intensity, columns=charged_frag_types, copy=False),
-        pd.DataFrame(correlation, columns=charged_frag_types, copy=False),
-    )
+def _to_arrays(df: pd.DataFrame, dtypes: dict[str, type]) -> dict[str, np.ndarray]:
+    return {
+        column: np.ascontiguousarray(df[column], dtype=dtype)
+        for column, dtype in dtypes.items()
+    }
 
 
-def normalize_rt_max(spec_lib_base: base.SpecLibBase) -> base.SpecLibBase:
-    """
-    Normalize the retention times of the precursors in the SpecLibBase object using max normalization.
-
-    Parameters
-    ----------
-
-    spec_lib_base : SpecLibBase
-        The SpecLibBase object to be normalized.
-
-    Returns
-    -------
-
-    SpecLibBase
-        The SpecLibBase object with the retention times normalized using max normalization.
-
-    """
-
-    spec_lib_base.precursor_df["rt_norm"] = (
-        spec_lib_base.precursor_df[CalibCols.RT_OBSERVED]
-        / spec_lib_base.precursor_df[CalibCols.RT_OBSERVED].max()
-    )
-
-    return spec_lib_base
-
-
-def normalize_rt_delta_max(spec_lib_base: base.SpecLibBase) -> base.SpecLibBase:
-    """
-    Normalize the retention times of the precursors in the SpecLibBase object using delta max normalization.
-
-    Parameters
-    ----------
-
-    spec_lib_base : SpecLibBase
-        The SpecLibBase object to be normalized.
-
-    Returns
-    -------
-
-    SpecLibBase
-        The SpecLibBase object with the retention times normalized using delta max normalization.
-
-    """
-
-    # instead of a simple max normalization, we want to use a weighted average of the two normalizations
-    # At the start of the retention time we will normalize using the calibrated deviation from the library
-    # At the end of the retention time we will normalize using the max normalization
-
-    precursor_df = spec_lib_base.precursor_df
-
-    # calculate max normalization
-    max_norm = precursor_df[CalibCols.RT_OBSERVED].values / np.max(
-        precursor_df[CalibCols.RT_OBSERVED].values
-    )
-
-    # calculate calibrated normalization
-    deviation_from_calib = (
-        precursor_df[CalibCols.RT_OBSERVED].values
-        - precursor_df[CalibCols.RT_CALIBRATED].values
-    ) / precursor_df[CalibCols.RT_CALIBRATED].values
-    calibrated_norm = precursor_df[CalibCols.RT_LIBRARY].values * (
-        1 + deviation_from_calib
-    )
-    calibrated_norm = calibrated_norm / calibrated_norm.max()
-
-    # use max norm as weight and combine the two normalizations
-    spec_lib_base.precursor_df["rt_norm"] = (
-        1 - max_norm
-    ) * calibrated_norm + max_norm * max_norm
-
-    return spec_lib_base
-
-
-def ms2_quality_control(
-    spec_lib_base: base.SpecLibBase,
-    precursor_correlation_cutoff: float = 0.5,
-    fragment_correlation_ratio: float = 0.75,
-) -> base.SpecLibBase:
-    """Set `use_for_ms2` of the precursors and remove the intensity of fragments with a low correlation."""
-    precursor_df = spec_lib_base.precursor_df
-    intensity_df = spec_lib_base._fragment_intensity_df
-    intensity = intensity_df.to_numpy(dtype=np.float32).copy(order="C")
-    precursor_df["use_for_ms2"] = ms2_quality_control_rust(
-        intensity,
-        np.ascontiguousarray(spec_lib_base._fragment_correlation_df, dtype=np.float32),
-        precursor_df["frag_start_idx"].to_numpy(dtype=np.int64),
-        precursor_df["frag_stop_idx"].to_numpy(dtype=np.int64),
-        precursor_correlation_cutoff,
-        fragment_correlation_ratio,
-    )
-    spec_lib_base._fragment_intensity_df = pd.DataFrame(
-        intensity, columns=intensity_df.columns
-    )
-    return spec_lib_base
+def _to_alphabase(
+    library: dict[str, np.ndarray], psm_df: pd.DataFrame, charged_frag_types: list[str]
+) -> SpecLibBase:
+    """Convert the library of the Rust backend, which has the precursors `library["psm"]` of `psm_df`."""
+    speclib = SpecLibBase(charged_frag_types)
+    speclib._precursor_df = psm_df.iloc[library["psm"]].reset_index(drop=True)
+    for column in ("frag_start_idx", "frag_stop_idx"):
+        speclib._precursor_df[column] = library[column].astype(np.int64)
+    for column in ("rt_norm", "use_for_ms2"):
+        speclib._precursor_df[column] = library[column]
+    speclib.calc_precursor_mz()
+    speclib.hash_precursor_df()
+    for table in ("fragment_mz", "fragment_intensity", "fragment_correlation"):
+        df = pd.DataFrame(library[table], columns=charged_frag_types, copy=False)
+        setattr(speclib, f"_{table}_df", df)
+    return speclib

@@ -1,9 +1,10 @@
-use super::fragment::{calc_fragment_mz, fragment_mz, FragmentType};
-use super::mass_calc::ModificationPatterns;
-use crate::test_fixtures::{b_z1, constants, no_modifications, targets, y_z1, A, G, K};
+use super::fragment::{calc_fragment_mz_values, FragmentType};
+use crate::constants::modification::ModificationPatterns;
+use crate::test_fixtures::{b_z1, constants, y_z1, A, G, K};
 
 #[test]
-fn test_fragment_mz_adds_the_modifications_and_masks_charges_above_the_precursor_charge() {
+fn test_calc_fragment_mz_values_adds_the_modifications_and_masks_charges_above_the_precursor_charge(
+) {
     // Given: a modification of 10 at the N-terminus and the types b_z1 and y_z2
     let patterns = ModificationPatterns {
         offsets: vec![0, 1],
@@ -20,7 +21,7 @@ fn test_fragment_mz_adds_the_modifications_and_masks_charges_above_the_precursor
     let (mut masses, mut mz) = (Vec::new(), Vec::new());
 
     // When: the precursor has charge 1, so y_z2 is masked
-    fragment_mz(
+    calc_fragment_mz_values(
         b"GAK",
         1,
         &patterns,
@@ -47,7 +48,7 @@ fn test_fragment_mz_adds_the_modifications_and_masks_charges_above_the_precursor
 }
 
 #[test]
-fn test_fragment_mz_subtracts_the_closest_modloss() {
+fn test_calc_fragment_mz_values_subtracts_the_closest_modloss() {
     // Given: GAK with losses of 1 at G and 2 at A
     let patterns = ModificationPatterns {
         offsets: vec![0, 2],
@@ -57,18 +58,18 @@ fn test_fragment_mz_subtracts_the_closest_modloss() {
         mass_sum: vec![30.0],
     };
     let b_loss = FragmentType {
-        loss_type: 98,
+        loss_id: 98,
         ..b_z1()
     };
     let y_loss = FragmentType {
-        loss_type: 98,
+        loss_id: 98,
         ..y_z1()
     };
     let c = constants();
     let (mut masses, mut mz) = (Vec::new(), Vec::new());
 
     // When
-    fragment_mz(
+    calc_fragment_mz_values(
         b"GAK",
         2,
         &patterns,
@@ -90,24 +91,4 @@ fn test_fragment_mz_subtracts_the_closest_modloss() {
     for (value, expected) in mz.iter().zip(expected) {
         assert!((*value as f64 - expected).abs() < 1e-4);
     }
-}
-
-#[test]
-fn test_calc_fragment_mz_stores_the_precursors_one_after_another() {
-    // Given: peptides of 3 and 2 amino acids
-    let precursors = targets(b"GAK\0\0AK\0\0\0", &[3, 2], &[1, 1], &[0, 0]);
-    let c = constants();
-
-    // When
-    let mz = calc_fragment_mz(&precursors, &no_modifications(), &[b_z1()], &c).unwrap();
-
-    // Then: two rows of GAK, one row of AK
-    let expected = [G + c.proton, G + A + c.proton, A + c.proton].map(|mz| mz as f32);
-    assert_eq!(mz, expected);
-}
-
-#[test]
-fn test_calc_fragment_mz_rejects_an_empty_sequence() {
-    let precursors = targets(b"\0\0\0\0\0", &[0], &[1], &[0]);
-    assert!(calc_fragment_mz(&precursors, &no_modifications(), &[b_z1()], &constants()).is_err());
 }
