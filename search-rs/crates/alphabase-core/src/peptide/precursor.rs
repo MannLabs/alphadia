@@ -1,7 +1,8 @@
 //! Mirrors `alphabase.peptide.precursor`, compared with alphabase 1.11.0.
 
-use super::mass_calc::{aa_mass, MassConstants, ModificationPatterns};
+use super::mass_calc::{aa_mass, MassConstants};
 use crate::compat::numpy_sum;
+use crate::constants::modification::ModificationPatterns;
 
 /// The precursor m/z of `sequence` with the modifications `pattern`, as alphabase `update_precursor_mz`.
 pub fn precursor_mz(

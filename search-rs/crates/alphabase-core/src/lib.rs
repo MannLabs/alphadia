@@ -13,6 +13,7 @@
 //! - The crate does not use pyo3 or numpy. The Python bindings are in `alphadia-search-rs`.
 
 mod compat;
+pub mod constants;
 pub mod io;
 pub mod peptide;
 pub mod spectral_library;

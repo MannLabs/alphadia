@@ -27,6 +27,29 @@ pub fn dict_array<'py, T: Element>(
         })
 }
 
+/// Returns a copy of the column `name` of `dict`, see `dict_array`. A contiguous column is one memcpy.
+pub fn dict_column<T: Element + Copy>(
+    dict: &Bound<'_, PyDict>,
+    group: &str,
+    name: &str,
+) -> PyResult<Vec<T>> {
+    Ok(dict_array::<T>(dict, group, name)?.as_array().to_vec())
+}
+
+/// Returns `Err` if a column of `group` does not have `expected` values.
+pub fn check_lengths(
+    group: &str,
+    expected: usize,
+    lengths: &[(&str, usize)],
+) -> Result<(), String> {
+    match lengths.iter().find(|(_, length)| *length != expected) {
+        Some((name, length)) => Err(format!(
+            "The {group} column '{name}' has {length} values, expected {expected}"
+        )),
+        None => Ok(()),
+    }
+}
+
 /// Raises `TypeError` unless `array` is C-contiguous.
 ///
 /// `as_slice` also accepts Fortran-ordered arrays, whose flat layout is the transpose of the

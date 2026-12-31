@@ -3,27 +3,33 @@
 //! The flattening of the fragments, `flatten_fragments` and `calc_fragment_cardinality`, is in
 //! `spectral_library::flat`, because it is done for the whole library.
 
-use super::mass_calc::{residue_masses, MassConstants, ModificationPatterns};
+use super::mass_calc::{residue_masses, MassConstants};
+use crate::constants::modification::ModificationPatterns;
 
-/// A charged fragment type, a column of the dense fragment tables.
+/// The fragment charges that `mask_fragments_for_charge_greater_than_precursor_charge` masks, the default of
+/// alphabase `candidate_fragment_charges`
+const CANDIDATE_FRAGMENT_CHARGES: std::ops::RangeInclusive<u8> = 2..=4;
+
+/// A charged fragment type, a column of the dense fragment tables. The names are those of alphabase `FragmentType`.
 #[derive(Clone, Copy, Debug)]
 pub struct FragmentType {
-    /// Whether the type is of the b series, else of the y series
-    pub from_b: bool,
+    /// The ion that the mass is relative to, `b'b'` or `b'y'`
+    pub ref_ion: u8,
     pub charge: u8,
-    /// The mass that the type adds to the b or y mass, None for the b and y types
+    /// The mass that the type adds to the b or y mass, None for the b and y types.
     pub delta_mass: Option<f64>,
-    /// The flat annotations of alphabase: the ASCII series code, the loss type and the direction of the
-    /// numbering (1 from the N-terminus, -1 from the C-terminus)
-    pub series: u8,
-    pub loss_type: u8,
-    pub direction: i8,
+    /// The ASCII code of the series
+    pub series_id: u8,
+    pub loss_id: u8,
+    /// The direction of the numbering: 1 from the N-terminus, -1 from the C-terminus
+    pub direction_id: i8,
 }
 
-/// The fragment m/z values of `sequence`, as alphabase `create_fragment_mz_dataframe` computes them for a
-/// precursor of charge `precursor_charge`: one row per b/y position, one column per fragment type.
+/// The fragment m/z values of `sequence`, as alphabase `calc_fragment_mz_values_for_same_nAA` and
+/// `mask_fragments_for_charge_greater_than_precursor_charge` compute them: one row per b/y position, one column
+/// per fragment type.
 #[allow(clippy::too_many_arguments)]
-pub fn fragment_mz(
+pub fn calc_fragment_mz_values(
     sequence: &[u8],
     precursor_charge: u8,
     patterns: &ModificationPatterns,
@@ -43,7 +49,7 @@ pub fn fragment_mz(
     for b_mass in &masses[..rows] {
         let y_mass = peptide_mass - b_mass;
         for fragment_type in types {
-            let mass = if fragment_type.from_b {
+            let mass = if fragment_type.ref_ion == b'b' {
                 *b_mass
             } else {
                 y_mass
@@ -53,11 +59,26 @@ pub fn fragment_mz(
                 None => mass / charge + constants.proton,
                 Some(delta) => (mass + delta) / charge + constants.proton,
             };
-            // `mask_fragments_for_charge_greater_than_precursor_charge` of alphabase
-            let masked =
-                (2..=4).contains(&fragment_type.charge) && precursor_charge < fragment_type.charge;
-            mz.push(if masked { 0.0 } else { value as f32 });
+            mz.push(value as f32);
         }
     }
+    mask_fragments_for_charge_greater_than_precursor_charge(mz, precursor_charge, types);
     Ok(())
+}
+
+/// Sets the m/z of the fragments with a higher charge than the precursor to 0, as the alphabase function.
+fn mask_fragments_for_charge_greater_than_precursor_charge(
+    mz: &mut [f32],
+    precursor_charge: u8,
+    types: &[FragmentType],
+) {
+    for (column, fragment_type) in types.iter().enumerate() {
+        let charge = fragment_type.charge;
+        if CANDIDATE_FRAGMENT_CHARGES.contains(&charge) && precursor_charge < charge {
+            mz.iter_mut()
+                .skip(column)
+                .step_by(types.len())
+                .for_each(|mz| *mz = 0.0);
+        }
+    }
 }

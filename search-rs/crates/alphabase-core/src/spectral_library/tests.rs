@@ -1,6 +1,6 @@
 use super::decoy::{decoy_precursors, DecoyType};
 use super::flat::{flatten, DenseFragments, FlatPrecursors, FlattenParameters};
-use crate::peptide::fragment::fragment_mz;
+use crate::peptide::fragment::calc_fragment_mz_values;
 use crate::test_fixtures::{b_z1, constants, no_modifications, targets, y_z1, G, K, L, V};
 
 #[test]
@@ -101,7 +101,7 @@ fn test_flatten_keeps_the_top_k_fragments_and_counts_equal_fragments_of_the_elut
     let types = [b_z1(), y_z1()];
     let c = constants();
     let (mut masses, mut row_mz) = (Vec::new(), Vec::new());
-    fragment_mz(
+    calc_fragment_mz_values(
         b"GAKLK",
         2,
         &no_modifications(),
@@ -155,7 +155,7 @@ fn test_flatten_keeps_the_top_k_fragments_and_counts_equal_fragments_of_the_elut
     // the two targets have the same fragments, and so have the two decoys
     assert_eq!(flat.cardinality, [2; 12]);
     // the decoy fragments are those of the decoy sequence
-    fragment_mz(
+    calc_fragment_mz_values(
         b"GLKVK",
         2,
         &no_modifications(),
