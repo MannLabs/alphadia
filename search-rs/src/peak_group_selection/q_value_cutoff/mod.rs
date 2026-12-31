@@ -1,20 +1,21 @@
-//! The cutoff of the selection score: how far down the ranking the targets still outnumber the decoys.
+//! The cutoff of the selection score: how far down the ranking the kept targets are still real often enough.
 //!
 //! Among the precursors with the highest selection scores there are far more targets than decoys. Further down
 //! their numbers become alike, and from there on a target is as likely noise as a decoy is. The q-value says how
 //! far that is: the share of noise among the targets down to a score, estimated by the decoys. Selection keeps the
-//! candidates down to the score at which the q-value reaches a maximum.
+//! candidates down to the score at which the q-value reaches a maximum, so that at least the remaining share of the
+//! kept targets is real.
 //!
-//! The cutoff rests on all precursors above it, so it is nearly the same in every search of a file, unlike a cutoff
-//! taken from the weakest precursors that the calibration identified.
+//! That share is what the scoring and the FDR after selection need. Nearly all precursors that they identify lie
+//! above a q-value of 0.9, in runs of different instruments, loads and gradients. Keeping more adds almost only
+//! targets that are noise, and with many of those the entrapment error of the search can rise.
+//!
+//! The cutoff rests on all precursors above it, so it is nearly the same in every search of a file and in the
+//! replicates of a sample. A cutoff taken from the weakest precursors that the calibration identified is not: it
+//! differs several-fold between replicates.
 
 use std::collections::HashMap;
 use std::fmt;
-
-/// A cutoff holds only if at least this share of the best peaks of the high-confidence precursors is above it. It
-/// is not asked to keep all of them: about 1 % of the high-confidence precursors are false, and those are anywhere in
-/// the ranking.
-const MIN_SHARE_OF_HIGH_CONFIDENCE: f64 = 0.98;
 
 /// A peak of a precursor of the sample, with its selection score.
 #[derive(Clone, Copy, Debug)]
@@ -42,8 +43,6 @@ pub struct QValueCutoff {
     pub num_sampled: usize,
     /// the number of sampled peaks down to the maximum q-value
     pub num_within_q_value: usize,
-    /// the number of sampled peaks down to `MIN_SHARE_OF_HIGH_CONFIDENCE` of the high-confidence precursors
-    pub num_for_high_confidence: usize,
     pub num_kept: usize,
 }
 
@@ -54,9 +53,8 @@ impl fmt::Display for QValueCutoff {
             .map_or("none".to_string(), |cutoff| format!("{cutoff:.3}"));
         write!(
             f,
-            "{} sampled candidates are within the q-value, {} hold {MIN_SHARE_OF_HIGH_CONFIDENCE} of the \
-             high-confidence precursors; the cutoff {cutoff} keeps {} of {} sampled candidates",
-            self.num_within_q_value, self.num_for_high_confidence, self.num_kept, self.num_sampled
+            "{} sampled candidates are within the q-value; the cutoff {cutoff} keeps {} of {} sampled candidates",
+            self.num_within_q_value, self.num_kept, self.num_sampled
         )
     }
 }
@@ -65,46 +63,22 @@ impl fmt::Display for QValueCutoff {
 /// `limits.max_q_value`.
 ///
 /// `sampled` are the peaks of precursors sampled whatever they are, and the q-value is counted on the best peak of
-/// each of them. `high_confidence_scores` are the scores of the best peaks of the high-confidence precursors. If the
-/// q-value is above the maximum from the top on, or the cutoff keeps less than `MIN_SHARE_OF_HIGH_CONFIDENCE` of the
-/// high-confidence precursors, the score cannot tell which peaks of this run can be identified, and every peak is
-/// kept. In both cases at most `limits.max_share_of_peaks` of the sampled peaks are kept.
-pub fn q_value_cutoff(
-    sampled: &[SampledScore],
-    high_confidence_scores: &[f32],
-    limits: CutoffLimits,
-) -> QValueCutoff {
+/// each of them. If the q-value is above the maximum from the top on, the score cannot tell which peaks of this run
+/// can be identified, and every peak is kept. In all cases at most `limits.max_share_of_peaks` of the sampled peaks
+/// are kept.
+pub fn q_value_cutoff(sampled: &[SampledScore], limits: CutoffLimits) -> QValueCutoff {
     let mut descending: Vec<f32> = sampled
         .iter()
         .map(|peak| peak.score)
         .filter(|score| !score.is_nan())
         .collect();
     descending.sort_unstable_by(|a, b| b.total_cmp(a));
-    let num_at_least = |score: f32| {
-        if score.is_nan() {
-            descending.len()
-        } else {
-            descending.partition_point(|&other| other >= score)
-        }
-    };
 
     let num_within_q_value = lowest_score_within(best_of_precursors(sampled), limits.max_q_value)
-        .map_or(0, num_at_least);
-    let mut depths: Vec<usize> = high_confidence_scores
-        .iter()
-        .map(|&score| num_at_least(score))
-        .collect();
-    depths.sort_unstable();
-    let num_for_high_confidence = match depths.len() {
-        0 => 0,
-        len => {
-            let num_to_hold = (MIN_SHARE_OF_HIGH_CONFIDENCE * len as f64).ceil() as usize;
-            depths[num_to_hold.clamp(1, len) - 1]
-        }
-    };
-
-    let holds = num_within_q_value > 0 && num_within_q_value >= num_for_high_confidence;
-    let num_wanted = if holds {
+        .map_or(0, |score| {
+            descending.partition_point(|&other| other >= score)
+        });
+    let num_wanted = if num_within_q_value > 0 {
         num_within_q_value
     } else {
         descending.len()
@@ -122,7 +96,6 @@ pub fn q_value_cutoff(
         cutoff,
         num_sampled: descending.len(),
         num_within_q_value,
-        num_for_high_confidence,
         num_kept,
     }
 }

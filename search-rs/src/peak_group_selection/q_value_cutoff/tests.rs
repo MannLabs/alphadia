@@ -65,14 +65,14 @@ fn test_lowest_score_puts_a_decoy_before_a_target_of_the_same_score() {
 
 #[test]
 fn test_cutoff_keeps_the_peaks_within_the_q_value() {
-    // Given: the high-confidence precursors are the two best
+    // Given
     let limits = CutoffLimits {
         max_q_value: 0.4,
         max_share_of_peaks: WITHOUT_LIMIT,
     };
 
     // When
-    let cutoff = q_value_cutoff(&sampled(&RANKING), &[9.0, 8.0], limits);
+    let cutoff = q_value_cutoff(&sampled(&RANKING), limits);
 
     // Then: the 6 peaks down to score 4 are kept
     assert_eq!(cutoff.num_within_q_value, 6);
@@ -95,27 +95,10 @@ fn test_cutoff_counts_the_q_value_on_the_best_peak_of_each_precursor() {
     };
 
     // When
-    let cutoff = q_value_cutoff(&peaks, &[9.0], limits);
+    let cutoff = q_value_cutoff(&peaks, limits);
 
     // Then: the weak peak counts as no further target, so the cutoff stays where it is without it
     assert_eq!(cutoff.cutoff, Some(3.0));
-}
-
-#[test]
-fn test_cutoff_keeps_every_peak_when_it_would_lose_high_confidence_precursors() {
-    // Given: a high-confidence precursor below the cutoff of the q-value
-    let limits = CutoffLimits {
-        max_q_value: 0.4,
-        max_share_of_peaks: WITHOUT_LIMIT,
-    };
-
-    // When
-    let cutoff = q_value_cutoff(&sampled(&RANKING), &[9.0, 2.0], limits);
-
-    // Then: holding it needs 8 peaks, more than the 6 within the q-value, so every peak is kept
-    assert_eq!(cutoff.num_for_high_confidence, 8);
-    assert_eq!(cutoff.num_kept, RANKING.len());
-    assert_eq!(cutoff.cutoff, None);
 }
 
 #[test]
@@ -128,7 +111,7 @@ fn test_cutoff_keeps_every_peak_when_the_decoys_lead_from_the_top() {
     };
 
     // When
-    let cutoff = q_value_cutoff(&sampled(&ranking), &[], limits);
+    let cutoff = q_value_cutoff(&sampled(&ranking), limits);
 
     // Then
     assert_eq!(cutoff.num_within_q_value, 0);
@@ -143,12 +126,10 @@ fn test_cutoff_keeps_at_most_the_maximum_share_of_peaks() {
         max_share_of_peaks: Some(0.34),
     };
 
-    // When: also when a high-confidence precursor would have every peak kept
-    let within = q_value_cutoff(&sampled(&RANKING), &[9.0], limits);
-    let every = q_value_cutoff(&sampled(&RANKING), &[9.0, 2.0], limits);
+    // When
+    let cutoff = q_value_cutoff(&sampled(&RANKING), limits);
 
     // Then: the 3 best peaks are kept
-    assert_eq!(within.cutoff, Some(6.0));
-    assert_eq!(every.cutoff, Some(6.0));
-    assert_eq!(every.num_kept, 3);
+    assert_eq!(cutoff.cutoff, Some(6.0));
+    assert_eq!(cutoff.num_kept, 3);
 }

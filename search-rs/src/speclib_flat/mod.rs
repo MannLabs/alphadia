@@ -1435,6 +1435,11 @@ impl SpecLibFlat {
         self.data.precursor_decoy[self.rows[index] as usize] == 1
     }
 
+    /// The charge of precursor `index` of this view.
+    pub(crate) fn charge_at(&self, index: usize) -> u8 {
+        self.data.precursor_charge[self.rows[index] as usize]
+    }
+
     /// The elution group of precursor `index` of this view.
     pub(crate) fn elution_group_idx_at(&self, index: usize) -> usize {
         self.data.precursor_elution_group_idx[self.rows[index] as usize] as usize

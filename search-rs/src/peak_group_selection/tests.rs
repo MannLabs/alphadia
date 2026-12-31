@@ -1,14 +1,13 @@
 use super::algorithm::{
-    add_rt_log_prior, apex_hits, best_window_score, candidate_cycle_limits, find_local_maxima,
-    separate_peaks, student_t_log_prior, Selection,
+    add_rt_log_prior, best_window_score, candidate_cycle_limits, find_local_maxima, separate_peaks,
+    student_t_log_prior, Selection,
 };
 use super::parameters::SelectionParameters;
 use super::q_value_cutoff::CutoffLimits;
-use super::score_model::PeakMeasures;
 use crate::kernel::GaussianKernel;
 use crate::traits::MobilityBinnedXics;
+use numpy::ndarray::arr1;
 use numpy::ndarray::Array3;
-use numpy::ndarray::{arr1, Array2};
 use pyo3::types::{PyDict, PyDictMethods};
 use pyo3::Python;
 
@@ -189,47 +188,6 @@ fn test_rt_log_prior_moves_the_best_peak_towards_the_predicted_rt() {
 
     let (indices, _) = find_local_maxima(&score, 0);
     assert_eq!(indices[0], 5);
-}
-
-#[test]
-fn test_apex_hits_read_the_traces_around_the_apex() {
-    // Given: 4 fragments over 40 cycles; three have signal in the apex cycle 30, one of them also next to it, and
-    // the fourth has signal far from the apex only
-    let mut fragment_xics = Array2::<f32>::zeros((4, 40));
-    fragment_xics[[0, 30]] = 10.0;
-    fragment_xics[[1, 30]] = 10.0;
-    fragment_xics[[1, 31]] = 5.0;
-    fragment_xics[[2, 30]] = 10.0;
-    fragment_xics[[3, 5]] = 10.0;
-    let library_intensities = [4.0f32, 3.0, 2.0, 1.0];
-
-    // When: the apex hits are read without a calibrated peak width
-    let hits = apex_hits(&fragment_xics, 30, &library_intensities, None).unwrap();
-
-    // Then: the measures count the hits at and next to the apex
-    let (features, measures) = (hits.features(), hits.measures());
-    assert_eq!(measures.apex_fraction, 0.75);
-    assert!((measures.apex_lib_share - 0.9).abs() < 1e-6);
-    assert_eq!(measures.apex_num_persistent, 1.0);
-    assert_eq!(measures.apex_num_near, 3.0);
-    assert!(features.apex_coincidence > 2.0);
-    // cycle 5 is outside the 10 cycles on each side of the apex, so no trace has signal away from the peak
-    assert!(features.flank_hit_rate < 0.05);
-}
-
-#[test]
-fn test_peak_measures_at_the_first_cycle_are_finite() {
-    // Given: an apex in the first cycle of the traces
-    let mut fragment_xics = Array2::<f32>::zeros((2, 15));
-    fragment_xics[[0, 0]] = 1.0;
-
-    // When: the measures of the peak are calculated
-    let hits = apex_hits(&fragment_xics, 0, &[1.0, 1.0], None);
-    let measures = PeakMeasures::new(7.0, 0.0, hits.as_ref());
-
-    // Then: every measure is finite
-    assert_eq!(hits.unwrap().measures().apex_fraction, 0.5);
-    assert!(measures.values().iter().all(|value| value.is_finite()));
 }
 
 #[test]

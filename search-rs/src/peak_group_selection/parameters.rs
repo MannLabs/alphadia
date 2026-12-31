@@ -19,6 +19,8 @@ pub struct SelectionParameters {
     #[pyo3(get)]
     pub mass_tolerance: f32,
     #[pyo3(get)]
+    pub ms1_mass_tolerance: f32,
+    #[pyo3(get)]
     pub rt_tolerance: f32,
     #[pyo3(get)]
     pub mobility_tolerance: f32,
@@ -50,6 +52,8 @@ impl SelectionParameters {
             peak_length: 5,
             // maximum mass error expected for fragment matching in part per million (ppm). depends on mass detector will usually be between 3 and 20ppm.
             mass_tolerance: 7.0,
+            // maximum mass error of the MS1 isotopes in ppm, read by the apex features of the selection ranker.
+            ms1_mass_tolerance: 10.0,
             // maximum retention time error expected for fragment matching in seconds.
             rt_tolerance: 200.0,
             // maximum ion mobility (1/K0) deviation from the precursor's library value, ignored for data without mobility.
@@ -110,6 +114,9 @@ impl SelectionParameters {
         }
         if let Some(value) = config.get_item("rt_prior")? {
             self.rt_prior = value.extract::<Option<(f32, f32)>>()?;
+        }
+        if let Some(value) = config.get_item("ms1_mass_tolerance")? {
+            self.ms1_mass_tolerance = value.extract::<f32>()?;
         }
         if let Some(value) = config.get_item("min_prominence")? {
             self.min_prominence = value.extract::<f32>()?;
