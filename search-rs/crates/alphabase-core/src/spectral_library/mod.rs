@@ -1,6 +1,6 @@
 //! Mirrors `alphabase.spectral_library`.
 
-use crate::peptide::mass_calc::ModificationPatterns;
+use crate::constants::modification::ModificationPatterns;
 
 pub mod decoy;
 pub mod flat;
