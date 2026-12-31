@@ -48,6 +48,9 @@ if [ -f ../requirements/_requirements.freeze.txt.backup ]; then
   mv ../requirements/_requirements.freeze.txt.backup ../requirements/_requirements.freeze.txt
 fi
 
+# alphadia requires alphadia-search-rs in its own version, which is not on PyPI between releases (needs Rust)
+conda run -n $ENV_NAME --no-capture-output pip install ../search-rs
+
 # conda 'run' vs. 'activate', cf. https://stackoverflow.com/a/72395091
 conda run -n $ENV_NAME --no-capture-output pip install -e "../.$INSTALL_STRING"
 

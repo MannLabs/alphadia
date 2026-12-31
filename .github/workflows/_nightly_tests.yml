@@ -1,0 +1,70 @@
+# reusable workflow to run the nightly tests on different installation types and OS
+name: Run nightly tests
+
+on:
+  workflow_call:
+    inputs:
+      os:
+        required: true
+        type: string
+      python-version:
+        required: true
+        type: string
+      needs-mono:
+        required: false
+        type: boolean
+        default: false
+      install-script:
+        required: true
+        type: string
+      test-script:
+        required: true
+        type: string
+jobs:
+  run-tests:
+    name: Tests (${{ inputs.os }}, ${{ inputs.python-version }})
+    runs-on: ${{ inputs.os }}
+    steps:
+    - uses: actions/checkout@v7.0.1
+    - uses: conda-incubator/setup-miniconda@v3
+      with:
+        miniconda-version: "latest"
+        auto-update-conda: true
+        python-version: ${{ inputs.python-version }}
+    - name: Setup pip cache
+      uses: actions/cache@v4
+      with:
+        path: ~/.cache/pip
+        key: ${{ runner.os }}-pip-${{ inputs.python-version }}-${{ hashFiles('**/requirements*.txt') }}
+    - name: Conda info
+      shell: bash -l {0}
+      run: conda info
+    - name: Install mono
+      if: ${{ inputs.needs-mono }}
+      shell: bash -l {0}
+      # conda does not have mono for arm64 macos, so use brew there
+      run: |
+        if [[ "${{ inputs.os }}" == "macos-15" ]]; then
+          brew install mono
+        else
+          conda install mono
+        fi
+    # Install the toolchain first: otherwise the pip build lets rustup install it on the fly, which intermittently
+    # fails on a clippy conflict with the runner's toolchain. Keep in sync with search-rs/rust-toolchain.toml.
+    - uses: dtolnay/rust-toolchain@master
+      with:
+        toolchain: "1.100"
+        components: clippy, rustfmt
+    - uses: Swatinem/rust-cache@v2
+      with:
+        workspaces: search-rs
+    - name: Perform pip installation
+      shell: bash -l {0}
+      run: |
+        cd misc
+        . ./${{ inputs.install-script }}
+    - name: Run tests
+      shell: bash -l {0}
+      run: |
+        cd tests
+        . ./${{ inputs.test-script }}
