@@ -307,7 +307,7 @@ def test_perform_fdr_quantifies_only_the_competing_candidates():
 def _run_with(ions: list[float]) -> DIAData:
     """A run with one cycle per second. Each spectrum of its first window (600 to 602) has a peak at each of `ions`."""
     n_cycles, n_ions = 20, len(ions)
-    n_peaks = np.tile([n_ions, 0], n_cycles)
+    n_peaks = np.tile(np.array([n_ions, 0], dtype=np.int64), n_cycles)
     stop = np.cumsum(n_peaks)
     return DIAData.from_alpharaw(
         {
