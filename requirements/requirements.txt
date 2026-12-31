@@ -1,7 +1,7 @@
 # Dependencies required for running AlphaDIA.
 # If these are changed, use the "update_requirements" workflow to update the _requirements.freeze.txt files.
 # built from search-rs/ and released with the same version as alphadia
-alphadia-search-rs==2.9.3-dev0
+alphadia-search-rs @ git+https://github.com/MannLabs/alphadia@956f0d1f4fc04e3a2e012c3ba027edf1c9ea2efe#subdirectory=search-rs
 # alphaX
 alpharaw>=0.6.0
 alphabase>=1.11.0
