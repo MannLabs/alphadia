@@ -4,7 +4,8 @@ import tempfile
 
 import numpy as np
 import pandas as pd
-from alphabase.spectral_library.base import SpecLibBase
+import pytest
+from alphabase.peptide.fragment import create_dense_matrices, get_charged_frag_types
 from conftest import mock_fragment_df, mock_precursor_df
 
 from alphadia.constants.keys import (
@@ -13,8 +14,8 @@ from alphadia.constants.keys import (
     SearchPlanFiles,
     SearchStepFiles,
 )
-from alphadia.outputtransform.outputaccumulator import ms2_quality_control
 from alphadia.outputtransform.search_plan_output import SearchPlanOutput
+from alphadia.outputtransform.transfer_library import build_transfer_library
 from alphadia.workflow.base import QUANT_FOLDER_NAME
 
 
@@ -262,60 +263,6 @@ def test_non_nan_fragments():
     ), "There are nan values in the fragment dataframe"
 
 
-def test_use_for_ms2():
-    """
-    Test that the ms2 quality control is correctly applied by checking the use_for_ms2 column in the precursor_df
-    """
-    # Given:
-    precursor_correlation_cutoff = 0.6
-    fragment_correlation_ratio = 0.9
-
-    # dummy precursor data (3 rows)
-    precursor_df = pd.DataFrame(
-        {
-            "frag_start_idx": [0, 2, 4],
-            "frag_stop_idx": [2, 4, 6],
-            "sequence": ["aa", "bb", "cc"],  # Dummy sequences
-        }
-    )
-
-    # Define dummy fragment intensity data (6 rows)
-    fragment_intensity_df = pd.DataFrame(
-        {"intensity_1": [10, 20, 30, 40, 0, 0], "intensity_2": [5, 15, 25, 35, 0, 0]}
-    )
-
-    # Define dummy fragment correlation data (6 rows)
-    fragment_correlation_df = pd.DataFrame(
-        {
-            "intensity_1": [
-                0.4,
-                0.5,  # Median < 0.6 (False)
-                0.8,
-                0.9,  # Median > 0.6 (True)
-                0.8,
-                0.9,
-            ],  # Median > 0.6 but all zero intensities (False)
-            "intensity_2": [0.3, 0.5, 0.9, 0.7, 0.8, 0.9],
-        }
-    )
-
-    speclib = SpecLibBase()
-    speclib._precursor_df = precursor_df
-    speclib._fragment_intensity_df = fragment_intensity_df
-    speclib._fragment_correlation_df = fragment_correlation_df
-
-    expected_use_for_ms2 = [False, True, False]
-    # When:
-    ms2_quality_control(
-        speclib, precursor_correlation_cutoff, fragment_correlation_ratio
-    )
-
-    # Then:
-    np.testing.assert_array_equal(
-        speclib.precursor_df["use_for_ms2"].values, expected_use_for_ms2
-    )
-
-
 def test_build_transfer_library_returns_library_without_writing():
     # given
     config, temp_folder, raw_folders, psm_dfs, fragment_dfs = prepare_input_data()
@@ -332,3 +279,140 @@ def test_build_transfer_library_returns_library_without_writing():
     )
 
     shutil.rmtree(temp_folder)
+
+
+def _write_run(folder, psms: list[tuple], fragments: list[tuple]) -> str:
+    folder.mkdir()
+    psm_df = pd.DataFrame(
+        psms,
+        columns=[
+            "precursor_idx",
+            "sequence",
+            "charge",
+            "proba",
+            "decoy",
+            "rt_observed",
+        ],
+    )
+    psm_df[["rt_library", "mz_library", "mz_observed"]] = 1.0
+    psm_df[["mobility_library", "mobility_observed"]] = 0.0
+    psm_df[["mods", "mod_sites", "proteins", "genes"]] = ""
+    psm_df.to_parquet(folder / SearchStepFiles.PSM_FILE_NAME)
+    fragment_df = pd.DataFrame(
+        fragments,
+        columns=[
+            "precursor_idx",
+            "type",
+            "charge",
+            "position",
+            "intensity",
+            "correlation",
+        ],
+    )
+    fragment_df["loss_type"] = 0
+    fragment_df.to_parquet(folder / SearchStepFiles.FRAG_TRANSFER_FILE_NAME)
+    return str(folder)
+
+
+def test_build_transfer_library_puts_the_fragments_of_each_run_in_the_dense_tables(
+    tmp_path,
+):
+    # Given: AGK is best in run_1
+    b, y = ord("b"), ord("y")
+    folders = [
+        _write_run(
+            tmp_path / "run_0",
+            [
+                (0, "AGK", 2, 0.2, 0, 10.0),
+                (1, "PEK", 2, 0.1, 0, 20.0),
+                (2, "LLK", 2, 0.0, 1, 5.0),
+            ],
+            [
+                (0, b, 1, 0, 99.0, 0.9),
+                (1, y, 1, 1, 5.0, 0.8),
+                (1, b, 1, 0, 6.0, 0.2),
+                (2, b, 1, 0, 99.0, 0.9),
+            ],
+        ),
+        _write_run(
+            tmp_path / "run_1",
+            [(0, "AGK", 2, 0.1, 0, 12.0)],
+            # b_z3 is not in the library
+            [(0, b, 1, 1, 7.0, 0.9), (0, b, 3, 0, 99.0, 0.9)],
+        ),
+    ]
+
+    # When
+    library = build_transfer_library(folders, ["b_z1", "y_z1"], keep_top=1)
+
+    # Then
+    precursor_df = library.precursor_df
+    assert precursor_df["sequence"].tolist() == ["AGK", "PEK"]
+    assert precursor_df["raw_name"].tolist() == ["run_1", "run_0"]
+    assert precursor_df["use_for_ms2"].tolist() == [True, False]
+    np.testing.assert_allclose(precursor_df["rt_norm"], [0.6, 1.0])
+    np.testing.assert_array_equal(
+        library.fragment_intensity_df, [[0, 0], [7, 0], [0, 0], [0, 5]]
+    )
+    assert (library.fragment_mz_df > 0).all(axis=None)
+
+
+@pytest.mark.parametrize(
+    "frag_types",
+    [
+        ["b", "y"],
+        ["a", "c", "x", "z", "b_H2O", "y_NH3", "c_lossH", "z_addH"],
+        ["b", "y", "b_modloss", "y_modloss"],
+    ],
+)
+def test_build_transfer_library_has_the_dense_tables_of_alphabase(tmp_path, frag_types):
+    # Given: peptides with modifications at the termini, and all their b, y and b_modloss fragments
+    folder = _write_run(
+        tmp_path / "run_0",
+        [
+            (3, "PEPTMDEK", 1, 0.1, 0, 10.0),
+            (1, "AMSCDEFGHIK", 2, 0.1, 0, 20.0),
+            (7, "SSTTK", 3, 0.1, 0, 30.0),
+            (5, "ACK", 2, 0.1, 0, 40.0),
+        ],
+        [
+            (idx, ord(series), charge, position, 1.0 + position + charge, 0.9)
+            for idx, n in [(3, 7), (1, 10), (7, 4), (5, 2)]
+            for series in "by"
+            for charge in (1, 2, 3)
+            for position in range(n)
+        ],
+    )
+    psm_path = tmp_path / "run_0" / SearchStepFiles.PSM_FILE_NAME
+    psm_df = pd.read_parquet(psm_path).assign(
+        mods=[
+            "",
+            "mTRAQ@Any_N-term;Oxidation@M;Phospho@S",
+            "Phospho@S;Phospho@T;mTRAQ@K",
+            "Acetyl@Protein_N-term;Carbamidomethyl@C",
+        ],
+        mod_sites=["", "0;2;3", "1;4;5", "0;2"],
+    )
+    psm_df.to_parquet(psm_path)
+    fragment_path = tmp_path / "run_0" / SearchStepFiles.FRAG_TRANSFER_FILE_NAME
+    fragment_df = pd.read_parquet(fragment_path)
+    fragment_df = pd.concat(
+        [fragment_df, fragment_df[fragment_df["type"] == ord("b")].assign(loss_type=98)]
+    )
+    fragment_df.to_parquet(fragment_path)
+    charged_frag_types = get_charged_frag_types(frag_types, 2)
+
+    # When: all fragments pass the quality control
+    library = build_transfer_library(
+        [folder],
+        charged_frag_types,
+        norm_delta_max=False,
+        fragment_correlation_ratio=0.5,
+    )
+
+    # Then
+    expected, _, _ = create_dense_matrices(
+        library.precursor_df, fragment_df, charged_frag_types, ["intensity"]
+    )
+    pd.testing.assert_frame_equal(library.fragment_mz_df, expected["mz"], rtol=1e-6)
+    pd.testing.assert_frame_equal(library.fragment_intensity_df, expected["intensity"])
