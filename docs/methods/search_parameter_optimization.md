@@ -28,7 +28,7 @@ AlphaDIA searches a random subset of the library, the optimization lock. The loc
 
 AlphaDIA sets the tolerances as follows:
 - targeted parameters take their target value
-- automatic parameters get a fixed multiple of the 99% interval of the calibrated residuals
+- automatic parameters get a fixed multiple of the 99% interval of the calibrated residuals. For RT, this is the interval of the true matches, weighted by the classifier, with a minimum of 10 DIA cycles, as in the main search
 
 Each round that searched with a calibration is a checkpoint. The identification rate of a checkpoint is its number of precursors at 1% FDR per searched elution group. This rate compares across lock sizes. Optimization stops in these cases:
 - no tolerance changes by more than 10% between converge rounds

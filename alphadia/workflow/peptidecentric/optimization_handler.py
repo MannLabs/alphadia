@@ -247,7 +247,11 @@ class OptimizationHandler(ABC, Generic[ExtractionHandlerT]):
         return target
 
     def _propose_tolerance(
-        self, name: str, precursor_df: pd.DataFrame, fragments_df: pd.DataFrame
+        self,
+        name: str,
+        precursor_df: pd.DataFrame,
+        fragments_df: pd.DataFrame,
+        search: LockSearch[ExtractionHandlerT],
     ) -> float | None:
         """Propose a tolerance that covers the calibrated residuals of the identifications.
 
@@ -255,6 +259,11 @@ class OptimizationHandler(ABC, Generic[ExtractionHandlerT]):
         `TOLERANCE_QUANTILE` interval of the residuals. The tolerance thus follows the spread of the true
         identifications and not the tail of chance matches in the current window. Return None when the estimator
         could not be fitted.
+
+        An automatic RT tolerance is `TOLERANCE_FACTOR` times the RT tolerance that the main search would take from
+        `search`: the interval of the true matches, which spans at least `MIN_RT_TOLERANCE_CYCLES` DIA cycles. The
+        interval of all residuals would jump between the true matches and the whole window, since about as many
+        identifications as it leaves out are chance matches.
         """
         target = self._target_tolerance(name)
         if target is not None:
@@ -265,6 +274,10 @@ class OptimizationHandler(ABC, Generic[ExtractionHandlerT]):
         interval = estimator.ci(df, CalibrationLoop.TOLERANCE_QUANTILE)
         if interval is None:
             return None
+        if name == SearchTolerance.RT_ERROR:
+            interval = main_search_rt_tolerance(
+                self._true_match_rt_interval(search), interval, self._cycle_duration()
+            )
         return CalibrationLoop.TOLERANCE_FACTOR[name] * interval
 
     def _get_phase(self, n_identified: int) -> str:
@@ -276,12 +289,18 @@ class OptimizationHandler(ABC, Generic[ExtractionHandlerT]):
         return CalibrationPhase.WARM_UP
 
     def _propose_tolerances(
-        self, names: list[str], precursor_df: pd.DataFrame, fragments_df: pd.DataFrame
+        self,
+        names: list[str],
+        precursor_df: pd.DataFrame,
+        fragments_df: pd.DataFrame,
+        search: LockSearch[ExtractionHandlerT],
     ) -> dict[str, float]:
         """Propose every tolerance. A tolerance whose estimator could not be fitted keeps its current value."""
         next_tolerances = {}
         for name in names:
-            tolerance = self._propose_tolerance(name, precursor_df, fragments_df)
+            tolerance = self._propose_tolerance(
+                name, precursor_df, fragments_df, search
+            )
             if tolerance is None:
                 tolerance = self._optimization_manager.__dict__[name]
                 self._reporter.log_string(
@@ -456,7 +475,7 @@ class OptimizationHandler(ABC, Generic[ExtractionHandlerT]):
             )
             n_calibrations += 1
             next_tolerances = self._propose_tolerances(
-                names, precursor_df_filtered, fragments_df_filtered
+                names, precursor_df_filtered, fragments_df_filtered, search
             )
             if phase == CalibrationPhase.WARM_UP:
                 next_tolerances = self._limit_warm_up_shrink(
@@ -688,19 +707,8 @@ class OptimizationHandler(ABC, Generic[ExtractionHandlerT]):
             if (target := self._target_tolerance(name)) is not None
         }
         if self._target_tolerance(SearchTolerance.RT_ERROR) is None:
-            rt_distribution = self._true_match_rt_distribution(search)
-            interval = (
-                None
-                if rt_distribution is None
-                else rt_distribution.interval(CalibrationLoop.TOLERANCE_QUANTILE)
-            )
-            if interval is not None:
-                self._reporter.log_string(
-                    f"RT interval of the true matches: {interval:.2f} (searched {rt_distribution.window:.2f}).",
-                    verbosity="progress",
-                )
             tolerances[SearchTolerance.RT_ERROR] = main_search_rt_tolerance(
-                interval,
+                self._true_match_rt_interval(search),
                 tolerances[SearchTolerance.RT_ERROR],
                 self._cycle_duration(),
             )
@@ -742,6 +750,21 @@ class OptimizationHandler(ABC, Generic[ExtractionHandlerT]):
         """Return the mean duration of a DIA cycle in seconds."""
         cycle_length = self._dia_data.cycle.shape[1]
         return float(np.diff(self._dia_data.rt_values[::cycle_length]).mean())
+
+    def _true_match_rt_interval(
+        self, search: LockSearch[ExtractionHandlerT]
+    ) -> float | None:
+        """Return the `TOLERANCE_QUANTILE` RT interval of the true matches of `search`, None without a fit."""
+        distribution = self._true_match_rt_distribution(search)
+        if distribution is None:
+            return None
+        interval = distribution.interval(CalibrationLoop.TOLERANCE_QUANTILE)
+        if interval is not None:
+            self._reporter.log_string(
+                f"RT interval of the true matches: {interval:.2f} (searched {distribution.window:.2f}).",
+                verbosity="progress",
+            )
+        return interval
 
     def _true_match_rt_distribution(
         self, search: LockSearch[ExtractionHandlerT]
