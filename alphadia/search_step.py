@@ -17,6 +17,7 @@ from alphadia import __version__ as alphadia_version
 from alphadia.constants.keys import (
     ConfigKeys,
     ExtractionBackend,
+    Framework,
     SearchStepFiles,
 )
 from alphadia.exceptions import (
@@ -35,6 +36,7 @@ from alphadia.libtransform.flatten import (
 )
 from alphadia.libtransform.harmonize import (
     AnnotateFasta,
+    DropPredictedProperties,
     IsotopeGenerator,
     PrecursorInitializer,
     RTNormalization,
@@ -342,28 +344,38 @@ class SearchStep:
         thread_count = general_config["thread_count"]
 
         if prediction_config["enabled"]:
-            # imported here so that searches without prediction do not import peptdeep
-            from alphadia.libtransform.prediction import PeptDeepPrediction
-
             logger.progress("Predicting library properties.")
 
-            pept_deep_prediction = PeptDeepPrediction(
-                use_gpu=general_config["use_gpu"],
-                fragment_mz=prediction_config["fragment_mz"],
-                nce=prediction_config["nce"],
-                instrument=prediction_config["instrument"],
-                mp_process_num=thread_count,
-                peptdeep_model_path=prediction_config[
-                    ConfigKeys.LIBRARY_PREDICTION.PEPTDEEP_MODEL_PATH
-                ],
-                peptdeep_model_type=prediction_config["peptdeep_model_type"],
-                fragment_types=prediction_config["fragment_types"],
-                max_fragment_charge=prediction_config["max_fragment_charge"],
-                predict_charge=prediction_config["predict_charge"],
-                min_charge_probability=prediction_config["min_charge_probability"],
-            )
+            spectral_library = DropPredictedProperties()(spectral_library)
 
-            spectral_library = pept_deep_prediction(spectral_library)
+            if (
+                general_config[ConfigKeys.GENERAL.FRAMEWORK]
+                == Framework.PEPTDEEP_KONTEXT
+            ):
+                logger.info("Using peptdeep_kontext for library prediction.")
+                spectral_library = self._predict_with_peptdeep_kontext(spectral_library)
+            else:
+                logger.info("Using PeptDeep for library prediction.")
+                # imported here so that searches without prediction do not import peptdeep
+                from alphadia.libtransform.prediction import PeptDeepPrediction
+
+                pept_deep_prediction = PeptDeepPrediction(
+                    use_gpu=general_config["use_gpu"],
+                    fragment_mz=prediction_config["fragment_mz"],
+                    nce=prediction_config["nce"],
+                    instrument=prediction_config["instrument"],
+                    mp_process_num=thread_count,
+                    peptdeep_model_path=prediction_config[
+                        ConfigKeys.LIBRARY_PREDICTION.PEPTDEEP_MODEL_PATH
+                    ],
+                    peptdeep_model_type=prediction_config["peptdeep_model_type"],
+                    fragment_types=prediction_config["fragment_types"],
+                    max_fragment_charge=prediction_config["max_fragment_charge"],
+                    predict_charge=prediction_config["predict_charge"],
+                    min_charge_probability=prediction_config["min_charge_probability"],
+                )
+
+                spectral_library = pept_deep_prediction(spectral_library)
 
         # 3. import library and harmonize
         harmonize_pipeline = ProcessingPipeline(
@@ -433,6 +445,40 @@ class SearchStep:
                 self.spectral_library
             )
             release_memory()
+
+    def _predict_with_peptdeep_kontext(
+        self, spectral_library: SpecLibBase
+    ) -> SpecLibBase:
+        """Predict the library properties with peptdeep_kontext."""
+        # imported here so that peptdeep_kontext is only required if it is used
+        from alphadia.libtransform.peptdeep_kontext_prediction import (
+            PeptDeepKontextPrediction,
+        )
+        from alphadia.transferlearning import kontext
+
+        prediction_config = self.config[ConfigKeys.LIBRARY_PREDICTION]
+        kontext_config = self.config[ConfigKeys.PEPTDEEP_KONTEXT]
+
+        model_path = prediction_config[
+            ConfigKeys.LIBRARY_PREDICTION.PEPTDEEP_KONTEXT_MODEL_PATH
+        ] or os.path.join(
+            kontext.resolve_model_dir(kontext_config), kontext.DOWNSTREAM_MODEL
+        )
+
+        kontext_prediction = PeptDeepKontextPrediction(
+            model_path=expand_path(model_path),
+            context_path=expand_path(
+                prediction_config[ConfigKeys.LIBRARY_PREDICTION.CONTEXT_PATH]
+            ),
+            use_gpu=self.config["general"]["use_gpu"],
+            fragment_types=prediction_config["fragment_types"],
+            max_fragment_charge=prediction_config["max_fragment_charge"],
+            predict_charge=prediction_config["predict_charge"],
+            min_charge_probability=prediction_config["min_charge_probability"],
+            prediction_batch_size=kontext_config["prediction_batch_size"],
+            config_path=kontext_config["config_path"],
+        )
+        return kontext_prediction(spectral_library)
 
     def _validate_multiplexing(self):
         """Validate that the spectral library contains the required channels for multiplexing."""

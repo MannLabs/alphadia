@@ -383,3 +383,50 @@ def test_build_loads_the_base_library_only_for_the_mbr_library(tmp_path):
     mock_write_library.assert_called_once_with(
         mock_build_mbr_library.return_value, SearchPlanFiles.MBR_LIBRARY_FILE_NAME
     )
+
+
+@pytest.mark.parametrize(
+    ("enabled", "framework", "expected_peptdeep_calls", "expected_kontext_calls"),
+    [
+        (True, "peptdeep", 1, 0),
+        (True, "peptdeep_kontext", 0, 1),
+        (False, "peptdeep", 0, 0),
+        (False, "peptdeep_kontext", 0, 0),
+    ],
+)
+def test_build_adapts_the_models_of_the_configured_framework(
+    tmp_path, enabled, framework, expected_peptdeep_calls, expected_kontext_calls
+):
+    # Given: an output without an MBR library and without quantification
+    config = {
+        "general": {"save_mbr_library": False, "framework": framework},
+        "transfer_library": {"enabled": False},
+        "transfer_learning": {"enabled": enabled},
+        "peptdeep_kontext": {"adaptation": "tto"},
+        "search_output": {
+            "normalization_method": "none",
+            "precursor_level_lfq": False,
+            "peptide_level_lfq": False,
+            "protein_level_lfq": False,
+        },
+    }
+    output = SearchPlanOutput(config, str(tmp_path))
+
+    # When: the output is built
+    with (
+        patch.object(output, "_build_precursor_table"),
+        patch.object(output, "_build_stat_df"),
+        patch.object(output, "_build_internal_df"),
+        patch.object(output, "_write_table"),
+        patch.object(output, "_write_precursor_table"),
+        patch.object(output, "_write_model"),
+        patch.object(
+            output, "_build_transfer_model", return_value=(MagicMock(), MagicMock())
+        ) as mock_peptdeep,
+        patch.object(output, "_run_kontext_adaptation") as mock_kontext,
+    ):
+        output.build(["/quant/raw1"], None)
+
+    # Then: only the configured framework adapts its models, and only if transfer learning is enabled
+    assert mock_peptdeep.call_count == expected_peptdeep_calls
+    assert mock_kontext.call_count == expected_kontext_calls

@@ -32,7 +32,9 @@ library:
 # will be set in search_plan.py if transfer step is enabled:
 #  library_prediction:
 #    enabled: True
-#    peptdeep_model_path: <value from transfer step>
+#    peptdeep_model_path: <value from transfer step> (peptdeep)
+#    context_path: <value from transfer step> (peptdeep_kontext)
+#    peptdeep_kontext_model_path: <value from transfer step> (peptdeep_kontext with hybrid adaptation)
 
 mbr:
   fasta_paths: []

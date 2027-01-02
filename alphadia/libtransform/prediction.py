@@ -1,6 +1,7 @@
 import logging
 import os
 
+import pandas as pd
 from alphabase.peptide.fragment import get_charged_frag_types
 from alphabase.spectral_library.base import SpecLibBase
 from peptdeep.pretrained_models import ModelManager
@@ -9,6 +10,57 @@ from alphadia import utils
 from alphadia.libtransform.base import ProcessingStep
 
 logger = logging.getLogger()
+
+
+def predict_charge_states(
+    model_mgr: ModelManager,
+    precursor_df: pd.DataFrame,
+    min_charge_probability: float,
+) -> pd.DataFrame:
+    """Predict the charge states of the precursors with PeptDeep's charge model.
+
+    Parameters
+    ----------
+    model_mgr : ModelManager
+        PeptDeep model manager holding the charge model.
+    precursor_df : pd.DataFrame
+        Precursors to predict the charge states for.
+    min_charge_probability : float
+        Minimum probability of a charge state to be kept.
+
+    Returns
+    -------
+    pd.DataFrame
+        The precursors with one row per predicted charge state.
+
+    """
+    charge_range = model_mgr.charge_model.charge_range
+    min_supported = int(charge_range.min())
+    max_supported = int(charge_range.max())
+
+    if "charge" in precursor_df.columns:
+        min_charge = max(min_supported, int(precursor_df["charge"].min()))
+        max_charge = min(max_supported, int(precursor_df["charge"].max()))
+    else:
+        min_charge = min_supported
+        max_charge = max_supported
+
+    logger.info(
+        f"Predicting charge states (charge range: {min_charge}-{max_charge}, "
+        f"min probability: {min_charge_probability})"
+    )
+    n_before = len(precursor_df)
+    precursor_df = model_mgr.predict_charge(
+        precursor_df,
+        min_precursor_charge=min_charge,
+        max_precursor_charge=max_charge,
+        charge_prob_cutoff=min_charge_probability,
+    )
+    logger.info(
+        f"Charge prediction kept {len(precursor_df)} precursors, "
+        f"{n_before - len(precursor_df)} dropped by min_charge_probability filter"
+    )
+    return precursor_df
 
 
 class PeptDeepPrediction(ProcessingStep):
@@ -132,32 +184,8 @@ class PeptDeepPrediction(ProcessingStep):
         precursor_df = input.precursor_df
 
         if self.predict_charge:
-            charge_range = model_mgr.charge_model.charge_range
-            min_supported = int(charge_range.min())
-            max_supported = int(charge_range.max())
-
-            if "charge" in precursor_df.columns:
-                min_charge = max(min_supported, int(precursor_df["charge"].min()))
-                max_charge = min(max_supported, int(precursor_df["charge"].max()))
-            else:
-                min_charge = min_supported
-                max_charge = max_supported
-
-            logger.info(
-                f"Predicting charge states (charge range: {min_charge}-{max_charge}, "
-                f"min probability: {self.min_charge_probability})"
-            )
-            n_before = len(precursor_df)
-            precursor_df = model_mgr.predict_charge(
-                precursor_df,
-                min_precursor_charge=min_charge,
-                max_precursor_charge=max_charge,
-                charge_prob_cutoff=self.min_charge_probability,
-            )
-            n_dropped = n_before - len(precursor_df)
-            logger.info(
-                f"Charge prediction kept {len(precursor_df)} precursors, "
-                f"{n_dropped} dropped by min_charge_probability filter"
+            precursor_df = predict_charge_states(
+                model_mgr, precursor_df, self.min_charge_probability
             )
 
         logger.info("Predicting RT, MS2 and mobility")

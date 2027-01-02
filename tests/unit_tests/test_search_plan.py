@@ -7,6 +7,7 @@ import pytest
 import yaml
 
 from alphadia.constants.keys import ConfigKeys
+from alphadia.exceptions import GenericUserError
 from alphadia.search_plan import SearchPlan
 
 MULTISTEP_CONFIG_PATH = (
@@ -14,7 +15,12 @@ MULTISTEP_CONFIG_PATH = (
 )
 
 MOCK_DEFAULT_CONFIG = {
-    "general": {"transfer_step_enabled": False, "mbr_step_enabled": False},
+    "general": {
+        "transfer_step_enabled": False,
+        "mbr_step_enabled": False,
+        "framework": "peptdeep",
+    },
+    "peptdeep_kontext": {"adaptation": "hybrid"},
 }
 
 MOCK_MULTISTEP_CONFIG = {
@@ -141,7 +147,9 @@ def test_default_correctly_read(
                 "general": {
                     "transfer_step_enabled": transfer_step_enabled,
                     "mbr_step_enabled": mbr_step_enabled,
-                }
+                    "framework": "peptdeep",
+                },
+                "peptdeep_kontext": {"adaptation": "hybrid"},
             },
             {},
         ],
@@ -192,10 +200,10 @@ def test_runs_plan_with_transfer_step(
         "extra_config": MOCK_MULTISTEP_CONFIG["library"]
         | {
             "library_prediction": {
+                "enabled": True,
                 "peptdeep_model_path": _convert_path(
                     "/user_provided_output_path/transfer/peptdeep.transfer"
                 ),
-                "enabled": True,
             },
         }
         | dynamic_config,
@@ -301,10 +309,10 @@ def test_runs_plan_with_transfer_and_mbr_steps(
         "extra_config": MOCK_MULTISTEP_CONFIG["library"]
         | {
             "library_prediction": {
+                "enabled": True,
                 "peptdeep_model_path": str(
                     Path("/user_provided_output_path/transfer/peptdeep.transfer")
                 ),
-                "enabled": True,
             },
         }
         | dynamic_config,
@@ -372,3 +380,142 @@ def test_get_optimized_values_config(input_data, expected_output):
 
     assert extra_config == expected_output
     mock_read_csv.assert_called_once_with(output_dir / "stat_output.tsv", sep="\t")
+
+
+ADAPTATION_DIR = "/user_provided_output_path/transfer/peptdeep_kontext.adaptation"
+
+
+@pytest.mark.parametrize(
+    ("user_config", "expected_key"),
+    [
+        ({"general": {"framework": "some_framework"}}, "general.framework"),
+        (
+            {"peptdeep_kontext": {"adaptation": "some_method"}},
+            "peptdeep_kontext.adaptation",
+        ),
+        ({"peptdeep_kontext": {"adaptation": None}}, "peptdeep_kontext.adaptation"),
+    ],
+)
+@patch("alphadia.search_plan.reporting.init_logging")
+def test_raises_on_invalid_framework_or_adaptation(
+    mock_init_logging, user_config, expected_key
+):
+    """An unsupported framework or adaptation fails before the search."""
+    # Given: a user config with an unsupported value
+    # When: the search plan is created
+    with pytest.raises(GenericUserError) as error:
+        get_search_plan(user_config)
+
+    # Then: the error names the config key
+    assert f"Invalid {expected_key}" in str(error.value)
+
+
+@pytest.mark.parametrize("transfer_step_enabled", [True, False])
+@patch("alphadia.search_plan.importlib.util.find_spec", return_value=None)
+@patch("alphadia.search_plan.reporting.init_logging")
+def test_raises_if_peptdeep_kontext_is_missing(
+    mock_init_logging, mock_find_spec, transfer_step_enabled
+):
+    """The peptdeep_kontext framework fails before the search if it is not installed."""
+    # Given: a user config with the peptdeep_kontext framework
+    user_config = {
+        "general": {
+            "transfer_step_enabled": transfer_step_enabled,
+            "framework": "peptdeep_kontext",
+        }
+    }
+
+    # When: the search plan is created without peptdeep_kontext
+    with pytest.raises(GenericUserError) as error:
+        get_search_plan(user_config)
+
+    # Then: the error names the missing package
+    assert "requires peptdeep_kontext" in str(error.value)
+
+
+def test_multistep_config_adapts_the_models_only_in_the_transfer_step():
+    """Only the transfer step adapts the models."""
+    # Given: the multistep config
+    multistep_config = yaml.safe_load(MULTISTEP_CONFIG_PATH.read_text())
+
+    # When: the steps that adapt the models are selected
+    adapting_steps = [
+        step
+        for step, step_config in multistep_config.items()
+        if step_config["transfer_learning"]["enabled"]
+    ]
+
+    # Then: only the transfer step is selected
+    assert adapting_steps == ["transfer"]
+
+
+@pytest.mark.parametrize(
+    ("adaptation", "expected_model_path"),
+    [
+        ("tto", {}),
+        (
+            "hybrid",
+            {
+                "peptdeep_kontext_model_path": _convert_path(
+                    f"{ADAPTATION_DIR}/transfer_learning/ContextDownstream"
+                )
+            },
+        ),
+    ],
+)
+@patch("alphadia.search_plan.importlib.util.find_spec", new=MagicMock())
+@patch("alphadia.search_plan.reporting.init_logging")
+@patch("alphadia.search_plan.SearchStep")
+@patch("alphadia.search_plan.SearchPlan._get_optimized_values_config")
+def test_runs_plan_with_kontext_adaptation_step(
+    mock_get_dyn_config,
+    mock_plan,
+    mock_init_logging,
+    adaptation,
+    expected_model_path,
+):
+    """Test that the SearchPlan object runs the plan correctly with a peptdeep_kontext adaptation step."""
+    additional_user_config = {
+        "general": {
+            "transfer_step_enabled": True,
+            "framework": "peptdeep_kontext",
+            "mbr_step_enabled": False,
+        },
+        "peptdeep_kontext": {"adaptation": adaptation},
+    }
+
+    search_plan = get_search_plan(BASE_USER_CONFIG | additional_user_config)
+
+    dynamic_config = {"some_dynamic_config_key": "some_dynamic_config_value"}
+    mock_get_dyn_config.return_value = dynamic_config
+
+    # when
+    search_plan.run_plan()
+
+    # transfer_step
+    assert mock_plan.call_args_list[0].kwargs == {
+        "output_folder": _convert_path("/user_provided_output_path/transfer"),
+        "config": BASE_USER_CONFIG | additional_user_config,
+        "extra_config": MOCK_MULTISTEP_CONFIG["transfer"],
+        "cli_config": BASE_CLI_PARAMS_CONFIG,
+        "step_name": "transfer",
+    }
+
+    # library_step
+    assert mock_plan.call_args_list[1].kwargs == {
+        "output_folder": _convert_path("/user_provided_output_path"),
+        "config": BASE_USER_CONFIG | additional_user_config,
+        "extra_config": MOCK_MULTISTEP_CONFIG["library"]
+        | {
+            "library_prediction": {
+                "enabled": True,
+                "context_path": _convert_path(f"{ADAPTATION_DIR}/context.json"),
+            }
+            | expected_model_path,
+        }
+        | dynamic_config,
+        "cli_config": BASE_CLI_PARAMS_CONFIG,
+        "step_name": "library",
+    }
+
+    assert mock_plan.return_value.run.call_count == 2

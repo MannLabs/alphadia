@@ -837,3 +837,63 @@ def test_load_library_releases_the_base_library_before_the_flat_library_is_prepa
     # Then: the base library with its dense fragment tables is released before the flat library is prepared
     assert base_library_alive_during_preparation == [False]
     assert step.spectral_library is flat_library
+
+
+@pytest.mark.parametrize(
+    ("framework", "expected_kontext_calls"),
+    [("peptdeep", 0), ("peptdeep_kontext", 1)],
+)
+def test_load_library_predicts_with_the_configured_framework(
+    tmp_path, framework, expected_kontext_calls
+):
+    # Given: a step that predicts the properties of a base library
+    predicted_library = _Library()
+    step = SearchStep(
+        str(tmp_path / "output"),
+        config={
+            "library_path": "/libraries/speclib.hdf",
+            "search": {"extraction_backend": "python"},
+            "general": {
+                "input_library_type": "base",
+                "save_mbr_library": False,
+                "framework": framework,
+            },
+            "library_prediction": {"enabled": True},
+        },
+    )
+    library_steps = {
+        name: _unchanged_step
+        for name in [
+            "DropPredictedProperties",
+            "PrecursorInitializer",
+            "AnnotateFasta",
+            "IsotopeGenerator",
+            "RTNormalization",
+            "DecoyGenerator",
+            "FlattenLibrary",
+            "InitFlatColumns",
+            "LogFlatLibraryStats",
+        ]
+    }
+    with (
+        patch.multiple("alphadia.search_step", **library_steps),
+        patch(
+            "alphadia.search_step.DynamicLoader",
+            return_value=lambda path: _Library(),
+        ),
+        patch(
+            "alphadia.libtransform.prediction.PeptDeepPrediction",
+            return_value=lambda library: predicted_library,
+        ) as mock_peptdeep_prediction,
+        patch.object(
+            SearchStep,
+            "_predict_with_peptdeep_kontext",
+            return_value=predicted_library,
+        ) as mock_kontext_prediction,
+    ):
+        # When: the step loads the library
+        step.load_library()
+
+    # Then: only the configured framework predicts
+    assert mock_kontext_prediction.call_count == expected_kontext_calls
+    assert mock_peptdeep_prediction.call_count == 1 - expected_kontext_calls

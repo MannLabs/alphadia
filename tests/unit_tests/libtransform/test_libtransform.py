@@ -14,6 +14,7 @@ from alphadia.libtransform.flatten import (
 )
 from alphadia.libtransform.harmonize import (
     AnnotateFasta,
+    DropPredictedProperties,
     IsotopeGenerator,
     PrecursorInitializer,
     RTNormalization,
@@ -209,3 +210,22 @@ def test_precursor_initializer_keep_decoys():
 
     assert len(result.precursor_df) == 4
     assert result.precursor_df["decoy"].sum() == 2
+
+
+def test_drop_predicted_properties():
+    """Test that DropPredictedProperties drops the predictions, but keeps the measurements."""
+    speclib = SpecLibBase()
+    speclib._precursor_df = pd.DataFrame(
+        {
+            "sequence": ["PEPTIDE"],
+            "rt": [42.0],
+            "rt_pred": [0.1],
+            "rt_norm_pred": [0.2],
+            "mobility_pred": [0.3],
+            "ccs_pred": [300.0],
+        }
+    )
+
+    result = DropPredictedProperties()(speclib)
+
+    assert result.precursor_df.columns.tolist() == ["sequence", "rt"]

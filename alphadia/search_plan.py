@@ -1,5 +1,6 @@
 """Search plan for single- and multistep search."""
 
+import importlib.util
 import os
 from collections import defaultdict
 from pathlib import Path
@@ -10,16 +11,18 @@ import yaml
 
 from alphadia.constants.keys import (
     ConfigKeys,
+    Framework,
     SearchPlanFiles,
     StatOutputCols,
 )
-from alphadia.exceptions import CustomError
+from alphadia.exceptions import CustomError, GenericUserError
 from alphadia.reporting import reporting
 from alphadia.reporting.logging import print_environment, print_logo
 from alphadia.search_step import (
     SearchStep,
     logger,
 )
+from alphadia.transferlearning import kontext
 
 # TODO the names of the steps need to be adjusted
 TRANSFER_STEP_NAME = "transfer"
@@ -76,13 +79,27 @@ class SearchPlan:
         # again from the default.yaml later
         user_config_general = self._user_config.get("general", {})
         with (CONSTANTS_FOLDER_PATH / "default.yaml").open() as f:
-            default_config_general = yaml.safe_load(f)["general"]
+            default_config = yaml.safe_load(f)
+        default_config_general = default_config["general"]
         self._transfer_step_enabled = user_config_general.get(
             "transfer_step_enabled", default_config_general["transfer_step_enabled"]
         )
         self._mbr_step_enabled = user_config_general.get(
             "mbr_step_enabled", default_config_general["mbr_step_enabled"]
         )
+        self._framework = user_config_general.get(
+            ConfigKeys.GENERAL.FRAMEWORK,
+            default_config_general[ConfigKeys.GENERAL.FRAMEWORK],
+        )
+        self._kontext_adaptation = self._user_config.get(
+            ConfigKeys.PEPTDEEP_KONTEXT, {}
+        ).get(
+            ConfigKeys.PEPTDEEP_KONTEXT.ADAPTATION,
+            default_config[ConfigKeys.PEPTDEEP_KONTEXT][
+                ConfigKeys.PEPTDEEP_KONTEXT.ADAPTATION
+            ],
+        )
+        self._validate_framework()
 
         if self._transfer_step_enabled or self._mbr_step_enabled:
             self._update_paths()
@@ -90,6 +107,30 @@ class SearchPlan:
                 self._multistep_config = yaml.safe_load(f)
 
         self._raw_files_with_errors: list[tuple[str, str]] = []
+
+    def _validate_framework(self) -> None:
+        """Check the framework settings before the first search starts."""
+        for key, value, valid_values in (
+            ("general.framework", self._framework, Framework.get_values()),
+            (
+                "peptdeep_kontext.adaptation",
+                self._kontext_adaptation,
+                kontext.ADAPTATIONS,
+            ),
+        ):
+            if value not in valid_values:
+                raise GenericUserError(
+                    f"Invalid {key} '{value}'. Must be one of: {', '.join(valid_values)}."
+                )
+
+        # TODO: remove once peptdeep_kontext is released and a required dependency of alphaDIA
+        if (
+            self._framework == Framework.PEPTDEEP_KONTEXT
+            and importlib.util.find_spec("peptdeep_kontext") is None
+        ):
+            raise GenericUserError(
+                f"general.framework '{self._framework}' requires peptdeep_kontext, which is not installed."
+            )
 
     def _update_paths(self) -> None:
         """Set directories for the different steps.
@@ -141,13 +182,7 @@ class SearchPlan:
             )
 
             extra_config_from_transfer_step = {
-                ConfigKeys.LIBRARY_PREDICTION: {
-                    ConfigKeys.LIBRARY_PREDICTION.PEPTDEEP_MODEL_PATH: os.path.join(
-                        self._transfer_step_output_dir,
-                        SearchPlanFiles.TRANSFER_MODEL_FOLDER_NAME,
-                    ),
-                    "enabled": True,  # the step following the 'transfer' step needs to have this
-                }
+                ConfigKeys.LIBRARY_PREDICTION: self._get_library_prediction_config()
             }
 
             optimized_values_config = self._get_optimized_values_config(
@@ -202,6 +237,33 @@ class SearchPlan:
             raise CustomError("Some raw files had errors.")
 
         logger.info("=================== Search Finished ===================")
+
+    def _get_library_prediction_config(self) -> dict:
+        """Library prediction config of the library step, predicting with what the transfer step adapted."""
+        if self._framework == Framework.PEPTDEEP:
+            return {
+                "enabled": True,  # the step following the 'transfer' step needs to have this
+                ConfigKeys.LIBRARY_PREDICTION.PEPTDEEP_MODEL_PATH: os.path.join(
+                    self._transfer_step_output_dir,
+                    SearchPlanFiles.TRANSFER_MODEL_FOLDER_NAME,
+                ),
+            }
+
+        adaptation_dir = (
+            self._transfer_step_output_dir
+            / SearchPlanFiles.KONTEXT_ADAPTATION_FOLDER_NAME
+        )
+        library_prediction_config = {
+            "enabled": True,
+            ConfigKeys.LIBRARY_PREDICTION.CONTEXT_PATH: kontext.get_context_path(
+                adaptation_dir
+            ),
+        }
+        if self._kontext_adaptation == kontext.ADAPTATION_HYBRID:
+            library_prediction_config[
+                ConfigKeys.LIBRARY_PREDICTION.PEPTDEEP_KONTEXT_MODEL_PATH
+            ] = kontext.get_transfer_learned_model_path(adaptation_dir)
+        return library_prediction_config
 
     def run_step(
         self,

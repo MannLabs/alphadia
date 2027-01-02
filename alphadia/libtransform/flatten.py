@@ -84,7 +84,11 @@ def store_rows_contiguously(library: SpecLibBase, table_names: list[str]) -> Non
 class InitFlatColumns(ProcessingStep):
     def __init__(self) -> None:
         """Initialize the columns of a `SpecLibFlat` object for alphadia search.
-        Calibratable columns are `mz_library`, `rt_library` and `mobility_library` will be initialized with the first matching column in the input dataframe.
+
+        Calibratable columns are `mz_library`, `rt_library` and `mobility_library` will be initialized with the first
+        matching column in the input dataframe. A measured property comes before a predicted one: alphadia searches
+        the measurement if the library has one. `DropPredictedProperties` makes sure that a predicted column is the
+        prediction of this search.
         """
         super().__init__()
 
@@ -100,9 +104,9 @@ class InitFlatColumns(ProcessingStep):
                 "rt_library",
                 "rt",
                 "rt_norm",
+                "irt",
                 "rt_pred",
                 "rt_norm_pred",
-                "irt",
             ],
             CalibCols.MOBILITY_LIBRARY: [
                 "mobility_library",

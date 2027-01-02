@@ -14,8 +14,11 @@ general:
 
   # number of threads to use for parallel processing
   thread_count: 10
-  # Enables separate transfer learning step
+  # Enables the transfer/adaptation step before the main search
+  # TODO: rename to adaptation_step_enabled in a subsequent release to better reflect that it includes all adaptation methods
   transfer_step_enabled: false
+
+  framework: "peptdeep"
 
   # Enables separate MBR step
   mbr_step_enabled: false
@@ -126,6 +129,16 @@ library_prediction:
 
   # minimum probability threshold for including a predicted charge state
   min_charge_probability: 0.1
+
+  ###### peptdeep_kontext specific settings, see also the peptdeep_kontext section ######
+  # path to a peptdeep_kontext ContextDownstream model directory
+  # if null, the pretrained model from peptdeep_kontext.model_dir is used
+  # set by search_plan.py for the library step when peptdeep_kontext.adaptation is "hybrid"
+  peptdeep_kontext_model_path: null
+
+  # path to a peptdeep_kontext context.json; if null, the zero context is used
+  # set by search_plan.py for the library step when general.framework is "peptdeep_kontext"
+  context_path: null
 
 # define custom alphabase modifications not part of unimod or alphabase
 # also used for decoy channels
@@ -396,9 +409,53 @@ transfer_library:
   # include only fragments with a XIC correlation at least 0.75 of the median for all fragments
   fragment_correlation_ratio: 0.75
 
+# Settings for peptdeep_kontext
+peptdeep_kontext:
+  adaptation: "hybrid"
+
+  # directory containing the pretrained ContextModel/ and ContextDownstream/ models
+  # if null, the weights are downloaded to ~/.cache/peptdeep_kontext
+  model_dir: null
+
+  # version of the pretrained weights to download if model_dir is null
+  model_version: "v3"
+
+  # optional peptdeep_kontext pipeline config (.py or .yaml) to set any other peptdeep_kontext setting.
+  # Its tto_config, downstream_finetune_config and model_manager_config sections take precedence over the settings below.
+  # Paths, fragment types, context grouping, pretrained models and the device are always set by alphaDIA.
+  # See https://github.com/MannLabs/peptdeep_kontext/blob/main/docs/configs.md
+  config_path: null
+
+  # test-time optimization (tto_*): learns the context while the model stays frozen
+  # number of passes over the transfer library
+  tto_epochs: 10
+  # minimum number of optimizer steps; more epochs are run if needed so that small libraries converge
+  tto_min_steps: 300
+  # number of precursors per batch
+  tto_batch_size: 1000
+  # learning rate for the context
+  tto_lr: 0.1
+
+  # transfer learning (transfer_learning_*), only used by the "hybrid" adaptation method
+  # number of passes over the transfer library
+  transfer_learning_epochs: 50
+  # number of precursors per batch
+  transfer_learning_batch_size: 2000
+  # learning rate for the model weights
+  transfer_learning_lr: 0.0001
+  # which model weights are trained: "heads" (output heads only) or "full"
+  transfer_learning_model_trainable: "heads"
+  # fraction of precursors held out for validation
+  transfer_learning_val_fraction: 0.1
+  # keep the epoch with the lowest validation loss; if training never improves, the pretrained weights are kept
+  transfer_learning_keep_best_epoch: true
+
+  # number of precursors per batch during prediction
+  prediction_batch_size: 1000
+
 transfer_learning:
 
-  # if true, a custom peptdeep model will be created using the transfer learned library
+  # if true, the models of general.framework are adapted to the transfer library
   enabled: False
 
   # === advanced settings ===

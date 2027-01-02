@@ -59,10 +59,19 @@ class ConfigKeys(metaclass=ConstantsClass):
         REUSE_QUANT_FROM="reuse_quant_from",
         FAIL_FAST="fail_fast",
         THREAD_COUNT="thread_count",
+        FRAMEWORK="framework",
     )
 
     LIBRARY_PREDICTION = ConstantNamespace(
-        "library_prediction", PEPTDEEP_MODEL_PATH="peptdeep_model_path"
+        "library_prediction",
+        PEPTDEEP_MODEL_PATH="peptdeep_model_path",
+        PEPTDEEP_KONTEXT_MODEL_PATH="peptdeep_kontext_model_path",
+        CONTEXT_PATH="context_path",
+    )
+
+    PEPTDEEP_KONTEXT = ConstantNamespace(
+        "peptdeep_kontext",
+        ADAPTATION="adaptation",
     )
 
 
@@ -103,6 +112,7 @@ class SearchPlanFiles(metaclass=ConstantsClass):
     QUANT_MATRIX_SUFFIX = ".matrix"
 
     MBR_LIBRARY_FILE_NAME = "speclib.mbr.hdf"
+    KONTEXT_ADAPTATION_FOLDER_NAME = "peptdeep_kontext.adaptation"
     TRANSFER_LIBRARY_FILE_NAME = "speclib.transfer.hdf"
     TRANSFER_MODEL_FOLDER_NAME = "peptdeep.transfer"
 
@@ -120,6 +130,13 @@ class InferenceStrategy(metaclass=ConstantsClass):
     LIBRARY = "library"
     MAXIMUM_PARSIMONY = "maximum_parsimony"
     HEURISTIC = "heuristic"
+
+
+class Framework(metaclass=ConstantsClass):
+    """String constants for the `general.framework` config value."""
+
+    PEPTDEEP = "peptdeep"
+    PEPTDEEP_KONTEXT = "peptdeep_kontext"
 
 
 class ExtractionBackend(metaclass=ConstantsClass):
