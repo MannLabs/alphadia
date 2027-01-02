@@ -840,11 +840,11 @@ def test_load_library_releases_the_base_library_before_the_flat_library_is_prepa
 
 
 @pytest.mark.parametrize(
-    ("prediction_framework", "expected_kontext_calls"),
+    ("framework", "expected_kontext_calls"),
     [("peptdeep", 0), ("peptdeep_kontext", 1)],
 )
 def test_load_library_predicts_with_the_configured_framework(
-    tmp_path, prediction_framework, expected_kontext_calls
+    tmp_path, framework, expected_kontext_calls
 ):
     # Given: a step that predicts the properties of a base library
     predicted_library = _Library()
@@ -853,11 +853,12 @@ def test_load_library_predicts_with_the_configured_framework(
         config={
             "library_path": "/libraries/speclib.hdf",
             "search": {"extraction_backend": "python"},
-            "general": {"input_library_type": "base", "save_mbr_library": False},
-            "library_prediction": {
-                "enabled": True,
-                "prediction_framework": prediction_framework,
+            "general": {
+                "input_library_type": "base",
+                "save_mbr_library": False,
+                "framework": framework,
             },
+            "library_prediction": {"enabled": True},
         },
     )
     library_steps = {

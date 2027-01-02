@@ -51,15 +51,14 @@
                     "hidden": true
                 },
                 {
-                    "id": "adaptation_method",
-                    "name": "Adaptation Method (Experimental)",
-                    "default": "transfer",
-                    "description": "How the transfer learning step adapts the models to the data: 'transfer' finetunes the PeptDeep models, 'tto' learns a peptdeep_kontext context while the model stays frozen, and 'hybrid' learns the context and then finetunes the peptdeep_kontext model.",
+                    "id": "framework",
+                    "name": "Framework (Experimental)",
+                    "default": "peptdeep",
+                    "description": "The framework that predicts the library and that the transfer learning step adapts to the data.",
                     "type": "dropdown",
                     "options": [
-                        "transfer",
-                        "tto",
-                        "hybrid"
+                        "peptdeep",
+                        "peptdeep_kontext"
                     ],
                     "hidden": true
                 }
@@ -389,22 +388,10 @@
                     ]
                 },
                 {
-                    "id": "prediction_framework",
-                    "name": "Prediction Framework (Experimental)",
-                    "default": "peptdeep",
-                    "description": "Framework used to predict the library: PeptDeep, or the context-aware models of peptdeep_kontext.",
-                    "type": "dropdown",
-                    "options": [
-                        "peptdeep",
-                        "peptdeep_kontext"
-                    ],
-                    "hidden": true
-                },
-                {
                     "id": "peptdeep_kontext_model_path",
                     "name": "PeptDeep Kontext Model Path",
                     "default": null,
-                    "description": "Path to a peptdeep_kontext ContextDownstream model directory. If empty, the pretrained model is used. It is set automatically for the step that follows a 'hybrid' transfer learning step.",
+                    "description": "Path to a peptdeep_kontext ContextDownstream model directory. If empty, the pretrained model is used. It is set automatically for the step that follows a transfer learning step with the 'hybrid' adaptation.",
                     "type": "string",
                     "hidden": true
                 },
@@ -412,7 +399,7 @@
                     "id": "context_path",
                     "name": "Context Path",
                     "default": null,
-                    "description": "Path to a context.json learned by peptdeep_kontext. If empty, the zero context is used. It is set automatically for the step that follows a 'tto' or 'hybrid' transfer learning step.",
+                    "description": "Path to a context.json learned by peptdeep_kontext. If empty, the zero context is used. It is set automatically for the step that follows a transfer learning step with peptdeep_kontext.",
                     "type": "string",
                     "hidden": true
                 }
@@ -717,7 +704,7 @@
                     "id": "enabled",
                     "name": "Enabled for all steps",
                     "default": false,
-                    "description": "If true, a custom peptdeep model will be created using the transfer learned library. The settings in this section will be used for all steps. if you are using a multistep workflow, this option will automaticallly enabled for the transfer learning step. Only use this section to configure individual settings but do not activate this option for all steps.",
+                    "description": "If true, the models of the selected framework are adapted to the transfer library. The settings in this section will be used for all steps. if you are using a multistep workflow, this option will automaticallly enabled for the transfer learning step. Only use this section to configure individual settings but do not activate this option for all steps.",
                     "type": "boolean"
                 }
             ],
@@ -811,6 +798,17 @@
             "name": "PeptDeep Kontext",
             "hidden": true,
             "parameters": [
+                {
+                    "id": "adaptation",
+                    "name": "Adaptation",
+                    "default": "hybrid",
+                    "description": "How the transfer learning step adapts peptdeep_kontext. 'tto' learns a context while the model stays frozen. 'hybrid' learns the context and then finetunes the model.",
+                    "type": "dropdown",
+                    "options": [
+                        "tto",
+                        "hybrid"
+                    ]
+                }
             ],
             "parameters_advanced": [
                 {

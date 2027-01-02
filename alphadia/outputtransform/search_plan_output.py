@@ -12,6 +12,7 @@ from alphadia import utils
 from alphadia.constants.keys import (
     INTERNAL_TO_OUTPUT_MAPPING,
     ConfigKeys,
+    Framework,
     NormalizationMethods,
     SearchPlanFiles,
 )
@@ -154,18 +155,18 @@ class SearchPlanOutput:
                 SearchPlanFiles.TRANSFER_LIBRARY_FILE_NAME,
             )
 
-        adaptation = self.config[ConfigKeys.PEPTDEEP_KONTEXT][
-            ConfigKeys.PEPTDEEP_KONTEXT.ADAPTATION
-        ]
-        if adaptation is not None:
-            self._run_kontext_adaptation(adaptation)
-
         if self.config["transfer_learning"]["enabled"]:
-            tune_mgr, transfer_stats_df = self._build_transfer_model()
-            self._write_model(tune_mgr)
-            self._write_table(
-                transfer_stats_df, SearchPlanFiles.TRANSFER_STATS_FILE_NAME
-            )
+            if (
+                self.config[ConfigKeys.GENERAL][ConfigKeys.GENERAL.FRAMEWORK]
+                == Framework.PEPTDEEP_KONTEXT
+            ):
+                self._run_kontext_adaptation()
+            else:
+                tune_mgr, transfer_stats_df = self._build_transfer_model()
+                self._write_model(tune_mgr)
+                self._write_table(
+                    transfer_stats_df, SearchPlanFiles.TRANSFER_STATS_FILE_NAME
+                )
 
         # LFQ is the most memory-intensive step and runs last, so an OOM kill here
         # does not discard the MBR library and transfer model already on disk
@@ -214,8 +215,8 @@ class SearchPlanOutput:
             os.path.join(self.output_folder, SearchPlanFiles.TRANSFER_MODEL_FOLDER_NAME)
         )
 
-    def _run_kontext_adaptation(self, method: str) -> None:
-        """Adapt peptdeep_kontext to the transfer library ("tto" or "hybrid")."""
+    def _run_kontext_adaptation(self) -> None:
+        """Adapt peptdeep_kontext to the transfer library."""
         # imported here so that searches without the adaptation do not import peptdeep_kontext
         from alphadia.transferlearning import kontext
 
@@ -227,6 +228,8 @@ class SearchPlanOutput:
                 f"Transfer library not found at {transfer_lib_path}, did you enable library generation?"
             )
 
+        kontext_config = self.config[ConfigKeys.PEPTDEEP_KONTEXT]
+        method = kontext_config[ConfigKeys.PEPTDEEP_KONTEXT.ADAPTATION]
         logger.progress(f"Adapting peptdeep_kontext with the '{method}' method")
         kontext.run_adaptation(
             method=method,
@@ -234,7 +237,7 @@ class SearchPlanOutput:
             output_dir=os.path.join(
                 self.output_folder, SearchPlanFiles.KONTEXT_ADAPTATION_FOLDER_NAME
             ),
-            kontext_config=self.config[ConfigKeys.PEPTDEEP_KONTEXT],
+            kontext_config=kontext_config,
             charged_frag_types=fragment.get_charged_frag_types(
                 self.config["transfer_library"]["fragment_types"],
                 self.config["transfer_library"]["max_charge"],

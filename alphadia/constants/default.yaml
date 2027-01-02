@@ -18,13 +18,7 @@ general:
   # TODO: rename to adaptation_step_enabled in a subsequent release to better reflect that it includes all adaptation methods
   transfer_step_enabled: false
 
-  # Method for the adaptation step:
-  # "transfer": peptdeep transfer learning
-  # "tto": peptdeep_kontext test-time optimization, i.e. the context is learned while the model stays frozen
-  # "hybrid": peptdeep_kontext test-time optimization followed by peptdeep_kontext transfer learning
-  # The library step then predicts with the adapted model. The transfer step itself predicts with
-  # library_prediction.prediction_framework, so first-pass prediction and adaptation method can be combined freely.
-  adaptation_method: "transfer"
+  framework: "peptdeep"
 
   # Enables separate MBR step
   mbr_step_enabled: false
@@ -136,17 +130,14 @@ library_prediction:
   # minimum probability threshold for including a predicted charge state
   min_charge_probability: 0.1
 
-  # framework used to predict the library: "peptdeep" or "peptdeep_kontext"
-  prediction_framework: "peptdeep"
-
   ###### peptdeep_kontext specific settings, see also the peptdeep_kontext section ######
   # path to a peptdeep_kontext ContextDownstream model directory
   # if null, the pretrained model from peptdeep_kontext.model_dir is used
-  # set by search_plan.py for the library step when adaptation_method is "hybrid"
+  # set by search_plan.py for the library step when peptdeep_kontext.adaptation is "hybrid"
   peptdeep_kontext_model_path: null
 
   # path to a peptdeep_kontext context.json; if null, the zero context is used
-  # set by search_plan.py for the library step when adaptation_method is "tto" or "hybrid"
+  # set by search_plan.py for the library step when general.framework is "peptdeep_kontext"
   context_path: null
 
 # define custom alphabase modifications not part of unimod or alphabase
@@ -418,12 +409,9 @@ transfer_library:
   # include only fragments with a XIC correlation at least 0.75 of the median for all fragments
   fragment_correlation_ratio: 0.75
 
-# Settings for peptdeep_kontext, used by the "tto" and "hybrid" adaptation methods
-# and when library_prediction.prediction_framework is "peptdeep_kontext".
+# Settings for peptdeep_kontext
 peptdeep_kontext:
-  # adaptation run after the search: "tto", "hybrid" or null (no adaptation)
-  # set by search_plan.py for the transfer step according to general.adaptation_method
-  adaptation: null
+  adaptation: "hybrid"
 
   # directory containing the pretrained ContextModel/ and ContextDownstream/ models
   # if null, the weights are downloaded to ~/.cache/peptdeep_kontext
@@ -467,7 +455,7 @@ peptdeep_kontext:
 
 transfer_learning:
 
-  # if true, a custom peptdeep model will be created using the transfer learned library
+  # if true, the models of general.framework are adapted to the transfer library
   enabled: False
 
   # === advanced settings ===

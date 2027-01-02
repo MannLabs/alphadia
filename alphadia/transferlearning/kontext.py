@@ -22,6 +22,7 @@ logger = logging.getLogger(__name__)
 
 ADAPTATION_TTO = "tto"
 ADAPTATION_HYBRID = "hybrid"
+ADAPTATIONS = (ADAPTATION_TTO, ADAPTATION_HYBRID)
 
 # peptdeep_kontext model classes; each model is saved in a directory of the same name
 CONTEXT_MODEL = "ContextModel"
@@ -155,7 +156,7 @@ def run_adaptation(
     from peptdeep_kontext.core.training import TrainingConfig, TrainingManager
     from peptdeep_kontext.utils.cfg import get_pretrained_model_dict_from_dir
 
-    if method not in (ADAPTATION_TTO, ADAPTATION_HYBRID):
+    if method not in ADAPTATIONS:
         raise ValueError(f"Unknown peptdeep_kontext adaptation method '{method}'")
 
     model_dir = resolve_model_dir(kontext_config)

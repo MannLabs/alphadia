@@ -4,25 +4,34 @@ The transfer step searches the raw files with the library you provide, builds a 
 from the identified precursors and their fragments, and adapts the prediction models to it. The
 library step then predicts the library again with the adapted models and searches with that.
 
-Turn the step on with `general.transfer_step_enabled` and choose how it adapts with
-`general.adaptation_method`:
+Turn the step on with `general.transfer_step_enabled`. `general.framework` selects the framework
+that predicts the library and that the transfer step adapts. For `peptdeep_kontext`,
+`peptdeep_kontext.adaptation` selects the adaptation:
 
-| `adaptation_method` | What the transfer step does | What the library step predicts with |
-|---|---|---|
-| `transfer` | Finetunes the PeptDeep RT, charge and MS2 models ([transfer learning](transfer-learning.md)) | The finetuned PeptDeep models |
-| `tto` | Learns a peptdeep_kontext context vector for the data while the model stays frozen (test-time optimization) | The pretrained peptdeep_kontext model with that context |
-| `hybrid` | Learns the context, then finetunes the peptdeep_kontext downstream model with it | The finetuned peptdeep_kontext model with that context |
+| `general.framework` | `peptdeep_kontext.adaptation` | What the transfer step does | What the library step predicts with |
+|---|---|---|---|
+| `peptdeep` | not used | Finetunes the PeptDeep RT, charge and MS2 models ([transfer learning](transfer-learning.md)) | The finetuned PeptDeep models |
+| `peptdeep_kontext` | `tto` | Learns a peptdeep_kontext context vector for the data while the model stays frozen (test-time optimization) | The pretrained peptdeep_kontext model with that context |
+| `peptdeep_kontext` | `hybrid` | Learns the context, then finetunes the peptdeep_kontext downstream model with it | The finetuned peptdeep_kontext model with that context |
 
-The transfer step itself predicts its own library with `library_prediction.prediction_framework`
-(`peptdeep` or `peptdeep_kontext`), so the first prediction and the adaptation method can be
-combined freely.
+For example, this config adapts peptdeep_kontext to the data:
+
+```yaml
+general:
+  transfer_step_enabled: true
+  framework: peptdeep_kontext
+library_prediction:
+  enabled: true
+peptdeep_kontext:
+  adaptation: hybrid
+```
 
 ## peptdeep_kontext
 
-The `tto` and `hybrid` methods, and `library_prediction.prediction_framework: peptdeep_kontext`,
-need [peptdeep_kontext](https://github.com/MannLabs/peptdeep_kontext) to be installed; alphaDIA
-fails before the search if it is not. Mobility and, if enabled, the charge states are predicted
-with PeptDeep in either case; peptdeep_kontext predicts RT and MS2.
+`general.framework: peptdeep_kontext` needs
+[peptdeep_kontext](https://github.com/MannLabs/peptdeep_kontext) to be installed; alphaDIA fails
+before the search if it is not. Mobility and, if enabled, the charge states are predicted with
+PeptDeep; peptdeep_kontext predicts RT and MS2.
 
 The `peptdeep_kontext` section of the config holds the settings of both training stages, e.g.
 `tto_epochs` and `transfer_learning_epochs`. The pretrained weights are downloaded to

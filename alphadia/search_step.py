@@ -17,6 +17,7 @@ from alphadia import __version__ as alphadia_version
 from alphadia.constants.keys import (
     ConfigKeys,
     ExtractionBackend,
+    Framework,
     SearchStepFiles,
 )
 from alphadia.exceptions import (
@@ -63,8 +64,6 @@ from alphadia.workflow.peptidecentric.python.workflow import (
 )
 from alphadia.workflow.peptidecentric.rust.library import RustSpectralLibrary
 from alphadia.workflow.peptidecentric.rust.workflow import RustPeptideCentricWorkflow
-
-PREDICTION_FRAMEWORK_PEPTDEEP_KONTEXT = "peptdeep_kontext"
 
 SPECLIB_FILE_NAME = "speclib.hdf"
 SPECLIB_FLAT_FILE_NAME = "speclib_flat.hdf"
@@ -349,11 +348,10 @@ class SearchStep:
 
             spectral_library = DropPredictedProperties()(spectral_library)
 
-            framework = prediction_config[
-                ConfigKeys.LIBRARY_PREDICTION.PREDICTION_FRAMEWORK
-            ]
-
-            if framework == PREDICTION_FRAMEWORK_PEPTDEEP_KONTEXT:
+            if (
+                general_config[ConfigKeys.GENERAL.FRAMEWORK]
+                == Framework.PEPTDEEP_KONTEXT
+            ):
                 logger.info("Using peptdeep_kontext for library prediction.")
                 spectral_library = self._predict_with_peptdeep_kontext(spectral_library)
             else:
